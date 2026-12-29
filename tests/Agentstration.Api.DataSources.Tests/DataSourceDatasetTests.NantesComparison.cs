@@ -100,8 +100,16 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsTrue(producer.Configuration.Freshness.RefreshOnDemand);
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
+        AssertSymbolicNantesAnswer(direct.Status.Response);
+        var events = await services.GetRequiredService<IRuntimeRunStore>()
+            .ListEventsExactAsync(direct.ExecutionScopeRef, direct.Id, 0, ct);
+        var deltas = string.Concat(events.Where(e => e.Kind == RuntimeRunEventKind.ResponseDelta).Select(e => e.Content));
+        Assert.AreEqual(direct.Status.Response, deltas);
         foreach (var run in new[] { direct, cold, warm, prepared })
-            Assert.AreEqual(NantesAnswer, run.Status.Response, run.Properties.Agent.ResourceId);
+        {
+            var presented = await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance", ct);
+            Assert.AreEqual(NantesAnswer, presented!.Status.Response, run.Properties.Agent.ResourceId);
+        }
 
         var httpFlow = await RunFlowAsync("rss-direct", new DirectFlowDefinition(Target(directAgent)), false);
         var queryFlow = await RunFlowAsync("rss-sequence", new OrchestrationFlowDefinition(
@@ -138,9 +146,33 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
-            Assert.AreEqual(NantesAnswer, run.Output?.GetString());
+            if (!deferred)
+            {
+                AssertSymbolicNantesAnswer(run.Output?.GetString());
+                var journal = await runs.ListEventsAsync(run.Scope, run.Id, 0, ct);
+                var stream = string.Concat(journal.Where(e => e.Type == FlowRunEventType.StepOutputDelta)
+                    .Select(e => e.Payload?.GetProperty("content").GetString()));
+                Assert.AreEqual(run.Output?.GetString(), stream);
+            }
+            var presented = await runs.PresentAsync(run, run.Scope, ct);
+            Assert.AreEqual(NantesAnswer, presented.Output?.GetString());
             return run;
         }
+    }
+
+    private static void AssertSymbolicNantesAnswer(string? answer)
+    {
+        Assert.IsNotNull(answer);
+        var prefix = NantesAnswer[..NantesAnswer.IndexOf("https://", StringComparison.Ordinal)];
+        Assert.StartsWith(prefix, answer);
+        AssertNantesHandle(answer[prefix.Length..]);
+    }
+
+    private static void AssertNantesHandle(string value)
+    {
+        Assert.StartsWith("[[v:", value);
+        Assert.EndsWith("]]", value);
+        Assert.IsTrue(Guid.TryParseExact(value.AsSpan(4, value.Length - 6), "N", out _));
     }
 
     private static BootstrapResourceDocument NantesManifest(string name, int index = 0)
@@ -302,11 +334,12 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(row.HasUnknownToolConsumption);
                 var http = row.DirectTools.Tools.Items.Single();
                 Assert.AreEqual("http.get", http.Name);
-                // MAF's HTTP invocation ID differs from the ID received by the model. Temporal proximity is insufficient.
+                // Immediate AWP dispatch now preserves the model's call ID. Attribution uses that exact ID.
                 var received = row.DirectEvidence.ModelCalls.Items[^1].ReceivedToolCallIds.Single();
                 Assert.AreEqual(RuntimeToolCallIdentity.FromModelCallId("read-news").ToString(), received);
-                Assert.AreNotEqual(received, http.Attempts.Items.Single().CallId);
-                Assert.IsNull(http.FollowingModelTotalTokens);
+                Assert.AreEqual(received, http.Attempts.Items.Single().CallId);
+                Assert.AreEqual(row.DirectEvidence.ModelCalls.Items[^1].Id, http.Attempts.Items.Single().FollowingModelCallId);
+                Assert.AreEqual(15L, http.FollowingModelTotalTokens);
             }
             if (index is 1 or 2 or 3 or 5)
             {
@@ -439,11 +472,23 @@ public sealed partial class DataSourceDatasetTests
             if (tool.Name == "http.get")
             {
                 var xml = payload.GetProperty("content").GetString();
-                Assert.AreEqual(NantesFeed, xml);
-                var articles = XDocument.Parse(xml!).Descendants("item").Select(item => new Article(
+                Assert.IsNotNull(xml);
+                var received = XDocument.Parse(xml);
+                var links = received.Descendants("link").Select(link => link.Value).ToArray();
+                var expected = XDocument.Parse(NantesFeed).Descendants("link").Select(link => link.Value).ToArray();
+                Assert.HasCount(expected.Length, links);
+                Assert.HasCount(expected.Length, links.Distinct(StringComparer.Ordinal).ToArray());
+                var normalized = xml;
+                for (var index = 0; index < links.Length; index++)
+                {
+                    AssertNantesHandle(links[index]);
+                    normalized = normalized.Replace($"<link>{links[index]}</link>", $"<link>{expected[index]}</link>", StringComparison.Ordinal);
+                }
+                Assert.AreEqual(NantesFeed, normalized);
+                var articles = received.Descendants("item").Select(item => new Article(
                     item.Element("title")!.Value, item.Element("description")!.Value, item.Element("link")!.Value,
                     DateTimeOffset.Parse(item.Element("pubDate")!.Value, CultureInfo.InvariantCulture)));
-                return Answer(SelectArticle(articles));
+                return Answer(SelectArticle(articles, links[1]));
             }
             return Answer(FromDocuments(payload.GetProperty("result").GetProperty("page").GetProperty("documents")));
         }
@@ -453,11 +498,11 @@ public sealed partial class DataSourceDatasetTests
         private static string FromDocuments(JsonElement documents) => SelectArticle(documents.EnumerateArray()
             .Select(document => document.GetProperty("value").Deserialize<Article>(JsonSerializerOptions.Web)!));
 
-        private static string SelectArticle(IEnumerable<Article> articles)
+        private static string SelectArticle(IEnumerable<Article> articles, string ferryLink = "https://example.test/ferry")
         {
             var items = articles.ToArray();
             Assert.HasCount(2, items);
-            Assert.Contains(new Article("Nantes ferry", "Winter timetable", "https://example.test/ferry",
+            Assert.Contains(new Article("Nantes ferry", "Winter timetable", ferryLink,
                 new DateTimeOffset(2026, 11, 16, 22, 30, 0, TimeSpan.Zero)), items);
             var selected = items.Single(article => article.PublishedAt.UtcDateTime.Date == new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc));
             return FormattableString.Invariant($"{selected.Title} | {selected.Description} | {selected.PublishedAt.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ} | {selected.Link}");
