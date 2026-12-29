@@ -623,7 +623,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ProviderScopeRef = tool.ProviderScopeRef,
             ProviderUid = tool.ProviderUid,
             ProviderGeneration = tool.ProviderGeneration,
-            Execution = tool.Execution
+            Execution = tool.Execution,
+            ReferencePresentationPreference = resolved.Definition.ToolPresentations.Where(item => item.ToolId == tool.Id)
+                .ToDictionary(item => item.Path, item => item.Preference, StringComparer.Ordinal)
         }).ToArray();
         return new RuntimeExecutionAgentMaterial(
             $"agent:{resolved.AgentId:N}:{resolved.Generation}",

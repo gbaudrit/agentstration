@@ -29,7 +29,7 @@ internal sealed class DataSourceQueryRelayContract(IServiceProvider services) : 
                 .Value.Deserialize<DataSourceSnapshotTool>(Json) ?? throw new JsonException();
             var limits = services.GetService<AscStructuredIngestionLimits>() ?? new();
             return (SnapshotQueryToolDefinitionProvider.Input(shape, offer, limits),
-                JsonSerializer.SerializeToElement(new { type = "object" }));
+                SnapshotQueryToolDefinitionProvider.Output(shape, offer));
         }
         var schema = JsonNode.Parse(input.GetRawText())!.AsObject();
         var request = JsonNode.Parse(shape.RequestSchema.GetRawText())!.AsObject();

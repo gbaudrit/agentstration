@@ -134,6 +134,8 @@ public sealed record AgentRuntimeContext
     public IToolCatalog Tools { get; }
     public IToolExecutionPipeline ToolExecution { get; } = UnavailableToolExecutionPipeline.Instance;
 }
+public sealed record RuntimeToolFieldPresentation(string ToolId, string Path, string Preference);
+
 public sealed record ExecutableAgentDefinition
 {
     public required Guid AgentId { get; init; }
@@ -147,6 +149,7 @@ public sealed record ExecutableAgentDefinition
     public required string RuntimeProfileName { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
     public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }

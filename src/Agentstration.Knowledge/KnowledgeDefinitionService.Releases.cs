@@ -168,7 +168,10 @@ public sealed partial class KnowledgeDefinitionService
             {
                 var allowed = grant.Fields.SingleOrDefault(item => item.Name == field.Name);
                 return new DataSourceQueryField(field.Name, field.Return && allowed?.Return == true,
-                    field.Filter && allowed?.Filter == true, field.Sort && allowed?.Sort == true);
+                    field.Filter && allowed?.Filter == true, field.Sort && allowed?.Sort == true)
+                {
+                    Presentation = field.Return && allowed?.Return == true ? field.Presentation : null
+                };
             }).Where(field => field.Return || field.Sort || field.Filter).ToArray()
         };
     }

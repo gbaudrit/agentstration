@@ -30,6 +30,35 @@ public sealed class DataSourceQueryProjectionTests
     }
 
     [TestMethod]
+    public void PresentationBelongsToThePublishedResultAndCannotExpandTheQuery()
+    {
+        var (profile, definition, model) = TitlesQuery();
+        var original = profile.Describe(definition, model);
+        var configured = definition with { Fields = [new("title", Filter: true) { Presentation = "reference" }] };
+        var shape = profile.Describe(configured, model);
+        Assert.IsTrue(JsonElement.DeepEquals(original.Query, shape.Query));
+        Assert.DoesNotContain("x-agentstration.presentation", shape.MaterializedSchema.GetRawText());
+        Assert.DoesNotContain("x-agentstration.presentation", shape.RequestSchema.GetRawText());
+        Assert.AreEqual("reference", shape.RowSchema.GetProperty("properties").GetProperty("title")
+            .GetProperty("x-agentstration.presentation").GetString());
+        Assert.Contains("x-agentstration.presentation", shape.ResultSchema.GetRawText());
+        var offer = new DataSourceSnapshotTool("titles", "1.0.0", "1.0.0", ["news"], true, false);
+        var snapshot = SnapshotQueryToolDefinitionProvider.Output(shape, offer);
+        Assert.Contains("x-agentstration.presentation", snapshot.GetRawText());
+        Assert.DoesNotContain("privateNote", snapshot.GetRawText());
+        Assert.DoesNotContain("title", SnapshotQueryToolDefinitionProvider.Output(shape,
+            offer with { FieldRights = [new("title", Return: false, Filter: true)] }).GetRawText());
+        Assert.DoesNotContain("title", SnapshotQueryToolDefinitionProvider.Output(shape, offer with { Discovery = true }).GetRawText());
+        Assert.DoesNotContain("privateNote", shape.ResultSchema.GetRawText());
+        Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
+            { Fields = [new("title"), new("score") { Presentation = "reference" }] }, model));
+        Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
+            { Fields = [new("title"), new("privateNote", Return: false) { Presentation = "value" }] }, model));
+        Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
+            { Fields = [new("title") { Presentation = "unknown" }] }, model));
+    }
+
+    [TestMethod]
     public void TypedFiltersNarrowTheFixedPredicateAndPreserveThePublishedProjection()
     {
         var (profile, definition, model) = TitlesQuery();

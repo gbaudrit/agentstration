@@ -73,6 +73,53 @@ public sealed class AgentDefinitionAndManifestTests
     }
 
     [TestMethod]
+    public void FieldPreferencesAreRevisionedAndScopedToOneBinding()
+    {
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{
+                "customer/id~":{"type":["string","null"],"x-agentstration.presentation":"reference"},
+                "count":{"type":"integer"}}}}}}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("lookup", ResourceNamespace.Default, "lookup", null,
+            schema, schema, false, null, null, null);
+        const string field = "/rows/*/customer~1id~0";
+        var compiler = new AgentDefinitionCompiler();
+        var agent = Agent("assistant");
+        var baseline = agent with { Definition = agent.Definition with { Tools = [new("lookup")] } };
+        var original = compiler.Compile(baseline, LocalSpec());
+        var changed = compiler.Compile(baseline with
+        {
+            Definition = baseline.Definition with { ToolPresentations = [new("lookup", field, "value")] }
+        }, LocalSpec());
+        Assert.AreNotEqual(original.DefinitionHash, changed.DefinitionHash);
+        Assert.IsEmpty(original.ToolPresentations);
+        var bound = tool with { ReferencePresentationPreference = changed.ToolPresentations.ToDictionary(
+            item => item.Path, item => item.Preference, StringComparer.Ordinal) };
+        const string jsonPath = "/rows/2/customer~1id~0";
+        Assert.AreEqual(("reference", "auto"), ReferencePresentationSchema.Resolve(tool, jsonPath));
+        Assert.AreEqual(("reference", "value"), ReferencePresentationSchema.Resolve(bound, jsonPath));
+        Assert.AreEqual(("auto", "auto"), ReferencePresentationSchema.Resolve(bound, "/rows/2/count"));
+        Assert.AreEqual(("auto", "auto"), ReferencePresentationSchema.Resolve(bound, "/rows/invalid/customer~1id~0"));
+        Assert.DoesNotContain("ReferencePresentationPreference", JsonSerializer.Serialize(bound));
+    }
+
+    [TestMethod]
+    public void OnlyAnAcceptingDestinationRelaxesItsIntermediateContract()
+    {
+        var business = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{
+                "approved":{"type":"string","format":"uri","maxLength":5,"pattern":"https:","x-agentstration.acceptReference":true},
+                "other":{"type":"string","format":"uri","x-agentstration.presentation":"reference"}}}
+            """);
+        var copy = ReferencePresentationSchema.Intermediate(business).GetProperty("properties");
+        Assert.IsFalse(copy.GetProperty("approved").TryGetProperty("format", out _));
+        Assert.IsFalse(copy.GetProperty("approved").TryGetProperty("maxLength", out _));
+        Assert.IsFalse(copy.GetProperty("approved").TryGetProperty("pattern", out _));
+        Assert.IsTrue(copy.GetProperty("other").TryGetProperty("format", out _));
+        Assert.IsTrue(business.GetProperty("properties").GetProperty("approved").TryGetProperty("pattern", out _));
+    }
+
+    [TestMethod]
     public void CompilerIsDeterministicAndOrdersLogicalToolNames()
     {
         var compiler = new AgentDefinitionCompiler();

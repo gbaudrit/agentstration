@@ -205,7 +205,7 @@ public sealed partial class AgentManagementService(
         var resolvedAgent = agent.Value with { Definition = contracts.Definition };
         var (toolSetTools, toolSetAssignments, toolSetPins) = await ResolveToolSetAssignmentsAsync(resolvedAgent, cancellationToken);
         var directToolPins = await ResolveToolPinsAsync(resolvedAgent, ownerScopeRef, cancellationToken);
-        _ = await PreviewKnowledgeAsync(resolvedAgent, ownerScopeRef, await CallableNamesAsync(directToolPins.Concat(toolSetPins), cancellationToken),
+        _ = await PreviewKnowledgeAsync(resolvedAgent, ownerScopeRef, await CallableNamesAsync(directToolPins.Concat(toolSetPins), resolvedAgent.Definition.ToolPresentations, cancellationToken),
             cancellationToken);
         var modelProfilePin = await modelProfiles.ResolveAsync(
             resolvedAgent.Definition.ModelProfile, resolvedAgent.Namespace, ownerScopeRef, cancellationToken)
@@ -503,7 +503,7 @@ public sealed partial class AgentManagementService(
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
         var direct = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
         var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
-        _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(direct.Concat(set.ToolPins), cancellationToken), cancellationToken);
+        _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(direct.Concat(set.ToolPins), resource.Definition.ToolPresentations, cancellationToken), cancellationToken);
     }
 
     public async Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope, CancellationToken ct)
@@ -512,19 +512,35 @@ public sealed partial class AgentManagementService(
         var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scope }, ct);
         var existing = await store.GetExactAsync<AgentResource>(new(scope, resource.Namespace, AgentResourceKinds.Agent, resource.Name), ct);
         return await PreviewKnowledgeAsync(resource with { Uid = existing?.Value.Uid ?? Guid.Empty }, scope,
-            await CallableNamesAsync(direct.Concat(set.ToolPins), ct), ct);
+            await CallableNamesAsync(direct.Concat(set.ToolPins), resource.Definition.ToolPresentations, ct), ct);
     }
 
-    private async Task<string[]> CallableNamesAsync(IEnumerable<ResolvedResourceDependency> pins, CancellationToken ct)
+    private async Task<string[]> CallableNamesAsync(IEnumerable<ResolvedResourceDependency> pins,
+        IReadOnlyList<RuntimeToolFieldPresentation> presentations, CancellationToken ct)
     {
+        static AgentDefinitionValidationException Invalid() =>
+            new("tool_presentation_invalid", "Choose a unique, declared string field of an assigned Tool.");
+        if (presentations is not { Count: <= 512 } || presentations.Any(item => item is null || item.Path is null
+            || item.Path.Length > 4096 || string.IsNullOrEmpty(item.ToolId)
+            || !Agentstration.Schemas.StringPresentation.IsChoice(item.Preference))
+            || presentations.DistinctBy(item => (item.ToolId, item.Path)).Count() != presentations.Count) throw Invalid();
+
         var names = new List<string>();
+        var assigned = new HashSet<string>(StringComparer.Ordinal);
         foreach (var pin in pins)
         {
             var tool = await store.GetExactAsync<ToolResource>(new(pin.ScopeRef, pin.Namespace, ToolResourceKinds.Tool, pin.Name), ct);
             if (tool is null || tool.Value.Uid != pin.Uid || tool.Value.Generation != pin.Generation)
                 throw new AgentDefinitionValidationException("tool_reference_changed", "A selected Tool changed during resolution.");
             names.Add(tool.Value.Definition.ExternalId ?? tool.Value.Name);
+            var id = ToolResourceIdentity.CatalogId(pin.Namespace, pin.Name);
+            assigned.Add(id);
+            foreach (var choice in presentations.Where(item => item.ToolId == id))
+                if (tool.Value.Definition.Schema?.Output is not { } output
+                    || !ReferencePresentationSchema.TryLeaf(output, choice.Path, out _, out var canonical)
+                    || choice.Path != canonical) throw Invalid();
         }
+        if (presentations.Any(choice => !assigned.Contains(choice.ToolId))) throw Invalid();
         return names.ToArray();
     }
 

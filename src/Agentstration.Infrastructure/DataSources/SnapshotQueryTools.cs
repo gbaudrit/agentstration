@@ -6,6 +6,7 @@ using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.Schemas;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.DataSources;
@@ -31,6 +32,33 @@ internal sealed class SnapshotQueryToolDefinitionProvider : IInternalMcpToolDefi
         return new(Name, "Read authorized Knowledge Snapshots",
             "Use only through the reviewed Query relay. Discovery reads metadata only. Content calls never prepare a source.",
             JsonSerializer.SerializeToElement(input), JsonSerializer.SerializeToElement(new { type = "object" }), ExposeThroughMcp: false);
+    }
+
+    // Keep the Snapshot result open across compatible releases. Expose only presentation
+    // metadata for granted string fields, never the materialized model, examples or defaults.
+    internal static JsonElement Output(DataSourceQueryShape shape, DataSourceSnapshotTool offer)
+    {
+        var fields = new JsonObject();
+        if (!offer.Discovery && shape.RowSchema.ValueKind == JsonValueKind.Object
+            && shape.RowSchema.TryGetProperty("properties", out var returned) && returned.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var field in returned.EnumerateObject())
+            {
+                if (offer.FieldRights is { } rights && !rights.Any(item => item.Name == field.Name && item.Return)) continue;
+                if (!StringPresentation.Eligible(field.Value) || !field.Value.TryGetProperty(StringPresentation.Keyword, out _)) continue;
+                fields[field.Name] = new JsonObject
+                {
+                    ["type"] = JsonNode.Parse(field.Value.GetProperty("type").GetRawText()),
+                    [StringPresentation.Keyword] = StringPresentation.Read(field.Value)
+                };
+            }
+        }
+        if (fields.Count == 0) return JsonSerializer.SerializeToElement(new { type = "object" });
+        var value = new { type = "object", properties = fields };
+        var documents = new { type = "array", items = new { type = "object", properties = new { value } } };
+        var page = new { type = "object", properties = new { documents } };
+        var result = new { type = "object", properties = new { page } };
+        return JsonSerializer.SerializeToElement(new { type = "object", properties = new { result } });
     }
 
     internal static JsonElement Input(DataSourceQueryShape shape, DataSourceSnapshotTool offer, AscStructuredIngestionLimits limits)
