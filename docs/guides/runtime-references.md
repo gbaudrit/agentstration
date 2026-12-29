@@ -1,5 +1,7 @@
 # Operate Runtime references
 
+[Version française](runtime-references-fr.md)
+
 Use **Settings → Runtime processors** to inspect what the model can see on its
 next call. The Runtime can substitute an ordinary value with a Run-local
 reference. An authorized recipient can receive the original on delivery.
