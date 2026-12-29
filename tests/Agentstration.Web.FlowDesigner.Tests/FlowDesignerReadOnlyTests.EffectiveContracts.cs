@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Schemas;
 using Agentstration.Web.Components.Schemas;
 using Agentstration.Web.FlowDesigner.Backend;
 using Agentstration.Web.FlowDesigner.Components;
@@ -12,9 +13,13 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
-    [DataRow(false, "current")]
-    [DataRow(true, "pinned")]
-    public async Task AgentHandoffInspectorUsesTheDraftCatalogOrPublishedSnapshot(bool readOnly, string field)
+    [DataRow(false, false, false, "current")]
+    [DataRow(false, true, false, "current")]
+    [DataRow(true, false, false, "pinned")]
+    [DataRow(false, false, true, "current")]
+    [DataRow(true, false, true, "pinned")]
+    public async Task AgentHandoffInspectorUsesTheDraftCatalogOrPublishedSnapshot(
+        bool published, bool viewer, bool explicitAbsent, string field)
     {
         using var culture = new CultureScope("en-US");
         using var context = CreateContext();
@@ -29,7 +34,11 @@ public sealed partial class FlowDesignerReadOnlyTests
             Steps =
             [
                 new InputFlowStepDefinition { Name = "input" },
-                new AgentFlowStepDefinition { Name = "writer", Agent = new("author") },
+                new AgentFlowStepDefinition
+                {
+                    Name = "writer",
+                    Agent = new("author") { OutputContract = explicitAbsent ? new() { Mode = DataContractMode.Absent } : null }
+                },
                 new ToolFlowStepDefinition
                 {
                     Name = "send", DisplayName = "Send notification",
@@ -39,7 +48,7 @@ public sealed partial class FlowDesignerReadOnlyTests
             ],
             Transitions = [new("start", "input", "completed", "writer"), new("next", "writer", "success", "send")]
         };
-        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly, graph));
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(published, graph));
         context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
         {
             Agents = [new("author", "Author", TestScope)],
@@ -47,12 +56,14 @@ public sealed partial class FlowDesignerReadOnlyTests
                 current, null, true, true, false, TestScope)]
         });
         context.Services.AddSingleton<FlowEditorStore>();
-        var designer = context.Render<Agentstration.Web.FlowDesigner.Components.FlowDesigner>(parameters => parameters.Add(value => value.ResourceId, "parent"));
+        var designer = context.Render<Agentstration.Web.FlowDesigner.Components.FlowDesigner>(parameters => parameters
+            .Add(value => value.ResourceId, "parent").Add(value => value.IsReadOnly, viewer));
         var canvas = designer.FindComponent<FlowCanvas>().Instance;
         await designer.InvokeAsync(() => canvas.StepSettingsRequested.InvokeAsync("writer"));
         designer.Find("[data-testid='step-settings-tab-output']").Click();
         StringAssert.Contains(designer.FindComponent<FlowAgentInspector>().Markup, "Inherited from the input of Send notification");
         Assert.IsTrue(designer.FindComponent<SchemaDocumentEditor>().Instance.Value.GetProperty("properties").TryGetProperty(field, out _));
+        Assert.HasCount(0, designer.FindAll("[data-testid='flow-connection-contract-warning']"));
     }
 
     [TestMethod]

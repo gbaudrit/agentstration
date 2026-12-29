@@ -403,7 +403,7 @@ public sealed partial class FlowService(
         foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
             if ((agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema) is { } output
                 && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
-                && FlowDataContracts.ToolHandoffInput(tool, agent.Name, tool.Tool.InputSchema) is { } input
+                && FlowDataContracts.ToolHandoffTarget(tool, agent.Name, tool.Tool.InputSchema) is { } input
                 && FlowGraphValidator.ToolHandoffIssue(agent, tool, output, input) is { } issue)
                 throw new FlowValidationException(issue.Code, issue.Message);
 

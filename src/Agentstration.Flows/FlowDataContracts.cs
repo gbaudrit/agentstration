@@ -18,20 +18,22 @@ public static class FlowDataContracts
             : null;
     }
 
-    public static JsonElement? ToolHandoffInput(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
+    public static JsonElement? ToolHandoffTarget(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
         tool.ArgumentsMapping is null ? SingleToolParameter(inputSchema)
-            : IsIdentity(tool.ArgumentsMapping, agentStep) ? BusinessArguments(inputSchema) : null;
+            : IsIdentity(tool.ArgumentsMapping, agentStep) ? inputSchema : null;
 
-    // BindOutputParameter supplies this top-level argument just before Tool input validation.
-    // Keep the published schema intact so explicit conflicting values still fail at that boundary.
-    private static JsonElement? BusinessArguments(JsonElement? inputSchema)
+    public static JsonElement? ToolHandoffInput(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
+        ToolHandoffTarget(tool, agentStep, inputSchema) is { } input ? AgentArguments(tool, input, null) : null;
+
+    // BindOutputParameter fills a missing top-level argument and checks any explicit value at runtime.
+    // An unmapped handoff already targets the single business parameter, not the argument envelope.
+    private static JsonElement AgentArguments(ToolFlowStepDefinition tool, JsonElement schema, JsonElement? producer)
     {
-        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema
-            || !schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object
-            || !properties.TryGetProperty("outputContract", out _)) return inputSchema;
+        if (tool.ArgumentsMapping is null || !DeclaresOutputContract(schema)) return schema;
 
         var business = JsonObject.Create(schema)!;
-        business["properties"]!.AsObject().Remove("outputContract");
+        if (producer is null || !DeclaresOutputContract(producer.Value))
+            business["properties"]!.AsObject().Remove("outputContract");
         if (business["required"] is JsonArray required)
         {
             for (var index = required.Count - 1; index >= 0; index--)
@@ -41,6 +43,13 @@ public static class FlowDataContracts
         }
         return JsonSerializer.SerializeToElement(business);
     }
+
+    private static bool DeclaresOutputContract(JsonElement schema) =>
+        schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out var properties)
+        && properties.ValueKind == JsonValueKind.Object && properties.TryGetProperty("outputContract", out _);
+
+    public static bool ToolHandoffIsIncompatible(ToolFlowStepDefinition tool, JsonElement producer, JsonElement input) =>
+        ToolHandoffIsIncompatible(producer, AgentArguments(tool, input, producer));
 
     public static bool ToolHandoffIsIncompatible(JsonElement producer, JsonElement consumer) =>
         FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)

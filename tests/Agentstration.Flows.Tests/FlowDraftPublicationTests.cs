@@ -13,7 +13,9 @@ namespace Agentstration.Flows.Tests;
 public sealed class FlowDraftPublicationTests
 {
     [TestMethod]
-    public async Task PublicationAcceptsRuntimeSuppliedOutputContractAndPinsTheFullToolInput()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PublicationAcceptsImplicitOrMatchingExplicitOutputContractAndPinsFullToolInput(bool explicitContract)
     {
         var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
         var id = new FlowId("handoff");
@@ -23,7 +25,17 @@ public sealed class FlowDraftPublicationTests
             type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
             required = new[] { "title", "outputContract" }, additionalProperties = false
         });
-        var producer = JsonSerializer.SerializeToElement(new
+        var output = JsonSerializer.SerializeToElement(new { type = "string" });
+        var producer = explicitContract ? JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties = new
+            {
+                title = new { type = "string" },
+                outputContract = new { type = "object", @enum = new[] { new { schema = output } } }
+            },
+            required = new[] { "title", "outputContract" }, additionalProperties = false
+        }) : JsonSerializer.SerializeToElement(new
         {
             type = "object", properties = new { title = new { type = "string" } },
             required = new[] { "title" }, additionalProperties = false
@@ -52,11 +64,19 @@ public sealed class FlowDraftPublicationTests
             .ReturnsAsync((FlowVersion version, CancellationToken _) => new StoredFlowVersion(version, "etag", version.PublishedAt));
         var tools = new Mock<IFlowToolContractResolver>(MockBehavior.Strict);
         tools.Setup(t => t.ResolveAsync(owner, id.Namespace, previous, default))
-            .ReturnsAsync(previous with { InputSchema = current });
+            .ReturnsAsync(previous with { InputSchema = current, OutputSchema = output });
         var service = new FlowService(repository.Object, TimeProvider.System, [], Mock.Of<ISchemaBindingResolver>(), toolContracts: tools.Object);
         var published = (await service.PublishVersionExactAsync(owner, id, "2.0.0", false, default)).Value.Graph!;
         var step = published.Steps.OfType<ToolFlowStepDefinition>().Single();
         Assert.IsTrue(JsonElement.DeepEquals(current, step.Tool.InputSchema!.Value));
+        var contract = DataContracts.Declared(output, "tool-output");
+        var arguments = explicitContract
+            ? JsonSerializer.SerializeToElement(new { title = "Doc", outputContract = new { schema = output } })
+            : JsonSerializer.SerializeToElement(new { title = "Doc" });
+        DataContracts.Validate(DataContracts.Declared(producer, "agent-output"), arguments, "agent-output");
+        var bound = DataContracts.BindOutputParameter(arguments, step.Tool.InputSchema, contract, "tool-input");
+        DataContracts.Validate(DataContracts.Declared(current, "tool-input"), bound, "tool-input");
+        Assert.IsTrue(JsonElement.DeepEquals(output, bound.GetProperty("outputContract").GetProperty("schema")));
     }
 
     [TestMethod]

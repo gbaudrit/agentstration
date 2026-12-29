@@ -35,8 +35,8 @@ public partial class FlowDesigner
         if (source is null || target is null || PortSchema(source, eventName) is not { } output || PortSchema(target, inputPort) is not { } input) return null;
         if (source is AgentFlowStepDefinition && target is ToolFlowStepDefinition handoff
             && eventName == "success" && FlowDataContracts.UnconditionalSuccessTarget(graph, from) == handoff
-            && FlowDataContracts.ToolHandoffInput(handoff, from, input) is { } expected)
-            return FlowDataContracts.ToolHandoffIsIncompatible(output, expected)
+            && FlowDataContracts.ToolHandoffTarget(handoff, from, input) is { } expected)
+            return FlowDataContracts.ToolHandoffIsIncompatible(handoff, output, expected)
                 ? T("ConnectionContractMismatch", source.DisplayName ?? source.Name, target.DisplayName ?? target.Name) : null;
         if (target is ToolFlowStepDefinition { ArgumentsMapping: null }) return null;
         if (target is ForeachArtifactsFlowStepDefinition { Mode: ArtifactProcessingMode.Access } && inputPort == "result") return null;

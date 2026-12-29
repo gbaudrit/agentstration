@@ -132,11 +132,15 @@ public sealed class FlowToolStepTests
     }
 
     [TestMethod]
-    [DataRow(true, "string", true)]
-    [DataRow(true, "integer", false)]
-    [DataRow(false, "string", true)]
-    [DataRow(false, "integer", false)]
-    public async Task HandoffChecksBusinessFieldsBeforeTheRuntimeBindsOutputContract(bool passThrough, string type, bool valid)
+    [DataRow(true, "string", null, true)]
+    [DataRow(true, "integer", null, false)]
+    [DataRow(false, "string", null, true)]
+    [DataRow(false, "integer", null, false)]
+    [DataRow(true, "string", "object", true)]
+    [DataRow(true, "integer", "object", false)]
+    [DataRow(true, "string", "string", false)]
+    public async Task HandoffChecksBusinessFieldsBeforeTheRuntimeBindsOutputContract(
+        bool passThrough, string type, string? explicitContractType, bool valid)
     {
         var input = JsonSerializer.SerializeToElement(new
         {
@@ -144,9 +148,11 @@ public sealed class FlowToolStepTests
             required = new[] { "title", "outputContract" }, additionalProperties = false
         });
         var output = JsonSerializer.SerializeToElement(new { type = "string" });
+        var properties = new Dictionary<string, object> { ["title"] = new { type } };
+        if (explicitContractType is not null) properties["outputContract"] = new { type = explicitContractType };
         var producer = passThrough ? JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type } }, required = new[] { "title" }, additionalProperties = false
+            type = "object", properties, required = properties.Keys, additionalProperties = false
         }) : JsonSerializer.SerializeToElement(new { type });
         var tool = new ToolFlowStepDefinition
         {

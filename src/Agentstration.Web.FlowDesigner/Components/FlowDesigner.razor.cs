@@ -620,19 +620,25 @@ public partial class FlowDesigner
                 && (reference.ScopeRef is null || candidate.ScopeRef == reference.ScopeRef))?.Content;
         return legacy;
     }
+
+    private (JsonElement? Schema, string Name) EffectiveToolInput(ToolFlowStepDefinition tool)
+    {
+        var published = Editor.State.PublishedVersion is not null;
+        var resource = published ? null : ResolveTool(tool.Tool);
+        return (published ? tool.Tool.InputSchema : resource?.InputSchema,
+            tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId);
+    }
+
     private (JsonElement Schema, string ToolName)? InheritedToolHandoffOutput(AgentFlowStepDefinition agent)
     {
-        var selected = ReadOnly ? null : ResolveAgent(agent.Agent);
-        if (agent.Agent.OutputSchema is not null || agent.Agent.OutputContract is not null
-            || selected?.OutputSchema is not null || selected?.OutputContract is not null
+        var selected = Editor.State.PublishedVersion is null ? ResolveAgent(agent.Agent) : null;
+        if (agent.Agent.OutputSchema is not null || agent.Agent.OutputContract is { Mode: not DataContractMode.Absent }
+            || selected?.OutputSchema is not null || selected?.OutputContract is { Mode: not DataContractMode.Absent }
             || FlowDataContracts.UnconditionalSuccessTarget(Editor.State.Resource?.Definition, agent.Name) is not ToolFlowStepDefinition tool)
             return null;
 
-        var resource = ReadOnly ? null : ResolveTool(tool.Tool);
-        var input = ReadOnly ? tool.Tool.InputSchema : resource?.InputSchema;
-        return FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } schema
-            ? (schema, tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId)
-            : null;
+        var (input, name) = EffectiveToolInput(tool);
+        return FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } schema ? (schema, name) : null;
     }
 
     private JsonElement? ResolveStepOutputSchema(FlowStepDefinition? step)

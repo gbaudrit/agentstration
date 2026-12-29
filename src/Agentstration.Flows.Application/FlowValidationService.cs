@@ -490,7 +490,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             issues.Add(Error("tool_input_schema_invalid", "The selected Tool has an invalid or unsupported input schema.", step.Name, property: "tool.inputSchema"));
             return null;
         }
-        if (step.ArgumentsMapping is not null || FlowDataContracts.ToolHandoffInput(step, string.Empty, target.InputSchema) is null)
+        if (step.ArgumentsMapping is not null || FlowDataContracts.ToolHandoffTarget(step, string.Empty, target.InputSchema) is null)
             ValidateMappingAgainstSchema(step.Name, "argumentsMapping", step.ArgumentsMapping, target.InputSchema, "tool_argument", issues,
                 allowCompleteObjectReference: true);
         return target.InputSchema;
@@ -504,7 +504,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         {
             if (FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is not ToolFlowStepDefinition tool
                 || !toolInputs.TryGetValue(tool.Name, out var schema)
-                || FlowDataContracts.ToolHandoffInput(tool, agent.Name, schema) is not { } input) continue;
+                || FlowDataContracts.ToolHandoffTarget(tool, agent.Name, schema) is not { } input) continue;
 
             var reference = agent.Agent;
             var output = reference.OutputSchema ?? reference.OutputContract?.Schema;
@@ -528,7 +528,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
 
     internal static FlowValidationIssue? ToolHandoffIssue(AgentFlowStepDefinition agent, ToolFlowStepDefinition tool,
         JsonElement? output, JsonElement input) =>
-        output is { } declared && FlowDataContracts.ToolHandoffIsIncompatible(declared, input)
+        output is { } declared && FlowDataContracts.ToolHandoffIsIncompatible(tool, declared, input)
             ? Error("flow_agent_tool_contract_incompatible",
                 $"The declared output contract for Agent step '{agent.Name}' does not guarantee the input contract for Tool step '{tool.Name}'.",
                 agent.Name, property: agent.Agent.OutputContract is null ? "agent.outputSchema" : "agent.outputContract")
