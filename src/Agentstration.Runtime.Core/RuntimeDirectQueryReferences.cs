@@ -99,7 +99,10 @@ public sealed partial class RuntimeReferenceRegistry
         var current = await ReadQueryAsync(run, bag, location, ct);
         if (current is null || !JsonElement.DeepEquals(current.Documents, documentsInResult))
             throw Unavailable();
-        if (context.Policy is not { IssuanceEnabled: true } policy) return (result.Result, true);
+        if (context.Policy is not { IssuanceEnabled: true } policy ||
+            !policy.Processors.Any(processor => processor.Id == ReferencePolicyEvaluator.References &&
+                processor.Activation.Enabled && processor.Contexts[ReferenceOrigin.ToolResults].Enabled))
+            return (result.Result, true);
 
         var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var index = 0; index < documentsInResult.GetArrayLength(); index++)

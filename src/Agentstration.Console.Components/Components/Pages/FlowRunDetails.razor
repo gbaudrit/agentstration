@@ -445,7 +445,13 @@
         new(T("Deployment"), run.DeploymentResourceId ?? "—"),
         new(T("TriggerAndStartedBy"), $"{TriggerLabel(run.Trigger)} · {run.StartedBy ?? "—"}"),
         new(T("OriginAndCaller"), $"{(run.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")} · {run.CallerId ?? "—"}"),
-        new(T("CausationId"), run.CausationId ?? "—")
+        new(T("CausationId"), run.CausationId ?? "—"),
+        .. run.ModelInputOverrides is { HasExclusions: true } overrides
+            ? new SavedSetting[]
+            {
+                new(Shared["ModelInputOverride.Saved"], string.Join(", ", overrides.DisabledProcessors.Concat(overrides.DisabledRules)))
+            }
+            : []
     ];
     private Task SelectSectionAsync(string? path) => SelectTabAsync(AvailableTabs.FirstOrDefault(tab => SectionPath(tab) == path));
 

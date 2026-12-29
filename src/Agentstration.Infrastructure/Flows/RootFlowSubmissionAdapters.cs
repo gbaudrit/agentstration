@@ -55,6 +55,7 @@ public sealed class RootFlowRunGateway(FlowRunService runs) : IRootFlowRunGatewa
             PersistToolArguments = request.PersistToolArguments,
             PersistToolResponses = request.PersistToolResponses,
             PersistModelPrompt = request.PersistModelPrompt,
+            ModelInputOverrides = request.ModelInputOverrides,
             PersistModelInputBeforeReplacement = request.PersistModelInputBeforeReplacement
         }, cancellationToken);
         return new(stored.Value, stored.ETag);

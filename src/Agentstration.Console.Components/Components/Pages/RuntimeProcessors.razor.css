@@ -1,10 +1,12 @@
-.processor { display: grid; gap: 1rem; margin-block: 1rem; min-width: 0; overflow-wrap: anywhere; }
-.processor fieldset { display: grid; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--border, #b6c4d6); border-radius: .6rem; }
-.processor .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .85rem; align-items: end; }
-.processor ::deep textarea { resize: vertical; font-family: monospace; }
-.processor .choice { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-.processor .choice ::deep .form-field { flex: 1 1 14rem; }
-.processor .choice .decision { flex: 2 1 14rem; }
-.processor summary { cursor: pointer; font-weight: 600; padding-block: .6rem; }
-.processor button { justify-self: start; }
-.processor .commands { display: flex; gap: .5rem; flex-wrap: wrap; }
+.runtime-processors-page ::deep .runtime-processor-dialog { width: min(64rem, 96vw); }
+.processor { display: grid; gap: 1rem; min-width: 0; overflow-wrap: anywhere; }
+fieldset.processor, .processor fieldset, .processor-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.processor fieldset, .processor-fields { display: grid; gap: 1rem; }
+.runtime-processors-page ::deep .runtime-processor-dialog[open] { display: grid; gap: var(--space-4); }
+.processor ::deep .resource-enabled-toggle { display: inline-flex; }
+.processor ::deep textarea { resize: vertical; font-family: var(--font-mono, monospace); }
+.choice { display: grid; gap: .25rem; min-width: 0; }
+
+@media (max-width: 38rem) {
+    .runtime-processors-page ::deep .runtime-processor-dialog .form-actions { flex-direction: column-reverse; align-items: stretch; }
+}

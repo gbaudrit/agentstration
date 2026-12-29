@@ -55,6 +55,9 @@ public partial class FlowDesigner
     private bool retainToolResponses;
     private bool retainModelPrompt;
     private bool retainBeforeReplacement;
+    private ModelInputOverrides? modelInputOverrides;
+
+    [Parameter] public Func<CancellationToken, Task<ModelInputOverrideCatalog>>? LoadProcessorOptions { get; set; }
     private bool loadingAgents;
     private bool focusMode;
     private bool validationExpanded;
@@ -445,7 +448,7 @@ public partial class FlowDesigner
         }
         finally { if (!token.IsCancellationRequested) publishing = false; }
     }
-    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; retainBeforeReplacement = false; runInput = FlowInputValues.IsString(EffectiveInputSchema) ? JsonSerializer.SerializeToElement(string.Empty) : JsonSerializer.SerializeToElement(new { }); }
+    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; retainBeforeReplacement = false; modelInputOverrides = null; runInput = FlowInputValues.IsString(EffectiveInputSchema) ? JsonSerializer.SerializeToElement(string.Empty) : JsonSerializer.SerializeToElement(new { }); }
     private Task UpdateRunTextAsync(string? value)
     {
         runInput = JsonSerializer.SerializeToElement(value ?? string.Empty);
@@ -478,7 +481,7 @@ public partial class FlowDesigner
     {
         try
         {
-            var run = await Backend.RunDraftAsync(target, new(input, Trigger: FlowRunTrigger.Manual) { PersistToolArguments = retainToolArguments, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt, PersistModelInputBeforeReplacement = retainBeforeReplacement }, token);
+            var run = await Backend.RunDraftAsync(target, new(input, Trigger: FlowRunTrigger.Manual) { PersistToolArguments = retainToolArguments, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt, PersistModelInputBeforeReplacement = retainBeforeReplacement, ModelInputOverrides = modelInputOverrides }, token);
             token.ThrowIfCancellationRequested();
             if (run.FlowId.Value != target.ResourceId || run.FlowId.Namespace != target.Namespace
                 || (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef) != target.ScopeRef)

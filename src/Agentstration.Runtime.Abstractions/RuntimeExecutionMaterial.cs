@@ -156,6 +156,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public bool PersistModelPrompt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public bool HasSecretInputs { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasProtectedPayloads { get; init; }

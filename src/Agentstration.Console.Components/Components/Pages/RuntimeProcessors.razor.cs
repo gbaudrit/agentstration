@@ -1,7 +1,9 @@
 using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Console;
+using Microsoft.AspNetCore.Components;
 
 namespace Agentstration.Web.Components.Pages;
 
@@ -10,16 +12,25 @@ public sealed class RuntimeProcessorsStrings;
 public partial class RuntimeProcessors
 {
     private const string DraftKey = "_draft";
+    private const string SelectionKey = "_selection";
+    private const string EffectiveRuleKey = "_effective";
+    private const string ListUrl = "/settings/runtime-processors";
+    private readonly ResourceSectionState sectionState = new();
+    private readonly HashSet<string> testSelection = new(StringComparer.Ordinal);
+
+    [Parameter] public string? RuleId { get; set; }
+    private string? loadedRuleId;
     private CancellationTokenSource lifetime = new();
     private ReferencePolicySnapshot? snapshot;
     private ReferencePolicyLayer local = new();
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private CollectionQuery query = new();
     private string? scopeKey, notice;
-    private bool editing, testing, busy, dirty, json;
+    private bool creating, showSettings, testing, busy, dirty, json;
     private string id = "", name = "", pattern = "", testId = "", sample = "";
     private int priority;
     private ReferenceOrigin origin = ReferenceOrigin.ToolResults;
-    private ReferencePresentation field, binding;
+    private ReferencePresentation fieldPresentation, binding;
     private EffectiveReferenceRule? selected;
     private ReferenceRuleDefinition? draftTest;
     private ReferenceSimulationResult? result;
@@ -27,7 +38,40 @@ public partial class RuntimeProcessors
     private string T(string key) => Localizer[key];
     private bool MayWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         && snapshot?.Scope.Value == Context.Current?.SelectedScopeRef;
-    private bool CanChangeDefinition => selected == null || local.Rules.Any(r => r.Id == selected.Rule.Id);
+    private bool HasDraft => selected is not null && dirty;
+    private bool CanChangeDefinition => MayWrite && (creating || selected is { Rule.Retired: false } rule
+        && local.Rules.Any(definition => definition.Id == rule.Rule.Id));
+    private ResourceReadOnlyReason? ReadOnlyReason => !MayWrite ? ResourceReadOnlyReason.InsufficientPermissions
+        : selected?.Rule.Retired == true ? ResourceReadOnlyReason.Managed : null;
+    private ResourceLoadState DetailLoad => load.Status == ResourceLoadStatus.Ready && selected is null
+        ? new(ResourceLoadStatus.NotFound) : load;
+    private IReadOnlyList<ResourceNavigationItem> RuleSections => [new("execution", T("Execution"), "player-play")];
+    private string SavedYaml => selected is null ? "" : ResourceManifestSerializer.ToYaml(new
+    {
+        Rule = selected.Rule,
+        Policy = snapshot!.Local.Policies.SingleOrDefault(policy => policy.RuleId == selected.Rule.Id)
+    });
+
+    private string CollectionUrl => ResourceOwnershipContext.PreserveNavigation(ListUrl, Services);
+    private string DetailUrl(string ruleId, string section = "overview") =>
+        ResourceOwnershipContext.PreserveNavigation($"{ListUrl}/{Uri.EscapeDataString(ruleId)}", Services) + "#" + section;
+
+    private IReadOnlyList<EffectiveReferenceRule> VisibleRules => snapshot is null ? [] : string.IsNullOrWhiteSpace(query.Search)
+        ? snapshot.Rules
+        : snapshot.Rules.Where(rule => rule.Rule.Id.Contains(query.Search.Trim(), StringComparison.OrdinalIgnoreCase)
+            || rule.Rule.DisplayName.Contains(query.Search.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToArray();
+
+    private void ChangeQuery(CollectionQuery value) => query = value;
+
+    private sealed record RuleSetting(string Label, string Value);
+
+    private IReadOnlyList<RuleSetting> SavedSettings => selected is not { } rule ? [] :
+    [
+        new(T("Priority"), rule.Rule.Priority.ToString(System.Globalization.CultureInfo.CurrentCulture)),
+        new(T("Pattern"), rule.Rule.Pattern),
+        new(T("Activation"), Decision(rule.Activation)),
+        .. rule.Contexts.Select(pair => new RuleSetting(T(pair.Key.ToString()), Decision(pair.Value)))
+    ];
     private bool Locked(ResourceScopeRef? owner) => owner.HasValue && owner != snapshot?.Scope;
     private string ProcessorName(string key) => key == "references" ? T("References") : key;
     private string ScopeName(ResourceScopeRef owner) => owner.Kind switch
@@ -48,6 +92,14 @@ public partial class RuntimeProcessors
         await LoadAsync();
     }
 
+    protected override void OnParametersSet()
+    {
+        if (loadedRuleId == RuleId) return;
+        loadedRuleId = RuleId;
+        CloseDialog();
+        UseRule();
+    }
+
     private string ScopeKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}";
     private void Changed() => _ = InvokeAsync(async () =>
     {
@@ -56,11 +108,12 @@ public partial class RuntimeProcessors
         lifetime.Dispose();
         lifetime = new();
         snapshot = null;
+        query = new();
         local = new();
         selected = null;
-        busy = dirty = editing = false;
+        busy = dirty = creating = showSettings = false;
         id = name = pattern = "";
-        ResetTest();
+        ClearTest();
         StateHasChanged();
         await LoadAsync();
         StateHasChanged();
@@ -69,7 +122,7 @@ public partial class RuntimeProcessors
     private async Task LoadAsync()
     {
         if (busy) return;
-        if (dirty || editing) { notice = "Pending"; return; }
+        if (dirty || creating) { notice = "Pending"; return; }
         scopeKey = ScopeKey;
         if (Context.Error != null || !Context.HasPermission(AuthorizationPermissions.ResourcesRead))
         {
@@ -92,7 +145,8 @@ public partial class RuntimeProcessors
         if (next.Scope.Value != Context.Current?.SelectedScopeRef) throw new HttpRequestException();
         snapshot = next;
         local = next.Local;
-        editing = dirty = false;
+        dirty = false;
+        UseRule(resetMode: false);
         ClearResult();
         load = new(ResourceLoadStatus.Ready) { HasContent = true };
     }
@@ -112,7 +166,7 @@ public partial class RuntimeProcessors
                 {
                     "revision_conflict" => "Conflict",
                     "invalid_pattern" or "empty_match" => "InvalidPattern",
-                    "invalid_definition" or "immutable_id" or "duplicate_id" => "InvalidDefinition",
+                    "invalid_definition" or "immutable_id" or "duplicate_id" or "invalid_rule_target" => "InvalidDefinition",
                     "locked_policy" or "required_context" or "locked_order" => "Blocked",
                     "invalid_json" => "InvalidJson",
                     "empty_input" => "EmptyInput",
@@ -126,19 +180,57 @@ public partial class RuntimeProcessors
     private void Discard()
     {
         local = snapshot!.Local;
-        dirty = editing = false;
+        dirty = false;
+        draftTest = null;
+        if (testId == DraftKey) testId = selected?.Rule.Id ?? "";
+        ApplyDefinition(selected);
+        ClearResult();
         notice = null;
     }
 
-    private void Edit(EffectiveReferenceRule? rule)
+    private void ApplyDefinition(EffectiveReferenceRule? rule)
     {
-        selected = rule;
         id = rule?.Rule.Id ?? "";
         name = rule?.Rule.DisplayName ?? "";
         pattern = rule?.Rule.Pattern ?? "";
         priority = rule?.Rule.Priority ?? 100;
-        editing = true;
+    }
+
+    private void UseRule(bool resetMode = true)
+    {
+        var next = snapshot?.Rules.SingleOrDefault(rule => rule.Rule.Id == RuleId);
+        if (resetMode || selected?.Rule.Id != next?.Rule.Id) testId = next?.Rule.Id ?? "";
+        selected = next;
+        ApplyDefinition(selected);
+    }
+
+    private void OpenSettings()
+    {
         notice = null;
+        showSettings = true;
+    }
+
+    private void CreateRule()
+    {
+        notice = null;
+        ApplyDefinition(null);
+        creating = true;
+    }
+
+    private void CloseDialog()
+    {
+        creating = showSettings = false;
+        if (snapshot != null) Discard();
+        ClearTest();
+        notice = null;
+    }
+
+    private void DefinitionChanged()
+    {
+        if (selected is not null) dirty = true;
+        draftTest = null;
+        if (testId == DraftKey) testId = selected?.Rule.Id ?? "";
+        ClearResult();
     }
 
     private ReferenceProcessorPolicy LocalProcessor(string key) =>
@@ -183,26 +275,41 @@ public partial class RuntimeProcessors
     }
 
     private ReferenceRuleDefinition Draft() => new(id, name, pattern, priority);
-    private Task SaveRuleAsync()
+    private async Task SaveRuleAsync()
     {
-        if (CanChangeDefinition)
+        if (!MayWrite || selected?.Rule.Retired == true) return;
+        if (!CanChangeDefinition) { await SaveAsync(); return; }
+        if (creating && snapshot!.Rules.Any(rule => rule.Rule.Id == id))
         {
-            if (selected == null && snapshot!.Rules.Any(r => r.Rule.Id == id))
-            {
-                notice = "InvalidDefinition";
-                return Task.CompletedTask;
-            }
-            return SubmitAsync(local with { Rules = [.. local.Rules.Where(r => r.Id != id), Draft()] });
+            notice = "InvalidDefinition";
+            return;
         }
-        return SaveAsync();
+        var newId = creating ? id : null;
+        await SubmitAsync(local with { Rules = [.. local.Rules.Where(rule => rule.Id != id), Draft()] });
+        if (notice != "Saved") return;
+        draftTest = null;
+        if (testId == DraftKey) testId = selected?.Rule.Id ?? "";
+        if (newId is not null)
+        {
+            creating = false;
+            Navigation.NavigateTo(DetailUrl(newId));
+        }
     }
 
     private Task SaveAsync() => SubmitAsync(local);
 
-    private Task ToggleAsync()
+    // Issuance takes effect immediately, independently of unsaved settings in the dialog.
+    private async Task ToggleAsync(bool enabled)
     {
-        if (editing || dirty) { notice = "Pending"; return Task.CompletedTask; }
-        return SubmitAsync(local with { IssuanceEnabled = !snapshot!.IssuanceEnabled });
+        if (snapshot is not { Scope.Kind: ResourceScopeKind.Instance } current || !MayWrite || busy) return;
+        var pending = local;
+        var hadDraft = dirty;
+        await SubmitAsync(current.Local with { IssuanceEnabled = enabled });
+        if (notice == "Saved" && hadDraft)
+        {
+            local = pending with { IssuanceEnabled = enabled };
+            dirty = true;
+        }
     }
 
     private Task SubmitAsync(ReferencePolicyLayer proposed) => ExecuteAsync(async ct =>
@@ -214,40 +321,70 @@ public partial class RuntimeProcessors
         notice = "Saved";
     });
 
+    private bool IsEffectiveTest => testId is "" or SelectionKey or EffectiveRuleKey;
+
     private void ClearResult() => result = null;
-    private void OpenTest(string? ruleId)
+
+    private void OpenTest()
     {
-        testing = true;
-        result = null;
-        testId = ruleId ?? "";
+        ClearTest();
         notice = null;
+        testing = true;
     }
 
     private void TestDraft()
     {
         draftTest = Draft();
-        OpenTest(DraftKey);
+        testId = DraftKey;
+        notice = null;
+        ClearResult();
+    }
+
+    private void SelectTestRule(string ruleId, bool included)
+    {
+        if (included) testSelection.Add(ruleId);
+        else testSelection.Remove(ruleId);
+        ClearResult();
     }
 
     private Task SimulateAsync() => ExecuteAsync(async ct =>
     {
         ClearResult();
+        var route = RuleId;
         var request = new ReferenceSimulationRequest(snapshot!.Scope, sample, origin, json,
-            testId is "" or DraftKey ? null : testId, testId == DraftKey ? draftTest : null, field, binding);
+            IsEffectiveTest || testId == DraftKey ? null : testId, testId == DraftKey ? draftTest : null, fieldPresentation, binding)
+        {
+            SelectedRuleIds = testId switch
+            {
+                SelectionKey => testSelection.Order(StringComparer.Ordinal).ToArray(),
+                EffectiveRuleKey when selected is not null => [selected.Rule.Id],
+                _ => null
+            }
+        };
         var report = await Client.SimulateAsync(request, ct);
         ct.ThrowIfCancellationRequested();
+        if (RuleId != route) return;
         if (report.Revision != snapshot.Revision) { notice = "Conflict"; return; }
         result = report;
     });
 
-    private void ResetTest()
+    private void ResetSample()
     {
-        sample = testId = "";
-        testing = json = false;
-        field = binding = ReferencePresentation.Auto;
-        draftTest = null;
+        sample = "";
+        json = false;
+        origin = ReferenceOrigin.ToolResults;
+        fieldPresentation = binding = ReferencePresentation.Auto;
         notice = null;
         ClearResult();
+    }
+
+    private void ClearTest()
+    {
+        ResetSample();
+        testId = selected?.Rule.Id ?? "";
+        testing = false;
+        draftTest = null;
+        testSelection.Clear();
     }
 
     public void Dispose()

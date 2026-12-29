@@ -16,6 +16,10 @@ internal static class RuntimeReferencePolicyEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadResources)
             .Produces<ReferencePolicySnapshot>()
             .WithSummary("Read the Runtime processor catalog and effective decisions for the selected scope");
+        group.MapGet("/execution-options", ReadExecutionOptionsAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources, AgentstrationPolicies.CanRunAgents)
+            .Produces<ModelInputOverrideCatalog>()
+            .WithSummary("List processors and rules eligible for an execution comparison");
         group.MapPut("/", WriteAsync)
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources)
             .Produces<ReferencePolicySnapshot>().ProducesProblem(400).ProducesProblem(412)
@@ -40,6 +44,26 @@ internal static class RuntimeReferencePolicyEndpoints
     {
         response.Headers.CacheControl = "no-store";
         try { return Results.Ok(await policies.ReadAsync(Selected(current), ct)); }
+        catch (ReferencePolicyException ex) { return Problem(ex); }
+    }
+
+    private static async Task<IResult> ReadExecutionOptionsAsync(ICurrentRequestContext current,
+        IRuntimeReferencePolicies policies, HttpResponse response, CancellationToken ct)
+    {
+        response.Headers.CacheControl = "no-store";
+        if (current.Current.Restriction is not null) return Results.Forbid();
+        try
+        {
+            var snapshot = await policies.ReadAsync(Selected(current), ct);
+            ModelInputOverrideOption[] options =
+            [
+                .. snapshot.Processors.Where(processor => processor.Activation.Enabled).Select(processor =>
+                    new ModelInputOverrideOption(processor.Id, null, false, ModelInputOverridePolicy.IsRequired(processor, snapshot))),
+                .. snapshot.Rules.Where(rule => rule.Activation.Enabled).Select(rule =>
+                    new ModelInputOverrideOption(rule.Rule.Id, rule.Rule.DisplayName, true, ModelInputOverridePolicy.IsRequired(rule)))
+            ];
+            return Results.Ok(new ModelInputOverrideCatalog(snapshot.Scope, options));
+        }
         catch (ReferencePolicyException ex) { return Problem(ex); }
     }
 

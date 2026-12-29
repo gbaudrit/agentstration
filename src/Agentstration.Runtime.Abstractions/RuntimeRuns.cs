@@ -88,6 +88,8 @@ public sealed record RuntimeExecutionOptions
     public bool PersistModelPrompt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
@@ -310,6 +312,8 @@ public interface IRuntimeRunExecutionScope
     ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
     ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         ValidateAsync(scope, cancellationToken);
+    ValueTask ValidateProcessorOverrideAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValueTask.FromException(new RuntimeRunValidationException("runtime_run_authorization_denied", "Processor overrides are unavailable."));
     IDisposable Enter(RuntimeRunScope scope);
 }
 

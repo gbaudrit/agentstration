@@ -19,6 +19,7 @@ public sealed partial record RuntimeModelInputContext(
     bool TransientPayloads)
 {
     public ReferencePolicySnapshot? Policy { get; init; }
+    public ModelInputOverrides? Overrides { get; init; }
 }
 
 public interface IRuntimeModelInputProcessor
@@ -55,6 +56,12 @@ public sealed class RuntimeModelInputPipeline
     {
         cancellationToken.ThrowIfCancellationRequested();
         var policy = policies == null ? null : await policies.ReadAsync(context.Scope, cancellationToken);
+        if (context.Overrides is { HasExclusions: true } overrides)
+        {
+            if (policy is null)
+                throw new RuntimeGovernedOperationException("model_input_override_invalid", "The current processor policy is unavailable.");
+            policy = ModelInputOverridePolicy.Apply(policy, overrides);
+        }
         var order = policy?.Processors.ToDictionary(p => p.Id, StringComparer.Ordinal);
         if (policy != null) context = context with { Policy = policy };
         foreach (var processor in processors.OrderBy(p => order?.GetValueOrDefault(p.Id)?.Order ?? p.Order)

@@ -39,6 +39,10 @@ An explicit disable of one detector leaves other eligible rules independent.
 The [policy API](../reference/api/overview.md#runtime-reference-policies)
 documents routes, limits and permissions.
 
+Open a rule from the list to configure and test it. Use **Test effective rules**
+on the list to simulate all saved rules or a selection. Use **Processor settings**
+for the scoped policy and the live Instance switch.
+
 ## Configure an opaque ID
 
 Duplicate a generated Data Source Query to edit it. Select **By reference**
@@ -141,8 +145,12 @@ resource outcomes before retrying. Reapplying an identical entry can be skipped.
 
 ## Inspect one call
 
-Choose retention independently when starting an Agent, a published Flow or
-a draft Flow. Only retain synthetic data when testing.
+Use **Processors for this run** when launching an Agent, a published Flow or
+a draft Flow to disable a selection or all optional entries for a comparative
+run. The action requires write access in the execution scope and applies to
+that run and its children. Imposed settings remain in force at each model call.
+
+Choose retention in the same form. Only retain synthetic data when testing.
 
 | Choice | Evidence |
 | --- | --- |

@@ -75,6 +75,30 @@ public sealed class RootFlowSubmissionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QueuedRunUsesAdmittedProcessorSelectionAndIgnoresLegacyWorkMetadata(bool withOverrides)
+    {
+        var selection = withOverrides ? new ModelInputOverrides { DisabledRules = ["builtin.url"] } : null;
+        await using var fixture = await Fixture.CreateAsync(overrideAdmission: new ApprovingOverrideAdmission());
+        var command = Command("compare", JsonSerializer.SerializeToElement(new { })) with { ModelInputOverrides = selection };
+        fixture.Execution.OnConfirmedAsync = async (request, token) =>
+        {
+            var runId = request.Metadata[RootFlowSubmissionService.RootRunIdMetadata];
+            var metadata = new Dictionary<string, string>(request.Metadata)
+            {
+                ["flowInvocation.modelInputOverrides"] = JsonSerializer.Serialize(new ModelInputOverrides { DisabledRules = ["builtin.uuid"] })
+            };
+            await fixture.Submissions.EnsureQueuedRunAsync(request with { Metadata = metadata }, runId,
+                request.Inputs[0].Structured!.Value, token);
+        };
+
+        await fixture.Submissions.SubmitAsync(command, default);
+        Assert.HasCount(2, fixture.Runs.Requests);
+        Assert.IsTrue(fixture.Runs.Requests.All(request => request.ModelInputOverrides == selection));
+    }
+
+    [TestMethod]
     public async Task ReusingIdempotencyKeyWithDifferentInputIsRejected()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -209,7 +233,8 @@ public sealed class RootFlowSubmissionTests
         public Authorizer Authorizer { get; }
         public ExecutionGateway Execution { get; }
 
-        public static async Task<Fixture> CreateAsync(IReadOnlyList<IWorkExecutionScopeAccessor>? accessors = null)
+        public static async Task<Fixture> CreateAsync(IReadOnlyList<IWorkExecutionScopeAccessor>? accessors = null,
+            IModelInputOverrideAdmission? overrideAdmission = null)
         {
             var directory = Path.Combine(Path.GetTempPath(), $"agentstration-root-flow-{Guid.NewGuid():N}");
             Directory.CreateDirectory(directory);
@@ -224,7 +249,7 @@ public sealed class RootFlowSubmissionTests
             var targets = new TargetResolver();
             var runs = new RunGateway();
             var authorizer = new Authorizer();
-            var submissions = new RootFlowSubmissionService(work, repository, targets, runs, authorizer, accessors);
+            var submissions = new RootFlowSubmissionService(work, repository, targets, runs, authorizer, accessors, overrideAdmission);
             return new(directory, provider, repository, submissions, targets, runs, authorizer, execution);
         }
 
@@ -260,6 +285,13 @@ public sealed class RootFlowSubmissionTests
             ResolutionCount++;
             return Task.FromResult(new ResolvedRootFlowTarget(new FlowReference(target.FlowId, "2.1.0", false, target.FlowId.Namespace)));
         }
+    }
+
+    private sealed class ApprovingOverrideAdmission : IModelInputOverrideAdmission
+    {
+        public Task<ModelInputOverrides?> AdmitAsync(ModelInputOverrides? requested, ExactExecutionScope execution,
+            ResourceScopeRef policyScope, bool delegated, CancellationToken cancellationToken) =>
+            Task.FromResult(requested);
     }
 
     private sealed class RunGateway : IRootFlowRunGateway

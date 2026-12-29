@@ -37,6 +37,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<ReferencePolicyEvaluator>();
         services.AddSingleton<ReferenceSimulator>();
         services.AddSingleton<IRuntimeReferencePolicies, RuntimeReferencePolicies>();
+        services.AddSingleton<Agentstration.Resources.IModelInputOverrideAdmission, ModelInputOverrideAdmission>();
         services.AddSingleton<RuntimeModelInputPipeline>();
         services.AddSingleton<RuntimeReferenceRegistry>();
         services.AddSingleton<IRuntimeModelInputProcessor, RuntimeReferenceInputProcessor>();

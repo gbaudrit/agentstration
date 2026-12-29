@@ -251,11 +251,76 @@ public sealed partial class RuntimeWorkerAssignmentTests
         StringAssert.StartsWith(imposed.GetProperty("link").GetString()!, "[[v:");
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ARealModelCallHonorsRunOverridesAndReappliesAPolicyThatBecomesMandatory(bool flow)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var tenant = Guid.NewGuid();
+        if (flow)
+            await fixture.Service.CreateAsync(Workspace, tenant, RuntimeAssignmentTargetKind.FlowRun,
+                fixture.RunId, "microsoft-agent-framework", "1.0", "1.0", "material", "digest", default);
+        else
+            await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var assignment = claim.Assignment;
+        var scope = assignment.ExecutionScopeRef;
+        const string url = "https://example.test/a";
+        const string uuid = "50a75c8a-8da8-4828-b5c1-c8317700b989";
+        var text = $"{url} {uuid}";
+        var overrides = new ModelInputOverrides { DisabledRules = ["builtin.url"] };
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, []);
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var principal = Guid.NewGuid();
+        RuntimeExecutionMaterial material = flow
+            ? new RuntimeRootFlowExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+                assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, principal, fixture.RunId,
+                "flow", "default", "1.0.0", "hash", empty, empty, [agent])
+            {
+                ContextParticipants = new Dictionary<string, IReadOnlyList<string>> { ["review"] = [agent.ParticipantId] },
+                ModelInputOverrides = overrides
+            }
+            : new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+                assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, principal, fixture.RunId,
+                new() { Messages = [new(RuntimeMessageRole.User, text)] }, new() { ModelInputOverrides = overrides }, agent);
+        var protector = new ReferenceTestProtector();
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, protector, fixture.Clock);
+        var live = new ScenarioPolicies(new(), scope);
+        IRuntimeExecutionMaterialResolver materials = material is RuntimeRootFlowExecutionMaterial flowMaterial
+            ? new ContextFlowResolver(flowMaterial)
+            : new ControlledSuspensionMaterials((RuntimeDirectAgentExecutionMaterial)material, null);
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, materials, fixture.Operations,
+            new(), fixture.LeaseGuards, protector, fixture.Clock,
+            modelInputs: new([new RuntimeReferenceInputProcessor(registry)], live), references: registry);
+        var step = flow ? await execution.OpenStepExecutionAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, "1.0.0", "hash", "review", default) : null;
+        var turn = await execution.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, step?.Id, agent.ParticipantId, default);
+        var requests = new List<string>();
+        fixture.Operations.ModelResponse = request =>
+        {
+            requests.Add(((RuntimeGovernedModelText)request.Messages.Single().Contents.Single()).Text);
+            return new RuntimeGovernedModelResponse([], null, null, null, null);
+        };
+        var messages = new RuntimeGovernedModelMessage[] { new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(text)]) };
+        await execution.InvokeModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, messages, [], default);
+        Assert.StartsWith(url + " [[v:", requests.Single());
+        Assert.DoesNotContain(uuid, requests[0]);
+
+        live.RequireUrls();
+        await execution.InvokeModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, messages, [], default);
+        Assert.DoesNotContain(url, requests[1]);
+        Assert.DoesNotContain(uuid, requests[1]);
+    }
+
     private sealed class ScenarioPolicies(ReferencePolicyEvaluator evaluator, ResourceScopeRef scope) : IRuntimeReferencePolicies
     {
         public int Reads { get; private set; }
         public ReferencePolicySnapshot Current { get; private set; } =
             evaluator.Resolve(scope, "enabled", new(), [new(ResourceScopeRef.Instance, new())]);
+
+        public void RequireUrls() => Current = evaluator.Resolve(scope, "required", new(),
+            [new(ResourceScopeRef.Instance, new() { Policies = [new("builtin.url", true)] })]);
 
         public void Suspend() => Current = evaluator.Resolve(scope, "suspended", new(),
             [new(ResourceScopeRef.Instance, new() { IssuanceEnabled = false })]);

@@ -120,6 +120,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
             RuntimeDocumentReadCapture.Observe(result, reads);
             await capture.CompleteAsync(registry, run, agent, tool, null, RuntimeToolCallIdentity.FromModelCallId("call"), result, default);
         }
+        var disabled = ModelInputOverridePolicy.Apply(policy, new() { DisabledProcessors = ["references"] });
+        var runOverrideResult = await PresentAsync(call with { Policy = disabled });
+        Assert.Contains("[unavailable]", runOverrideResult);
+        Assert.DoesNotContain("Alice", runOverrideResult);
+        Assert.IsTrue(new RuntimeReferenceStream().Read(runOverrideResult, final: true).All(part => part.Kind is null));
+
         var qualified = await PresentAsync(call);
         Assert.AreEqual(qualified, await PresentAsync(call));
         Assert.DoesNotContain("Alice", qualified);

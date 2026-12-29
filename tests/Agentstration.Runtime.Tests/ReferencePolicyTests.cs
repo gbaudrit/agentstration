@@ -116,6 +116,49 @@ public sealed class ReferencePolicyTests
     }
 
     [TestMethod]
+    public void ASelectedEffectiveSimulationHonorsPolicyAndValidatesTheSelection()
+    {
+        var policy = Resolve(new());
+        var tester = new ReferenceSimulator(evaluator);
+        var ct = TestContext.CancellationToken;
+        var request = new ReferenceSimulationRequest(Workspace, Url, ReferenceOrigin.UserMessages)
+        {
+            SelectedRuleIds = ["builtin.uuid"]
+        };
+        var report = tester.Simulate(policy, request, ct);
+        Assert.IsFalse(report.Isolated);
+        Assert.AreEqual("https://example.test/[[v:1]]", report.Output);
+        Assert.AreEqual("builtin.uuid", report.Matches.Single().RuleId);
+        Assert.AreEqual(Url, tester.Simulate(policy with { IssuanceEnabled = false }, request, ct).Output);
+        Assert.ThrowsExactly<ReferencePolicyException>(() => tester.Simulate(policy, request with { RuleId = "builtin.url" }, ct));
+        Assert.ThrowsExactly<ReferencePolicyException>(() => tester.Simulate(policy, request with { SelectedRuleIds = ["missing"] }, ct));
+        Assert.ThrowsExactly<ReferencePolicyException>(() => tester.Simulate(policy, request with { SelectedRuleIds = ["builtin.url", "builtin.url"] }, ct));
+    }
+
+    [TestMethod]
+    public void RunOverridesApplyOnlyToOptionalRulesAndRespectNewLocks()
+    {
+        var policy = Resolve(new());
+        var individual = new ModelInputOverrides { DisabledRules = ["builtin.url"] };
+        var all = new ModelInputOverrides { DisabledProcessors = ["references"], DisabledRules = ["builtin.url", "builtin.uuid"] };
+        var individualPolicy = ModelInputOverridePolicy.Apply(policy, ModelInputOverridePolicy.Validate(individual, policy));
+        Assert.AreEqual("builtin.uuid", ReferenceMatcher.Match(Url, individualPolicy, ReferenceOrigin.ToolResults).Single().RuleId);
+        Assert.IsEmpty(ReferenceMatcher.Match(Url, ModelInputOverridePolicy.Apply(policy, ModelInputOverridePolicy.Validate(all, policy)),
+            ReferenceOrigin.ToolResults));
+        Assert.AreEqual("builtin.url", ReferenceMatcher.Match(Url, policy, ReferenceOrigin.ToolResults).Single().RuleId);
+
+        var locked = Resolve(new() { Policies = [new("builtin.url", Contexts: new Dictionary<ReferenceOrigin, bool> { [ReferenceOrigin.ToolResults] = true })] });
+        Assert.AreEqual("model_input_override_locked", Assert.ThrowsExactly<ModelInputOverrideException>(
+            () => ModelInputOverridePolicy.Validate(individual, locked)).Code);
+        Assert.AreEqual("model_input_override_locked", Assert.ThrowsExactly<ModelInputOverrideException>(
+            () => ModelInputOverridePolicy.Validate(all, locked)).Code);
+        Assert.AreEqual("builtin.url", ReferenceMatcher.Match(Url, ModelInputOverridePolicy.Apply(locked, all),
+            ReferenceOrigin.ToolResults, binding: ReferencePresentation.Value).Single().RuleId);
+        Assert.AreEqual("model_input_override_invalid", Assert.ThrowsExactly<ModelInputOverrideException>(() =>
+            ModelInputOverridePolicy.Validate(new() { DisabledRules = ["unknown"] }, policy)).Code);
+    }
+
+    [TestMethod]
     public void IncompatiblePartialMandatorySpansCannotSilentlyExposeEitherValue()
     {
         var snapshot = Resolve(new()

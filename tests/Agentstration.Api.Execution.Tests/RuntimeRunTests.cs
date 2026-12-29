@@ -339,6 +339,7 @@ public sealed class RuntimeRunTests
         {
             Agent = new RuntimeAgentReference(agent.Metadata.Name, agent.Generation),
             Input = Input("integration prompt"),
+            Execution = new() { ModelInputOverrides = new() { DisabledRules = ["builtin.url"] } },
             Origin = RuntimeRunOrigin.Api
         };
 
@@ -359,6 +360,7 @@ public sealed class RuntimeRunTests
         Assert.IsNull(typeof(CreateRuntimeRunRequest).GetProperty("Initiator"));
 
         var dispatched = await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{created.Id}");
+        Assert.AreEqual("builtin.url", dispatched?.Properties.Execution.ModelInputOverrides?.DisabledRules.Single());
         var eventHistory = await client.GetFromJsonAsync<RuntimeRunEvent[]>($"/api/runtime/runs/{created.Id}/eventHistory?afterSequence=0");
         var placement = await client.GetFromJsonAsync<RuntimeAssignmentPlacementResponse>(
             $"/api/runtime/placements/runtimeRun/{created.Id}");
@@ -421,7 +423,12 @@ public sealed class RuntimeRunTests
         {
             Delegation = new(created.Metadata.Id, current.WorkspaceId, [.. created.Metadata.Permissions])
         };
-        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+        var runtime = factory.Services.GetRequiredService<RuntimeRunService>();
+        var deniedOverride = await Assert.ThrowsExactlyAsync<ModelInputOverrideException>(() => runtime.CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new() { ModelInputOverrides = new() { DisabledProcessors = ["references"] } },
+            RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default));
+        Assert.AreEqual("model_input_override_denied", deniedOverride.Code);
+        var run = await runtime.CreateAsync(scope,
             new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
         await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
         var claim = await worker.ClaimAsync();

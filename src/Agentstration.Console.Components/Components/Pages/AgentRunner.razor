@@ -77,6 +77,11 @@
                     <FormField Label="@T("Streaming")"><HelpContent>@T("StreamingHelp")</HelpContent><ChildContent><ClearableSelect @bind-Value="model.Streaming">@foreach (var value in Enum.GetValues<StreamingMode>()) { <option value="@value">@T($"Streaming.{value}")</option> }</ClearableSelect></ChildContent></FormField>
                     <div class="form-span-2">
                         <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" @bind-Prompt="model.PersistModelPrompt" @bind-BeforeReplacement="model.PersistModelInputBeforeReplacement" Disabled="@(IsBusy || creating)" />
+                        @if (CanConfigureProcessors && ResourceScopeRef.TryParse(EffectiveNavigationScope, out var executionScope))
+                        {
+                            <ModelInputOverrideFields @key="loadedKey" Scope="executionScope" LoadOptions="ProcessorOptions"
+                                @bind-Value="model.ModelInputOverrides" Disabled="@(IsBusy || creating)" />
+                        }
                     </div>
                 </FormGrid></div>
             </FormGrid>
@@ -259,7 +264,13 @@
             new(T("TimeoutSeconds"), state.Run.Properties.Execution.TimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new(T("Streaming"), T($"Streaming.{state.Run.Properties.Execution.Streaming}")),
             new(T("ToolArguments"), ToolArgumentRetentionLabel(state.Run.Properties.Execution.PersistToolArguments))
-        }
+        },
+        .. state.Run?.Properties.Execution.ModelInputOverrides is { HasExclusions: true } overrides
+            ? new SavedSetting[]
+            {
+                new(Shared["ModelInputOverride.Saved"], string.Join(", ", overrides.DisabledProcessors.Concat(overrides.DisabledRules)))
+            }
+            : []
     ];
     private string? errorMessage;
     private string? modelWarning;
@@ -288,6 +299,9 @@
     private bool CanCancel => !disposed && !loading && ContextState.HasPermission("runs/execute") && state.Run is not null && state.State is RuntimeRunState.Pending or RuntimeRunState.Running or RuntimeRunState.WaitingForTool;
     private ResourceScopeRef SelectedExecutionScope => state.Run?.ExecutionScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
     private ResourceScopeRef AgentDefinitionScope => agent?.ScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
+    private bool CanConfigureProcessors => ContextState.HasPermission("resources/write") && ContextState.HasPermission("runs/execute");
+    private Task<ModelInputOverrideCatalog> ProcessorOptions(CancellationToken ct) =>
+        ((IReferencePoliciesClient)Services.GetRequiredService(typeof(IReferencePoliciesClient))).ReadExecutionOptionsAsync(ct);
     private string? EffectiveNavigationScope => ResourceOwnershipContext.TryGetCurrent(Services)?.Value ?? ContextState.Current?.SelectedScopeRef;
     private string BackUrl => agent is null ? ResourceOwnershipContext.PreserveNavigation("/agents", Services) : ResourceOwnershipContext.Resource(Services, "/agents", agent.Name, agent.Namespace, agent.ScopeRef);
     private string RawResponse => JsonSerializer.Serialize(new { run = state.Run, events = state.Events }, PrettyJson);

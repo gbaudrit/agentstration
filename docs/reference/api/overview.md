@@ -140,7 +140,17 @@ administrator may suspend or resume new substitutions.
 | --- | --- |
 | `GET /api/runtime/reference-policies` | Read the local settings, revision and effective processors and rules. Each explicit decision names its owner. |
 | `PUT /api/runtime/reference-policies` | Submit the reviewed `scope`, `revision` and complete `local` settings. A stale local or ancestor revision returns HTTP 412. Reload and review before retrying. |
-| `POST /api/runtime/reference-policies/simulate` | Supply `scope`, `input`, `origin` and optional `json`. Pass a `ruleId` or custom `draft` to test in isolation. Omit both to simulate the saved policy. |
+| `POST /api/runtime/reference-policies/simulate` | Supply `scope`, `input`, `origin` and optional `json`. Pass a `ruleId` or custom `draft` for an isolated test. Omit both to simulate the saved policy. Pass `selectedRuleIds` to simulate a subset of the saved policy. |
+| `GET /api/runtime/reference-policies/execution-options` | List active processors and rules and identify policy requirements in the selected execution scope. Requires `runs/execute` and `resources/write`. |
+
+Manual Agent, published Flow and draft Flow submissions accept optional
+`modelInputOverrides` with `disabledProcessors` and `disabledRules`. The
+Agent request carries it under `execution`. The caller must have
+`resources/write` and execution access in the exact invocation scope.
+Delegated credentials cannot request exclusions. The server rejects unknown,
+inactive or imposed IDs. The admitted exclusions apply to the run and its
+child executions. The Runtime checks current policy again at each model call,
+so a newly imposed setting takes precedence over an existing run exclusion.
 
 The default processor and rules `builtin.url` and `builtin.uuid` are on.
 A default can be overridden. An explicit on or off choice locks descendants.

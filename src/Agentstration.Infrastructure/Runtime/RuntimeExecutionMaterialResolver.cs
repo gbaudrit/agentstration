@@ -386,6 +386,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
             PersistModelInputBeforeReplacement = run.PersistModelInputBeforeReplacement,
+            ModelInputOverrides = run.ModelInputOverrides,
             HasSecretInputs = run.SecretInputs.Count > 0,
             HasProtectedPayloads = await HasProtectedPayloadsAsync(run, cancellationToken)
         };

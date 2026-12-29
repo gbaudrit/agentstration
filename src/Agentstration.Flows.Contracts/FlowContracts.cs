@@ -48,6 +48,8 @@ public sealed record CreateFlowRunRequest(JsonElement Input, string? Version = n
     public bool PersistModelPrompt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
 }
 public sealed record FlowRunPageResponse(IReadOnlyList<FlowRun> Value, string? NextLink);
 public sealed record FlowRunCausalityPageResponse(

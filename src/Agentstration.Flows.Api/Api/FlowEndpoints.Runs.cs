@@ -44,6 +44,7 @@ public static partial class FlowEndpoints
             PersistToolArguments = body.PersistToolArguments,
             PersistToolResponses = body.PersistToolResponses,
             PersistModelPrompt = body.PersistModelPrompt,
+            ModelInputOverrides = body.ModelInputOverrides,
             PersistModelInputBeforeReplacement = body.PersistModelInputBeforeReplacement
         }, token);
         response.Headers.Location = $"/api/flowRuns/{submission.FlowRun.Run.Id}";

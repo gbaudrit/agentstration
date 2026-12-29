@@ -49,6 +49,8 @@ public sealed record RootFlowRunRequest(
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
     public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
 
@@ -95,6 +97,8 @@ public sealed record SubmitRootFlowCommand(
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
     public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
 
@@ -106,7 +110,8 @@ public sealed class RootFlowSubmissionService(
     IRootFlowTargetResolver targets,
     IRootFlowRunGateway runs,
     IRootFlowSubmissionAuthorizer authorizer,
-    IEnumerable<IWorkExecutionScopeAccessor> executionScopeAccessors)
+    IEnumerable<IWorkExecutionScopeAccessor> executionScopeAccessors,
+    IModelInputOverrideAdmission? overrideAdmission = null)
 {
     public const string RootRunIdMetadata = "flowInvocation.rootRunId";
     public const string OriginMetadata = "flowInvocation.origin";
@@ -118,6 +123,8 @@ public sealed class RootFlowSubmissionService(
     private const string PersistToolArgumentsMetadata = "flowInvocation.persistToolArguments";
     private const string PersistToolResponsesMetadata = "flowInvocation.persistToolResponses";
     private const string PersistModelPromptMetadata = "flowInvocation.persistModelPrompt";
+
+    internal const string ModelInputOverridesMetadata = "flowInvocation.modelInputOverrides";
 
     private const string PersistModelInputBeforeReplacementMetadata = "flowInvocation.persistModelInputBeforeReplacement";
 
@@ -175,6 +182,15 @@ public sealed class RootFlowSubmissionService(
         if (expectedOwnerPrincipalId is not null && scope.PrincipalId != expectedOwnerPrincipalId.Value)
             throw new WorkValidationException("work_owner_mismatch", "Conversation work must retain the conversation owner.");
         await authorizer.AuthorizeAsync(scope, cancellationToken);
+        ModelInputOverrides? overrides = null;
+        if (command.ModelInputOverrides?.HasExclusions == true)
+        {
+            if (overrideAdmission is null)
+                throw new ModelInputOverrideException("model_input_override_denied", "Processor overrides are unavailable.");
+            overrides = await overrideAdmission.AdmitAsync(command.ModelInputOverrides, scope.Exact,
+                scope.AccessScopeRef, scope.Delegation is not null, cancellationToken);
+        }
+        command = command with { ModelInputOverrides = overrides };
 
         var workItemId = command.WorkItemId ?? (string.IsNullOrWhiteSpace(command.IdempotencyKey)
             ? Agentstration.Work.WorkItemId.New()
@@ -248,6 +264,7 @@ public sealed class RootFlowSubmissionService(
             ExecutionScopeRef = scope.ScopeRef,
             RootToolInvocationOwner = command.ToolInvocationOwner,
             RootToolExecutionDeadline = command.ToolExecutionDeadline,
+            ModelInputOverrides = command.ModelInputOverrides,
             VerifiedOrigin = verified
         };
 
@@ -306,6 +323,7 @@ public sealed class RootFlowSubmissionService(
             PersistToolArguments = ReadToolArgumentRetention(request.Metadata),
             PersistToolResponses = ReadToolResponseRetention(request.Metadata),
             PersistModelPrompt = ReadModelPromptRetention(request.Metadata),
+            ModelInputOverrides = request.ModelInputOverrides,
             PersistModelInputBeforeReplacement = ReadBeforeReplacementRetention(request.Metadata)
         }, cancellationToken);
     }
@@ -351,6 +369,7 @@ public sealed class RootFlowSubmissionService(
             PersistToolArguments = ReadToolArgumentRetention(item.Metadata),
             PersistToolResponses = ReadToolResponseRetention(item.Metadata),
             PersistModelPrompt = ReadModelPromptRetention(item.Metadata),
+            ModelInputOverrides = command.ModelInputOverrides,
             PersistModelInputBeforeReplacement = ReadBeforeReplacementRetention(item.Metadata)
         }, cancellationToken);
     }
@@ -374,6 +393,8 @@ public sealed class RootFlowSubmissionService(
             || !Matches(item.Metadata, PersistToolResponsesMetadata, command.PersistToolResponses?.ToString())
             || ReadModelPromptRetention(item.Metadata) != command.PersistModelPrompt
             || ReadBeforeReplacementRetention(item.Metadata) != command.PersistModelInputBeforeReplacement
+            || !Matches(item.Metadata, ModelInputOverridesMetadata,
+                command.ModelInputOverrides is null ? null : JsonSerializer.Serialize(command.ModelInputOverrides))
             || !Matches(item.Metadata, CausationMetadata, command.CausationId)
             || !Matches(item.Metadata, IdempotencyMetadata, command.IdempotencyKey))
             throw new WorkValidationException("flow_invocation_idempotency_conflict", "The idempotency key is already bound to another root Flow invocation.");

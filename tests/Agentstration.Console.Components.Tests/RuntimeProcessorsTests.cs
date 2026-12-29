@@ -1,9 +1,11 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -12,38 +14,90 @@ namespace Agentstration.Web.Tests;
 public sealed class RuntimeProcessorsTests
 {
     [TestMethod]
-    [DataRow("en-US", "Suspend new references", "Test effective rules", "Reset")]
-    [DataRow("fr-FR", "Suspendre les nouvelles références", "Tester les règles effectives", "Réinitialiser")]
-    public async Task SwitchAndSyntheticPreviewDoNotModifyRules(string locale, string suspend, string test, string reset)
+    [DataRow("en-US", "Processor settings", "Test effective rules", "Reset")]
+    [DataRow("fr-FR", "Paramètres des processeurs", "Tester les règles effectives", "Réinitialiser")]
+    public async Task SwitchAndSyntheticPreviewDoNotModifyRules(string locale, string settings, string test, string reset)
     {
         using var culture = new TestCultureScope(locale);
         var client = new Client();
         using var context = CreateContext(client, new());
         var page = context.Render<RuntimeProcessors>();
         page.WaitForAssertion(() => Assert.Contains("builtin.url", page.Markup));
-        Assert.AreEqual("100", page.Find("input[type=number]").GetAttribute("placeholder"));
-        await page.FindAll("button").First(x => x.TextContent.Trim() == suspend).ClickAsync();
+        Assert.IsEmpty(page.FindAll("dialog"));
+        var link = page.FindAll("a").Single(anchor => anchor.TextContent.Trim() == "builtin.url");
+        Assert.AreEqual("/settings/runtime-processors/builtin.url#overview", link.GetAttribute("href"));
+        await page.FindAll("button").First(x => x.TextContent.Trim() == settings).ClickAsync();
+        Assert.AreEqual("100", page.Find("dialog input[type=number]").GetAttribute("placeholder"));
+        await page.Find("[data-testid=reference-issuance]").ChangeAsync(false);
         Assert.IsFalse(client.Snapshot.IssuanceEnabled);
+        await page.Find("dialog .icon-button").ClickAsync();
+
         await page.FindAll("button").First(x => x.TextContent.Trim() == test).ClickAsync();
+        var simulator = page.Find("dialog [data-testid=rule-simulator]");
+        await simulator.QuerySelector("select")!.ChangeAsync("_selection");
+        await page.Find("dialog input[role=switch][aria-label=URL]").ChangeAsync(true);
         var textarea = page.Find("textarea:not([readonly])");
         await textarea.InputAsync("https://example.test/one");
         await page.Find("[data-testid=rule-simulator] .button-primary").ClickAsync();
-        Assert.AreEqual("https://example.test/one", client.Sample);
-        await page.FindAll("button").First(x => x.TextContent.Trim() == reset).ClickAsync();
-        Assert.IsEmpty(page.FindAll("textarea"));
+        Assert.AreEqual("https://example.test/one", client.Request?.Input);
+        CollectionAssert.AreEqual(new[] { "builtin.url" }, client.Request?.SelectedRuleIds?.ToArray());
+        await page.FindAll("dialog button").First(x => x.TextContent.Trim() == reset).ClickAsync();
+        Assert.AreEqual("", page.Find("textarea:not([readonly])").TextContent);
         Assert.IsEmpty(client.Snapshot.Local.Policies);
     }
 
     [TestMethod]
-    public void ReadOnlyActorCanInspectTheSwitchWithoutChangingIt()
+    public async Task ReadOnlyActorCanInspectTheSwitchWithoutChangingIt()
     {
+        using var culture = new TestCultureScope("en-US");
         using var context = CreateContext(new(), new()
         {
             Permissions = new HashSet<string>(StringComparer.Ordinal) { AuthorizationPermissions.ResourcesRead }
         });
         var page = context.Render<RuntimeProcessors>();
-        page.WaitForAssertion(() => Assert.IsTrue(page.Find("[data-testid=processor-settings] button").HasAttribute("disabled")));
+        await page.FindAll("button").First(x => x.TextContent.Trim() == "Processor settings").ClickAsync();
+        Assert.IsTrue(page.Find("[data-testid=reference-issuance]").HasAttribute("disabled"));
         Assert.Contains("builtin.url", page.Markup);
+    }
+
+    [TestMethod]
+    public async Task RuleDetailCanRunTheSavedRuleInIsolation()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new Client();
+        using var context = CreateContext(client, new());
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/settings/runtime-processors/builtin.url#execution");
+        var page = context.Render<RuntimeProcessors>(parameters => parameters.Add(value => value.RuleId, "builtin.url"));
+
+        page.WaitForElement("[data-testid=runtime-processor-rule] [data-testid=rule-simulator]");
+        Assert.IsEmpty(page.FindAll("dialog"));
+        await page.Find("textarea:not([readonly])").InputAsync("https://example.test/rule");
+        await page.Find("[data-testid=rule-simulator] .button-primary").ClickAsync();
+        Assert.AreEqual("builtin.url", client.Request?.RuleId);
+        Assert.IsNull(client.Request?.SelectedRuleIds);
+    }
+
+    [TestMethod]
+    public async Task DisableAllLeavesImposedOptionsOnAndResetClearsTheRunSelection()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = CreateContext(new(), new());
+        var scope = ResourceScopeRef.Instance;
+        ModelInputOverrides? value = null;
+        var panel = context.Render<ModelInputOverrideFields>(parameters => parameters
+            .Add(component => component.Scope, scope)
+            .Add(component => component.LoadOptions, _ => Task.FromResult(new ModelInputOverrideCatalog(scope,
+                [new("references", null, false, true), new("builtin.url", "URL", true, true), new("builtin.uuid", "UUID", true, false)])))
+            .Add(component => component.ValueChanged, selected => value = selected));
+        await panel.Find("button").ClickAsync();
+        Assert.IsTrue(panel.Find("input[aria-label=URL]").HasAttribute("disabled"));
+        await panel.FindAll("button").First(button => button.TextContent.Trim() == "Disable all optional items").ClickAsync();
+        Assert.IsNotNull(value);
+        CollectionAssert.AreEqual(new[] { "builtin.uuid" }, value.DisabledRules.ToArray());
+        Assert.IsEmpty(value.DisabledProcessors);
+        panel.Render(parameters => parameters.Add(component => component.Value, value));
+        await panel.FindAll("button").First(button => button.TextContent.Trim() == "Use saved settings").ClickAsync();
+        Assert.IsNull(value);
     }
 
     private static BunitContext CreateContext(Client client, ResourceListContextProvider provider)
@@ -57,12 +111,14 @@ public sealed class RuntimeProcessorsTests
 
     private sealed class Client : IReferencePoliciesClient
     {
-        public string? Sample { get; private set; }
+        public ReferenceSimulationRequest? Request { get; private set; }
         public ReferencePolicySnapshot Snapshot { get; private set; } = new(ResourceScopeRef.Instance, "revision", new(), true,
             [new(new("builtin.url", "URL", "test"), ResourceScopeRef.Instance, new(true, null, "default_on"),
                 new Dictionary<ReferenceOrigin, ReferenceDecision>())],
             [new("references", 100, new(true, null, "default_on"), new Dictionary<ReferenceOrigin, ReferenceDecision>(), null)]);
         public Task<ReferencePolicySnapshot> ReadAsync(CancellationToken ct) => Task.FromResult(Snapshot);
+        public Task<ModelInputOverrideCatalog> ReadExecutionOptionsAsync(CancellationToken ct) =>
+            Task.FromResult(new ModelInputOverrideCatalog(Snapshot.Scope, []));
         public Task<ReferencePolicySnapshot> WriteAsync(ReferencePolicyChange change, CancellationToken ct)
         {
             Snapshot = Snapshot with { Local = change.Local, IssuanceEnabled = change.Local.IssuanceEnabled };
@@ -70,7 +126,7 @@ public sealed class RuntimeProcessorsTests
         }
         public Task<ReferenceSimulationResult> SimulateAsync(ReferenceSimulationRequest request, CancellationToken ct)
         {
-            Sample = request.Input;
+            Request = request;
             return Task.FromResult(new ReferenceSimulationResult(Snapshot.Revision, request.Input, false, false, [], []));
         }
     }

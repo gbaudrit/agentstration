@@ -274,6 +274,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 assignment.TargetRunId, turn.Id, turn.AttemptId, turn.StepExecutionId, agent, assignment.TransientPayloads)
             {
                 Comparison = comparison,
+                Overrides = options.ModelInputOverrides,
                 ReferenceRun = flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
                     && (agent.OutputSchema is null && agent.OutputContract is null
                         || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true))
@@ -376,6 +377,7 @@ public sealed partial class RuntimeWorkerExecutionService(
     {
         PersistToolResponses = flow?.PersistToolResponses,
         PersistModelPrompt = flow?.PersistModelPrompt == true,
+        ModelInputOverrides = flow?.ModelInputOverrides,
         PersistModelInputBeforeReplacement = flow?.PersistModelInputBeforeReplacement == true
     };
 

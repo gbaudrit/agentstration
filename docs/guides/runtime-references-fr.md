@@ -11,6 +11,8 @@ Une nouvelle Instance active le remplacement et la détection des URL HTTP(S) et
 - Testez avec un exemple synthétique en texte ou en JSON. Le test d’une règle accepte une définition inactive ou en cours d’édition. Le simulateur effectif tient compte du périmètre, de l’origine et des préférences de présentation. Les deux opérations s’exécutent sans créer de Run.
 - L’interrupteur de l’Instance agit dès le prochain appel modèle, y compris pendant une exécution active. Les références déjà créées gardent leur portée et leurs contrôles de restitution.
 
+Ouvrez une règle depuis la liste pour accéder à sa configuration et à son onglet **Exécution**. Dans la liste, **Tester les règles effectives** ouvre la simulation de toutes les règles enregistrées ou d’une sélection. **Paramètres des processeurs** ouvre les réglages du périmètre et l’interrupteur de l’Instance.
+
 L’identifiant d’une règle est immuable. Utilisez son nom d’affichage pour la renommer. [API des règles](../reference/api/overview.md#runtime-reference-policies)
 
 ## Présenter un champ
@@ -41,7 +43,9 @@ Pour un bootstrap à la demande, prévisualisez les ajouts compatibles et les ch
 
 ## Comparer ce qui a été envoyé au modèle
 
-Le panneau d’exécution d’un Agent, d’un Flow publié ou d’un brouillon de Flow présente quatre options.
+Pour comparer deux exécutions, ouvrez **Processeurs pour cette exécution** lors du lancement d’un Agent, d’un Flow publié ou d’un brouillon de Flow. Vous pouvez désactiver une sélection ou tous les éléments facultatifs avec le droit d’écriture dans le périmètre de l’exécution. Les choix s’appliquent à l’exécution et à ses sous-exécutions. Une règle devenue obligatoire s’applique dès le prochain appel modèle.
+
+Les options de capture de l’exécution sont disponibles dans le même formulaire.
 
 | Option | Données consultables |
 | --- | --- |

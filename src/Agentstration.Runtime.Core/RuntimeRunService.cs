@@ -17,7 +17,8 @@ public sealed class RuntimeRunService(
     TimeProvider timeProvider,
     IRuntimeExecutionMaterialResolver? materials = null,
     RuntimeReferenceDelivery? referenceDelivery = null,
-    RuntimeOutputPipeline? outputPipeline = null)
+    RuntimeOutputPipeline? outputPipeline = null,
+    IModelInputOverrideAdmission? overrideAdmission = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -148,6 +149,17 @@ public sealed class RuntimeRunService(
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
+            if (execution.ModelInputOverrides?.HasExclusions == true)
+            {
+                if (overrideAdmission is null)
+                    throw new ModelInputOverrideException("model_input_override_denied", "Processor overrides are unavailable.");
+                execution = execution with
+                {
+                    ModelInputOverrides = await overrideAdmission.AdmitAsync(execution.ModelInputOverrides, scope.Exact,
+                        scope.AccessScopeRef, scope.Delegation is not null, cancellationToken)
+                };
+            }
+            else execution = execution with { ModelInputOverrides = null };
             using var requestScope = executionScopes.Enter(scope);
             if (!agentReference.HasExactIdentity)
                 _ = await preparation.PrepareAsync(agentReference.Namespace, agentReference.ResourceId,

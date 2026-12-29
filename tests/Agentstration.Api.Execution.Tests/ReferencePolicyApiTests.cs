@@ -49,6 +49,26 @@ public sealed class ReferencePolicyApiTests
     }
 
     [TestMethod]
+    public async Task ExecutionOptionsIdentifyPoliciesThatCannotBeDisabled()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        var ct = TestContext.CancellationToken;
+        using var client = factory.CreateClient();
+        var original = await client.GetFromJsonAsync<ReferencePolicySnapshot>(Path, ct);
+        Assert.IsNotNull(original);
+        var modified = original.Local with { Policies = [new("builtin.url", true)] };
+        using var saved = await client.PutAsJsonAsync(Path, new ReferencePolicyChange(original.Scope, original.Revision, modified), ct);
+        saved.EnsureSuccessStatusCode();
+
+        var catalog = await client.GetFromJsonAsync<ModelInputOverrideCatalog>(Path + "/execution-options", ct);
+        Assert.IsNotNull(catalog);
+        Assert.AreEqual(original.Scope, catalog.Scope);
+        Assert.IsTrue(catalog.Options.Single(option => option.Id == "references").Required);
+        Assert.IsTrue(catalog.Options.Single(option => option.Id == "builtin.url").Required);
+        Assert.IsFalse(catalog.Options.Single(option => option.Id == "builtin.uuid").Required);
+    }
+
+    [TestMethod]
     public async Task LiveInstanceSwitchInvalidatesAReviewedChildRevisionWithoutLosingLocalChoices()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));

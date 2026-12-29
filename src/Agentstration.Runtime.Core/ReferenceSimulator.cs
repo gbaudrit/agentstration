@@ -26,6 +26,16 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
         var matches = new List<SimulatedReference>();
         var isolated = request.Draft != null || request.RuleId != null;
         var policy = effective;
+        if (request.SelectedRuleIds is { } selection)
+        {
+            if (isolated || selection.Count == 0 || selection.Count > effective.Rules.Count)
+                throw new ReferencePolicyException("invalid_rule_target");
+            var ids = selection.ToHashSet(StringComparer.Ordinal);
+            var rules = effective.Rules.Where(rule => ids.Contains(rule.Rule.Id)).ToArray();
+            if (rules.Length != selection.Count)
+                throw new ReferencePolicyException("invalid_rule_target");
+            policy = effective with { Rules = rules };
+        }
         if (isolated)
         {
             var ruleId = request.Draft?.Id ?? request.RuleId;

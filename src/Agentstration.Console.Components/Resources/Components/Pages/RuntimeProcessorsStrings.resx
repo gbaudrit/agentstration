@@ -3,15 +3,9 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Title" xml:space="preserve"><value>Runtime processors</value></data>
-  <data name="Scope" xml:space="preserve"><value>Policy scope</value></data>
   <data name="Description" xml:space="preserve"><value>Manage which model inputs are replaced by short references. Smaller priorities run first.</value></data>
-  <data name="Live" xml:space="preserve"><value>New references enabled</value></data>
-  <data name="IssuanceSuspended" xml:space="preserve"><value>New references suspended</value></data>
-  <data name="Suspend" xml:space="preserve"><value>Suspend new references</value></data>
-  <data name="Resume" xml:space="preserve"><value>Resume new references</value></data>
   <data name="SwitchHelp" xml:space="preserve"><value>The Instance switch applies at the next model call. Existing handles and disclosure checks remain in force.</value></data>
   <data name="References" xml:space="preserve"><value>Reference replacement</value></data>
-  <data name="ReadOnly" xml:space="preserve"><value>Read-only access</value></data>
   <data name="Order" xml:space="preserve"><value>Processing order</value></data>
   <data name="Inherit" xml:space="preserve"><value>Inherit</value></data>
   <data name="Enable" xml:space="preserve"><value>Enable</value></data>
@@ -32,7 +26,6 @@
   <data name="PatternHelp" xml:space="preserve"><value>Use a bounded expression of up to 256 characters. The ID is permanent.</value></data>
   <data name="OriginsHelp" xml:space="preserve"><value>An active rule covers each origin unless explicitly excluded. A parent decision locks that setting.</value></data>
   <data name="Close" xml:space="preserve"><value>Close</value></data>
-  <data name="Definition" xml:space="preserve"><value>Definition</value></data>
   <data name="TestDraft" xml:space="preserve"><value>Test draft</value></data>
   <data name="TestTitle" xml:space="preserve"><value>Test on a sample</value></data>
   <data name="Reset" xml:space="preserve"><value>Reset</value></data>
@@ -95,4 +88,14 @@
   <data name="overlap" xml:space="preserve"><value>Match covered or superseded by another rule</value></data>
   <data name="no_match" xml:space="preserve"><value>No matching text</value></data>
   <data name="empty_input" xml:space="preserve"><value>Empty value</value></data>
+  <data name="PolicySettings" xml:space="preserve"><value>Processor settings</value></data>
+  <data name="Issuance" xml:space="preserve"><value>Issue new references</value></data>
+  <data name="RuleType" xml:space="preserve"><value>Runtime rule</value></data>
+  <data name="Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Identity" xml:space="preserve"><value>Identity</value></data>
+  <data name="Configuration" xml:space="preserve"><value>Configuration</value></data>
+  <data name="SelectedRules" xml:space="preserve"><value>Selected rules</value></data>
+  <data name="IsolatedRule" xml:space="preserve"><value>Isolated rule</value></data>
+  <data name="EffectiveRule" xml:space="preserve"><value>Rule with saved settings</value></data>
+  <data name="Execution" xml:space="preserve"><value>Execution</value></data>
 </root>

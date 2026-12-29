@@ -1,0 +1,119 @@
+@using Agentstration.Resources
+@implements IDisposable
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Localizer
+
+<div class="model-input-overrides">
+    <button type="button" class="button-secondary" aria-expanded="@expanded.ToString().ToLowerInvariant()"
+            disabled="@Disabled" @onclick="ToggleAsync">
+        <UiIcon Name="settings" />
+        @T("Title")
+        @if (Value is { HasExclusions: true })
+        {
+            <span class="muted"> · @(Value.DisabledProcessors.Count + Value.DisabledRules.Count)</span>
+        }
+    </button>
+    @if (expanded)
+    {
+        <div class="model-input-override-options" data-testid="model-input-override-options">
+            @if (loading)
+            {
+                <LoadingState />
+            }
+            else if (options is null)
+            {
+                <ResourceLoadFeedback State="@(new(ResourceLoadStatus.Failed) { Message = T("LoadError") })" OnRetry="LoadAsync" />
+            }
+            else if (options.Count == 0)
+            {
+                <p class="muted">@T("Empty")</p>
+            }
+            else
+            {
+                <p class="muted">@T("Help")</p>
+                @if (options.Any(item => !item.Required))
+                {
+                    <FormActions>
+                        <button type="button" class="button-secondary" disabled="@Disabled" @onclick="DisableAllAsync">@T("DisableAll")</button>
+                        <button type="button" class="button-secondary" disabled="@(Disabled || Value?.HasExclusions != true)" @onclick="ResetAsync">@T("Reset")</button>
+                    </FormActions>
+                }
+                <FormGrid>
+                    @foreach (var item in options)
+                    {
+                        <div>
+                            <ResourceActivationToggle Label="@Label(item)" Enabled="@IsEnabled(item)" Disabled="@(Disabled || item.Required)"
+                                EnabledChanged="enabled => SetAsync(item, enabled)" />
+                            @if (item.Required) { <span class="muted">@T("Required")</span> }
+                        </div>
+                    }
+                </FormGrid>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public Func<CancellationToken, Task<ModelInputOverrideCatalog>> LoadOptions { get; set; } = null!;
+    [Parameter] public ModelInputOverrides? Value { get; set; }
+    [Parameter] public EventCallback<ModelInputOverrides?> ValueChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private IReadOnlyList<ModelInputOverrideOption>? options;
+    private bool expanded, loading;
+
+    private string T(string key) => Localizer[$"ModelInputOverride.{key}"];
+    private string Label(ModelInputOverrideOption option) => option.DisplayName ?? (option.Id == "references" ? T("References") : option.Id);
+    private bool IsEnabled(ModelInputOverrideOption option) => option.Required ||
+        (option.IsRule ? Value?.DisabledRules : Value?.DisabledProcessors)?.Contains(option.Id, StringComparer.Ordinal) != true;
+
+    private async Task ToggleAsync()
+    {
+        expanded = !expanded;
+        if (expanded && options is null && !loading) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        var token = lifetime.Token;
+        try
+        {
+            var catalog = await LoadOptions(token);
+            if (!token.IsCancellationRequested && catalog.Scope == Scope) options = catalog.Options;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or OperationCanceledException)
+        {
+            options = null;
+        }
+        finally { loading = false; }
+    }
+
+    private Task DisableAllAsync() => WriteAsync(options!.Where(option => !option.Required));
+    private Task ResetAsync() => ValueChanged.InvokeAsync(null);
+
+    private Task SetAsync(ModelInputOverrideOption item, bool enabled)
+    {
+        if (Disabled || item.Required) return Task.CompletedTask;
+        return WriteAsync(options!.Where(option => !option.Required && (option == item ? !enabled : !IsEnabled(option))));
+    }
+
+    private Task WriteAsync(IEnumerable<ModelInputOverrideOption> excluded)
+    {
+        var items = excluded.ToArray();
+        return ValueChanged.InvokeAsync(items.Length == 0 ? null : new ModelInputOverrides
+        {
+            DisabledProcessors = items.Where(option => !option.IsRule).Select(option => option.Id).ToArray(),
+            DisabledRules = items.Where(option => option.IsRule).Select(option => option.Id).ToArray()
+        });
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        GC.SuppressFinalize(this);
+    }
+}

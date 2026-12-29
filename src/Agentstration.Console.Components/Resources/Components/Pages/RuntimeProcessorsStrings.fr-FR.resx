@@ -3,15 +3,9 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Title" xml:space="preserve"><value>Processeurs Runtime</value></data>
-  <data name="Scope" xml:space="preserve"><value>Périmètre de la politique</value></data>
   <data name="Description" xml:space="preserve"><value>Choisissez les entrées du modèle à remplacer par des références courtes. Les priorités les plus basses passent en premier.</value></data>
-  <data name="Live" xml:space="preserve"><value>Émission de références active</value></data>
-  <data name="IssuanceSuspended" xml:space="preserve"><value>Émission de références suspendue</value></data>
-  <data name="Suspend" xml:space="preserve"><value>Suspendre les nouvelles références</value></data>
-  <data name="Resume" xml:space="preserve"><value>Reprendre les nouvelles références</value></data>
   <data name="SwitchHelp" xml:space="preserve"><value>Le réglage de l’Instance s’applique dès le prochain appel au modèle. Les références émises et les contrôles d’accès restent en vigueur.</value></data>
   <data name="References" xml:space="preserve"><value>Remplacement par référence</value></data>
-  <data name="ReadOnly" xml:space="preserve"><value>Accès en lecture seule</value></data>
   <data name="Order" xml:space="preserve"><value>Ordre de traitement</value></data>
   <data name="Inherit" xml:space="preserve"><value>Hériter</value></data>
   <data name="Enable" xml:space="preserve"><value>Activer</value></data>
@@ -32,7 +26,6 @@
   <data name="PatternHelp" xml:space="preserve"><value>Utilisez une expression bornée de 256 caractères maximum. L’identifiant est définitif.</value></data>
   <data name="OriginsHelp" xml:space="preserve"><value>Une règle active couvre toute origine sans exclusion explicite. Une décision du parent verrouille le réglage concerné.</value></data>
   <data name="Close" xml:space="preserve"><value>Fermer</value></data>
-  <data name="Definition" xml:space="preserve"><value>Définition</value></data>
   <data name="TestDraft" xml:space="preserve"><value>Tester le brouillon</value></data>
   <data name="TestTitle" xml:space="preserve"><value>Essai sur un échantillon</value></data>
   <data name="Reset" xml:space="preserve"><value>Réinitialiser</value></data>
@@ -95,4 +88,14 @@
   <data name="overlap" xml:space="preserve"><value>Correspondance couverte ou remplacée par une autre règle</value></data>
   <data name="no_match" xml:space="preserve"><value>Aucune correspondance</value></data>
   <data name="empty_input" xml:space="preserve"><value>Valeur vide</value></data>
+  <data name="PolicySettings" xml:space="preserve"><value>Paramètres des processeurs</value></data>
+  <data name="Issuance" xml:space="preserve"><value>Émettre de nouvelles références</value></data>
+  <data name="RuleType" xml:space="preserve"><value>Règle Runtime</value></data>
+  <data name="Open" xml:space="preserve"><value>Ouvrir</value></data>
+  <data name="Identity" xml:space="preserve"><value>Identité</value></data>
+  <data name="Configuration" xml:space="preserve"><value>Configuration</value></data>
+  <data name="SelectedRules" xml:space="preserve"><value>Règles sélectionnées</value></data>
+  <data name="IsolatedRule" xml:space="preserve"><value>Règle isolée</value></data>
+  <data name="EffectiveRule" xml:space="preserve"><value>Règle avec les paramètres enregistrés</value></data>
+  <data name="Execution" xml:space="preserve"><value>Exécution</value></data>
 </root>

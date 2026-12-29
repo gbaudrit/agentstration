@@ -1,31 +1,145 @@
 @page "/settings/runtime-processors"
+@page "/settings/runtime-processors/{RuleId}"
 @implements IDisposable
 @inject IReferencePoliciesClient Client
 @inject ConsoleContextState Context
+@inject NavigationManager Navigation
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<RuntimeProcessorsStrings> Localizer
+@using Agentstration.ResourceManagement
 
-<PageTitle>@T("Title") · Agentstration</PageTitle>
-@if (snapshot != null)
+<PageTitle>@(selected?.Rule.DisplayName ?? T("Title")) · Agentstration</PageTitle>
+
+<div class="runtime-processors-page">
+
+@if (RuleId is null)
 {
-    <section class="panel processor" data-testid="processor-settings">
+    <ResourceCollectionTemplate TItem="EffectiveReferenceRule" Title="@T("Title")" Description="@T("Description")"
+        TestId="runtime-processors" ContextKey="@scopeKey" IconName="settings"
+        Items="VisibleRules" IdentityColumn="Identity" Columns="Columns" SearchEnabled Query="query" QueryChanged="ChangeQuery"
+        LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" Disabled="@busy"
+        EmptyTitle="@T("NoRules")" EmptyMessage="@T("Description")">
+        <PrimaryActions>
+            @if (MayWrite)
+            {
+                <button type="button" class="button-primary" @onclick="CreateRule">@T("Create")</button>
+            }
+        </PrimaryActions>
+        <Actions>
+            @if (snapshot is not null)
+            {
+                <button type="button" class="button-secondary" @onclick="OpenSettings"><UiIcon Name="settings" /> @T("PolicySettings")</button>
+                <button type="button" class="button-secondary" @onclick="OpenTest"><UiIcon Name="player-play" /> @T("TestAll")</button>
+            }
+        </Actions>
+        <Feedback>@if (!showSettings && !creating && !testing) { @Feedback }</Feedback>
+        <ItemActions Context="item">
+            <CollectionActions ResourceName="@item.Rule.Id">
+                <a href="@DetailUrl(item.Rule.Id)">@T("Open")</a>
+                @if (MayWrite && !item.Rule.Retired)
+                {
+                    <a href="@DetailUrl(item.Rule.Id, "definition/configuration")">@T("Configure")</a>
+                }
+                <a href="@DetailUrl(item.Rule.Id, "execution")">@T("Test")</a>
+            </CollectionActions>
+        </ItemActions>
+    </ResourceCollectionTemplate>
+}
+else
+{
+    <UnsavedNavigationGuard IsDirty="@HasDraft" HasUnsavedChanges="@(() => HasDraft)" />
+    <ResourceDetailsTemplate Name="@(selected?.Rule.DisplayName ?? RuleId)" TechnicalName="@RuleId"
+        ResourceType="@T("RuleType")" IconName="settings" ScopeRef="selected?.Owner"
+        ResourceIdentity="@($"{scopeKey}|{RuleId}")" SectionTestIdPrefix="runtime-rule" LoadState="DetailLoad" OnRetry="LoadAsync"
+        OnRefresh="LoadAsync" ShowRefreshAction CollectionHref="@CollectionUrl" CollectionLabel="@T("Title")"
+        SectionState="sectionState" AdditionalSections="RuleSections" DefinitionReadOnlyReason="ReadOnlyReason"
+        ReadOnlyTestId="rule-read-only" HasDraft="@HasDraft" Busy="@busy" TestId="runtime-processor-rule">
+        <Feedback>@Feedback</Feedback>
+        <OverviewConfiguration>
+            <CollectionView TItem="RuleSetting" Items="SavedSettings" IdentityLabel="@T("Configuration")" InformationLabels="@(new[] { Shared["Saved"].Value })">
+                <Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity>
+                <Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information>
+            </CollectionView>
+        </OverviewConfiguration>
+        <DefinitionContent Context="section">
+            @if (selected is { } rule)
+            {
+                @if (section == "definition/identity")
+                {
+                    <FormSection Title="@T("Identity")">
+                        <FormGrid>
+                            <FormField Label="@T("RuleId")"><ClearableText Value="@id" ReadOnly /></FormField>
+                            <FormField Label="@T("Name")">
+                                <ClearableText @bind-Value="name" @bind-Value:after="DefinitionChanged" UpdateOnInput="false" ReadOnly="@(!CanChangeDefinition || busy)" maxlength="120" />
+                            </FormField>
+                            <FormField Label="@T("Owner")"><ClearableText Value="@ScopeName(rule.Owner)" ReadOnly /></FormField>
+                        </FormGrid>
+                    </FormSection>
+                }
+                else
+                {
+                    <FormSection Title="@T("Configuration")" TestId="rule-editor">
+                        <fieldset class="processor-fields" disabled="@(busy || !MayWrite || rule.Rule.Retired)">
+                            <FormGrid>
+                                <FormField Label="@T("Priority")">
+                                    <ClearableNumber TValue="int" @bind-Value="priority" @bind-Value:after="DefinitionChanged" min="0" max="10000" disabled="@(!CanChangeDefinition)" />
+                                </FormField>
+                                <FormField Label="@T("Pattern")">
+                                    <ClearableText @bind-Value="pattern" @bind-Value:after="DefinitionChanged" UpdateOnInput="false" maxlength="256" ReadOnly="@(!CanChangeDefinition)" spellcheck="false" />
+                                </FormField>
+                            </FormGrid>
+                            @if (CanChangeDefinition)
+                            {
+                                <p class="muted">@T("PatternHelp")</p>
+                                <a class="button-secondary" href="@DetailUrl(rule.Rule.Id, "execution")" @onclick="TestDraft">@T("TestDraft")</a>
+                            }
+                            @Choice(rule.Rule.Id, null, rule.Activation, false)
+                            <p class="muted">@T("OriginsHelp")</p>
+                            <FormGrid>
+                                @foreach (var pair in rule.Contexts)
+                                {
+                                    @Choice(rule.Rule.Id, pair.Key, pair.Value, false)
+                                }
+                            </FormGrid>
+                        </fieldset>
+                    </FormSection>
+                }
+            }
+        </DefinitionContent>
+        <AdditionalContent Context="section">
+            <FormSection Title="@T("TestTitle")" TestId="rule-simulator">@Simulator</FormSection>
+        </AdditionalContent>
+        <YamlContent>
+            <ResourceYamlEditor Value="@SavedYaml" ReadOnly />
+        </YamlContent>
+        <DraftActions>
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="Discard">@T("Discard")</button>
+            <button type="button" class="button-primary" disabled="@(busy || !MayWrite)" @onclick="SaveRuleAsync">@T("Save")</button>
+        </DraftActions>
+    </ResourceDetailsTemplate>
+}
+
+@if (showSettings && snapshot is { } policy)
+{
+    <ModalFrame IsOpen TitleId="processor-settings-title" OnClose="CloseDialog" Busy="@busy" Class="runtime-processor-dialog">
         <div class="panel-header">
-            <h2>@T("Scope") · @ScopeName(snapshot.Scope)</h2>
-            <span role="status">@T(snapshot.IssuanceEnabled ? "Live" : "IssuanceSuspended")</span>
+            <h2 id="processor-settings-title">@T("PolicySettings") · @ScopeName(policy.Scope)</h2>
+            <button type="button" class="icon-button" aria-label="@T("Close")" @onclick="CloseDialog" disabled="@busy"><UiIcon Name="x" /></button>
         </div>
-        @if (snapshot.Scope == ResourceScopeRef.Instance)
-        {
-            <button type="button" class="button-secondary" disabled="@(!MayWrite || busy)" @onclick="ToggleAsync">
-                @T(snapshot.IssuanceEnabled ? "Suspend" : "Resume")
-            </button>
-        }
-        <p class="muted">@T("SwitchHelp")</p>
-        @if (!MayWrite) { <p>@T("ReadOnly")</p> }
-        @foreach (var processor in snapshot.Processors)
+        <div class="processor" data-testid="processor-settings">
+            @Feedback
+        <div class="policy-switch">
+            <ResourceActivationToggle Label="@T("Issuance")" Enabled="policy.IssuanceEnabled"
+                EnabledChanged="ToggleAsync" Disabled="@(!MayWrite || busy || policy.Scope != ResourceScopeRef.Instance)"
+                TestId="reference-issuance" />
+            <p class="muted">@T("SwitchHelp")</p>
+        </div>
+        @foreach (var processor in policy.Processors)
         {
             var localProcessor = LocalProcessor(processor.Id);
-            <details>
-                <summary>@ProcessorName(processor.Id) · @T("Order") @processor.Order · @Decision(processor.Activation)</summary>
-                <fieldset disabled="@(!MayWrite || busy)">
+            <FormSection Title="@ProcessorName(processor.Id)" Collapsible>
+                <FormGrid>
                     @Choice(processor.Id, null, processor.Activation, true)
                     <FormField Label="@T("Order")">
                         <ClearableNumber TValue="int?" min="0" max="10000" disabled="@(!MayWrite || busy || Locked(processor.OrderOwner))"
@@ -36,106 +150,104 @@
                     {
                         @Choice(processor.Id, pair.Key, pair.Value, true)
                     }
-                </fieldset>
-            </details>
+                </FormGrid>
+            </FormSection>
         }
-        @if (dirty)
-        {
-            <div class="commands">
-                <button type="button" class="button-primary" disabled="@(busy || !MayWrite)" @onclick="SaveAsync">@T("Save")</button>
-                <button type="button" class="button-secondary" disabled="@busy" @onclick="Discard">@T("Discard")</button>
-            </div>
-        }
-    </section>
-}
 
-@if (notice != null)
-{
-    <p role="status" class="panel" data-testid="processor-status">@T(notice)</p>
-}
-<ResourceCollectionTemplate TItem="EffectiveReferenceRule" Title="@T("Title")" Description="@T("Description")"
-    TestId="runtime-processors" ContextKey="@scopeKey" IconName="settings"
-    Items="@(snapshot?.Rules ?? [])" IdentityColumn="Identity" Columns="Columns"
-    LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync"
-    EmptyTitle="@T("NoRules")" EmptyMessage="@T("Description")">
-    <PrimaryActions>
-        @if (snapshot != null)
-        {
-            <button type="button" class="button-secondary" @onclick="() => OpenTest(null)">@T("TestAll")</button>
-            @if (MayWrite)
+            @if (dirty)
             {
-                <button type="button" class="button-primary" @onclick="() => Edit(null)">@T("Create")</button>
+                <FormActions>
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="Discard">@T("Discard")</button>
+                    <button type="button" class="button-primary" disabled="@(busy || !MayWrite)" @onclick="SaveAsync">@T("Save")</button>
+                </FormActions>
             }
-        }
-    </PrimaryActions>
-    <ItemActions Context="item">
-        <CollectionActions ResourceName="@item.Rule.Id">
-            <button type="button" @onclick="() => Edit(item)">@T("Configure")</button>
-            <button type="button" @onclick="() => OpenTest(item.Rule.Id)">@T("Test")</button>
-        </CollectionActions>
-    </ItemActions>
-</ResourceCollectionTemplate>
-
-@if (snapshot != null && editing)
-{
-    <section class="panel processor" data-testid="rule-editor">
-        <div class="panel-header">
-            <h2>@(selected == null ? T("Create") : selected.Rule.DisplayName)</h2>
-            <button type="button" class="button-secondary" @onclick="() => editing = false">@T("Close")</button>
         </div>
-        <fieldset disabled="@(busy || !MayWrite || selected?.Rule.Retired == true)">
-            <legend>@T("Definition")</legend>
-            <div class="fields">
+    </ModalFrame>
+}
+
+@if (creating && snapshot is not null)
+{
+    <ModalFrame IsOpen TitleId="processor-create-title" OnClose="CloseDialog" Busy="@busy" Class="runtime-processor-dialog">
+        <div class="panel-header">
+            <h2 id="processor-create-title">@T("Create")</h2>
+            <button type="button" class="icon-button" aria-label="@T("Close")" @onclick="CloseDialog" disabled="@busy"><UiIcon Name="x" /></button>
+        </div>
+        @Feedback
+        <fieldset class="processor" data-testid="rule-editor" disabled="@(busy || !MayWrite)">
+            <FormGrid>
                 <FormField Label="@T("RuleId")">
                     <ClearableText @bind-Value="id" UpdateOnInput="false" Disabled="@(selected != null)" maxlength="63" />
                 </FormField>
                 <FormField Label="@T("Name")">
-                    <ClearableText @bind-Value="name" UpdateOnInput="false" Disabled="@(!CanChangeDefinition)" maxlength="120" />
+                    <ClearableText @bind-Value="name" @bind-Value:after="DefinitionChanged" UpdateOnInput="false" Disabled="@(!CanChangeDefinition)" maxlength="120" />
                 </FormField>
                 <FormField Label="@T("Priority")">
-                    <ClearableNumber TValue="int" @bind-Value="priority" min="0" max="10000" disabled="@(!CanChangeDefinition)" />
+                    <ClearableNumber TValue="int" @bind-Value="priority" @bind-Value:after="DefinitionChanged" min="0" max="10000" disabled="@(!CanChangeDefinition)" />
                 </FormField>
-            </div>
+            </FormGrid>
             <FormField Label="@T("Pattern")">
-                <ClearableText @bind-Value="pattern" UpdateOnInput="false" maxlength="256" Disabled="@(!CanChangeDefinition)" spellcheck="false" />
+                <ClearableText @bind-Value="pattern" @bind-Value:after="DefinitionChanged" UpdateOnInput="false" maxlength="256" Disabled="@(!CanChangeDefinition)" spellcheck="false" />
             </FormField>
             @if (CanChangeDefinition)
             {
                 <p class="muted">@T("PatternHelp")</p>
-                <button type="button" class="button-secondary" @onclick="TestDraft">@T("TestDraft")</button>
-            }
-            @if (selected != null)
-            {
-                @Choice(selected.Rule.Id, null, selected.Activation, false)
-                <p class="muted">@T("OriginsHelp")</p>
-                @foreach (var pair in selected.Contexts)
+                @if (selected == null)
                 {
-                    @Choice(selected.Rule.Id, pair.Key, pair.Value, false)
+                    <button type="button" class="button-secondary" @onclick="TestDraft">@T("TestDraft")</button>
+                }
+                else
+                {
+                    <a class="button-secondary" href="@DetailUrl(selected.Rule.Id, "execution")" @onclick="TestDraft">@T("TestDraft")</a>
                 }
             }
-            @if (MayWrite)
-            {
-                <button type="button" class="button-primary" disabled="@busy" @onclick="SaveRuleAsync">@T("Save")</button>
-            }
+
+            <FormActions>
+                <button type="button" class="button-primary" @onclick="SaveRuleAsync">@T("Create")</button>
+            </FormActions>
         </fieldset>
-    </section>
+        @if (draftTest is not null)
+        {
+            <FormSection Title="@T("TestTitle")" TestId="rule-simulator">@Simulator</FormSection>
+        }
+    </ModalFrame>
 }
 
-@if (snapshot != null && testing)
+@if (testing && snapshot is not null)
 {
-    <section class="panel processor" data-testid="rule-simulator">
-        <div class="panel-header"><h2>@T("TestTitle")</h2>
-            <button type="button" class="button-secondary" @onclick="ResetTest">@T("Reset")</button>
+    <ModalFrame IsOpen TitleId="processor-test-title" OnClose="CloseDialog" Busy="@busy" Class="runtime-processor-dialog">
+        <div class="panel-header">
+            <h2 id="processor-test-title">@T("TestAll")</h2>
+            <button type="button" class="icon-button" aria-label="@T("Close")" @onclick="CloseDialog" disabled="@busy"><UiIcon Name="x" /></button>
         </div>
-        <p>@T("TestHelp")</p>
+        @Feedback
+        <div data-testid="rule-simulator">@Simulator</div>
+    </ModalFrame>
+}
+</div>
+
+@code {
+    private RenderFragment Feedback => @<text>
+        @if (notice == "Saved") { <p role="status" data-testid="processor-status">@T(notice)</p> }
+        else if (notice is not null) { <div class="form-alert form-alert-danger" role="alert" data-testid="processor-status">@T(notice)</div> }
+    </text>;
+
+    private RenderFragment Simulator => @<div class="processor">
+        <p class="muted">@T("TestHelp")</p>
         <fieldset disabled="@busy">
-            <legend>@T("Mode")</legend>
-            <div class="fields">
+            <FormGrid>
                 <FormField Label="@T("Mode")">
-                    <ClearableSelect TValue="string" @bind-Value="testId" @bind-Value:after="ClearResult">
-                        <option value="">@T("Effective")</option>
+                    <ClearableSelect TValue="string" AllowClear="false" @bind-Value="testId" @bind-Value:after="ClearResult">
+                        @if (RuleId is null && !creating)
+                        {
+                            <option value="">@T("Effective")</option>
+                            <option value="@SelectionKey">@T("SelectedRules")</option>
+                        }
+                        @if (selected is not null)
+                        {
+                            <option value="@selected.Rule.Id">@T("IsolatedRule")</option>
+                            <option value="@EffectiveRuleKey">@T("EffectiveRule")</option>
+                        }
                         @if (draftTest != null) { <option value="@DraftKey">@T("DraftTest") · @draftTest.Id</option> }
-                        @foreach (var r in snapshot.Rules) { <option value="@r.Rule.Id">@r.Rule.DisplayName</option> }
                     </ClearableSelect>
                 </FormField>
                 <FormField Label="@T("Origin")">
@@ -144,15 +256,23 @@
                         { <option value="@value">@T(value.ToString())</option> }
                     </ClearableSelect>
                 </FormField>
-                <FormField Label="@T("Json")">
-                    <FormCheckbox @bind-Value="json" @bind-Value:after="ClearResult" />
-                </FormField>
-            </div>
-            @if (testId.Length == 0)
+                <ResourceActivationToggle Label="@T("Json")" @bind-Enabled="json" @bind-Enabled:after="ClearResult" />
+            </FormGrid>
+            @if (testId == SelectionKey)
             {
-                <div class="fields">
+                <FormGrid>
+                    @foreach (var entry in snapshot!.Rules.Where(entry => !entry.Rule.Retired))
+                    {
+                        <ResourceActivationToggle Label="@entry.Rule.DisplayName" Enabled="@testSelection.Contains(entry.Rule.Id)"
+                            EnabledChanged="value => SelectTestRule(entry.Rule.Id, value)" />
+                    }
+                </FormGrid>
+            }
+            @if (IsEffectiveTest)
+            {
+                <FormGrid>
                     <FormField Label="@T("Field")">
-                        <ClearableSelect TValue="ReferencePresentation" AllowClear="false" @bind-Value="field" @bind-Value:after="ClearResult">
+                        <ClearableSelect TValue="ReferencePresentation" AllowClear="false" @bind-Value="fieldPresentation" @bind-Value:after="ClearResult">
                             @foreach (var value in Enum.GetValues<ReferencePresentation>())
                             { <option value="@value">@T(value.ToString())</option> }
                         </ClearableSelect>
@@ -163,18 +283,21 @@
                             { <option value="@value">@T(value.ToString())</option> }
                         </ClearableSelect>
                     </FormField>
-                </div>
+                </FormGrid>
             }
             else { <strong>@T("Hypothetical")</strong> }
-            <div class="fields">
+            <FormGrid>
                 <FormField Label="@T("Before")">
                     <ClearableText Multiline rows="7" maxlength="65536" @bind-Value="sample" @bind-Value:after="ClearResult" spellcheck="false" />
                 </FormField>
                 <FormField Label="@T("After")">
                     <ClearableText Multiline ReadOnly rows="7" Value="@result?.Output" />
                 </FormField>
-            </div>
-            <button type="button" class="button-primary" @onclick="SimulateAsync">@T("RunTest")</button>
+            </FormGrid>
+            <FormActions>
+                <button type="button" class="button-secondary" @onclick="ResetSample">@T("Reset")</button>
+                <button type="button" class="button-primary" disabled="@(testId == SelectionKey && testSelection.Count == 0)" @onclick="SimulateAsync">@T("RunTest")</button>
+            </FormActions>
         </fieldset>
         @if (result != null)
         {
@@ -188,12 +311,18 @@
             @foreach (var explanation in result.Explanations)
             { <p><code>@explanation.RuleId</code> · @T(explanation.Reason)</p> }
         }
-    </section>
-}
+    </div>;
 
-@code {
     private CollectionColumn<EffectiveReferenceRule> Identity => new("identity", T("RuleId"), item =>
-        @<div><strong>@item.Rule.DisplayName</strong><br/><code>@item.Rule.Id</code></div>);
+        @<CollectionIdentity DisplayName="@item.Rule.DisplayName" Href="@DetailUrl(item.Rule.Id)" IconName="settings">
+            <Badges>
+                <div class="collection-qualified-name">
+                    <a href="@DetailUrl(item.Rule.Id)"><code>@item.Rule.Id</code></a>
+                    <CopyableValue Value="@item.Rule.Id" HideValue />
+                </div>
+            </Badges>
+            <IconBadges><ResourceScopeBadge ScopeRef="item.Owner" IconOnly /></IconBadges>
+        </CollectionIdentity>);
     private IReadOnlyList<CollectionColumn<EffectiveReferenceRule>> Columns =>
     [
         new("owner", T("Owner"), item => @<span>@ScopeName(item.Owner)</span>),
@@ -205,7 +334,7 @@
     private RenderFragment Choice(string target, ReferenceOrigin? source, ReferenceDecision effective, bool processor) =>
         @<div class="choice">
             <FormField Label="@(source.HasValue ? T(source.ToString()!) : T("Activation"))">
-                <ClearableSelect TValue="string" disabled="@(!MayWrite || busy || Locked(effective.Owner) || effective.Reason == "group")"
+                <ClearableSelect TValue="string" disabled="@(!MayWrite || busy || Locked(effective.Owner) || effective.Reason == "group" || (!processor && selected?.Rule.Retired == true))"
                                  Value="@LocalChoice(target, source, processor)"
                                  ValueChanged="value => ChangeChoice(target, source, processor, value)">
                     <option value="">@T("Inherit")</option>
@@ -213,6 +342,6 @@
                     <option value="false">@T(source == null ? "Disable" : "Exclude")</option>
                 </ClearableSelect>
             </FormField>
-            <span class="decision">@Decision(effective)</span>
+            <span class="muted">@Decision(effective)</span>
         </div>;
 }
