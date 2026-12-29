@@ -99,6 +99,10 @@ public sealed record RuntimeRunProperties : IExecutionOriginRecord
     public required RuntimeExecutionOptions Execution { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BufferReferenceResponse { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? FullResponseProcessorIds { get; init; }
+    [JsonIgnore]
+    public bool RequiresFullResponse => BufferReferenceResponse || FullResponseProcessorIds is { Count: > 0 };
     public IReadOnlyList<RuntimeToolReference> DeferredTools { get; init; } = [];
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";

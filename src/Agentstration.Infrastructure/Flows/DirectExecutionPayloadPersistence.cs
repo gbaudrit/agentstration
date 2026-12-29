@@ -70,6 +70,7 @@ public sealed class DirectExecutionPayloadPersistence(TimeProvider clock)
         return assignment with
         {
             TransientPayloadTicket = ticket,
+            SymbolicFlowOutput = null,
             ExecutionEvents = assignment.ExecutionEvents.Select(value => value with { Payload = null }).ToArray(),
             Checkpoints = assignment.Checkpoints.Select(value => value with { Payload = Empty }).ToArray(),
             Attempts = assignment.Attempts.Select(value => value with { ErrorMessage = value.ErrorMessage is null ? null : "Ephemeral execution failed." }).ToArray()

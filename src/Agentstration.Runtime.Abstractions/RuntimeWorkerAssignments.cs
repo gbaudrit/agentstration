@@ -61,6 +61,9 @@ public sealed record RuntimeWorkerAssignment
     public IReadOnlyList<RuntimeAssignmentStepExecution> StepExecutions { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentTurn> Turns { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentExecutionEvent> ExecutionEvents { get; init; } = [];
+    // Committed with terminal success so projection retries need no processor or resolved values.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? SymbolicFlowOutput { get; init; }
     public IReadOnlyList<RuntimeAssignmentCheckpoint> Checkpoints { get; init; } = [];
     public RuntimeDeferredToolBatch? DeferredBatch { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
@@ -244,6 +247,8 @@ public sealed record RuntimeAssignmentTerminalCommand(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public System.Text.Json.JsonElement? Candidate { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public System.Text.Json.JsonElement? SymbolicFlowOutput { get; init; }
 }
 
 public static class RuntimeAssignmentErrorCodes

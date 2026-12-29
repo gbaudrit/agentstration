@@ -11,6 +11,7 @@ public interface IFlowRunPayloadAccess
 
 public interface IFlowRunOutputPresentation
 {
+    IReadOnlyList<string>? FullResponseProcessorIds => null;
     Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> PresentEventsAsync(FlowRun run, FlowRunScope reader,
         IReadOnlyList<FlowRunEvent> events, long afterSequence, CancellationToken cancellationToken);

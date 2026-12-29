@@ -7,8 +7,11 @@ using Agentstration.Runtime.Core;
 namespace Agentstration.Infrastructure.Runtime;
 
 internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery delivery,
-    RuntimeReferenceRegistry registry, IFlowRunExecutionScope executionScopes) : IFlowRunOutputPresentation
+    RuntimeReferenceRegistry registry, IFlowRunExecutionScope executionScopes,
+    RuntimeOutputPipeline? outputPipeline = null) : IFlowRunOutputPresentation
 {
+    public IReadOnlyList<string>? FullResponseProcessorIds => outputPipeline?.Plan(RuntimeAssignmentTargetKind.FlowRun);
+
     public async Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken)
     {
         var root = run.RootFlowRunId ?? run.Id;

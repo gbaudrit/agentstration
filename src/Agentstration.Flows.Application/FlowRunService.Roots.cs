@@ -88,6 +88,7 @@ public sealed partial class FlowRunService
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = verified.WithCurrentContext(LogicalContextKind.FlowRun, command.RunId),
             ProtectedPayloadOwner = command.ProtectedPayloadOwner,
             ProtectedPayloadFlowRunId = command.ProtectedPayloadOwner is null ? null : command.RunId,

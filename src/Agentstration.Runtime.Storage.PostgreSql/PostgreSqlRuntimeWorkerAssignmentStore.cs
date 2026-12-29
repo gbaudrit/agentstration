@@ -636,6 +636,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             assignment = assignment with
             {
                 State = assignmentState,
+                SymbolicFlowOutput = assignmentState == RuntimeAssignmentState.Succeeded
+                    && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun ? command.SymbolicFlowOutput : null,
                 UpdatedAt = completedAt,
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(current).ToArray()
             };

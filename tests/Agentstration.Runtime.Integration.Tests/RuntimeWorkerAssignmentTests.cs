@@ -864,7 +864,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         }
 
         public async Task CreateAssignmentAsync(string? runId = null, DateTimeOffset? runDeadline = null,
-            string materialVersion = RuntimeExecutionMaterialVersions.V1)
+            string materialVersion = RuntimeExecutionMaterialVersions.V1, RuntimeOutputPipeline? outputPipeline = null)
         {
             runId ??= RunId;
             await Runs.CreateAsync(new RuntimeRun
@@ -876,6 +876,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 Properties = new RuntimeRunProperties
                 {
                     Agent = new RuntimeAgentReference("agent", 1),
+                    FullResponseProcessorIds = outputPipeline?.Plan(RuntimeAssignmentTargetKind.RuntimeRun),
                     Input = new RuntimeRunInput { Messages = [new RuntimeRunMessage(RuntimeMessageRole.User, "test")] },
                     Execution = new RuntimeExecutionOptions()
                 },

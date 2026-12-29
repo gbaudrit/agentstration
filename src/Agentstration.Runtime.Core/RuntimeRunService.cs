@@ -16,7 +16,8 @@ public sealed class RuntimeRunService(
     RuntimeRunStateManager stateManager,
     TimeProvider timeProvider,
     IRuntimeExecutionMaterialResolver? materials = null,
-    RuntimeReferenceDelivery? referenceDelivery = null)
+    RuntimeReferenceDelivery? referenceDelivery = null,
+    RuntimeOutputPipeline? outputPipeline = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -91,11 +92,11 @@ public sealed class RuntimeRunService(
         // Sequence numbers belong to the durable events, including empty deltas.
         await foreach (var item in ObserveExactAsync(run.ExecutionScopeRef, run.Id, output is null ? afterSequence : 0, cancellationToken))
         {
-            if (run.Properties.BufferReferenceResponse && item.Kind == RuntimeRunEventKind.ResponseDelta)
+            if (run.Properties.RequiresFullResponse && item.Kind == RuntimeRunEventKind.ResponseDelta)
             {
                 if (item.Sequence > afterSequence) yield return item with { Content = null };
             }
-            else if (run.Properties.BufferReferenceResponse && item.Sequence > afterSequence
+            else if (run.Properties.RequiresFullResponse && item.Sequence > afterSequence
                 && item.Kind == RuntimeRunEventKind.RunCompleted && item.State == RuntimeRunState.Succeeded)
             {
                 var final = await GetExactAsync(run.ExecutionScopeRef, run.Id, cancellationToken);
@@ -189,6 +190,7 @@ public sealed class RuntimeRunService(
                 Agent = admittedAgent,
                 Input = input,
                 Execution = execution,
+                FullResponseProcessorIds = outputPipeline?.Plan(RuntimeAssignmentTargetKind.RuntimeRun),
                 BufferReferenceResponse = resolved.Definition.OutputSchema is not null || resolved.Definition.OutputContract is not null,
                 DeferredTools = deferredTools,
                 Origin = origin,

@@ -112,6 +112,7 @@ public sealed partial class FlowRunService
         var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = (verifiedOrigin?.WithCurrentContext(LogicalContextKind.FlowRun, runId)
                 ?? ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun)) with
             { Delegation = scope.Delegation },
@@ -167,6 +168,7 @@ public sealed partial class FlowRunService
         var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun) with { Delegation = scope.Delegation },
             WorkspaceId = scope.WorkspaceId,
             Id = runId,

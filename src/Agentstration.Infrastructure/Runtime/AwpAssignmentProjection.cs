@@ -70,7 +70,8 @@ public sealed class AwpAssignmentProjection(
         var terminalPayload = TerminalPayload(assignment, runId);
         var functionalFailure = assignmentSucceeded && IsFailed(terminalPayload);
         var succeeded = assignmentSucceeded && !functionalFailure;
-        var output = assignmentSucceeded ? Property(terminalPayload, "output") : null;
+        var transformed = runId == assignment.TargetRunId ? assignment.SymbolicFlowOutput : null;
+        var output = assignmentSucceeded ? transformed ?? Property(terminalPayload, "output") : null;
         var errorCode = assignment.TerminationErrorCode ?? assignment.CurrentAttempt?.ErrorCode ?? (cancelled ? "flow_run_cancelled" : "worker_execution_failed");
         if (functionalFailure) errorCode = StringProperty(terminalPayload, "errorCode") ?? "FLOW_FAILED";
         var timedOut = string.Equals(errorCode, "flow_run_timed_out", StringComparison.Ordinal);
