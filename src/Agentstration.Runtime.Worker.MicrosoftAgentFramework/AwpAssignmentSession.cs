@@ -103,6 +103,14 @@ internal sealed class AwpAssignmentSession
         }
     }
 
+    public async Task<string?> ReviewRequiredToolsAsync(string participantId, AwpAgentTurnLocation turn, CancellationToken token)
+    {
+        await EnsureCanStartMutationAsync(token);
+        var review = await Client.ReviewRequiredToolsAsync(new(Context, participantId,
+            turn.TurnId, turn.Attempt.TurnAttemptId), token);
+        return review.Correction;
+    }
+
     private async Task SendPendingEventAsync(CancellationToken cancellationToken)
     {
         await EnsureCanStartMutationAsync(cancellationToken);

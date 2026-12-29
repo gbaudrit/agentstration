@@ -110,7 +110,11 @@ internal sealed partial class AwpAssignmentExecutor(
                 AgentGeneration = material.Agent.Generation,
                 PersistArguments = material.Execution.PersistToolArguments
             })
-        { DeferredTool = deferred }, cancellationToken);
+        {
+            DeferredTool = deferred,
+            ReviewRequiredTools = material.Agent.HasRequiredTools
+                ? token => session.ReviewRequiredToolsAsync(material.Agent.ParticipantId, turn, token) : null
+        }, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.Diagnostic, location,
             JsonSerializer.SerializeToElement(new
             {
@@ -124,7 +128,9 @@ internal sealed partial class AwpAssignmentExecutor(
             }), null, cancellationToken);
         if (result.Suspension is { } suspension)
         {
-            await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            // A required Tool can still be pending in the batch being checkpointed.
+            if (!material.Agent.HasRequiredTools)
+                await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
             var checkpointId = Guid.NewGuid().ToString("N");
             await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
                 RuntimeDeferredToolProtocol.CheckpointSchema, material.Digest, suspension.Session)
@@ -1070,7 +1076,13 @@ internal sealed partial class AwpAssignmentExecutor(
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
             })
-        { DeferredTool = deferred, ConstraintSession = constraintSession }, cancellationToken);
+        {
+            DeferredTool = deferred,
+            ConstraintSession = constraintSession,
+            ReviewRequiredTools = agent.HasRequiredTools
+                || material.StepsWithRequiredTools?.Contains(step.StepDefinitionId, StringComparer.Ordinal) == true
+                ? token => session.ReviewRequiredToolsAsync(agent.ParticipantId, turn, token) : null
+        }, cancellationToken);
         if (result.Suspension is { } suspension && workflowCheckpoint is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);

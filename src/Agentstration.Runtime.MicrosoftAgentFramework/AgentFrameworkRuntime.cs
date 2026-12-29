@@ -152,7 +152,9 @@ public sealed class AgentFrameworkRuntimeFactory(
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
             var tokenUsage = new ModelTokenUsage();
             var deferred = request.DeferredTool;
-            var history = deferred is null && request.ConstraintSession is null ? null : new InMemoryChatHistoryProvider();
+            var requiredTools = request.ReviewRequiredTools;
+            var history = deferred is null && request.ConstraintSession is null && requiredTools is null
+                ? null : new InMemoryChatHistoryProvider();
             var mappedTools = tools.Select(tool => deferred is not null && (tool.RequiresApproval || deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal))
                     ? AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? string.Empty, tool.InputSchema, tool.OutputSchema)
                     : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution),
@@ -197,19 +199,23 @@ public sealed class AgentFrameworkRuntimeFactory(
             if (deferred is not null)
             {
                 var (deferredResponse, suspension) = await RunDeferredTurnAsync(agent, history!, deferred,
-                    request.Input, runOptions, effective.Streaming, cancellationToken);
+                    request.Input, runOptions, effective.Streaming, requiredTools, cancellationToken);
                 return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
                     effective, tokenUsage.Snapshot())
                 { Suspension = suspension };
             }
             var text = request.ConstraintSession is { } constraintSession
-                ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, cancellationToken)
-                : (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text;
+                ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, requiredTools, cancellationToken)
+                : requiredTools is null
+                    ? (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text
+                    : (await RunWithRequiredToolsAsync(agent, await agent.CreateSessionAsync(cancellationToken),
+                        [new(ChatRole.User, request.Input)], runOptions, effective.Streaming,
+                        requiredTools, hasPendingTools: null, cancellationToken)).Text;
             return new AgentExecutionResult(text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
         }
 
         private static async Task<string> RunConstrainedTurnAsync(AIAgent agent, AgentConstraintSession review,
-            string input, ChatClientAgentRunOptions options, CancellationToken ct)
+            string input, ChatClientAgentRunOptions options, Func<CancellationToken, Task<string?>>? requiredTools, CancellationToken ct)
         {
             var verdict = review.State;
             if (verdict.Accepted) return verdict.Candidate!;
@@ -221,12 +227,28 @@ public sealed class AgentFrameworkRuntimeFactory(
             var prompt = verdict.Correction ?? input;
             while (true)
             {
-                var candidate = await agent.RunAsync([new ChatMessage(ChatRole.User, prompt)], session, options, ct);
+                var candidate = await RunWithRequiredToolsAsync(agent, session, [new(ChatRole.User, prompt)], options,
+                    RuntimeStreamingMode.Disabled, requiredTools, hasPendingTools: null, ct);
                 var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: ct);
                 verdict = await review.Review(candidate.Text, checkpoint, ct);
                 if (verdict.Accepted) return verdict.Candidate!;
                 if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
                 prompt = verdict.Correction ?? throw Unsatisfied("agent_constraint_correction_unavailable");
+            }
+        }
+
+        private static async Task<AgentResponse> RunWithRequiredToolsAsync(AIAgent agent, AgentSession session,
+            IReadOnlyList<ChatMessage> messages, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming,
+            Func<CancellationToken, Task<string?>>? review, Func<bool>? hasPendingTools, CancellationToken ct)
+        {
+            while (true)
+            {
+                var response = streaming == RuntimeStreamingMode.Enabled
+                    ? await agent.RunStreamingAsync(messages, session, options, ct).ToAgentResponseAsync(cancellationToken: ct)
+                    : await agent.RunAsync(messages, session, options, ct);
+                if (review is null || hasPendingTools?.Invoke() == true || await review(ct) is not { } correction)
+                    return response;
+                messages = [new(ChatRole.User, correction)];
             }
         }
 
@@ -238,7 +260,8 @@ public sealed class AgentFrameworkRuntimeFactory(
 
         private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension)> RunDeferredTurnAsync(
             AIAgent agent, InMemoryChatHistoryProvider history, AgentDeferredToolSession deferred,
-            string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming, CancellationToken cancellationToken)
+            string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming,
+            Func<CancellationToken, Task<string?>>? requiredTools, CancellationToken cancellationToken)
         {
             AgentSession session;
             IReadOnlyList<ChatMessage> messages;
@@ -258,9 +281,8 @@ public sealed class AgentFrameworkRuntimeFactory(
                 messages = [new ChatMessage(ChatRole.User, input)];
             }
 
-            var response = streaming == RuntimeStreamingMode.Enabled
-                ? await agent.RunStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken: cancellationToken)
-                : await agent.RunAsync(messages, session, options, cancellationToken);
+            var response = await RunWithRequiredToolsAsync(agent, session, messages, options, streaming, requiredTools,
+                () => UnansweredCalls(history.GetMessages(session)).Count > 0, cancellationToken);
             var calls = UnansweredCalls(history.GetMessages(session));
             if (calls.Count == 0) return (response, null);
             if (calls.Count > RuntimeDeferredToolProtocol.MaximumCalls)

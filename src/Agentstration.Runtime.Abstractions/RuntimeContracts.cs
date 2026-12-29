@@ -30,6 +30,7 @@ public sealed record AgentExecutionRequest(
 {
     public AgentDeferredToolSession? DeferredTool { get; init; }
     public AgentConstraintSession? ConstraintSession { get; init; }
+    public Func<CancellationToken, Task<string?>>? ReviewRequiredTools { get; init; }
 }
 
 public sealed record AgentConstraintSession(FlowAgentConstraintReview State,
@@ -372,6 +373,7 @@ public sealed record ToolExecutionContext
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public bool UsesAuthorityAttemptBudget { get; init; }
+    public Guid? AgentTurnAttemptId { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }

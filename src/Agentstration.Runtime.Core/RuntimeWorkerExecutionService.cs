@@ -157,6 +157,48 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
     }
 
+    public async Task<string?> ReviewRequiredToolsAsync(RuntimeAssignmentOwnershipProof proof, string participantId,
+        Guid turnId, Guid turnAttemptId, Guid reviewId, CancellationToken cancellationToken)
+    {
+        const int maximumCorrections = 2;
+        const string stateType = "awp-required-tool-corrections";
+        var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(
+            proof, participantId, turnId, cancellationToken);
+        var assignment = authorization.Assignment;
+        var turn = assignment.Turns.SingleOrDefault(value => value.Id == turnId
+            && value.AttemptId == turnAttemptId && value.RunId == material.RunId && value.ParticipantId == participantId)
+            ?? throw InvalidParticipant();
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        try
+        {
+            await ValidateRequiredToolEvidenceAsync(assignment, material, agent, turn.StepExecutionId, lease.Token);
+            return null;
+        }
+        catch (RuntimeGovernedOperationException error) when (executionStates is not null
+            && error.Code is ("required_tool_not_called" or "required_tool_call_failed"))
+        {
+            // Reserve a correction for this logical execution before calling the model again.
+            // Deferred suspension can replace the Turn or StepExecution, so neither ID keys the budget.
+            var step = StepName(assignment, turn.StepExecutionId);
+            var prompt = $"The previous answer could not be accepted ({error.Code}). {error.Message} "
+                + "Use the available Tool to complete the required call successfully, then give your final answer.";
+            for (var slot = 1; slot <= maximumCorrections; slot++)
+            {
+                var stateId = $"{assignment.Id.Value:N}/{step}/{slot}";
+                var receipt = new RequiredToolCorrection(reviewId, prompt);
+                if (await executionStates.TryCreateAsync(new(material.ScopeRef, material.RunId, stateType, stateId,
+                    JsonSerializer.SerializeToElement(receipt), (clock ?? TimeProvider.System).GetUtcNow()), lease.Token))
+                    return prompt;
+                var stored = await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, stateId, lease.Token);
+                if (stored?.Payload.Deserialize<RequiredToolCorrection>() is { } replay && replay.ReviewId == reviewId)
+                    return replay.Prompt;
+            }
+            throw;
+        }
+    }
+
+    private sealed record RequiredToolCorrection(Guid ReviewId, string Prompt);
+
     private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
         RuntimeAssignmentExecutionEvent completion, CancellationToken cancellationToken)
     {
@@ -166,27 +208,31 @@ public sealed partial class RuntimeWorkerExecutionService(
                 || !assignment.Turns.Any(turn => turn.Id == completion.TurnId && turn.AttemptId == completion.TurnAttemptId))
                 return;
             var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
-            var required = RequiredToolCalls(direct, direct.Agent, null);
-            if (required.Length > 0)
-                await operations.ValidateRequiredToolCallsAsync(direct.ScopeRef, direct.RunId, null,
-                    null, direct.Agent.RevisionId, [completion.TurnAttemptId!.Value], required, cancellationToken);
+            await ValidateRequiredToolEvidenceAsync(assignment, direct, direct.Agent, null, cancellationToken);
             return;
         }
 
         if (completion.Kind != "StepCompleted" || completion.StepExecutionId is not { } stepId) return;
         var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId && value.FlowRunId == completion.RunId);
         if (step?.StepType != "agent") return;
-        var turns = assignment.Turns.Where(turn => turn.StepExecutionId == stepId && turn.RunId == step.FlowRunId).ToArray();
-        var participantId = turns.LastOrDefault()?.ParticipantId ?? step.StepDefinitionId;
+        var participantId = assignment.Turns.LastOrDefault(turn => turn.StepExecutionId == stepId && turn.RunId == step.FlowRunId)?.ParticipantId
+            ?? step.StepDefinitionId;
         var flow = await materials.ResolveFlowRunAsync(assignment, step.FlowRunId, cancellationToken);
-        var agent = flow.Agents.SingleOrDefault(value => value.ParticipantId == step.StepDefinitionId)
-            ?? flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId);
-        if (agent is null) return;
-        var flowRequired = RequiredToolCalls(flow, agent, step.StepDefinitionId);
-        if (flowRequired.Length > 0)
-            await operations.ValidateRequiredToolCallsAsync(flow.ScopeRef, flow.RunId, stepId,
-                step.StepDefinitionId, agent.RevisionId, turns.Where(turn => turn.ParticipantId == agent.ParticipantId).Select(turn => turn.AttemptId).ToArray(),
-                flowRequired, cancellationToken);
+        var agent = flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId);
+        if (agent is not null)
+            await ValidateRequiredToolEvidenceAsync(assignment, flow, agent, stepId, cancellationToken);
+    }
+
+    private async Task ValidateRequiredToolEvidenceAsync(RuntimeWorkerAssignment assignment, RuntimeExecutionMaterial material,
+        RuntimeExecutionAgentMaterial agent, Guid? stepId, CancellationToken cancellationToken)
+    {
+        var stepName = StepName(assignment, stepId);
+        var required = RequiredToolCalls(material, agent, stepName);
+        if (required.Length == 0) return;
+        var attempts = assignment.Turns.Where(turn => turn.RunId == material.RunId
+            && turn.StepExecutionId == stepId && turn.ParticipantId == agent.ParticipantId).Select(turn => turn.AttemptId).ToArray();
+        await operations.ValidateRequiredToolCallsAsync(material.ScopeRef, material.RunId, stepId, stepName,
+            agent.RevisionId, attempts, required, cancellationToken);
     }
 
     private static string[] RequiredToolCalls(RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent, string? stepName)

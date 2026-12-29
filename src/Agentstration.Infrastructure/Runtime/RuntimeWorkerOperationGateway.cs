@@ -377,17 +377,30 @@ public sealed partial class RuntimeWorkerOperationGateway(
             return;
         }
 
-        var runtimeEvents = await (runtimeRuns ?? throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
-            "Required Tool calls could not be verified.")).ListEventsExactAsync(scopeRef, runId, 0, cancellationToken);
-        var runtimeCalls = runtimeEvents.Where(value => value.Kind is RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed)
-            .Select(value => value.ToolCall).OfType<RuntimeToolCall>().Where(call => IsTurnAttempt(call.InvocationId)).ToArray();
-        foreach (var id in toolIds)
+        var runStore = runtimeRuns ?? throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "Required Tool calls could not be verified.");
+        var pending = toolIds.ToHashSet(StringComparer.Ordinal);
+        var failures = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var cursor = 0L;
+        while (pending.Count > 0)
         {
-            var matching = runtimeCalls.Where(call => call.ToolId == id);
-            if (matching.Any(call => call.State == RuntimeRunState.Succeeded)) continue;
-            var failure = matching.LastOrDefault();
-            throw RequiredToolFailure(id, failure is not null, failure?.ErrorCode);
+            var events = await runStore.ListEventsExactAsync(scopeRef, runId, cursor, cancellationToken);
+            if (events.Count == 0) break;
+            foreach (var value in events)
+            {
+                if (value.Kind is not (RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed)
+                    || value.ToolCall is not { } call || !pending.Contains(call.ToolId)
+                    || !(call.AgentTurnAttemptId is { } attempt
+                        ? turnAttempts.Contains(attempt) : IsTurnAttempt(call.InvocationId)))
+                    continue;
+                if (call.State == RuntimeRunState.Succeeded) pending.Remove(call.ToolId);
+                else failures[call.ToolId] = call.ErrorCode;
+            }
+            cursor = events[^1].Sequence;
         }
+        foreach (var id in toolIds)
+            if (pending.Contains(id))
+                throw RequiredToolFailure(id, failures.TryGetValue(id, out var cause), cause);
     }
 
     private static string? ToolEventProperty(FlowRunEvent executionEvent, string name) =>
@@ -397,7 +410,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
 
     private static RuntimeGovernedOperationException RequiredToolFailure(string id, bool attempted, string? cause) =>
         attempted
-            ? new("required_tool_call_failed", cause is null
+            ? new("required_tool_call_failed", cause is not { Length: > 0 and <= 96 }
+                || cause.Any(value => !char.IsAsciiLetterOrDigit(value) && value is not ('_' or '-' or '.'))
                 ? $"Required Tool '{id}' did not complete successfully."
                 : $"Required Tool '{id}' did not complete successfully ({cause}).")
             : new("required_tool_not_called", $"Required Tool '{id}' was not called.");
@@ -471,6 +485,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 RedactFailureDetails = request.DeferredInvocationId is not null,
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
+                AgentTurnAttemptId = request.ContextPreparation is null ? request.TurnAttemptId : null,
                 RunDeadline = request.RunDeadline,
                 PersistArguments = request.TransientPayloads || request.ContextPreparation is not null ? false : request.PersistArguments,
                 PersistResponse = request.ContextPreparation is not null ? false : request.PersistResponse,

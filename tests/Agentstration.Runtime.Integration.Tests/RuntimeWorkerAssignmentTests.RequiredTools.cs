@@ -14,7 +14,7 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
-    public async Task RequiredToolBlocksDirectAgentCompletionUntilAGovernedCallSucceeds()
+    public async Task RequiredToolReviewReservesTwoCorrectionsAcrossTurnsAndRequiresGovernedSuccess()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
         await fixture.CreateAssignmentAsync();
@@ -34,7 +34,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             null!, null!, fixture.Clock, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance,
             runtimeRuns: fixture.Runs);
         var service = new RuntimeWorkerExecutionService(fixture.Service, new DirectMaterialResolver(material), operations,
-            new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards, clock: fixture.Clock);
+            new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards, clock: fixture.Clock, executionStates: fixture.ExecutionStates);
         var turn = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
         var eventToAppend = new RuntimeAssignmentExecutionEvent
         {
@@ -51,22 +51,52 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual("required_tool_not_called", absent.Code);
         StringAssert.Contains(absent.Message, "verification");
 
-        await fixture.Runs.AppendEventAsync(new RuntimeRunEvent
+        Task<string?> ReviewAsync(RuntimeAssignmentTurn current, Guid reviewId) =>
+            service.ReviewRequiredToolsAsync(claim.Ownership, "agent", current.Id, current.AttemptId, reviewId, default);
+        var firstReviewId = Guid.NewGuid();
+        var missingCorrection = await ReviewAsync(turn, firstReviewId);
+        StringAssert.Contains(missingCorrection!, "required_tool_not_called");
+        Assert.AreEqual(missingCorrection, await ReviewAsync(turn, firstReviewId));
+
+        Task RecordAsync(RuntimeRunState state, string? code) => fixture.Runs.AppendEventAsync(new RuntimeRunEvent
         {
             EventId = Guid.NewGuid(),
             ScopeRef = runtimeRun.ExecutionScopeRef,
             RunId = fixture.RunId,
             Timestamp = fixture.Clock.GetUtcNow(),
-            Kind = RuntimeRunEventKind.ToolCallCompleted,
+            Kind = state == RuntimeRunState.Succeeded ? RuntimeRunEventKind.ToolCallCompleted : RuntimeRunEventKind.ToolCallFailed,
             ToolCall = new RuntimeToolCall
             {
                 Id = "actual-call",
-                InvocationId = $"awp:{turn.AttemptId:D}:{Guid.NewGuid():D}",
+                InvocationId = $"awp-deferred:{Guid.NewGuid():D}",
+                AgentTurnAttemptId = turn.AttemptId,
                 ToolId = "verification",
                 Name = "verification",
-                State = RuntimeRunState.Succeeded
+                State = state,
+                ErrorCode = code
             }
         }, default);
+
+        await RecordAsync(RuntimeRunState.Failed, "invalid_tool_arguments");
+        var resumed = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
+        var failedCorrection = await ReviewAsync(resumed, Guid.NewGuid());
+        StringAssert.Contains(failedCorrection!, "required_tool_call_failed");
+        StringAssert.Contains(failedCorrection!, "invalid_tool_arguments");
+        var exhausted = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => ReviewAsync(resumed, Guid.NewGuid()));
+        Assert.AreEqual("required_tool_call_failed", exhausted.Code);
+
+        for (var index = 0; index < 1_000; index++)
+            await fixture.Runs.AppendEventAsync(new RuntimeRunEvent
+            {
+                EventId = Guid.NewGuid(),
+                ScopeRef = runtimeRun.ExecutionScopeRef,
+                RunId = fixture.RunId,
+                Timestamp = fixture.Clock.GetUtcNow(),
+                Kind = RuntimeRunEventKind.StepStarted
+            }, default);
+        await RecordAsync(RuntimeRunState.Succeeded, null);
+        Assert.IsNull(await ReviewAsync(resumed, Guid.NewGuid()));
+        eventToAppend = eventToAppend with { TurnId = resumed.Id, TurnAttemptId = resumed.AttemptId };
 
         var accepted = await service.AppendEventsAsync(claim.Ownership, [eventToAppend], default);
         Assert.AreEqual(1, accepted.AcceptedThroughSequence);

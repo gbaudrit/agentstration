@@ -22,10 +22,19 @@ Tools that the revision authorizes and leaves unspecified.
 The AWP authority adds the effective requirements to the Agent's model
 instructions. It also checks the existing governed Tool lifecycle journal
 before accepting an Agent Run's completed turn or a Flow's completed Agent
-step. A direct run uses the authorized turn attempt. A Flow uses the run,
+step. A direct run uses its authorized turn attempts. A Flow uses the run,
 logical step and Agent revision so a durable resume can still observe effects
 from the same step. Each required Tool must have a successful invocation.
-Missing and failed calls produce distinct execution errors.
+
+When the model proposes a final answer and evidence is missing, the authority
+reserves one of two corrections for the execution or logical step. It returns
+the Tool identity, the missing or failed diagnostic code, and any stable cause
+code for a failed invocation. The Worker continues the conversation and the
+model can make a new governed call. The authority persists reservations across
+deferred suspension and replays the same reservation for a repeated review
+request. The Worker reviews deferred batches after dispatch and resume. Once
+the budget is exhausted, missing and failed calls produce distinct terminal
+execution errors.
 
 ## Consequences
 

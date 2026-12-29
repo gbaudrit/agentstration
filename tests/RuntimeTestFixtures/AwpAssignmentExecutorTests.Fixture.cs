@@ -32,6 +32,7 @@ public sealed partial class AwpAssignmentExecutorTests
         AwpExecutionAgentMaterial? agentMaterial = null,
         bool directAgent = false,
         IReadOnlyList<FlowStepRun>? completedSteps = null,
+        IReadOnlyList<string>? stepsWithRequiredTools = null,
         CancellationToken cancellationToken = default)
     {
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
@@ -56,11 +57,15 @@ public sealed partial class AwpAssignmentExecutorTests
             JsonSerializer.SerializeToElement(definition, JsonOptions), [agentMaterial ?? AgentMaterial()], Guid.NewGuid(),
             RootFlowRunId: rootRunId ?? runId, ParentFlowRunId: parentRunId,
             CorrelationId: correlationId)
-        { CompletedGraphSteps = completedSteps is null ? null : JsonSerializer.SerializeToElement(completedSteps, JsonOptions) };
+        {
+            CompletedGraphSteps = completedSteps is null ? null : JsonSerializer.SerializeToElement(completedSteps, JsonOptions),
+            StepsWithRequiredTools = stepsWithRequiredTools
+        };
         if (directAgent)
             material = new AwpDirectAgentExecutionMaterial("material-1", "1.0", "sha256:material", runId,
                 [new("user", "Answer the request.")], null, new(90, "disabled", null, new Dictionary<string, JsonElement>()),
-                agentMaterial ?? AgentMaterial());
+                agentMaterial ?? AgentMaterial())
+            { DeferredToolIds = agentMaterial?.DeferredToolIds ?? [] };
 
         return (await executor.ExecuteAsync(session, material, cancellationToken), handler);
     }
@@ -88,6 +93,7 @@ public sealed partial class AwpAssignmentExecutorTests
         public List<AwpProcessArtifactRequest> ArtifactProcessingRequests { get; } = [];
         public List<AwpCleanupFlowArtifactRequest> CleanupRequests { get; } = [];
         public List<AwpInvokeModelRequest> ModelRequests { get; } = [];
+        public Func<AwpReviewRequiredToolsRequest, AwpReviewRequiredToolsResponse>? ReviewRequiredTools { get; init; }
         public Func<AwpInvokeModelRequest, IReadOnlyList<AwpModelContent>>? ModelResponseFactory { get; init; }
         public Func<AwpInvokeToolRequest, JsonElement>? AgentToolResultFactory { get; init; }
         public string ModelFinishReason { get; init; } = "stop";
@@ -157,6 +163,7 @@ public sealed partial class AwpAssignmentExecutorTests
                 AwpProtocol.StoreCheckpointPath => StoreCheckpoint(bytes),
                 AwpProtocol.GetCheckpointPath => GetCheckpoint(bytes),
                 AwpProtocol.InvokeModelPath => InvokeModel(bytes),
+                AwpProtocol.ReviewRequiredToolsPath => ReviewRequiredTools!(Payload<AwpReviewRequiredToolsRequest>(bytes)),
                 AwpProtocol.InvokeToolPath => new AwpInvokeToolResponse(now,
                     AgentToolResultFactory!(Payload<AwpInvokeToolRequest>(bytes))),
                 AwpProtocol.InvokeFlowToolPath => InvokeFlowTool(bytes),
