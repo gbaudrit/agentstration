@@ -1,5 +1,8 @@
 using System.Text.Json;
 using Agentstration.Identity.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
@@ -12,11 +15,105 @@ namespace Agentstration.Runtime.Api.Api;
 
 internal static class RuntimeReferenceEndpoints
 {
-    internal static void MapRuntimeReferenceEndpoints(this IEndpointRouteBuilder endpoints) =>
+    internal static void MapRuntimeReferenceEndpoints(this IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapPost(RuntimeReferenceTransport.RegisterPath, RegisterAsync)
             .RequireAuthorization(AgentstrationPolicies.AwpWorker)
             .WithMetadata(new RequestSizeLimitAttribute(RuntimeReferenceTransport.MaximumBodyBytes))
             .ExcludeFromDescription();
+        endpoints.MapPost(RuntimeReferenceTransport.ResolvePath, ResolveAsync)
+            .AllowAnonymous()
+            .WithMetadata(new RequestSizeLimitAttribute(RuntimeReferenceTransport.MaximumBodyBytes))
+            .ExcludeFromDescription();
+    }
+
+    private static async Task<IResult> ResolveAsync(HttpContext context, RuntimeReferenceResolutionProof proofs,
+        IRuntimeWorkerAssignmentStore assignments, IRuntimeRunStore runs, IFlowRepository flows,
+        IRuntimeRunExecutionScope runtimeScopes, IFlowRunExecutionScope flowScopes, FlowRunService flowService,
+        RuntimeReferenceRegistry registry, IOptionsMonitor<RuntimeReferenceTransportOptions> options,
+        TimeProvider time, CancellationToken cancellationToken)
+    {
+        if (!IsInternalListener(context, options.CurrentValue)) return Results.NotFound();
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.Headers.TryGetValue(RuntimeReferenceResolutionProof.HeaderName, out var proof) || proof.Count != 1)
+            return Problem(StatusCodes.Status401Unauthorized, "reference_authentication_required");
+        if (!context.Request.HasJsonContentType())
+            return Problem(StatusCodes.Status415UnsupportedMediaType, "reference_request_invalid");
+        if (context.Request.ContentLength > RuntimeReferenceTransport.MaximumBodyBytes)
+            return Problem(StatusCodes.Status413PayloadTooLarge, "reference_limit");
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(options.CurrentValue.TimeoutSeconds), time);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        var token = deadline.Token;
+        try
+        {
+            var request = await context.Request.ReadFromJsonAsync<RuntimeReferenceResolutionRequest>(token);
+            if (request is null || request.RecipientId == Guid.Empty || !Enum.IsDefined(request.TargetKind)
+                || string.IsNullOrWhiteSpace(request.RootRunId) || request.RootRunId.Length > 256
+                || request.References is not { Count: > 0 and <= RuntimeReferenceTransport.MaximumBatchSize }
+                || request.References.Any(item => item is null || item.Handle is null || item.Handle.Length > 512
+                    || item.Field is null || item.Field.Length > 512))
+                return Problem(StatusCodes.Status400BadRequest, "reference_request_invalid");
+            if (!proofs.IsValid(request, proof[0]))
+                return Problem(StatusCodes.Status401Unauthorized, "reference_authentication_required");
+
+            var assigned = await assignments.GetByTargetExactAsync(request.Scope, request.TargetKind, request.RootRunId, token);
+            if (assigned is not { Value.CancellationRequestedAt: null, Value.State: not RuntimeAssignmentState.Cancelled })
+                return Problem(StatusCodes.Status404NotFound, "reference_unavailable");
+            var run = new RuntimeReferenceRun(request.Scope, request.RootRunId, assigned.Value.Id,
+                request.RecipientId, assigned.Value.TransientPayloads);
+            var results = new List<RuntimeReferenceResolutionResult>(request.References.Count);
+            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var item in request.References)
+            {
+                var value = (string?)null;
+                if (item.Handle.Length == 38 && item.Handle.StartsWith("[[v:", StringComparison.Ordinal)
+                    && item.Handle.EndsWith("]]", StringComparison.Ordinal) && await IsAuthorizedAsync())
+                {
+                    if (!values.TryGetValue(item.Handle, out value))
+                    {
+                        value = await registry.ResolveAsync(run, item.Handle[4..^2], token);
+                        values.Add(item.Handle, value);
+                    }
+                }
+                results.Add(new(value, value is null ? "reference_unavailable" : null));
+            }
+
+            return Results.Ok(new RuntimeReferenceResolutionResponse(results));
+
+            async Task<bool> IsAuthorizedAsync()
+            {
+                if (request.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+                {
+                    var stored = await runs.GetExactAsync(request.Scope, request.RootRunId, token);
+                    if (stored?.Value.Scope is not { } scope || scope.PrincipalId != request.RecipientId
+                        || stored.Value.Status.State == RuntimeRunState.Cancelled) return false;
+                    await runtimeScopes.ValidateReadAsync(scope with { Delegation = stored.Value.Properties.VerifiedOrigin?.Delegation }, token);
+                    return true;
+                }
+
+                var candidate = await flows.GetRunExactAsync(request.Scope, request.RootRunId, token);
+                if (candidate?.Value is not { } flow || flow.Scope.PrincipalId != request.RecipientId
+                    || flow.Status == FlowRunStatus.Cancelled) return false;
+                var reader = flow.Scope with { Delegation = flow.VerifiedOrigin?.Delegation };
+                await flowScopes.ValidateReadAsync(reader, token);
+                return await flowService.CanPresentPayloadAsync(flow, reader, token);
+            }
+        }
+        catch (Exception exception) when (exception is RuntimeRunValidationException or FlowValidationException
+            or RuntimeGovernedOperationException)
+        {
+            return Problem(StatusCodes.Status403Forbidden, "reference_unavailable");
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException)
+        {
+            return Problem(StatusCodes.Status400BadRequest, "reference_request_invalid");
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return Problem(StatusCodes.Status504GatewayTimeout, "reference_deadline_exceeded");
+        }
+    }
 
     private static async Task<IResult> RegisterAsync(HttpContext context, RuntimeWorkerDispatchService dispatch,
         RuntimeWorkerExecutionService execution, RuntimeReferenceRegistry registry, IRuntimeReferencePolicies policies,

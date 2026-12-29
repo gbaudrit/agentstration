@@ -40,7 +40,10 @@ public sealed record RuntimeReferenceRegistrationRequest(RuntimeAssignmentOwners
 public sealed record RuntimeReferenceRegistrationResponse(IReadOnlyList<string> Handles);
 
 public sealed record RuntimeReferenceResolutionRequest(ResourceScopeRef Scope, string RootRunId,
-    Guid RecipientId, IReadOnlyList<RuntimeReferenceResolutionItem> References);
+    Guid RecipientId, IReadOnlyList<RuntimeReferenceResolutionItem> References)
+{
+    public RuntimeAssignmentTargetKind TargetKind { get; init; }
+}
 
 public sealed record RuntimeReferenceResolutionItem(string Handle, string Field);
 

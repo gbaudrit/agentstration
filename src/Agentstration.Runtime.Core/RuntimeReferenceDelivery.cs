@@ -6,8 +6,17 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
+public interface IRuntimeReferenceReadTransport
+{
+    bool IsConfigured { get; }
+
+    Task<string?> ResolveValueAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
+        Guid recipient, string alias, CancellationToken cancellationToken);
+}
+
 /// <summary>Renders ordinary references into a recipient-specific response copy.</summary>
-public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, IRuntimeWorkerAssignmentStore assignments)
+public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, IRuntimeWorkerAssignmentStore assignments,
+    IRuntimeReferenceReadTransport? transport = null)
 {
     public const string UnavailableValue = "[unavailable]";
 
@@ -21,6 +30,8 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         {
             if (issuer != recipient) return null;
             await authorizeRead(cancellationToken);
+            if (transport?.IsConfigured == true)
+                return await transport.ResolveValueAsync(scope, targetKind, rootRunId, recipient, alias, cancellationToken);
             var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
             if (stored is null) return null;
             try

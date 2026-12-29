@@ -1,5 +1,6 @@
 using Agentstration.Runtime.Api.Api;
 using Agentstration.Runtime.Contracts;
+using Agentstration.Runtime.Core;
 using Microsoft.Extensions.Options;
 using Agentstration.Web;
 using Agentstration.Web.Api.Management;
@@ -17,6 +18,8 @@ public static class RuntimeApiModule
             .ValidateOnStart();
         services.AddHttpClient<RuntimeReferenceHttpClient>(client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddSingleton<RuntimeReferenceResolutionProof>();
+        services.AddTransient<IRuntimeReferenceReadTransport, RuntimeReferenceResolutionTransport>();
         return services;
     }
 
