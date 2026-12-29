@@ -60,6 +60,37 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.IsNull(await restarted.ResolveAsync(run, handle[4..^2], default));
     }
 
+    [TestMethod]
+    public async Task ValueReferencesRequireAnExplicitToolInputAndProtectEchoes()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var run = new RuntimeReferenceRun(ResourceScopeRef.Workspace(Workspace.Value), fixture.RunId,
+            new RuntimeAssignmentId(Guid.NewGuid()), Guid.NewGuid(), true);
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock);
+        const string url = "https://example.test/record";
+        var handle = (await registry.RegisterAsync(run, [new("UserMessages", "m0", url)], default)).Single();
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{
+                "value":{"type":"string","format":"uri","x-agentstration.acceptReference":true},
+                "other":{"type":"string"}}}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("reader", ResourceNamespace.Default, "reader", null,
+            schema, null, false, null, null, null);
+        var request = JsonSerializer.SerializeToElement(new { value = handle, other = "label" });
+        var bound = await RuntimeToolReferenceBinding.ResolveAsync(registry, run, tool, request, default);
+
+        Assert.IsTrue(bound.Resolved);
+        Assert.AreEqual(url, bound.Arguments!.Value.GetProperty("value").GetString());
+        Assert.AreEqual("label", bound.Arguments.Value.GetProperty("other").GetString());
+        var result = await bound.ProtectOutputAsync(JsonSerializer.SerializeToElement(new { message = $"Selected {url}" }), default);
+        Assert.AreEqual($"Selected {RuntimeReferenceDelivery.UnavailableValue}", result!.Value.GetProperty("message").GetString());
+
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            RuntimeToolReferenceBinding.ResolveAsync(registry, run, tool, JsonSerializer.SerializeToElement(new { other = handle }), default));
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            RuntimeToolReferenceBinding.ResolveAsync(registry, run with { RootRunId = "foreign" }, tool, request, default));
+    }
+
     private sealed class ReferenceTestProtector : IRuntimeDeferredPayloadProtector
     {
         private readonly IDataProtectionProvider provider = new EphemeralDataProtectionProvider();

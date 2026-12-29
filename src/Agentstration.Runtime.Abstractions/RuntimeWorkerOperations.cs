@@ -116,6 +116,7 @@ public sealed record RuntimeGovernedToolRequest(
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }
+    [JsonIgnore] public bool HasReferenceInputs { get; init; }
     public bool TransientPayloads { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)

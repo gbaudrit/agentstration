@@ -9,6 +9,7 @@ using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Schemas;
 using Agentstration.Stores;
 using Agentstration.Tools;
@@ -301,7 +302,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
 
     public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
     {
-        try { ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments)); }
+        try
+        {
+            ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments),
+                acceptsPlaceholder: RuntimeToolReferenceBinding.IsDeferredPlaceholder);
+        }
         catch (ToolInputValidationException exception)
         {
             throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
@@ -417,8 +422,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 AgentGeneration = request.Agent.Generation,
                 AgentRevisionId = request.Agent.RevisionId,
                 TransientPayloads = request.TransientPayloads,
-                HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
-                RedactFailureDetails = request.DeferredInvocationId is not null,
+                HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs || request.HasReferenceInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null || request.HasReferenceInputs,
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
                 RunDeadline = request.RunDeadline,
@@ -454,6 +459,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
             && exception is KnowledgeProjectionException or StoreException)
         {
             throw ContextUnavailable();
+        }
+        catch (Exception exception) when (request.HasReferenceInputs && exception is not OperationCanceledException)
+        {
+            throw new RuntimeGovernedOperationException("tool_reference_dispatch_failed",
+                "The Tool call with reference inputs could not be completed.");
         }
         catch (ToolInputValidationException exception)
         {

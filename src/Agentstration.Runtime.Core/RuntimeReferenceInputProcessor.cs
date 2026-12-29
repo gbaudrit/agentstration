@@ -23,6 +23,8 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
         var enabled = policy?.IssuanceEnabled == true && run is not null;
         var observation = context.Comparison;
         observation?.Begin(input, enabled, policy?.Revision ?? "");
+        var toolNames = context.Agent.Tools.ToLookup(tool => tool.Name, StringComparer.Ordinal);
+        var calls = new Dictionary<string, RuntimeExecutionToolMaterial?>(StringComparer.Ordinal);
         var messages = input.Messages.ToArray();
         for (var messageIndex = 0; messageIndex < messages.Length; messageIndex++)
         {
@@ -30,42 +32,75 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
             var contents = message.Contents.ToArray();
             for (var contentIndex = 0; contentIndex < contents.Length; contentIndex++)
             {
-                if (contents[contentIndex] is not RuntimeGovernedModelText text || message.Role != RuntimeMessageRole.User)
-                {
-                    if (message.Role == RuntimeMessageRole.Tool) observation?.Exclude(messageIndex, contentIndex);
-                    continue;
-                }
-                if (!enabled || run is null || policy is null) continue;
-
+                cancellationToken.ThrowIfCancellationRequested();
+                var content = contents[contentIndex];
                 var location = $"{context.RunId}/{context.Agent.ParticipantId}/{messageIndex}/{contentIndex}";
-                var schema = context.Agent.InputSchema;
-                var presentation = ReadPresentation(schema);
-                var format = ReadString(schema, "format");
-                IReadOnlyList<ReferenceMatch> matches;
-                try
+                if (content is RuntimeGovernedModelToolCall call && message.Role == RuntimeMessageRole.Assistant)
                 {
-                    matches = ReferenceMatcher.Match(text.Text, policy, context.UserMessageOrigin,
-                        presentation, format: format, cancellationToken: cancellationToken);
+                    var candidates = toolNames[call.Name];
+                    calls[call.CallId] = candidates.Count() == 1 && !calls.ContainsKey(call.CallId) ? candidates.First() : null;
                 }
-                catch (ReferencePolicyException failure)
+                else if (content is RuntimeGovernedModelText text && message.Role == RuntimeMessageRole.User
+                    && enabled && run is not null)
                 {
-                    throw new RuntimeGovernedOperationException(failure.Code, "The model input could not be processed safely.");
+                    var schema = context.Agent.InputSchema;
+                    contents[contentIndex] = new RuntimeGovernedModelText(await RewriteTextAsync(text.Text, schema,
+                        context.UserMessageOrigin, "", location));
                 }
-                var handles = await registry.RegisterAsync(run, matches.Select(match => new RuntimeReferenceValue(
-                    context.UserMessageOrigin.ToString(), $"{location}/{match.Start}", text.Text.Substring(match.Start, match.Length)))
-                    .ToArray(), cancellationToken);
-                var rendered = new StringBuilder(text.Text.Length);
-                var start = 0;
-                for (var index = 0; index < matches.Count; index++)
+                else if (message.Role == RuntimeMessageRole.Tool)
                 {
-                    var match = matches[index];
-                    rendered.Append(RuntimeReferenceStream.EscapeLiteral(text.Text[start..match.Start]));
-                    rendered.Append(handles[index]);
-                    observation?.Record(messageIndex, contentIndex, "", match.RuleId, handles[index]);
-                    start = match.Start + match.Length;
+                    if (content is not RuntimeGovernedModelToolResult result
+                        || !calls.TryGetValue(result.CallId, out var tool) || !HasOrdinaryOutput(tool))
+                    {
+                        observation?.Exclude(messageIndex, contentIndex);
+                        continue;
+                    }
+                    if (!enabled || run is null) continue;
+                    var value = await RuntimeReferenceJson.MapStringsAsync(result.Result, tool!.OutputSchema,
+                        async (textValue, schema, pointer, _) => await RewriteTextAsync(textValue, schema,
+                            ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}"), cancellationToken);
+                    contents[contentIndex] = result with { Result = value };
                 }
-                rendered.Append(RuntimeReferenceStream.EscapeLiteral(text.Text[start..]));
-                contents[contentIndex] = new RuntimeGovernedModelText(rendered.ToString());
+
+                async ValueTask<string> RewriteTextAsync(string value, JsonElement? schema, ReferenceOrigin origin,
+                    string pointer, string baseLocation)
+                {
+                    var presentation = ReadPresentation(RuntimeReferenceJson.ReadString(schema, "x-agentstration.presentation"));
+                    var format = RuntimeReferenceJson.ReadString(schema, "format");
+                    IReadOnlyList<ReferenceMatch> matches;
+                    try
+                    {
+                        matches = ReferenceMatcher.Match(value, policy!, origin, presentation,
+                            format: format, cancellationToken: cancellationToken);
+                    }
+                    catch (ReferencePolicyException) when (presentation != ReferencePresentation.Reference
+                        && !policy!.Rules.Any(rule => rule.Activation.Enabled && rule.Contexts[origin].Enabled
+                            && (rule.Activation.Locked || rule.Contexts[origin].Locked)))
+                    {
+                        observation?.Exclude(messageIndex, contentIndex);
+                        return RuntimeReferenceStream.EscapeLiteral(value);
+                    }
+                    catch (ReferencePolicyException failure)
+                    {
+                        throw new RuntimeGovernedOperationException(failure.Code, "The model input could not be processed safely.");
+                    }
+                    if (matches.Count == 0) return RuntimeReferenceStream.EscapeLiteral(value);
+                    var handles = await registry.RegisterAsync(run!, matches.Select(match => new RuntimeReferenceValue(
+                        origin.ToString(), $"{baseLocation}{pointer}/{match.Start}", value.Substring(match.Start, match.Length)))
+                        .ToArray(), cancellationToken);
+                    var rendered = new StringBuilder(value.Length);
+                    var start = 0;
+                    for (var index = 0; index < matches.Count; index++)
+                    {
+                        var match = matches[index];
+                        rendered.Append(RuntimeReferenceStream.EscapeLiteral(value[start..match.Start]));
+                        rendered.Append(handles[index]);
+                        observation?.Record(messageIndex, contentIndex, pointer, match.RuleId, handles[index]);
+                        start = match.Start + match.Length;
+                    }
+                    rendered.Append(RuntimeReferenceStream.EscapeLiteral(value[start..]));
+                    return rendered.ToString();
+                }
             }
             messages[messageIndex] = message with { Contents = contents };
         }
@@ -75,15 +110,14 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
         return updated;
     }
 
-    private static ReferencePresentation ReadPresentation(JsonElement? schema) =>
-        ReadString(schema, "x-agentstration.presentation") switch
-        {
-            "reference" => ReferencePresentation.Reference,
-            "value" => ReferencePresentation.Value,
-            _ => ReferencePresentation.Auto
-        };
+    private static bool HasOrdinaryOutput(RuntimeExecutionToolMaterial? tool) => tool is
+        { KnowledgeDataSource: null, BoundExposure: null, UsesDataSourceQueryCursor: false }
+        && tool.ProviderId != RuntimeArtifactProcessingTools.Provider;
 
-    private static string? ReadString(JsonElement? schema, string name) =>
-        schema is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out var value)
-            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static ReferencePresentation ReadPresentation(string? value) => value switch
+    {
+        "reference" => ReferencePresentation.Reference,
+        "value" => ReferencePresentation.Value,
+        _ => ReferencePresentation.Auto
+    };
 }
