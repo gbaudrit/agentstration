@@ -1,0 +1,80 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<p class="reference-help">@T("ReferencedValuesHelp")</p>
+<table class="reference-table">
+    <thead>
+        <tr>
+            <th scope="col">@T("CompareLocation")</th>
+            <th scope="col">@T("ReferenceOriginal")</th>
+        </tr>
+    </thead>
+    <tbody>
+        @for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            var position = index;
+            var open = expanded.Contains(position);
+            var id = FormattableString.Invariant($"{idPrefix}-{index}");
+            <tr class="reference-entry" data-expanded="@open.ToString().ToLowerInvariant()">
+                <th scope="row">
+                    <button class="reference-toggle" type="button" aria-expanded="@(open ? "true" : "false")"
+                            aria-controls="@id" @onclick="() => Toggle(position)">
+                        <TablerIcon Name="@(open ? "chevron-down" : "chevron-right")" />
+                        <code>@Location(row.Path)</code>
+                    </button>
+                </th>
+                <td>
+                    @if (row.Original is { } original)
+                    {
+                        <pre tabindex="0">@original</pre>
+                    }
+                    else
+                    {
+                        <span class="reference-unavailable"><TablerIcon Name="eye-off" />@T("CompareValueUnavailable")</span>
+                    }
+                </td>
+            </tr>
+            <tr class="reference-detail" id="@id" hidden="@(!open)">
+                <th scope="row">@T("ReferenceSent")</th>
+                <td>
+                    @if (open)
+                    {
+                        <ul>
+                            @foreach (var value in row.Values)
+                            {
+                                <li><ModelInputReferenceBadge Value="@value" /></li>
+                            }
+                        </ul>
+                    }
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ModelInputField> Fields { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<CapturedReference> Unpaired { get; set; } = [];
+
+    private sealed record ReferenceRow(string? Path, string? Original, IReadOnlyList<string> Values);
+
+    private readonly string idPrefix = $"model-reference-{Guid.NewGuid():N}";
+    private readonly HashSet<int> expanded = [0];
+    private IReadOnlyList<ReferenceRow> rows = [];
+
+    protected override void OnParametersSet()
+    {
+        rows = Fields.Select(field => new ReferenceRow(field.Path, field.Before, field.References))
+            .Concat(Unpaired.GroupBy(item => item.Path, StringComparer.Ordinal).Select(group =>
+                new ReferenceRow(group.Key, null, group.Select(item => item.Alias).Distinct(StringComparer.Ordinal).ToArray())))
+            .ToArray();
+    }
+
+    private void Toggle(int index)
+    {
+        if (!expanded.Remove(index)) expanded.Add(index);
+    }
+
+    private string Location(string? path) => path is null ? T("CaptureLocation") : path.Length == 0 ? T("CompareRoot") : path;
+    private string T(string key) => Localizer[key];
+}

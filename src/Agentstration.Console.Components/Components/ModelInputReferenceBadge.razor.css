@@ -1,0 +1,16 @@
+.reference-marker {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+    vertical-align: middle;
+}
+.reference-marker > code {
+    min-width: 0;
+    padding: .3rem .5rem;
+    border-radius: var(--radius-sm);
+    background: var(--color-action-primary-soft);
+    color: var(--primary);
+    overflow-wrap: anywhere;
+    font: 650 .82rem/1.35 var(--font-mono);
+}

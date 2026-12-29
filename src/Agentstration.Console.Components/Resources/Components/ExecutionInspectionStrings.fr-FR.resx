@@ -110,4 +110,23 @@
   <data name="CompareChanges" xml:space="preserve"><value>Modifications ({0})</value></data>
   <data name="CompareLater" xml:space="preserve"><value>Un autre processeur a ensuite modifié ce contenu.</value></data>
   <data name="CompareNotRetained" xml:space="preserve"><value>Aucune comparaison enregistrée pour cet appel.</value></data>
+  <data name="ReplacementCount" xml:space="preserve"><value>{0} remplacements</value></data>
+  <data name="CompareTotalGain" xml:space="preserve"><value>Gain total {0} caractères</value></data>
+  <data name="ComparePartialLabel" xml:space="preserve"><value>Comparaison partielle</value></data>
+  <data name="CompareChangedFields" xml:space="preserve"><value>Champs modifiés</value></data>
+  <data name="CompareAllMessages" xml:space="preserve"><value>Tous les messages</value></data>
+  <data name="CompareLocation" xml:space="preserve"><value>Emplacement</value></data>
+  <data name="CompareRoot" xml:space="preserve"><value>Valeur entière</value></data>
+  <data name="CaptureLocation" xml:space="preserve"><value>Capture</value></data>
+  <data name="CompareGain" xml:space="preserve"><value>Gain</value></data>
+  <data name="CompareGainHelp" xml:space="preserve"><value>L’écart en caractères est positif quand la valeur envoyée est plus courte. Le total porte sur les modifications affichées.</value></data>
+  <data name="CompareGainPartial" xml:space="preserve"><value>Le total porte sur les champs dont les deux valeurs sont disponibles.</value></data>
+  <data name="CompareNoFields" xml:space="preserve"><value>Ouvrez Tous les messages pour voir les différences conservées. Aucun remplacement par champ n’a été enregistré.</value></data>
+  <data name="CompareValueUnavailable" xml:space="preserve"><value>Valeur indisponible</value></data>
+  <data name="CompareFullPart" xml:space="preserve"><value>Afficher le contenu complet</value></data>
+  <data name="CompareEvidence" xml:space="preserve"><value>Détails de l’appel au modèle</value></data>
+  <data name="ReferencedValues" xml:space="preserve"><value>Valeurs référencées</value></data>
+  <data name="ReferencedValuesHelp" xml:space="preserve"><value>Les valeurs d’origine sont affichées si elles ont été conservées avant remplacement et si vos droits y donnent accès.</value></data>
+  <data name="ReferenceOriginal" xml:space="preserve"><value>Valeur d’origine</value></data>
+  <data name="ReferenceSent" xml:space="preserve"><value>Référence envoyée</value></data>
 </root>

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Console;
@@ -303,7 +304,8 @@ public sealed class ExecutionInspectionTests
         rendered.Find("dialog header button").Click();
         rendered.FindAll(".tool-response-viewer button")[0].Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.PromptRequest);
-        Assert.Contains("Prompt sent to the model", rendered.Find("dialog h2").TextContent);
+        Assert.AreEqual("View data", rendered.Find("dialog h2").TextContent);
+        Assert.Contains("Prompt sent to the model", rendered.Find("dialog header p").TextContent);
     }
 
     [TestMethod]
@@ -494,8 +496,13 @@ public sealed class ExecutionInspectionTests
             Assert.AreEqual((run.ExecutionScopeRef, run.Id, call.Id), audit.ModelRequest);
             Assert.Contains(before, activity.Find("dialog").TextContent);
             Assert.Contains(partial, activity.Find("dialog").TextContent);
-            Assert.HasCount(2, activity.FindAll("dialog li mark"));
+            Assert.HasCount(1, activity.FindAll("dialog .comparison-field-table tbody tr"));
             Assert.Contains("example.test", activity.Find("dialog pre").TextContent);
+            activity.FindAll(".comparison-tabs button")[1].Click();
+            Assert.IsEmpty(activity.FindAll(".comparison-field-table"));
+            Assert.Contains("example.test", activity.Find("dialog pre").TextContent);
+            Assert.HasCount(2, activity.FindAll(".comparison-change-list li"));
+            Assert.Contains("builtin.url", activity.Find(".comparison-change-list").TextContent);
             activity.Find("dialog button.icon-button").Click();
             Assert.DoesNotContain("example.test", activity.Markup);
             causal.Find(".response-trigger").Click();
@@ -507,9 +514,102 @@ public sealed class ExecutionInspectionTests
         finally { CultureInfo.CurrentUICulture = previousCulture; }
     }
 
+    [TestMethod]
+    public void ComparisonShowsNestedFieldsAndSignsTheNetCharacterGain()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var part = new ModelInputComparisonPart(2, 0, "tool", "call-1",
+            """{"values":[{"key/name":"123456789012345","emoji":"🙂"}]}""",
+            """{"values":[{"key/name":"[[v:1]]","emoji":"[[v:2]]"}]}""",
+            [new("/values/0/key~1name", "long", "[[v:1]]"), new("/values/0/emoji", "short", "[[v:2]]"),
+                new("/missing", "unknown", "[[v:3]]")]);
+        var rendered = context.Render<ModelComparisonDetail>(parameters => parameters
+            .Add(value => value.Comparison, new(Guid.NewGuid(), null, true, "v1", true, false, false, [part])));
+
+        var rows = rendered.FindAll("tbody tr");
+        Assert.HasCount(3, rows);
+        Assert.Contains("/values/0/key~1name", rows[0].TextContent);
+        Assert.Contains("+8", rows[0].TextContent);
+        Assert.Contains("-6", rows[1].TextContent);
+        Assert.Contains("Valeur indisponible", rows[2].TextContent);
+        Assert.Contains("+2", rendered.Find("[data-testid=comparison-gain-total]").TextContent);
+        Assert.Contains("Comparaison partielle", rendered.Markup);
+        Assert.IsFalse(rendered.Find(".comparison-disclosure").HasAttribute("open"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CaptureKeepsItsDefaultAndOnlyShowsOriginalsFromTheMatchingLane(bool prompt)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        const string first = "[[v:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]]";
+        const string other = "[[d:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/v]]";
+        var value = new { visible = first };
+        var sent = JsonSerializer.Serialize(value);
+        var capture = prompt
+            ? JsonSerializer.Serialize(new { messages = new[] { new { role = "user", content = new[] { sent, other } } } })
+            : JsonSerializer.Serialize(new[] { new { callId = "tool-1", result = value } });
+        var audit = new CaptureClient(new(capture, capture.Length))
+        {
+            ComparisonParts =
+            [
+                new(0, 0, "user", null, """{"visible":"prompt-original"}""", sent, [new("/visible", "rule", first)]),
+                new(1, 0, "tool", "tool-1", """{"visible":"tool-original"}""", sent, [new("/visible", "rule", first)]),
+                new(2, 0, "tool", "other-tool", """{"visible":"unrelated-original"}""", sent, [new("/visible", "rule", first)])
+            ]
+        };
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+        var rendered = context.Render<ToolResponseViewer>(parameters => parameters
+            .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+            .Add(value => value.Scope, ResourceScopeRef.Instance)
+            .Add(value => value.RunId, "run-1")
+            .Add(value => value.ModelCallId, Guid.NewGuid())
+            .Add(value => value.ShowPrompt, prompt)
+            .Add(value => value.CompactTrigger, true));
+
+        rendered.Find(".response-trigger").Click();
+        Assert.AreEqual(1, audit.Reads);
+        Assert.Contains(first, rendered.Find("pre").TextContent);
+        Assert.Contains("Copy raw text", rendered.Find(".response-actions").TextContent);
+        Assert.Contains("Download capture", rendered.Find(".response-actions").TextContent);
+        rendered.FindAll(".capture-tabs button")[1].Click();
+        Assert.AreEqual(2, audit.Reads);
+        var references = rendered.Find("[data-testid=captured-references]").TextContent;
+        Assert.Contains(prompt ? "prompt-original" : "tool-original", references);
+        Assert.Contains(prompt ? "/messages/0/content/0/visible" : "/0/result/visible", references);
+        Assert.DoesNotContain(prompt ? "tool-original" : "prompt-original", references);
+        Assert.DoesNotContain("unrelated-original", references);
+        if (prompt) Assert.Contains("Value unavailable", references);
+        Assert.DoesNotContain("Copy raw text", rendered.Find("dialog").TextContent);
+        var disclosures = rendered.FindAll(".reference-toggle");
+        Assert.AreEqual("true", disclosures[0].GetAttribute("aria-expanded"));
+        Assert.AreEqual(first, rendered.Find(".reference-marker code").GetAttribute("title"));
+        disclosures[0].Click();
+        Assert.IsEmpty(rendered.FindAll(".reference-marker"));
+        if (prompt)
+        {
+            rendered.FindAll(".reference-toggle")[1].Click();
+            Assert.AreEqual(other, rendered.Find(".reference-marker code").GetAttribute("title"));
+        }
+
+        rendered.FindAll(".capture-tabs button")[0].Click();
+        Assert.Contains(first, rendered.Find("pre").TextContent);
+        rendered.Find("dialog header button").Click();
+        rendered.Find(".response-trigger").Click();
+        Assert.Contains(first, rendered.Find("pre").TextContent);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=captured-references]"));
+    }
+
     private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
     {
         public int Reads { get; private set; }
+        public IReadOnlyList<ModelInputComparisonPart>? ComparisonParts { get; init; }
         public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }
 
         public (ResourceScopeRef Scope, string Run, Guid Call) ModelRequest { get; private set; }
@@ -531,6 +631,7 @@ public sealed class ExecutionInspectionTests
             ModelRequest = (scopeRef, runId, modelCallId);
             ModelInputChange match = new("", "builtin.url", "[[v:18]]");
             return Task.FromResult(new ModelInputComparison(modelCallId, Guid.NewGuid(), true, "v1", true, false, false,
+                ComparisonParts ??
                 [new(0, 0, "user", null, "https://example.test/a https://example.test/a", "[[v:18]] [[v:18]]", [match, match])]));
         }
 
