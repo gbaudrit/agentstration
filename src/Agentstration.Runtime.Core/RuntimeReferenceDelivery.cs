@@ -38,7 +38,7 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         {
             if (issuer != recipient) return null;
             await authorizeRead(cancellationToken);
-            if (transport?.IsConfigured == true)
+            if (!document && transport?.IsConfigured == true)
                 return await transport.ResolveValueAsync(scope, targetKind, rootRunId, recipient, alias, cancellationToken);
             var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
             if (stored is null) return null;

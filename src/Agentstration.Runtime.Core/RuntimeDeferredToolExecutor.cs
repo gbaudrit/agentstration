@@ -149,8 +149,7 @@ public sealed class RuntimeDeferredToolExecutor(
             exposeQueryDiagnostic = provider is null && (tool.UsesDataSourceQueryCursor || tool.KnowledgeDataSource is not null);
             EnsureAttemptActive();
             var binding = await RuntimeToolReferenceBinding.ResolveAsync(references,
-                new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads),
-                tool, arguments, executionToken);
+                RuntimeReferenceRun.Authorized(assignment, material), tool, arguments, executionToken);
             EnsureAttemptActive();
             using var nativeRead = RuntimeDocumentReadCapture.Begin();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(

@@ -80,27 +80,17 @@ public sealed partial class KnowledgeProtectedFragments
         if (!read.CanDisclose || read.Principal != recipient || !read.Occurrences.Any(o => o.Name == fragment)) return null;
         try
         {
-            // Resolve against the live recipient context, never a reconstructed privileged principal.
             using var scope = services.CreateScope();
-            var provider = scope.ServiceProvider;
-            var caller = provider.GetRequiredService<ICurrentRequestContext>();
-            if (!caller.IsInitialized || caller.Current.PrincipalId != recipient ||
-                caller.Current.WorkspaceId != read.Workspace || caller.Current.TenantId != read.Tenant ||
-                caller.AccessMode != ControlPlaneAccessMode.Workspace) return null;
-            var id = new ProjectionId(read.Source, ResourceNamespace.Parse(read.Namespace), ResourceScopeRef.Parse(read.SourceScope));
-            var source = (await provider.GetRequiredService<ProjectionCompositionService>().ResolveForUseAsync(
-                id, ResourceScopeRef.Workspace(read.Workspace), ct)).Value;
+            var authority = scope.ServiceProvider.GetRequiredService<IKnowledgeFragmentAuthority>();
+            if (await authority.AuthorizeAsync(read, recipient, ct) is not { } allowed) return null;
+            var (source, snapshot) = allowed;
             if (source.Uid != read.SourceUid) return null;
-            var snapshot = await provider.GetRequiredService<KnowledgeSnapshotService>()
-                .ResolveForRetrievalAsync(id, read.Snapshot, ct);
             if (snapshot.Uid != read.SnapshotUid || snapshot.Name != read.Snapshot ||
                 snapshot.ScopeRef != ResourceScopeRef.Workspace(read.Workspace) ||
                 snapshot.KnowledgeSourceUid != read.SourceUid) return null;
             var artifact = snapshot.Artifacts.SingleOrDefault(a => a.ArtifactId == read.ArtifactId);
             if (artifact?.ProtectedFragments is not { } receipt || receipt.Id != read.MappingId ||
                 receipt.RuleId != read.RuleId || artifact.Sha256 != read.Sha256) return null;
-            // An earlier excerpt is not proof of present permission to read the retained content.
-            _ = await provider.GetRequiredService<IKnowledgeSnapshotContentReader>().ReadAsync(snapshot, artifact, ct);
             var map = await LoadAsync(snapshot, artifact, ct);
             var marker = $"[[d:/{fragment}]]";
             if (!map.Occurrences.Any(o => o.Name == fragment && o.Start >= read.Start && o.Start + marker.Length <= read.End)
@@ -113,5 +103,32 @@ public sealed partial class KnowledgeProtectedFragments
             // Missing, retired, inaccessible and corrupt publications all have the same masked presentation.
             return null;
         }
+    }
+}
+
+public sealed record AuthorizedFragmentDocument(ProjectionResource Source, KnowledgeSnapshotResource Snapshot);
+public interface IKnowledgeFragmentAuthority
+{
+    Task<AuthorizedFragmentDocument?> AuthorizeAsync(RuntimeDocumentRead read, Guid recipient, CancellationToken ct);
+}
+
+internal sealed class KnowledgeFragmentAuthority(ICurrentRequestContext caller, ProjectionCompositionService sources,
+    KnowledgeSnapshotService snapshots, IKnowledgeSnapshotContentReader content) : IKnowledgeFragmentAuthority
+{
+    public async Task<AuthorizedFragmentDocument?> AuthorizeAsync(RuntimeDocumentRead read, Guid recipient, CancellationToken ct)
+    {
+        if (!caller.IsInitialized || caller.Current.PrincipalId != recipient ||
+            caller.Current.WorkspaceId != read.Workspace || caller.Current.TenantId != read.Tenant ||
+            caller.AccessMode != ControlPlaneAccessMode.Workspace) return null;
+        var id = new ProjectionId(read.Source, ResourceNamespace.Parse(read.Namespace), ResourceScopeRef.Parse(read.SourceScope));
+        var source = (await sources.ResolveForUseAsync(id, ResourceScopeRef.Workspace(read.Workspace), ct)).Value;
+        if (source.Uid != read.SourceUid) return null;
+        var snapshot = await snapshots.ResolveForRetrievalAsync(id, read.Snapshot, ct);
+        if (snapshot.Uid != read.SnapshotUid) return null;
+        await snapshots.EnsureNewReadAllowedAsync(source, snapshot, ct);
+        var artifact = snapshot.Artifacts.SingleOrDefault(a => a.ArtifactId == read.ArtifactId);
+        if (artifact?.ProtectedFragments?.Id != read.MappingId || artifact.Sha256 != read.Sha256) return null;
+        _ = await content.ReadAsync(snapshot, artifact, ct);
+        return new(source, snapshot);
     }
 }

@@ -6,14 +6,27 @@ using Agentstration.Runtime.Abstractions;
 namespace Agentstration.Runtime.Core;
 
 public sealed record RuntimeReferenceRun(
-    ResourceScopeRef Scope, string RootRunId, RuntimeAssignmentId AssignmentId, Guid PrincipalId, bool TransientPayloads);
+    ResourceScopeRef Scope, string RootRunId, RuntimeAssignmentId AssignmentId, Guid PrincipalId, bool TransientPayloads)
+{
+    internal RuntimeRunScope? Execution { get; init; }
+
+    internal static RuntimeReferenceRun Authorized(RuntimeWorkerAssignment assignment, RuntimeExecutionMaterial material) =>
+        new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads)
+        {
+            Execution = new(material.TenantId, material.WorkspaceId, material.PrincipalId)
+            {
+                LogicalScopeRef = material.LogicalScopeRef,
+                Delegation = material.VerifiedOrigin?.Delegation
+            }
+        };
+}
 
 public sealed record RuntimeReferenceValue(string Origin, string Location, string Value);
 
 /// <summary>Stores ordinary values in the exact Run and owner that supplied them.</summary>
 public sealed partial class RuntimeReferenceRegistry(
     IRuntimeExecutionStateStore states, IRuntimeDeferredPayloadProtector protector, TimeProvider timeProvider,
-    IRuntimeDocumentDisclosure? documents = null)
+    IRuntimeDocumentDisclosure? documents = null, IRuntimeRunExecutionScope? executionScopes = null)
 {
     private const string StateType = "runtime-references";
     private const string StateId = "values";

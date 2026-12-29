@@ -75,6 +75,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton(context.Options.KnowledgeAccess);
         services.AddSingleton<KnowledgeAccessService>();
         services.AddSingleton<KnowledgeProtectedFragments>();
+        services.AddSingleton<IKnowledgeFragmentAuthority, KnowledgeFragmentAuthority>();
         services.AddSingleton<Agentstration.Runtime.Core.IRuntimeDocumentDisclosure>(provider =>
             provider.GetRequiredService<KnowledgeProtectedFragments>());
         services.AddSingleton<KnowledgeToolMetadataService>();

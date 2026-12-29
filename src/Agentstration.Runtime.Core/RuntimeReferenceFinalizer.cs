@@ -30,8 +30,7 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
         try
         {
             var material = await materials.ResolveAsync(assignment, token);
-            var run = new RuntimeReferenceRun(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id,
-                material.PrincipalId, assignment.TransientPayloads);
+            var run = RuntimeReferenceRun.Authorized(assignment, material);
             var candidate = Candidate(assignment, command);
             var schema = (material as RuntimeDirectAgentExecutionMaterial)?.Agent.OutputSchema;
             var validateContract = ReferencePresentationSchema.HasReferenceFields(schema, includePresentation: true);

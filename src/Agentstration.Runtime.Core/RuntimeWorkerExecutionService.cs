@@ -338,8 +338,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var assigned = authorization.Assignment;
         var binding = await RuntimeToolReferenceBinding.ResolveAsync(references,
-            new(assigned.ExecutionScopeRef, assigned.TargetRunId, assigned.Id, material.PrincipalId, assigned.TransientPayloads),
-            tool, arguments, lease.Token);
+            RuntimeReferenceRun.Authorized(assigned, material), tool, arguments, lease.Token);
         var capture = RuntimeToolCapturePolicy.Resolve(material, assigned.TransientPayloads);
         using var nativeRead = RuntimeDocumentReadCapture.Begin();
         var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(

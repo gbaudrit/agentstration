@@ -135,6 +135,13 @@ public sealed partial class RuntimeReferenceRegistry
         var fragment = reference[33..];
         if (read is not { CanDisclose: true } || read.Principal != run.PrincipalId ||
             run.Scope != ResourceScopeRef.Workspace(read.Workspace) || !read.Occurrences.Any(o => o.Name == fragment)) return null;
+        if (run.Execution is not { } execution)
+            return await documents.ResolveAsync(read, fragment, recipient, destinationTool, ct);
+        // Only server-authorized assignment material can enter a scope. A document alias supplies no credentials.
+        if (executionScopes is null || execution.ScopeRef != run.Scope || execution.AccessScopeRef != run.Scope ||
+            execution.PrincipalId != recipient || execution.TenantId != read.Tenant) return null;
+        await executionScopes.ValidateAsync(execution, ct);
+        using var active = executionScopes.Enter(execution);
         return await documents.ResolveAsync(read, fragment, recipient, destinationTool, ct);
     }
 }
