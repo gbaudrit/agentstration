@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
@@ -8,7 +7,6 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Storage.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Application.Tests;
@@ -21,7 +19,7 @@ public sealed partial class FlowTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            var trace = new MetricReadTrace();
+            var trace = new FlowCommandInterceptor();
             ServiceProvider Open()
             {
                 var services = new ServiceCollection();
@@ -88,16 +86,16 @@ public sealed partial class FlowTests
             await using var restarted = Open();
             var agents = restarted.GetRequiredService<IRuntimeRunStore>();
             var repository = restarted.GetRequiredService<IFlowRepository>();
-            trace.Reads.Clear();
+            trace.Reset();
             var agentMetrics = await agents.ReadMetricsExactAsync(scope, id, default);
             var flowMetrics = await repository.ReadMetricsExactAsync(scope, id, default);
             Assert.IsTrue(agentMetrics.IsComplete && flowMetrics.IsComplete);
             Assert.AreEqual(call.Id, agentMetrics.Observations.Single().ModelCall!.Id);
             Assert.AreEqual(call.Id, FlowModelCall.Read(flowMetrics.Observations.Single())!.Id);
-            Assert.HasCount(2, trace.Reads);
-            Assert.Contains("RuntimeExecutionStates", trace.Reads[0]);
-            Assert.Contains("FlowResources", trace.Reads[1]);
-            Assert.IsTrue(trace.Reads.All(sql => sql.Contains(ExecutionMetricCursor.Kind, StringComparison.Ordinal)));
+            Assert.HasCount(2, trace.CommandTexts);
+            Assert.Contains("RuntimeExecutionStates", trace.CommandTexts[0]);
+            Assert.Contains("FlowResources", trace.CommandTexts[1]);
+            Assert.IsTrue(trace.CommandTexts.All(sql => sql.Contains(ExecutionMetricCursor.Kind, StringComparison.Ordinal)));
             Assert.IsEmpty((await agents.ReadMetricsExactAsync(otherScope, id, default)).Observations);
             Assert.IsEmpty((await repository.ReadMetricsExactAsync(otherScope, id, default)).Observations);
 
@@ -119,18 +117,6 @@ public sealed partial class FlowTests
         finally
         {
             directory.Delete(recursive: true);
-        }
-    }
-
-    private sealed class MetricReadTrace : DbCommandInterceptor
-    {
-        public List<string> Reads { get; } = [];
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
-            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            Reads.Add(command.CommandText);
-            return ValueTask.FromResult(result);
         }
     }
 }
