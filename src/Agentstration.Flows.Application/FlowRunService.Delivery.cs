@@ -9,11 +9,18 @@ public interface IFlowRunPayloadAccess
     Task<bool> CanReadAsync(ResourceAddress owner, string flowRunId, FlowRunScope reader, CancellationToken cancellationToken);
 }
 
+public interface IFlowRunOutputPresentation
+{
+    Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken);
+    Task DeleteAsync(FlowRun run, CancellationToken cancellationToken);
+}
+
 public sealed partial class FlowRunService
 {
     public async Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken)
     {
-        if (await CanPresentPayloadAsync(run, reader, cancellationToken)) return run;
+        if (await CanPresentPayloadAsync(run, reader, cancellationToken))
+            return outputPresentation is null ? run : await outputPresentation.PresentAsync(run, reader, cancellationToken);
         return run with
         {
             PayloadRedacted = true,

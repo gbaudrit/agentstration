@@ -38,7 +38,9 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<IRuntimeReferencePolicies, RuntimeReferencePolicies>();
         services.AddSingleton<RuntimeModelInputPipeline>();
         services.AddSingleton<RuntimeReferenceRegistry>();
+        services.AddSingleton<IRuntimeModelInputProcessor, RuntimeReferenceInputProcessor>();
         services.AddSingleton<RuntimeReferenceDelivery>();
+        services.AddSingleton<IFlowRunOutputPresentation, FlowRunReferencePresentation>();
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
         services.AddSingleton<RuntimeFlowCollectionTraversal>();

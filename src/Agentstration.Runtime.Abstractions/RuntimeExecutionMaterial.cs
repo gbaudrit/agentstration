@@ -154,6 +154,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PersistModelInputBeforeReplacement { get; init; }
     public bool HasSecretInputs { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasProtectedPayloads { get; init; }
     public InvocationDataContracts? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }

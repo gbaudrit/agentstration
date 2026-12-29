@@ -85,9 +85,12 @@ internal sealed class BodyCapture(int maximumBytes)
 
     private static bool IsRuntimePayloadPath(string path) =>
         path.StartsWith("/api/internal/runtime/v1/references", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/awp/v1/assignments", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/runtime/runs", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/flowRuns", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/api/flows/", StringComparison.OrdinalIgnoreCase)
+        || (path.StartsWith("/api/flows/", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/namespaces/", StringComparison.OrdinalIgnoreCase)
+                && path.Contains("/flows/", StringComparison.OrdinalIgnoreCase))
             && path.Contains("/runs", StringComparison.OrdinalIgnoreCase);
 
     private static void Redact(Utf8JsonWriter writer, JsonElement element)

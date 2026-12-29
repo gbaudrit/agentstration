@@ -72,7 +72,15 @@ public sealed class RuntimeRunService(
             }
             else if (item.Sequence > afterSequence)
             {
-                yield return item;
+                if (output is not null && item.Kind == RuntimeRunEventKind.RunCompleted && item.State == RuntimeRunState.Succeeded)
+                {
+                    var tail = await output.ReadAsync("", final: true, cancellationToken);
+                    yield return tail.Length == 0 ? item : item with { ResponseTail = tail };
+                }
+                else
+                {
+                    yield return item;
+                }
             }
         }
     }

@@ -111,6 +111,7 @@ public sealed class AgentRunnerState
     {
         if (!AddEvent(runEvent)) return;
         if (runEvent.Kind == RuntimeRunEventKind.ResponseDelta && runEvent.Content is not null) Response += runEvent.Content;
+        if (runEvent.ResponseTail is { } tail) Response += tail;
         if (runEvent.State is { } state) State = state;
     }
 

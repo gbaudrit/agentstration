@@ -269,10 +269,15 @@ public sealed partial class RuntimeWorkerExecutionService(
             ? new RuntimeModelInputObservation(options, modelCaptureOptions?.MaximumResponseLength ?? 65_536) : null;
         if (modelInputs is not null)
         {
-            var context = new RuntimeModelInputContext(assignment.ExecutionScopeRef, material.PrincipalId, material.RunId,
+            var context = new RuntimeModelInputContext(material.LogicalScopeRef ?? assignment.ExecutionScopeRef, material.PrincipalId, material.RunId,
                 assignment.TargetRunId, turn.Id, turn.AttemptId, turn.StepExecutionId, agent, assignment.TransientPayloads)
             {
-                Comparison = comparison
+                Comparison = comparison,
+                ReferenceRun = flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
+                    && agent.OutputSchema is null && agent.OutputContract is null
+                    ? new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads)
+                    : null,
+                UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs
             };
             input = await modelInputs.ProcessAsync(input, context, cancellationToken);
         }
@@ -337,7 +342,9 @@ public sealed partial class RuntimeWorkerExecutionService(
     }
 
     private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
-        !assignment.TransientPayloads && material is not RuntimeRootFlowExecutionMaterial { HasSecretInputs: true };
+        !assignment.TransientPayloads
+        && material is not (RuntimeRootFlowExecutionMaterial { HasSecretInputs: true }
+            or RuntimeRootFlowExecutionMaterial { HasProtectedPayloads: true });
 
     private static RuntimeExecutionOptions FlowModelOptions(RuntimeRootFlowExecutionMaterial? flow) => new()
     {

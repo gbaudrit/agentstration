@@ -197,6 +197,8 @@ public sealed record RuntimeRunEvent : IExecutionCausalEvidenceRecord
     public string? Step { get; init; }
     public string? Message { get; init; }
     public string? Content { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ResponseTail { get; init; }
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }

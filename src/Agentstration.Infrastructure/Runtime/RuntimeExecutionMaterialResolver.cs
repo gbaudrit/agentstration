@@ -385,8 +385,25 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
             PersistModelInputBeforeReplacement = run.PersistModelInputBeforeReplacement,
-            HasSecretInputs = run.SecretInputs.Count > 0
+            HasSecretInputs = run.SecretInputs.Count > 0,
+            HasProtectedPayloads = await HasProtectedPayloadsAsync(run, cancellationToken)
         };
+    }
+
+    private async Task<bool> HasProtectedPayloadsAsync(FlowRun run, CancellationToken cancellationToken)
+    {
+        for (var depth = 0; depth <= 64; depth++)
+        {
+            if (run.ProtectedPayloadOwner is not null
+                || run.WorkItemResourceId?.StartsWith("knowledge-projection:", StringComparison.Ordinal) == true)
+                return true;
+            if (run.ParentFlowRunId is not { } parent) return false;
+            var stored = await flowRuns.GetRunExactAsync(run.ExecutionScopeRef, parent, cancellationToken);
+            if (stored is null) return true;
+            run = stored.Value;
+        }
+
+        return true;
     }
 
     private static bool BelongsToAssignment(RuntimeWorkerAssignment assignment, FlowRun run) =>

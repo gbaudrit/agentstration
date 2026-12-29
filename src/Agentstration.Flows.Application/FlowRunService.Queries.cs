@@ -37,6 +37,8 @@ public sealed partial class FlowRunService
         foreach (var guard in runDeletionGuards)
             await guard.ValidateDeleteAsync(scope.ScopeRef, runId, cancellationToken);
         await repository.DeleteRunExactAsync(scope.ScopeRef, runId, expectedETag, cancellationToken);
+        if (outputPresentation is not null)
+            await outputPresentation.DeleteAsync(stored.Value, cancellationToken);
     }
 
     public async Task<IReadOnlyList<StoredInputRequest>> ListInputsAsync(
