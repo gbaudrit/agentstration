@@ -102,11 +102,11 @@
     {
         var previousId = renderedItemId;
         renderedItemId = Item?.Id;
-        if (previousId is null || renderedItemId is null || previousId == renderedItemId)
+        if (renderedItemId is null || previousId == renderedItemId)
             return;
 
         module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/resource-ui.js");
-        await module.InvokeVoidAsync("scrollToTop", readingArea);
+        await module.InvokeVoidAsync("updateNotificationReader", readingArea);
     }
 
     public async ValueTask DisposeAsync()

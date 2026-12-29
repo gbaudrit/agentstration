@@ -84,6 +84,8 @@ public sealed class MainLayoutPlatformStatusTests
         using var culture = new CultureScope(locale);
         using var context = CreateContext(out _);
         context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var reader = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-ui.js");
+        int ReaderUpdates() => reader.Invocations.Count(call => call.Identifier == "updateNotificationReader");
         var source = new CategorizedNotificationSource();
         context.Services.AddSingleton<IConsoleNotificationSource>(source);
         var rendered = RenderAgentsRoute(context);
@@ -141,9 +143,16 @@ public sealed class MainLayoutPlatformStatusTests
         StringAssert.Contains(clipboard, "/flows/backup?context=%2Finstance#overview");
         StringAssert.Contains(clipboard, "/flow-runs/daily-backup");
 
+        Assert.HasCount(2, rendered.FindAll(".reader-actions a"));
+        Assert.AreEqual(2, ReaderUpdates());
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         rendered.WaitForAssertion(() =>
         {
+            Assert.IsEmpty(rendered.FindAll(".reader-actions a"));
+            var content = rendered.Find(".reader-content");
+            Assert.AreEqual("0", content.GetAttribute("tabindex"));
+            Assert.AreEqual(rendered.Find(".reader-content h2").Id, content.GetAttribute("aria-labelledby"));
+            Assert.AreEqual(3, ReaderUpdates());
             Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
             Assert.IsEmpty(rendered.FindAll(".reader-content .notice-initiator"));
             Assert.IsFalse(rendered.FindComponent<CopyableValue>().Instance.Value!.Contains(initiator, StringComparison.Ordinal));
@@ -152,6 +161,7 @@ public sealed class MainLayoutPlatformStatusTests
         });
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
+        Assert.AreEqual(3, ReaderUpdates());
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowLeft" });
         Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
         rendered.FindAll(".reader-actions a").Single(link => link.TextContent.Trim() == execution).Click();
