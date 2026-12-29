@@ -792,6 +792,7 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("matched", ExecutionMetricCoverage.Complete)]
     [DataRow("swapped", ExecutionMetricCoverage.Partial)]
     [DataRow("sibling", ExecutionMetricCoverage.Partial)]
+    [DataRow("siblingTurn", ExecutionMetricCoverage.Partial)]
     public async Task FlowModelCallsMustAgreeWithTheirTurnCoordinates(string scenario, ExecutionMetricCoverage expected)
     {
         var scope = Run().Scope;
@@ -809,16 +810,21 @@ public sealed partial class ToolExecutionLifecycleTests
             Usage = usage
         };
         var flow = ToolFlow(scope, step) with { Steps = [step, step with { StepName = "check", UsageStepExecutionId = second }] };
+        var siblingTurn = Guid.NewGuid();
+        var siblingStep = Guid.NewGuid();
         var assignments = FlowAssignment(scope, flow,
-            [new(turn, flow.Id, scenario == "swapped" ? second : first), new(other, flow.Id, scenario == "swapped" ? first : second)],
-            [new(first, flow.Id, "collect"), new(second, scenario == "sibling" ? "child" : flow.Id, "check")]);
+            [new(turn, flow.Id, scenario == "swapped" ? second : first), new(other, flow.Id, scenario == "swapped" ? first : second),
+                new(siblingTurn, "child", siblingStep)],
+            [new(first, flow.Id, "collect"), new(second, scenario == "sibling" ? "child" : flow.Id, "check"),
+                new(siblingStep, "child", "check")]);
         FlowRunEvent Model(int sequence, Guid id, string name, Guid turnId)
         {
             var call = new FlowModelCall(Guid.NewGuid(), "agent", turnId, flow.CreatedAt, true, true, false, usage) { StepExecutionId = id };
             return new(scope.ScopeRef, flow.Id, sequence, FlowRunEventType.ModelCallCompleted, name,
                 JsonSerializer.SerializeToElement(call, JsonSerializerOptions.Web), flow.CreatedAt);
         }
-        var metrics = await ReadFlowMetrics(scope, flow, [Model(1, first, "collect", turn), Model(2, second, "check", other)], assignments);
+        var observed = scenario == "siblingTurn" ? siblingTurn : other;
+        var metrics = await ReadFlowMetrics(scope, flow, [Model(1, first, "collect", turn), Model(2, second, "check", observed)], assignments);
         Assert.AreEqual(expected, metrics.Tokens.ModelCallCoverage);
         Assert.AreEqual(expected, metrics.Tokens.Total.Coverage);
         Assert.AreEqual(2, metrics.Tokens.ObservedModelCalls);

@@ -158,8 +158,15 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
 
         var turns = new Dictionary<Guid, Guid?>();
         var observedTurns = models.Select(model => model.TurnId).ToHashSet();
-        foreach (var turn in assignment.Turns.Where(turn => turn.RunId == run.Id))
+        foreach (var turn in assignment.Turns)
         {
+            if (turn.RunId != run.Id)
+            {
+                // A shared assignment can have sibling Turns, but a local
+                // observation cannot cite one even when its step ID is local.
+                if (observedTurns.Contains(turn.Id)) return false;
+                continue;
+            }
             if (!turns.TryAdd(turn.Id, turn.StepExecutionId)) return false;
             if (turn.StepExecutionId is { } id ? !names.ContainsKey(id) : !observedTurns.Contains(turn.Id)) return false;
         }
