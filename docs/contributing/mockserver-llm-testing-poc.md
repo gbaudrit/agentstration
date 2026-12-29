@@ -40,7 +40,7 @@ dotnet test --solution tests/Agentstration.ModelProviders.MockServer.slnx --conf
 
 Le projet utilise MSTest 4.3.3, Microsoft Agent Framework 1.16.0, OllamaSharp 5.4.30, MockServerClient 9.4.1, Testcontainers 4.17.0 et le client OpenAI .NET 2.15.0. Le module NuGet `MockServer.Testcontainers` 9.4.1 a été vérifié dans le registre. Le POC utilise le constructeur générique Testcontainers pour épingler le digest et lier le port hôte à `127.0.0.1`.
 
-Pour Playwright, terminer le build des hôtes avant de lancer le script. Le parcours réutilise le bootstrap et les objets de page de la campagne produit. Suivre la [préparation Playwright](../../automation/playwright/README.md) puis utiliser :
+Pour Playwright, terminer le build des hôtes avant de lancer le script. Le parcours réutilise le bootstrap et les objets de page de la campagne produit. Suivre la [préparation Playwright](https://github.com/gbaudrit/agentstration/blob/main/automation/playwright/README.md) puis utiliser :
 
 ```bash
 AGENTSTRATION_PLAYWRIGHT_NO_BUILD=true scripts/ci/run-mockserver-playwright.sh
@@ -73,7 +73,7 @@ Le script réserve le port par publication dynamique, vérifie la disponibilité
 | POC-08 Playwright | Validé sur Chromium desktop | `mockserver-managed-agent.spec.ts` initialise les ressources de campagne, déclenche le Run via l’Agent Runner, observe la réponse et `Succeeded`, et vérifie exactement un POST d’inférence. |
 | Prérequis absent de `main` | Aucun pour le chemin différé direct | Le scénario utilise l’implémentation intégrée. Les variations et limites des ADR et branches historiques figurent dans l’analyse préalable. |
 
-Les cas MSTest sont sous [le projet expérimental](../../tests/Agentstration.ModelProviders.MockServer.Integration.Tests). Les deux exécutions complètes ont réussi **19/19** en **45,439 s** puis **46,121 s**, avec zéro cas ignoré. Le parcours Playwright a réussi deux fois avec Chromium système 154.0.8037.57. Le CDN du navigateur Playwright épinglé a retourné HTTP 403 dans l’environnement Cloud. Les deux tests de comparaison `NativeTokenUsageReachesResolvedClientAndWorker` ont pris 674 et 90 ms dans le processus existant. `SequentialWorkerResumesOnlyThePinnedParticipantAndItsOriginalCall` a pris 605 ms. Ces cas ont des frontières différentes. La reprise via le réseau, des ressources publiées et le redémarrage du Worker a pris 9,125 s dans la campagne MockServer.
+Les cas MSTest sont sous [le projet expérimental](https://github.com/gbaudrit/agentstration/tree/poc/mockserver-llm-testing/tests/Agentstration.ModelProviders.MockServer.Integration.Tests). Les deux exécutions complètes ont réussi **19/19** en **45,439 s** puis **46,121 s**, avec zéro cas ignoré. Le parcours Playwright a réussi deux fois avec Chromium système 154.0.8037.57. Trois smoke tests existants de gestion des modèles et du Worker ont également réussi, dont un en largeur mobile. Le CDN du navigateur Playwright épinglé a retourné HTTP 403 dans l’environnement Cloud. Les deux tests de comparaison `NativeTokenUsageReachesResolvedClientAndWorker` ont pris 674 et 90 ms dans le processus existant. `SequentialWorkerResumesOnlyThePinnedParticipantAndItsOriginalCall` a pris 605 ms. Ces cas ont des frontières différentes. La reprise via le réseau, des ressources publiées et le redémarrage du Worker a pris 9,125 s dans la campagne MockServer.
 
 ### Trace d’inférence vérifiée
 
@@ -118,7 +118,9 @@ Le codec Ollama ne porte pas l’identifiant OpenAI de l’attente dans des cham
 
 ## CI, Preview et trajectoire proposée
 
-Le [workflow dédié](../../.github/workflows/mockserver-llm-poc.yml) s’exécute sur la branche expérimentale et prévoit un déclenchement manuel. Il collecte TRX, sortie de test et diagnostics synthétiques. Le job ne rejoint aucun inventaire requis. Une utilisation future en Preview ou en démonstration devrait provisionner le serveur et ses attentes dans une topologie privée, avec une remise à zéro liée au cycle de vie de l’environnement. Une machine de développement ou un agent de codage a besoin d’un Docker accessible et de l’image épinglée.
+Sur GitHub Actions, le job dédié a réussi en 3 min 10 s, dont 39,127 s pour les 19 tests. Le runner a reproduit la consolidation 8/3/11 du FlowRun. La vague de 100 agents a pris 451 ms et les 100 vagues de deux agents ont pris 1,73 s avec enregistrement des attentes. Le job a publié le TRX et le journal de test. [Exécution GitHub Actions](https://github.com/gbaudrit/agentstration/actions/runs/52631541733)
+
+Le [workflow dédié](https://github.com/gbaudrit/agentstration/blob/poc/mockserver-llm-testing/.github/workflows/mockserver-llm-poc.yml) s’exécute sur la branche expérimentale et prévoit un déclenchement manuel. Il collecte TRX, sortie de test et diagnostics synthétiques. Le job ne rejoint aucun inventaire requis. Une utilisation future en Preview ou en démonstration devrait provisionner le serveur et ses attentes dans une topologie privée, avec une remise à zéro liée au cycle de vie de l’environnement. Une machine de développement ou un agent de codage a besoin d’un Docker accessible et de l’image épinglée.
 
 Propositions de Feature Requests, sans création d’issues :
 
