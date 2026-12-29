@@ -328,13 +328,16 @@ public sealed partial class DataSourceDatasetTests
     };
 
     private static async Task<RuntimeRun> RunKnowledgeAgentAsync(WebApplicationFactory<Program> factory, AgentResource agent,
-        string input, ResourceScopeRef executionScope, RuntimeRunState expectedState = RuntimeRunState.Succeeded)
+        string input, ResourceScopeRef executionScope, RuntimeRunState expectedState = RuntimeRunState.Succeeded,
+        RuntimeExecutionOptions? execution = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = timeout.Token;
         using var client = factory.CreateClient();
         SelectConsoleContext(client, executionScope);
-        using var response = await client.PostAsJsonAsync("/api/runtime/runs", KnowledgeAgentRunRequest(agent, input, executionScope), ct);
+        var request = KnowledgeAgentRunRequest(agent, input, executionScope);
+        if (execution is not null) request = request with { Execution = execution };
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", request, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
         var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
         Assert.AreEqual(executionScope, run.Scope.AccessScopeRef);

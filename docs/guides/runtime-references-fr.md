@@ -68,6 +68,6 @@ Un résultat peut échouer après l’affichage d’un préfixe sûr. Vérifiez 
 
 Une valeur ordinaire `[[v:…]]` se résout dans le Run exact. Les fragments `[[d:…]]` reposent sur une occurrence relue sous autorité dans une publication immuable ou une acquisition directe retenue. Une copie de texte ne crée aucun droit de lecture. En cas d’expiration ou de révocation, la restitution masque la valeur ou échoue selon le contrat. Les références ordinaires durables expirent après deux jours et les références transitoires restent en mémoire au plus quinze minutes.
 
-Une Query gouvernée peut référencer les champs texte retournés par une acquisition directe retenue ou un membre natif éligible d’un Snapshot structuré. La résolution vérifie la page exacte et les droits courants. Les requêtes Store autonomes et les pages d’acquisition matérialisées sont hors de ce périmètre.
+Une Query gouvernée peut référencer les champs texte retournés par une acquisition directe ou matérialisée retenue, ou par un membre natif éligible d’un Snapshot structuré. La résolution vérifie la page exacte et les droits courants. Les requêtes Store autonomes restent hors de ce périmètre.
 
 Les marqueurs `[[p:standard]]` et `[[s:production]]` sont réservés aux entrées déclarées d’un relais publié. Un Parameter garde son type métier. L’adaptateur protégé résout le Secret au moment de l’appel. [Bindings des Tools](../reference/secrets-and-vaults.md)

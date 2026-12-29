@@ -87,7 +87,8 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
     {
         var serialized = JsonSerializer.SerializeToElement(result, Json);
         var snapshot = result.Snapshot is not null;
-        var evidence = snapshot ? result.Result.SnapshotPageEvidence : result.Result.DirectPageEvidence;
+        var evidence = snapshot ? result.Result.SnapshotPageEvidence
+            : result.Result.DirectPageEvidence ?? result.Result.MaterializedPageEvidence;
         if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation && !string.IsNullOrEmpty(evidence))
         {
             RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
@@ -100,7 +101,11 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
                 },
                 JsonSerializer.Serialize(result.Query, Json), result.QueryVersionUid, result.DefinitionDigest,
                 result.ContractDigest, result.Result.AcquisitionId, result.Result.AcquisitionUid,
-                result.Result.PublicationId, evidence) { IsSnapshot = snapshot });
+                result.Result.PublicationId, evidence)
+            {
+                IsSnapshot = snapshot,
+                IsMaterialized = result.Result.MaterializedPageEvidence is not null
+            });
         }
         return serialized;
     }

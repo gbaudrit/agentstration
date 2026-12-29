@@ -279,6 +279,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                         || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true))
                     ? RuntimeReferenceRun.Authorized(assignment, material)
                     : null,
+                ResumedQueryStep = assignment.DeferredBatch is { PreparationKey: null, Next: null }
+                    ? (tool, callId) => ResolveDeferredQueryStep(assignment, turn, tool, callId) : null,
                 UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs
             };
             input = await modelInputs.ProcessAsync(input, context, cancellationToken);

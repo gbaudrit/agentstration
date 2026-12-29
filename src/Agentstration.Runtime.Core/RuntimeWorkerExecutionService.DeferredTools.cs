@@ -7,6 +7,26 @@ namespace Agentstration.Runtime.Core;
 
 public sealed partial class RuntimeWorkerExecutionService
 {
+    private static Guid? ResolveDeferredQueryStep(RuntimeWorkerAssignment assignment, RuntimeAssignmentTurn turn,
+        RuntimeExecutionToolMaterial tool, string callId)
+    {
+        if (assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.DeferredSequentialFlow ||
+            turn.StepExecutionId is not { } currentId || assignment.DeferredBatch is not { PreparationKey: null, Next: null } batch)
+            return null;
+
+        var call = batch.Calls.SingleOrDefault(item => item.CallId == callId && item.ToolId == tool.Id &&
+            item.ToolUid == tool.Uid && item.ToolGeneration == tool.Generation && item.ParticipantId == turn.ParticipantId &&
+            item.ProtectedResult is not null && item.OutcomeCode is null);
+        if (call?.StepExecutionId is not { } originalId || originalId == currentId) return null;
+
+        var original = assignment.StepExecutions.SingleOrDefault(step => step.Id == originalId);
+        var current = assignment.StepExecutions.SingleOrDefault(step => step.Id == currentId);
+        return original is not null && current is not null && original.FlowRunId == turn.RunId &&
+            original.FlowRunId == current.FlowRunId && original.FlowVersion == current.FlowVersion &&
+            original.FlowDefinitionHash == current.FlowDefinitionHash && original.StepDefinitionId == current.StepDefinitionId
+            ? originalId : null;
+    }
+
     private IRuntimeDeferredPayloadProtector DeferredPayloads => deferredPayloads
         ?? throw new RuntimeExecutionMaterialException("deferred_tool_unavailable", "Deferred Tool execution is unavailable.");
 

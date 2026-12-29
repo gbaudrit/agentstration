@@ -27,6 +27,8 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     private sealed record CursorState(DataSourceDocumentSelection Selection, string SelectorHash,
         Guid Principal, Guid Tenant, Guid Workspace, string Consumer, DateTimeOffset Expires,
         string LeaseId, StorageDocumentQuery Query);
+    private sealed record MaterializedPageReceipt(DataSourceDocumentSelection Selection, Guid Principal, Guid Tenant,
+        Guid Workspace, string Consumer, string PublicationId, StorageDocumentQuery Query);
 
     public async Task<DataSourceDocumentDescription> DescribeAsync(ResourceNamespace ns, string id, CancellationToken ct)
     {
@@ -87,7 +89,8 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
 
     internal async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
         DataSourceDocumentQueryRequest request, Guid? contextPreparationId, CancellationToken ct,
-        Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation = null)
+        Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation = null,
+        bool captureMaterializedPage = false)
     {
         var caller = await RequireReadAsync(ct);
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
@@ -156,6 +159,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
             {
                 ArtifactId = acquisition.Manifest?.Artifacts.Count == 1 ? acquisition.Manifest.Artifacts[0].ArtifactId : null,
+                MaterializedPageEvidence = captureMaterializedPage
+                    ? protector.Protect(JsonSerializer.Serialize(new MaterializedPageReceipt(session.Selection,
+                        session.Principal, session.Tenant, session.Workspace, session.Consumer, publicationId, session.Query), Json)) : null,
                 Records = page.Documents.Select(document => lineage[document.Id]).ToArray()
             };
         }
@@ -165,6 +171,37 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             catch (Exception exception) when (exception is ResourceConcurrencyException or DataSourceValidationException) { }
             throw;
         }
+    }
+
+    /// <summary>Reads the exact page while its publication is retained. The Run retains the sealed receipt independently of pagination.</summary>
+    public async Task<DataSourceDocumentQueryResult> ReadMaterializedPageAsync(DataSourceDocumentSelection selection,
+        string proof, CancellationToken ct)
+    {
+        if (selection.Direct || selection.StorePublication is not null ||
+            proof.Length < 1 || proof.Length > documentOptions.DocumentQueryMaximumCursorCharacters)
+            throw Error("data_source_document_cursor_invalid");
+        var caller = await RequireReadAsync(ct);
+        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
+        var (_, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
+        MaterializedPageReceipt? receipt;
+        try { receipt = JsonSerializer.Deserialize<MaterializedPageReceipt>(protector.Unprotect(proof), Json); }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        { throw Error("data_source_document_cursor_invalid"); }
+        if (receipt is not { Selection: { Mode: DataSourceDocumentSelectionModes.Exact,
+                AcquisitionId.Length: > 0 and <= 128, AcquisitionUid: { } acquisitionUid } exact, Query: not null } ||
+            acquisitionUid == Guid.Empty ||
+            receipt.Principal != caller.PrincipalId || receipt.Tenant != caller.TenantId || receipt.Workspace != caller.WorkspaceId ||
+            receipt.Consumer != execution.ConsumerScope.Value ||
+            exact != (selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = exact.AcquisitionId, AcquisitionUid = acquisitionUid }) ||
+            selection.Mode == DataSourceDocumentSelectionModes.Exact && (selection.AcquisitionId != exact.AcquisitionId || selection.AcquisitionUid != exact.AcquisitionUid))
+            throw Error("data_source_document_cursor_invalid");
+
+        var acquisition = await ResolveAcquisitionAsync(exact, null, workspace, ct);
+        var (publicationId, documents, lineage) = await QuerySelectedAsync(acquisition, exact,
+            receipt.Query with { RequestId = Guid.NewGuid().ToString("N") }, ct);
+        if (publicationId != receipt.PublicationId || documents.Documents.Any(document => !lineage.ContainsKey(document.Id)))
+            throw Error("data_source_document_result_outside");
+        return new(acquisition.Name, acquisition.Uid, publicationId, selection.Contract, documents with { Cursor = null });
     }
 
     public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct)

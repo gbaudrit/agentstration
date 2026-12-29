@@ -8,6 +8,7 @@ namespace Agentstration.Runtime.Core;
 public sealed partial record RuntimeModelInputContext
 {
     public RuntimeReferenceRun? ReferenceRun { get; init; }
+    internal Func<RuntimeExecutionToolMaterial, string, Guid?>? ResumedQueryStep { get; init; }
     public ReferenceOrigin UserMessageOrigin { get; init; } = ReferenceOrigin.UserMessages;
 }
 
@@ -67,10 +68,10 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                 else if (message.Role == RuntimeMessageRole.Tool)
                 {
                     if (content is RuntimeGovernedModelToolResult direct && calls.GetValueOrDefault(direct.CallId) is { } directSource &&
-                        await registry.TryQualifyQueryAsync(context, directSource, direct, cancellationToken) is { } transformed)
+                        await registry.TryQualifyQueryAsync(context, directSource, direct, messageIndex, contentIndex, cancellationToken) is { } transformed)
                     {
-                        observation?.Exclude(messageIndex, contentIndex);
-                        contents[contentIndex] = direct with { Result = transformed };
+                        if (!transformed.CanCompare) observation?.Exclude(messageIndex, contentIndex);
+                        contents[contentIndex] = direct with { Result = transformed.Result };
                         continue;
                     }
                     if (content is RuntimeGovernedModelToolResult native && calls.GetValueOrDefault(native.CallId) is { } source &&

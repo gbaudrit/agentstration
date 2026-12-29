@@ -17,9 +17,11 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
     public async Task<RuntimeAuthorizedQueryPage?> ReadAsync(
         RuntimeDirectQueryRead evidence, RuntimeQuerySourceTool tool, CancellationToken ct)
     {
+        var direct = !evidence.IsSnapshot && !evidence.IsMaterialized;
         if (string.IsNullOrEmpty(evidence.ProtectedPage) || string.IsNullOrEmpty(evidence.Publication) ||
+            evidence.IsSnapshot && evidence.IsMaterialized ||
             (evidence.IsSnapshot ? evidence.AcquisitionUid != Guid.Empty || evidence.Acquisition.Length != 0
-                : evidence.AcquisitionUid == Guid.Empty || evidence.Publication != evidence.Acquisition)) return null;
+                : evidence.AcquisitionUid == Guid.Empty || direct && evidence.Publication != evidence.Acquisition)) return null;
         using var lifetime = services.CreateScope();
         var provider = lifetime.ServiceProvider;
         var current = provider.GetRequiredService<ICurrentRequestContext>();
@@ -59,7 +61,7 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
         if (version.Uid != evidence.VersionUid || version.DefinitionDigest != evidence.DefinitionDigest ||
             version.ContractDigest != evidence.ContractDigest || !version.Definition.Enabled ||
             version.Definition.Selection is not { StorePublication: null } selection ||
-            evidence.IsSnapshot != (version.Definition.Snapshot is not null) || selection.Direct == evidence.IsSnapshot) return null;
+            evidence.IsSnapshot != (version.Definition.Snapshot is not null) || selection.Direct != direct) return null;
         var relays = provider.GetRequiredService<DataSourceQueryToolService>();
         if (!await relays.IsPublicationOwnerEnabledAsync(stored.Value, ct)) return null;
         if (selection.Source.ScopeRef is not { } owner || selection.Source.Namespace is not { } ns) return null;
@@ -74,8 +76,10 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
             else
             {
                 await relays.ValidateRetainedUseAsync(stored.Value, source.Value, version, ct);
-                result = await provider.GetRequiredService<DataSourceDocumentAccessService>().QueryAsync(selection,
-                    new() { Cursor = evidence.ProtectedPage }, ct);
+                var documents = provider.GetRequiredService<DataSourceDocumentAccessService>();
+                result = evidence.IsMaterialized
+                    ? await documents.ReadMaterializedPageAsync(selection, evidence.ProtectedPage, ct)
+                    : await documents.QueryAsync(selection, new() { Cursor = evidence.ProtectedPage }, ct);
             }
         }
         catch (DataSourceValidationException) { return null; }

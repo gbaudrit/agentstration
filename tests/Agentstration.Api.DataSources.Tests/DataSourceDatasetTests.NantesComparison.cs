@@ -82,7 +82,11 @@ public sealed partial class DataSourceDatasetTests
         var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
         var direct = await RunKnowledgeAgentAsync(factory, directAgent, NantesQuestion, Owner);
         Assert.IsEmpty(await AcquisitionsAsync());
-        var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
+        var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner, execution: new()
+        {
+            PersistToolResponses = true,
+            PersistModelInputBeforeReplacement = true
+        });
         var acquired = (await AcquisitionsAsync()).Single();
         Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquired.State, acquired.ErrorCode);
         Assert.AreEqual(acquired.FlowRunId, cold.Status.ToolCalls.Single(call => call.Name == "nantes_actualites_query").AcquisitionFlowRunId);
@@ -101,8 +105,37 @@ public sealed partial class DataSourceDatasetTests
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
         AssertSymbolicNantesAnswer(direct.Status.Response);
-        var events = await services.GetRequiredService<IRuntimeRunStore>()
-            .ListEventsExactAsync(direct.ExecutionScopeRef, direct.Id, 0, ct);
+        var runStore = services.GetRequiredService<IRuntimeRunStore>();
+        AssertSymbolicNantesAnswer(cold.Status.Response, document: true);
+        AssertSymbolicNantesAnswer(warm.Status.Response, document: true);
+        var queryEvents = await runStore.ListEventsExactAsync(cold.ExecutionScopeRef, cold.Id, 0, ct);
+        var modelCall = queryEvents.Select(item => item.ModelCall).Single(call => call?.HasToolInput == true)!;
+        Assert.AreEqual(4, modelCall.RetainedReplacementCount);
+        var comparison = await client.GetFromJsonAsync<ModelInputComparison>(
+            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
+        Assert.IsNotNull(comparison);
+        var compared = comparison.Parts.Single();
+        Assert.IsNotNull(compared.ToolCallId);
+        Assert.Contains("https://example.test/tram", compared.Before);
+        Assert.DoesNotContain("https://example.test/", compared.Sent);
+        Assert.DoesNotContain("materializedPageEvidence", compared.Before);
+        Assert.DoesNotContain("materializedPageEvidence", compared.Sent);
+        var sent = await client.GetFromJsonAsync<ToolResponseCapture>(
+            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/tool-input?scopeRef=/instance", ct);
+        Assert.IsNotNull(sent);
+        Assert.DoesNotContain("https://example.test/", sent.Content);
+        Assert.HasCount(4, compared.Changes);
+        var urlChanges = compared.Changes.Where(change => change.RuleId == "builtin.url").ToArray();
+        Assert.HasCount(2, urlChanges);
+        Assert.HasCount(2, compared.Changes.Where(change => change.RuleId == "builtin.uuid").ToArray());
+        foreach (var change in urlChanges)
+        {
+            Assert.StartsWith("/result/page/documents/", change.Path);
+            Assert.EndsWith("/value/link", change.Path);
+            Assert.Contains(change.Alias, compared.Sent);
+            Assert.Contains(change.Alias, sent.Content);
+        }
+        var events = await runStore.ListEventsExactAsync(direct.ExecutionScopeRef, direct.Id, 0, ct);
         var deltas = string.Concat(events.Where(e => e.Kind == RuntimeRunEventKind.ResponseDelta).Select(e => e.Content));
         Assert.AreEqual(direct.Status.Response, deltas);
         foreach (var run in new[] { direct, cold, warm, prepared })
@@ -146,9 +179,9 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
+            AssertSymbolicNantesAnswer(run.Output?.GetString(), document: deferred);
             if (!deferred)
             {
-                AssertSymbolicNantesAnswer(run.Output?.GetString());
                 var journal = await runs.ListEventsAsync(run.Scope, run.Id, 0, ct);
                 var stream = string.Concat(journal.Where(e => e.Type == FlowRunEventType.StepOutputDelta)
                     .Select(e => e.Payload?.GetProperty("content").GetString()));
@@ -160,19 +193,20 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private static void AssertSymbolicNantesAnswer(string? answer)
+    private static void AssertSymbolicNantesAnswer(string? answer, bool document = false)
     {
         Assert.IsNotNull(answer);
         var prefix = NantesAnswer[..NantesAnswer.IndexOf("https://", StringComparison.Ordinal)];
         Assert.StartsWith(prefix, answer);
-        AssertNantesHandle(answer[prefix.Length..]);
+        AssertNantesHandle(answer[prefix.Length..], document);
     }
 
-    private static void AssertNantesHandle(string value)
+    private static void AssertNantesHandle(string value, bool document = false)
     {
-        Assert.StartsWith("[[v:", value);
-        Assert.EndsWith("]]", value);
-        Assert.IsTrue(Guid.TryParseExact(value.AsSpan(4, value.Length - 6), "N", out _));
+        Assert.StartsWith(document ? "[[d:" : "[[v:", value);
+        Assert.EndsWith(document ? "/link]]" : "]]", value);
+        Assert.AreEqual(document ? 43 : 38, value.Length);
+        Assert.IsTrue(Guid.TryParseExact(value.AsSpan(4, 32), "N", out _));
     }
 
     private static BootstrapResourceDocument NantesManifest(string name, int index = 0)
@@ -490,13 +524,19 @@ public sealed partial class DataSourceDatasetTests
                     DateTimeOffset.Parse(item.Element("pubDate")!.Value, CultureInfo.InvariantCulture)));
                 return Answer(SelectArticle(articles, links[1]));
             }
-            return Answer(FromDocuments(payload.GetProperty("result").GetProperty("page").GetProperty("documents")));
+            return Answer(FromDocuments(payload.GetProperty("result").GetProperty("page").GetProperty("documents"), byReference: true));
         }
 
         private sealed record Article(string Title, string Description, string Link, DateTimeOffset PublishedAt);
 
-        private static string FromDocuments(JsonElement documents) => SelectArticle(documents.EnumerateArray()
-            .Select(document => document.GetProperty("value").Deserialize<Article>(JsonSerializerOptions.Web)!));
+        private static string FromDocuments(JsonElement documents, bool byReference = false)
+        {
+            var articles = documents.EnumerateArray()
+                .Select(document => document.GetProperty("value").Deserialize<Article>(JsonSerializerOptions.Web)!).ToArray();
+            if (!byReference) return SelectArticle(articles);
+            foreach (var article in articles) AssertNantesHandle(article.Link, document: true);
+            return SelectArticle(articles, articles.Single(article => article.Title == "Nantes ferry").Link);
+        }
 
         private static string SelectArticle(IEnumerable<Article> articles, string ferryLink = "https://example.test/ferry")
         {

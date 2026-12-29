@@ -19,10 +19,16 @@ public sealed partial class RuntimeWorkerAssignmentTests
             JsonSerializer.SerializeToElement(new { }), null, false, null, null, null);
         var agent = new RuntimeExecutionAgentMaterial("id", "main", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
+        var comparison = new RuntimeModelInputObservation(new()
+        {
+            PersistToolResponses = true,
+            PersistModelInputBeforeReplacement = true
+        }, 65536);
         var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId,
             Guid.NewGuid(), Guid.NewGuid(), null, agent, true)
         {
             ReferenceRun = run,
+            Comparison = comparison,
             Policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", new(), [])
         };
         const string url = "https://example.test/article";
@@ -33,15 +39,25 @@ public sealed partial class RuntimeWorkerAssignmentTests
             documentPage = new { documents = new[] { new { id, revision = id, value = new { url } } } }
         });
         var ordinary = JsonSerializer.SerializeToElement(new { url });
+        var unverifiedQuery = JsonSerializer.SerializeToElement(new
+        {
+            queryVersionUid = id,
+            result = new { acquisitionUid = id, page = new { documents = new[] { new { id, revision = id, value = new { url } } } } }
+        });
         var input = new RuntimeModelInput([
             new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("page", tool.Name, tool.InputSchema)]),
             new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("page", page)]),
             new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("other", tool.Name, tool.InputSchema)]),
-            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("other", ordinary)])], []);
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("other", ordinary)]),
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("query", tool.Name, tool.InputSchema)]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("query", unverifiedQuery)])], []);
         var presented = await processor.ProcessAsync(input, context, default);
         Assert.IsTrue(JsonElement.DeepEquals(page, ((RuntimeGovernedModelToolResult)presented.Messages[1].Contents[0]).Result));
         var replaced = ((RuntimeGovernedModelToolResult)presented.Messages[3].Contents[0]).Result;
         Assert.StartsWith("[[v:", replaced.GetProperty("url").GetString()!);
+        Assert.IsTrue(JsonElement.DeepEquals(unverifiedQuery, ((RuntimeGovernedModelToolResult)presented.Messages[5].Contents[0]).Result));
+        Assert.IsNotNull(comparison.Snapshot);
+        Assert.AreEqual("other", comparison.Snapshot.Parts.Single().ToolCallId);
     }
 
     [TestMethod]
