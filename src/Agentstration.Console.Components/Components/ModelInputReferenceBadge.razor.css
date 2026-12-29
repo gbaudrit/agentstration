@@ -11,6 +11,7 @@
     border-radius: var(--radius-sm);
     background: var(--color-action-primary-soft);
     color: var(--primary);
+    white-space: normal;
     overflow-wrap: anywhere;
     font: 650 .82rem/1.35 var(--font-mono);
 }

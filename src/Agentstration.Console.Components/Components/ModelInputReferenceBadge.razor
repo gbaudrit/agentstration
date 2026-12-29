@@ -1,20 +1,10 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <span class="reference-marker">
-    <code tabindex="0" aria-label="@Value" title="@Value">@Preview</code>
+    <code tabindex="0">@Value</code>
     <CopyableValue Value="@Value" HideValue="true" Label="@Shared["CopyValue", Value]" />
 </span>
 
 @code {
     [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
-
-    private string Preview
-    {
-        get
-        {
-            if (Value.Length <= 24) return Value;
-            var separator = Value.IndexOf('/');
-            return Value[..12] + "…" + (separator >= 12 ? Value[separator..] : Value[^6..]);
-        }
-    }
 }

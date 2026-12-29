@@ -314,18 +314,11 @@ else
     </div>;
 
     private CollectionColumn<EffectiveReferenceRule> Identity => new("identity", T("RuleId"), item =>
-        @<CollectionIdentity DisplayName="@item.Rule.DisplayName" Href="@DetailUrl(item.Rule.Id)" IconName="settings">
-            <Badges>
-                <div class="collection-qualified-name">
-                    <a href="@DetailUrl(item.Rule.Id)"><code>@item.Rule.Id</code></a>
-                    <CopyableValue Value="@item.Rule.Id" HideValue />
-                </div>
-            </Badges>
+        @<CollectionIdentity DisplayName="@item.Rule.DisplayName" Name="@item.Rule.Id" Href="@DetailUrl(item.Rule.Id)" IconName="settings">
             <IconBadges><ResourceScopeBadge ScopeRef="item.Owner" IconOnly /></IconBadges>
         </CollectionIdentity>);
     private IReadOnlyList<CollectionColumn<EffectiveReferenceRule>> Columns =>
     [
-        new("owner", T("Owner"), item => @<span>@ScopeName(item.Owner)</span>),
         new("detector", T("Detector"), item => @<span>@(item.Rule.Id.StartsWith("builtin.", StringComparison.Ordinal) ? T("Builtin") : T("Pattern"))</span>),
         new("priority", T("Priority"), item => @<span>@item.Rule.Priority</span>),
         new("state", T("Activation"), item => @<span>@Decision(item.Activation)</span>)

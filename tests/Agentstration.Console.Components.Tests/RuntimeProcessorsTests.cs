@@ -14,9 +14,9 @@ namespace Agentstration.Web.Tests;
 public sealed class RuntimeProcessorsTests
 {
     [TestMethod]
-    [DataRow("en-US", "Processor settings", "Test effective rules", "Reset")]
-    [DataRow("fr-FR", "Paramètres des processeurs", "Tester les règles effectives", "Réinitialiser")]
-    public async Task SwitchAndSyntheticPreviewDoNotModifyRules(string locale, string settings, string test, string reset)
+    [DataRow("en-US", "Processor settings", "Test effective rules", "Reset", "Owner")]
+    [DataRow("fr-FR", "Paramètres des processeurs", "Tester les règles effectives", "Réinitialiser", "Propriétaire")]
+    public async Task SwitchAndSyntheticPreviewDoNotModifyRules(string locale, string settings, string test, string reset, string owner)
     {
         using var culture = new TestCultureScope(locale);
         var client = new Client();
@@ -24,8 +24,14 @@ public sealed class RuntimeProcessorsTests
         var page = context.Render<RuntimeProcessors>();
         page.WaitForAssertion(() => Assert.Contains("builtin.url", page.Markup));
         Assert.IsEmpty(page.FindAll("dialog"));
-        var link = page.FindAll("a").Single(anchor => anchor.TextContent.Trim() == "builtin.url");
+        var identity = page.Find(".collection-identity");
+        var link = identity.QuerySelector("a.resource-name-link")!;
+        Assert.AreEqual("URL", link.TextContent.Trim());
         Assert.AreEqual("/settings/runtime-processors/builtin.url#overview", link.GetAttribute("href"));
+        Assert.AreEqual("builtin.url", identity.QuerySelector(".collection-qualified-name code")?.TextContent);
+        Assert.HasCount(1, identity.QuerySelectorAll("a"));
+        Assert.IsNotNull(identity.QuerySelector(".collection-icon-badges .resource-owner-icon"));
+        Assert.IsFalse(page.FindAll("thead th").Any(heading => heading.TextContent.Trim() == owner));
         await page.FindAll("button").First(x => x.TextContent.Trim() == settings).ClickAsync();
         Assert.AreEqual("100", page.Find("dialog input[type=number]").GetAttribute("placeholder"));
         await page.Find("[data-testid=reference-issuance]").ChangeAsync(false);

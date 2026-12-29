@@ -42,8 +42,16 @@ internal static partial class ModelInputInspection
         List<CapturedReference> result = [];
         if (json is null) AddMatches(capture.Content, null, result);
         else
+        {
+            if (prompt && json.RootElement.ValueKind == JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("instructions", out var instructions) &&
+                instructions.ValueKind == JsonValueKind.String)
+            {
+                AddMatches(instructions.GetString()!, "/instructions", result);
+            }
             foreach (var part in CapturedParts(json.RootElement, prompt))
                 ScanValue(part.Value, part.Path, result);
+        }
         return result;
     }
 

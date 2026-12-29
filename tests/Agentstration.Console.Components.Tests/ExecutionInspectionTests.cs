@@ -299,13 +299,18 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual((scope, run.Id, second.Id), audit.ModelRequest);
         Assert.Contains("fixture:corpus", rendered.Find("dialog pre").TextContent);
         Assert.AreNotEqual(body, rendered.Find("dialog pre").TextContent);
-        rendered.Find("dialog button[aria-pressed]").Click();
+        rendered.Find("dialog .response-actions button[aria-pressed]").Click();
         Assert.AreEqual(body, rendered.Find("dialog pre").TextContent);
         rendered.Find("dialog header button").Click();
         rendered.FindAll(".tool-response-viewer button")[0].Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.PromptRequest);
         Assert.AreEqual("View data", rendered.Find("dialog h2").TextContent);
         Assert.Contains("Prompt sent to the model", rendered.Find("dialog header p").TextContent);
+        Assert.AreEqual("true", rendered.Find(".capture-tabs button").GetAttribute("aria-pressed"));
+        Assert.AreEqual("0", rendered.Find(".reference-count").TextContent);
+        rendered.FindAll(".capture-tabs button")[1].Click();
+        Assert.Contains("No references were detected", rendered.Find(".capture-empty").TextContent);
+        Assert.AreEqual(2, audit.Reads);
     }
 
     [TestMethod]
@@ -550,10 +555,15 @@ public sealed class ExecutionInspectionTests
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         const string first = "[[v:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]]";
         const string other = "[[d:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/v]]";
+        const string instructionReference = "[[v:cccccccccccccccccccccccccccccccc]]";
         var value = new { visible = first };
         var sent = JsonSerializer.Serialize(value);
         var capture = prompt
-            ? JsonSerializer.Serialize(new { messages = new[] { new { role = "user", content = new[] { sent, other } } } })
+            ? JsonSerializer.Serialize(new
+            {
+                instructions = $"Read {instructionReference}",
+                messages = new[] { new { role = "user", content = new[] { sent, other } } }
+            })
             : JsonSerializer.Serialize(new[] { new { callId = "tool-1", result = value } });
         var audit = new CaptureClient(new(capture, capture.Length))
         {
@@ -589,13 +599,15 @@ public sealed class ExecutionInspectionTests
         Assert.DoesNotContain("Copy raw text", rendered.Find("dialog").TextContent);
         var disclosures = rendered.FindAll(".reference-toggle");
         Assert.AreEqual("true", disclosures[0].GetAttribute("aria-expanded"));
-        Assert.AreEqual(first, rendered.Find(".reference-marker code").GetAttribute("title"));
+        Assert.AreEqual(first, rendered.Find(".reference-marker code").TextContent);
         disclosures[0].Click();
         Assert.IsEmpty(rendered.FindAll(".reference-marker"));
         if (prompt)
         {
-            rendered.FindAll(".reference-toggle")[1].Click();
-            Assert.AreEqual(other, rendered.Find(".reference-marker code").GetAttribute("title"));
+            rendered.FindAll(".reference-toggle").Single(button => button.TextContent.Trim() == "/instructions").Click();
+            Assert.AreEqual(instructionReference, rendered.Find(".reference-marker code").TextContent);
+            rendered.FindAll(".reference-toggle").Single(button => button.TextContent.Trim() == "/messages/0/content/1").Click();
+            Assert.AreEqual(other, rendered.FindAll(".reference-marker code")[1].TextContent);
         }
 
         rendered.FindAll(".capture-tabs button")[0].Click();

@@ -126,6 +126,7 @@
   <data name="CompareFullPart" xml:space="preserve"><value>Afficher le contenu complet</value></data>
   <data name="CompareEvidence" xml:space="preserve"><value>Détails de l’appel au modèle</value></data>
   <data name="ReferencedValues" xml:space="preserve"><value>Valeurs référencées</value></data>
+  <data name="NoCapturedReferences" xml:space="preserve"><value>Aucune référence détectée dans la capture conservée.</value></data>
   <data name="ReferencedValuesHelp" xml:space="preserve"><value>Les valeurs d’origine sont affichées si elles ont été conservées avant remplacement et si vos droits y donnent accès.</value></data>
   <data name="ReferenceOriginal" xml:space="preserve"><value>Valeur d’origine</value></data>
   <data name="ReferenceSent" xml:space="preserve"><value>Référence envoyée</value></data>

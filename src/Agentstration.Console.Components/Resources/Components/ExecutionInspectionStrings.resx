@@ -126,6 +126,7 @@
   <data name="CompareFullPart" xml:space="preserve"><value>Show full content</value></data>
   <data name="CompareEvidence" xml:space="preserve"><value>Model call details</value></data>
   <data name="ReferencedValues" xml:space="preserve"><value>Referenced values</value></data>
+  <data name="NoCapturedReferences" xml:space="preserve"><value>No references were detected in the retained capture.</value></data>
   <data name="ReferencedValuesHelp" xml:space="preserve"><value>Original values are shown when retained before replacement and available with your access.</value></data>
   <data name="ReferenceOriginal" xml:space="preserve"><value>Original value</value></data>
   <data name="ReferenceSent" xml:space="preserve"><value>Reference sent</value></data>

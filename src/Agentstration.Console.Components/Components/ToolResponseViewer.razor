@@ -50,7 +50,7 @@
             }
             else
             {
-                @if (capturedReferences.Count > 0)
+                @if (IsModelCapture)
                 {
                     <div class="capture-tabs" role="group" aria-label="@T(CaptureTitle)">
                         <button type="button" aria-pressed="@(!showReferences ? "true" : "false")"
@@ -64,9 +64,14 @@
                 @if (showReferences)
                 {
                     <div class="captured-references" data-testid="captured-references">
+                        @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
                         @if (loadingReferences)
                         {
                             <p role="status">@T("Loading")</p>
+                        }
+                        else if (capturedReferences.Count == 0)
+                        {
+                            <p class="capture-empty muted" role="status">@T("NoCapturedReferences")</p>
                         }
                         else
                         {
@@ -190,7 +195,8 @@
     private async Task OpenReferencesAsync()
     {
         showReferences = true;
-        if (loadedReferences || loadingReferences || capture is not { IsTruncated: false } retained || ModelCallId is not { } callId) return;
+        if (capturedReferences.Count == 0 || loadedReferences || loadingReferences ||
+            capture is not { IsTruncated: false } retained || ModelCallId is not { } callId) return;
 
         loadingReferences = true;
         var version = loadVersion;
