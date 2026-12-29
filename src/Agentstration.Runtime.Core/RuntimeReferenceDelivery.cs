@@ -6,6 +6,11 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
+public interface IRuntimeFlowReferenceReadAuthorization
+{
+    Task<bool> CanReadAsync(ResourceScopeRef scope, string runId, Guid recipient, CancellationToken cancellationToken);
+}
+
 public interface IRuntimeReferenceReadTransport
 {
     bool IsConfigured { get; }

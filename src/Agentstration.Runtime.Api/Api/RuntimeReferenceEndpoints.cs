@@ -1,8 +1,5 @@
 using System.Text.Json;
 using Agentstration.Identity.Contracts;
-using Agentstration.Flows;
-using Agentstration.Flows.Application;
-using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
@@ -28,8 +25,8 @@ internal static class RuntimeReferenceEndpoints
     }
 
     private static async Task<IResult> ResolveAsync(HttpContext context, RuntimeReferenceResolutionProof proofs,
-        IRuntimeWorkerAssignmentStore assignments, IRuntimeRunStore runs, IFlowRepository flows,
-        IRuntimeRunExecutionScope runtimeScopes, IFlowRunExecutionScope flowScopes, FlowRunService flowService,
+        IRuntimeWorkerAssignmentStore assignments, IRuntimeRunStore runs,
+        IRuntimeRunExecutionScope runtimeScopes, IRuntimeFlowReferenceReadAuthorization flowReads,
         RuntimeReferenceRegistry registry, IOptionsMonitor<RuntimeReferenceTransportOptions> options,
         TimeProvider time, CancellationToken cancellationToken)
     {
@@ -92,16 +89,10 @@ internal static class RuntimeReferenceEndpoints
                     return true;
                 }
 
-                var candidate = await flows.GetRunExactAsync(request.Scope, request.RootRunId, token);
-                if (candidate?.Value is not { } flow || flow.Scope.PrincipalId != request.RecipientId
-                    || flow.Status == FlowRunStatus.Cancelled) return false;
-                var reader = flow.Scope with { Delegation = flow.VerifiedOrigin?.Delegation };
-                await flowScopes.ValidateReadAsync(reader, token);
-                return await flowService.CanPresentPayloadAsync(flow, reader, token);
+                return await flowReads.CanReadAsync(request.Scope, request.RootRunId, request.RecipientId, token);
             }
         }
-        catch (Exception exception) when (exception is RuntimeRunValidationException or FlowValidationException
-            or RuntimeGovernedOperationException)
+        catch (Exception exception) when (exception is RuntimeRunValidationException or RuntimeGovernedOperationException)
         {
             return Problem(StatusCodes.Status403Forbidden, "reference_unavailable");
         }

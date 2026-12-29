@@ -43,6 +43,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<RuntimeReferenceDelivery>();
         services.AddSingleton<RuntimeReferenceFinalizer>();
         services.AddSingleton<IFlowRunOutputPresentation, FlowRunReferencePresentation>();
+        services.AddSingleton<IRuntimeFlowReferenceReadAuthorization, RuntimeFlowReferenceReadAuthorization>();
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
         services.AddSingleton<RuntimeFlowCollectionTraversal>();
