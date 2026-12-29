@@ -59,6 +59,7 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("truncated", ExecutionMetricCoverage.Partial)]
     [DataRow("unstable", ExecutionMetricCoverage.Partial)]
     [DataRow("conflict", ExecutionMetricCoverage.Partial)]
+    [DataRow("missingPastSuccess", ExecutionMetricCoverage.Partial)]
     [DataRow("lostBatch", ExecutionMetricCoverage.Partial)]
     [DataRow("deniedBatch", ExecutionMetricCoverage.Complete)]
     [DataRow("missingPayload", ExecutionMetricCoverage.Partial)]
@@ -68,7 +69,8 @@ public sealed partial class ToolExecutionLifecycleTests
         var store = new ProjectionRuntimeRunStore(run);
         var pipeline = new ToolExecutionPipeline(new DelegateInvoker((_, _) => ValueTask.FromResult<JsonElement?>(null)),
             [new RuntimeToolExecutionEventSink(new RuntimeRunStateManager(store, TimeProvider.System))], new AdvancingTimeProvider());
-        await pipeline.ExecuteAsync(Context());
+        var workId = Guid.NewGuid();
+        await pipeline.ExecuteAsync(Context() with { ToolCallId = workId.ToString("D"), InvocationId = $"awp-deferred:{Guid.NewGuid():D}" });
         var call = store.Current.Value.Status.ToolCalls.Single();
         var events = store.Events;
         switch (scenario)
@@ -93,16 +95,26 @@ public sealed partial class ToolExecutionLifecycleTests
                     ToolCall = call with { State = RuntimeRunState.Failed }
                 }, default);
                 break;
+            case "missingPastSuccess":
             case "lostBatch":
             case "deniedBatch":
                 await store.AppendEventAsync(events[0] with
                 {
                     Kind = RuntimeRunEventKind.StatusChanged,
                     ToolCall = null,
-                    DeferredTool = new(Guid.NewGuid(), 1, 1, 1, "other",
-                        scenario == "lostBatch" ? "deferred_tool_outcome_uncertain" : "deferred_tool_approval_denied")
+                    EventId = Guid.NewGuid(),
+                    DeferredTool = new(Guid.NewGuid(), 1, 1, 1, "other", scenario switch
+                    {
+                        "lostBatch" => "deferred_tool_outcome_uncertain",
+                        "deniedBatch" => "deferred_tool_approval_denied",
+                        _ => null
+                    })
                 }, default);
-                await store.AppendEventAsync(events[^1] with { DeferredTool = new(Guid.NewGuid(), 2, 1, 1, "search", null) }, default);
+                await store.AppendEventAsync(events[^1] with
+                {
+                    EventId = workId,
+                    DeferredTool = new(Guid.NewGuid(), 2, 1, 1, call.ToolId, null)
+                }, default);
                 break;
             case "missingPayload":
                 await store.AppendEventAsync(events[0] with { ToolCall = null }, default);
@@ -177,6 +189,8 @@ public sealed partial class ToolExecutionLifecycleTests
         Assert.AreEqual(expected, tools.Coverage);
         Assert.AreEqual(scenario == "unidentified" ? null : (int?)1, tools.ObservedCalls);
         Assert.AreEqual(scenario == "unidentified" ? null : (int?)2, tools.ObservedAttempts);
+        Assert.AreEqual(cancelled ? null : (long?)22, tools.EstimatedResultTokens);
+        Assert.AreEqual(cancelled ? 0 : 1, tools.AttemptsWithResultEstimate);
 
         void Add(FlowRunEventType type, string invocation, string outcome, string tool = "search") =>
             events.Add(new(scope.ScopeRef, flow.Id, events.Count + 1, type, step.StepName, JsonSerializer.SerializeToElement(new
@@ -184,6 +198,7 @@ public sealed partial class ToolExecutionLifecycleTests
                 ToolCallId = "call",
                 InvocationId = scenario == "unidentified" ? " " : invocation,
                 ToolId = tool,
+                EstimatedResultTokens = outcome == "succeeded" ? 22 : (int?)null,
                 Outcome = outcome
             }), now));
     }
@@ -191,6 +206,7 @@ public sealed partial class ToolExecutionLifecycleTests
     [TestMethod]
     [TestCategory("Component")]
     [DataRow("retry", ExecutionMetricCoverage.Complete)]
+    [DataRow("lateReplay", ExecutionMetricCoverage.Complete)]
     [DataRow("relayOnlySuccess", ExecutionMetricCoverage.Partial)]
     [DataRow("missingDirectRetry", ExecutionMetricCoverage.Partial)]
     [DataRow("wrongTool", ExecutionMetricCoverage.Partial)]
@@ -219,10 +235,12 @@ public sealed partial class ToolExecutionLifecycleTests
             Add(2, "target", true, ":relay:abc");
         }
 
+        var attempts = events.Count / 2;
+        if (scenario == "lateReplay") Add(1, tool, false);
         var metrics = await ReadFlowTools(scope, flow, events);
         Assert.AreEqual(expected, metrics.Coverage);
         Assert.AreEqual(2, metrics.ObservedCalls);
-        Assert.AreEqual(events.Count / 2, metrics.ObservedAttempts);
+        Assert.AreEqual(attempts, metrics.ObservedAttempts);
 
         void Add(int number, string toolId, bool succeeded, string suffix = "")
         {
@@ -243,11 +261,14 @@ public sealed partial class ToolExecutionLifecycleTests
     [TestCategory("Component")]
     [DataRow(FlowStepRunStatus.NotStarted, FlowRunEventType.StepRunCompleted)]
     [DataRow(FlowStepRunStatus.Skipped, FlowRunEventType.StepRunStarted)]
+    [DataRow(FlowStepRunStatus.Skipped, FlowRunEventType.ParticipantTurnStarted)]
+    [DataRow(FlowStepRunStatus.Skipped, FlowRunEventType.ParticipantTurnCompleted)]
     [DataRow(FlowStepRunStatus.NotStarted, FlowRunEventType.StepRunFailed)]
     public async Task AContradictoryStepJournalCannotProveZero(FlowStepRunStatus status, FlowRunEventType type)
     {
         var scope = Run().Scope;
-        var flow = ToolFlow(scope, new() { StepName = "collect", StepType = "tool", Status = status });
+        var kind = type is FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted ? "agent" : "tool";
+        var flow = ToolFlow(scope, new() { StepName = "collect", StepType = kind, Status = status });
         var empty = await ReadFlowTools(scope, flow, []);
         Assert.AreEqual(ExecutionMetricCoverage.Complete, empty.Coverage);
         Assert.AreEqual(0, empty.ObservedCalls);
@@ -271,6 +292,9 @@ public sealed partial class ToolExecutionLifecycleTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow("replaced", ExecutionMetricCoverage.Partial)]
+    [DataRow("wrongWork", ExecutionMetricCoverage.Partial)]
+    [DataRow("wrongTool", ExecutionMetricCoverage.Partial)]
     [DataRow("expired", ExecutionMetricCoverage.Partial)]
     [DataRow("missing", ExecutionMetricCoverage.Partial)]
     [DataRow("otherRun", ExecutionMetricCoverage.Complete)]
@@ -288,9 +312,20 @@ public sealed partial class ToolExecutionLifecycleTests
         {
             Id = Guid.NewGuid(),
             CallId = "second",
-            ExecutionId = scenario == "notDispatched" ? null : Guid.NewGuid(),
+            ExecutionId = scenario is "expired" or "missing" or "otherRun" ? Guid.NewGuid() : null,
             PreparationRunId = scenario == "otherRun" ? "another" : flow.Id,
             ExpiredWithoutResult = scenario is "expired" or "otherRun"
+        };
+        var suspension = new RuntimeAssignmentAttempt
+        {
+            Id = new(Guid.NewGuid()),
+            WorkerId = new(Guid.NewGuid()),
+            WorkerSessionId = new(Guid.NewGuid()),
+            FencingGeneration = 1,
+            AcquiredAt = flow.CreatedAt,
+            LeaseExpiresAt = flow.CreatedAt,
+            LastHeartbeatAt = flow.CreatedAt,
+            State = RuntimeAssignmentAttemptState.Suspended
         };
         var assignment = new RuntimeWorkerAssignment
         {
@@ -306,6 +341,7 @@ public sealed partial class ToolExecutionLifecycleTests
             CreatedAt = flow.CreatedAt,
             UpdatedAt = flow.CreatedAt,
             State = RuntimeAssignmentState.Failed,
+            Attempts = scenario == "replaced" ? [suspension, suspension with { Id = new(Guid.NewGuid()) }] : [suspension],
             DeferredBatch = new(Guid.NewGuid(), "ctx", [first, second]) { PreparationKey = "ctx" }
         };
         var assignments = new Mock<IRuntimeWorkerAssignmentStore>();
@@ -313,9 +349,9 @@ public sealed partial class ToolExecutionLifecycleTests
             .ReturnsAsync(new StoredRuntimeWorkerAssignment(assignment, "snapshot"));
         var payload = JsonSerializer.SerializeToElement(new
         {
-            ToolCallId = first.Id.ToString("D"),
+            ToolCallId = (scenario == "wrongWork" ? Guid.NewGuid() : first.Id).ToString("D"),
             InvocationId = $"awp-deferred:{first.ExecutionId:D}",
-            ToolId = first.ToolId
+            ToolId = scenario == "wrongTool" ? "unrelated" : first.ToolId
         });
         var metrics = await ReadFlowTools(scope, flow, [
             new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.ToolCallStarted, "collect", payload, flow.CreatedAt),

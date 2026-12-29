@@ -10,22 +10,25 @@ internal static class ExecutionToolEvidence
         IReadOnlyList<ExecutionModelObservation> models, RuntimeWorkerAssignment? assignment, string runId,
         bool finalJournal, FlowRun? flow, IEnumerable<ExecutionCausalEvidence> dependencies)
     {
-        var deferred = DeferredCalls(assignment, runId);
-        var deferredCallIds = deferred.Where(call => call.PreparationRunId is null)
+        var turns = assignment?.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet() ?? [];
+        var deferred = DeferredCalls(assignment, runId, turns);
+        var deferredCallIds = deferred.Where(call => call.PreparationRunId is null && turns.Contains(call.TurnId))
             .ToLookup(call => (call.Id.ToString("D"), $"awp-deferred:{call.ExecutionId:D}"));
         // Relays can carry the physical step ID in place of its name. Resolve it
         // within this Run before counting logical calls across step retries.
         var steps = flow is null ? null : assignment?.StepExecutions.Where(step => step.FlowRunId == flow.Id).ToLookup(step => step.Id);
-        var identified = events.Where(entry => !string.IsNullOrWhiteSpace(entry.CallId)
-            && !string.IsNullOrWhiteSpace(entry.InvocationId)).ToArray();
-        var groups = identified.GroupBy(entry => (entry.CallId, entry.InvocationId)).ToArray();
-        var attempts = groups
+        var groups = events.GroupBy(entry => (entry.CallId, entry.InvocationId)).ToArray();
+        // Keep historical result estimates independent of whether the identity
+        // is usable for call counting.
+        var results = groups
             .Select(group =>
             {
                 var latest = group.MaxBy(entry => (entry.Terminal, entry.Sequence, entry.ObservedAt))!;
                 return latest.EstimatedResultTokens is >= 0 ? latest : latest with
                 { EstimatedResultTokens = group.LastOrDefault(entry => entry.EstimatedResultTokens is >= 0)?.EstimatedResultTokens };
-            })
+            }).ToArray();
+        var attempts = results.Where(entry => !string.IsNullOrWhiteSpace(entry.CallId)
+                && !string.IsNullOrWhiteSpace(entry.InvocationId))
             .Select(attempt => attempt with
             {
                 LogicalStepName = flow is not null && attempt.StepExecutionId is { } id && attempt.StepName == id.ToString("D")
@@ -49,10 +52,10 @@ internal static class ExecutionToolEvidence
             }
         }
 
-        var estimates = attempts.Select(attempt => attempt.EstimatedResultTokens).OfType<int>().Where(estimate => estimate >= 0).ToArray();
+        var estimates = results.Select(attempt => attempt.EstimatedResultTokens).OfType<int>().Where(estimate => estimate >= 0).ToArray();
         var calls = attempts.ToLookup(attempt => attempt.LogicalCall);
-        var invocations = attempts.Select(attempt => attempt.InvocationId).ToHashSet(StringComparer.Ordinal);
-        var complete = finalJournal && identified.Length == events.Count && groups.All(Reconciled)
+        var invocations = attempts.ToLookup(attempt => attempt.InvocationId, StringComparer.Ordinal);
+        var complete = finalJournal && attempts.Length == groups.Length && groups.All(Reconciled)
             && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
             && invocations.Count == attempts.Length
             && dependencies.All(fact => invocations.Contains(fact.OperationId))
@@ -147,8 +150,8 @@ internal static class ExecutionToolEvidence
         // The direct call owns the numbered invocations. Relay successes and
         // retries are separate calls, even if a relay targets the same Tool.
         var id = $"flow:{run.Id}:step:{step.StepName}";
-        var direct = observed.Where(entry => entry.CallId == id || !entry.CallId.Contains(":relay:", StringComparison.Ordinal))
-            .OrderBy(entry => entry.Sequence).ToArray();
+        // GroupBy preserves first appearance. A late replay must not reorder retries.
+        var direct = observed.Where(entry => entry.CallId == id || !entry.CallId.Contains(":relay:", StringComparison.Ordinal)).ToArray();
         if (direct.Length != Math.Max(1, step.Attempt)) return false;
         var first = direct[0];
         if (direct.Any(entry => entry.CallId != first.CallId)) return false;
@@ -164,27 +167,47 @@ internal static class ExecutionToolEvidence
     }
 
     private static bool DispatchesAccountedFor(RuntimeWorkerAssignment? assignment, string runId,
-        RuntimeDeferredToolWork[] deferred, HashSet<string> invocations)
+        RuntimeDeferredToolWork[] deferred, ILookup<string, ExecutionToolAttempt> invocations)
     {
         if (assignment?.TargetRunId == runId && (assignment.CurrentAttempt?.State == RuntimeAssignmentAttemptState.Active
             || assignment.State is RuntimeAssignmentState.Assigned or RuntimeAssignmentState.Pending or RuntimeAssignmentState.WaitingForTool))
             return false;
+        // A Flow has no batch result journal. Each suspension replaces the
+        // previous batch, so only one suspension can be reconciled here.
+        if (assignment is { TargetKind: RuntimeAssignmentTargetKind.FlowRun }
+            && assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended)
+                > (assignment.DeferredBatch is null ? 0 : 1))
+            return false;
+
         // An approval without a dispatch is not an attempt. A lost lease or an
         // unrecorded dispatch leaves the history uncertain even on a final Run.
         return deferred.All(call => !call.ExpiredWithoutResult && call.OutcomeCode != "deferred_tool_outcome_uncertain"
             && call.AttemptNumber == 1
-            && invocations.Contains($"awp-deferred:{call.ExecutionId:D}"));
+            && invocations[$"awp-deferred:{call.ExecutionId:D}"].Any(entry => MatchesDispatch(call, entry)));
+    }
+
+    private static bool MatchesDispatch(RuntimeDeferredToolWork work, ExecutionToolAttempt entry)
+    {
+        if (work.StepExecutionId is { } step && step != entry.StepExecutionId) return false;
+        // Bound exposures carry an admission ID on the work and the canonical
+        // Tool on the event. Knowledge queries also retain the model call ID.
+        const string prefix = "exposure-";
+        var exposure = work.ToolId.Length == prefix.Length + 64 && work.ToolId.StartsWith(prefix, StringComparison.Ordinal)
+            && work.ToolId.Skip(prefix.Length).All(char.IsAsciiHexDigitLower);
+        return (exposure || work.ToolId == entry.ToolId)
+            && (entry.CallId == work.Id.ToString("D")
+                || exposure && entry.CallId == RuntimeToolCallIdentity.FromModelCallId(work.CallId).ToString("D"));
     }
 
     private static bool SameStep(ExecutionToolAttempt attempt, ExecutionModelObservation model) =>
         attempt.StepExecutionId is { } toolStep && model.StepExecutionId is { } modelStep
             ? toolStep == modelStep : attempt.StepName == model.StepName;
 
-    private static RuntimeDeferredToolWork[] DeferredCalls(RuntimeWorkerAssignment? assignment, string runId)
+    private static RuntimeDeferredToolWork[] DeferredCalls(RuntimeWorkerAssignment? assignment, string runId, HashSet<Guid> turns)
     {
         if (assignment?.DeferredBatch is not { } batch) return [];
-        var turns = assignment.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet();
+        var directAgent = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && assignment.TargetRunId == runId;
         return batch.Calls.Where(call => call.ExecutionId is not null
-            && (call.PreparationRunId is { } owner ? owner == runId : turns.Contains(call.TurnId))).ToArray();
+            && (call.PreparationRunId is { } owner ? owner == runId : directAgent || turns.Contains(call.TurnId))).ToArray();
     }
 }

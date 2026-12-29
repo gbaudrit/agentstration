@@ -96,8 +96,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
                 fullyRead && stable && run.Status.State.IsTerminal() && toolEvents.All(entry => entry.ToolCall is not null)
-                // A later suspension replaces the assignment batch, but the Run retains prior outcomes.
-                && !events.Any(entry => entry.DeferredTool?.ErrorCode == "deferred_tool_outcome_uncertain")
+                && ConsistentDeferredResults(events, assignment?.Value, tools)
                 && Contiguous(events.Select(entry => entry.Sequence)), flow: null, facts));
         var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
             .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
@@ -149,6 +148,31 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
     }
 
+    private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeWorkerAssignment? assignment,
+        IReadOnlyList<ExecutionToolAttempt> tools)
+    {
+        // The Agent journal retains the work ID as the result EventId even after
+        // the assignment replaces its batch. The current batch is checked by dispatch.
+        var retained = assignment?.DeferredBatch?.Calls.Where(call => call.ExecutionId is not null)
+            .Select(call => (call.Id, call.ToolId)).ToHashSet();
+        var recorded = tools.Where(tool => tool.Fact == ToolFact.Started
+                && tool.InvocationId?.StartsWith("awp-deferred:", StringComparison.Ordinal) == true)
+            .Select(tool => (tool.CallId, tool.ToolId)).ToHashSet();
+        var batches = new HashSet<Guid>();
+        if (assignment?.DeferredBatch is { } current) batches.Add(current.Id);
+        foreach (var entry in events)
+        {
+            if (entry.DeferredTool is not { } result) continue;
+            batches.Add(result.BatchId);
+            if (result.ErrorCode == "deferred_tool_outcome_uncertain") return false;
+            if (result.CallNumber is null || result.ErrorCode is "deferred_tool_approval_denied"
+                or "deferred_tool_approval_expired" or "deferred_tool_run_timeout" or "deferred_tool_total_timeout") continue;
+            if (result.ToolId is null || retained?.Contains((entry.EventId, result.ToolId)) != true
+                && !recorded.Contains((entry.EventId.ToString("D"), result.ToolId))) return false;
+        }
+        return assignment is null || assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended) <= batches.Count;
+    }
+
     private static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
     {
         if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
@@ -156,7 +180,9 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped))
             .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
         return events.Where(entry => entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
-            or FlowRunEventType.StepRunFailed).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
+            or FlowRunEventType.StepRunFailed or FlowRunEventType.StepProgressChanged or FlowRunEventType.StepOutputDelta
+            or FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted
+            or FlowRunEventType.ModelCallCompleted).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
     }
 
     private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, IReadOnlyList<ExecutionToolAttempt> tools)
