@@ -183,6 +183,74 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(RuntimeAssignmentErrorCodes.LeaseExpired, expired.Code);
     }
 
+    [TestMethod]
+    public async Task ReferenceScenarioSeparatesStructuredFieldsHistoryPreparedContextAndToolOverrides()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var run = new RuntimeReferenceRun(claim.Assignment.ExecutionScopeRef, fixture.RunId, claim.Assignment.Id, Guid.NewGuid(), false);
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock);
+        var retained = (await registry.RegisterAsync(run, [new("UserMessages", "/previous", "C1234")], default)).Single();
+        var spoof = $"[[v:{Guid.NewGuid():N}]]";
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{
+                "customer":{"type":"string","x-agentstration.presentation":"reference"},
+                "link":{"type":"string"},"score":{"type":"number"}}}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("feed", ResourceNamespace.Default, "feed", null,
+            schema, schema, false, null, null, null)
+        {
+            ReferencePresentationPreference = new Dictionary<string, string>(StringComparer.Ordinal) { ["/link"] = "value" }
+        };
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, [tool])
+        {
+            InputSchema = schema,
+            ContextPreparations = [new("source", "stamp", tool, JsonSerializer.SerializeToElement(new { }), "/result", 1000)]
+        };
+        var observation = new RuntimeModelInputObservation(new()
+        {
+            PersistModelInputBeforeReplacement = true, PersistToolResponses = true, PersistModelPrompt = true
+        }, 65536);
+        var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, fixture.RunId, fixture.RunId, Guid.NewGuid(),
+            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Comparison = observation };
+        const string url = "https://nantes.example.test/latest";
+        const string preparedUrl = "https://nantes.example.test/prepared";
+        var source = JsonSerializer.SerializeToElement(new { customer = "opaque", link = url, score = 19 });
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(source.GetRawText())]),
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelText(retained + " " + spoof),
+                new RuntimeGovernedModelToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }))]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("call", source)])
+        ], [preparedUrl]);
+        var evaluator = new ReferencePolicyEvaluator();
+        var processor = new RuntimeReferenceInputProcessor(registry);
+        var initial = evaluator.Resolve(run.Scope, "1", new(), [new(ResourceScopeRef.Instance, new())]);
+        var result = await processor.ProcessAsync(input, context with { Policy = initial }, default);
+        var user = JsonSerializer.Deserialize<JsonElement>(((RuntimeGovernedModelText)result.Messages[0].Contents[0]).Text);
+        var history = ((RuntimeGovernedModelText)result.Messages[1].Contents[0]).Text;
+        var toolResult = ((RuntimeGovernedModelToolResult)result.Messages[2].Contents[0]).Result;
+        Assert.AreEqual(19, user.GetProperty("score").GetInt32());
+        StringAssert.StartsWith(user.GetProperty("customer").GetString()!, "[[v:");
+        StringAssert.StartsWith(user.GetProperty("link").GetString()!, "[[v:");
+        Assert.AreEqual(retained + " " + RuntimeReferenceStream.EscapeLiteral(spoof), history);
+        StringAssert.StartsWith(toolResult.GetProperty("customer").GetString()!, "[[v:");
+        Assert.AreEqual(url, toolResult.GetProperty("link").GetString());
+        Assert.AreEqual("opaque", source.GetProperty("customer").GetString());
+        StringAssert.StartsWith(result.PreparedContext.Single(), "[[v:");
+        Assert.IsNotNull(observation.Snapshot);
+        Assert.IsTrue(observation.Snapshot.Partial);
+        Assert.DoesNotContain(preparedUrl, JsonSerializer.Serialize(observation.Snapshot));
+        Assert.AreEqual("/customer", observation.Snapshot.Parts.Single(item => item.ToolCallId == "call").Changes.Single().Path);
+
+        var enforced = new ReferencePolicyLayer { Policies = [new("builtin.url", true)] };
+        var mandatory = evaluator.Resolve(run.Scope, "2", new(), [new(ResourceScopeRef.Instance, enforced)]);
+        var next = await processor.ProcessAsync(input, context with { Policy = mandatory, Comparison = null }, default);
+        var imposed = ((RuntimeGovernedModelToolResult)next.Messages[2].Contents[0]).Result;
+        StringAssert.StartsWith(imposed.GetProperty("link").GetString()!, "[[v:");
+    }
+
     private sealed class ScenarioPolicies(ReferencePolicyEvaluator evaluator, ResourceScopeRef scope) : IRuntimeReferencePolicies
     {
         public int Reads { get; private set; }
