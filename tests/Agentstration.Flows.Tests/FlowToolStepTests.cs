@@ -194,6 +194,56 @@ public sealed class FlowToolStepTests
     }
 
     [TestMethod]
+    [DataRow("allOf", "${transition.output}")]
+    [DataRow("enum", "${steps.writer.output}")]
+    public void InferredHandoffPreservesWholeObjectConstraintsOnOutputContract(string keyword, string mapping)
+    {
+        var output = JsonSerializer.SerializeToElement(new { type = "string" });
+        var value = new { title = "Test", outputContract = new { schema = output } };
+        var input = JsonSerializer.SerializeToElement(new Dictionary<string, object>
+        {
+            ["type"] = "object",
+            ["properties"] = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            ["required"] = new[] { "title" },
+            ["additionalProperties"] = false,
+            [keyword] = keyword == "enum" ? new[] { value } : new[] { new { required = new[] { "outputContract" } } }
+        });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "writer",
+            Steps =
+            [
+                new AgentFlowStepDefinition { Name = "writer", Agent = new("author") },
+                new ToolFlowStepDefinition { Name = "send", Tool = new("send") { InputSchema = input, OutputSchema = output },
+                    ArgumentsMapping = JsonSerializer.SerializeToElement(mapping) }
+            ],
+            Transitions = [new("handoff", "writer", "success", "send")]
+        };
+        var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:author", null, null, null);
+        Assert.IsNotNull(inferred);
+        var arguments = DataContracts.ReadText(inferred, JsonSerializer.Serialize(value), "agent-output");
+        var bound = DataContracts.BindOutputParameter(arguments, input, DataContracts.Declared(output, "tool-output"), "tool-input");
+        DataContracts.Validate(DataContracts.Declared(input, "tool-input"), bound, "tool-input");
+        Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred,
+            JsonSerializer.Serialize(new { title = 42, value.outputContract }), "agent-output"));
+    }
+
+    [TestMethod]
+    public void InferredHandoffPreservesLocalReferencesToTheOutputContractProperty()
+    {
+        var input = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"outputContract":{"type":"object"},"metadata":{"$ref":"#/properties/outputContract"}},
+             "required":["metadata","outputContract"],"additionalProperties":false}
+            """);
+        var tool = new ToolFlowStepDefinition { Name = "send", Tool = new("send"),
+            ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}") };
+        var inferred = DataContracts.Declared(FlowDataContracts.ToolHandoffInput(tool, "writer", input), "agent-output");
+        Assert.IsNotNull(inferred);
+        DataContracts.ReadText(inferred, """{"metadata":{}}""", "agent-output");
+        Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred, """{"metadata":42}""", "agent-output"));
+    }
+
+    [TestMethod]
     [DataRow("pass-through", "integer", false)]
     [DataRow("pass-through", "string", true)]
     [DataRow("single", "integer", false)]
@@ -260,7 +310,10 @@ public sealed class FlowToolStepTests
     }
 
     [TestMethod]
-    public async Task DraftResolvesAgentAndToolContractsWhenTheReferencesHaveNoSchemas()
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task DraftResolvesAgentAndToolContractsWhenTheReferencesHaveNoSchemas(bool routed, bool ambiguous)
     {
         var owner = ResourceScopeRef.Workspace(Workspace.Value);
         var flow = new FlowId("parent");
@@ -269,19 +322,26 @@ public sealed class FlowToolStepTests
         agents.Setup(value => value.PreviewOutputSchemaAsync(owner, flow.Namespace, target, default))
             .ReturnsAsync(JsonSerializer.SerializeToElement(new { type = "integer" }));
         var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+        var router = new RouterFlowStepDefinition
+        {
+            Name = "router", Candidates = [new("author", target)],
+            Fallback = target with { Version = ambiguous ? 4 : 3 }
+        };
         var graph = new FlowGraphDefinition
         {
             EntryStep = "input",
             Steps =
             [
                 new InputFlowStepDefinition { Name = "input" },
+                .. routed ? new[] { router } : [],
                 new ToolFlowStepDefinition { Name = "tool", Tool = new("publish") },
-                new AgentFlowStepDefinition { Name = "agent", Agent = target },
+                new AgentFlowStepDefinition { Name = "agent", Agent = routed ? new("${steps.router.output.selectedAgent}") : target },
                 new OutputFlowStepDefinition { Name = "output" }
             ],
             Transitions =
             [
-                new("start", "input", "completed", "agent"),
+                new("start", "input", "completed", routed ? "router" : "agent"),
+                .. routed ? new[] { new FlowTransitionDefinition("route", "router", "selected", "agent") } : [],
                 new("handoff", "agent", "success", "tool"),
                 new("agent-error", "agent", "error", "output"),
                 new("finish", "tool", "success", "output"),
@@ -290,7 +350,10 @@ public sealed class FlowToolStepTests
         };
         var validator = new FlowGraphValidator(new ToolResolver(schema), constraintAgents: agents.Object);
         var result = await validator.ValidateAsync(graph, new(true, Workspace, flow) { OwnerScopeRef = owner }, default);
-        Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
+        if (ambiguous) Assert.IsTrue(result.IsValid, string.Join(", ", result.Issues.Select(issue => issue.Code)));
+        else Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
+        agents.Verify(value => value.PreviewOutputSchemaAsync(owner, flow.Namespace, target, default),
+            ambiguous ? Times.Never() : Times.Once());
     }
 
     [TestMethod]

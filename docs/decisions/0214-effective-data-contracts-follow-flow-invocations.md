@@ -76,9 +76,14 @@ A Flow can personalize the upstream Agent instructions published by a Tool.
 Publishing the Flow snapshots the Tool default and any step override. A unique
 unconditional Agent success transition to the Tool makes the effective text part
 of that Agent invocation. An unchanged handoff can also infer the Tool's input
-contract as the Agent's response contract. The Designer identifies the source,
-and both draft validation and publication check assignability when both declared
-contracts are supported. A routed Agent keeps its participant identity. Each
+contract as the Agent's response contract. Inference preserves the complete
+argument object when composition or an object enumeration can constrain
+`outputContract`. The Designer identifies the source on the Agent and its
+success port. Draft validation and publication check assignability when both
+declared contracts are supported. A Router provides a design-time Agent contract
+only when all candidates and any fallback point to the same Agent revision.
+Otherwise the selected Agent determines the contract at execution time.
+A routed Agent keeps its participant identity. Each
 invocation uses the executing graph step to infer its response contract and
 select the downstream Tool guidance.
 

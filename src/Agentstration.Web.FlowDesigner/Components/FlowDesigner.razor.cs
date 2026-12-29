@@ -149,6 +149,9 @@ public partial class FlowDesigner
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string IssueMessage(FlowValidationIssue issue) => issue.Code switch
     {
+        "flow_agent_tool_contract_incompatible" => T("Validation.AgentToolContract", issue.StepId ?? string.Empty),
+        "flow_tool_upstream_instructions_too_long" => T("Validation.UpstreamInstructions", issue.StepId ?? string.Empty,
+            FlowDataContracts.MaximumUpstreamAgentInstructionsLength),
         "expression_step_unavailable" => T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty),
         "foreach_source_contract_unavailable" => T("Validation.CollectionOffer"),
         "foreach_source_array_missing" => T("Validation.CollectionArray"),
@@ -629,16 +632,24 @@ public partial class FlowDesigner
             tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId);
     }
 
-    private (JsonElement Schema, string ToolName)? InheritedToolHandoffOutput(AgentFlowStepDefinition agent)
+    private FlowAgentInspector.OutputPreview AgentOutputPreview(AgentFlowStepDefinition agent)
     {
-        var selected = Editor.State.PublishedVersion is null ? ResolveAgent(agent.Agent) : null;
-        if (agent.Agent.OutputSchema is not null || agent.Agent.OutputContract is { Mode: not DataContractMode.Absent }
-            || selected?.OutputSchema is not null || selected?.OutputContract is { Mode: not DataContractMode.Absent }
-            || FlowDataContracts.UnconditionalSuccessTarget(Editor.State.Resource?.Definition, agent.Name) is not ToolFlowStepDefinition tool)
-            return null;
+        var graph = Editor.State.Resource?.Definition;
+        if (FlowDataContracts.HandoffAgent(graph, agent) is not { } target)
+            return new(null, null, T("ContractSource.RoutedAgent"));
 
-        var (input, name) = EffectiveToolInput(tool);
-        return FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } schema ? (schema, name) : null;
+        var selected = Editor.State.PublishedVersion is null ? ResolveAgent(target) : null;
+        var schema = target.OutputSchema ?? target.OutputContract?.Schema ?? selected?.OutputSchema ?? selected?.OutputContract?.Schema;
+        var mode = schema is not null ? DataContractMode.Fixed
+            : target.OutputContract is { Mode: not DataContractMode.Absent } declaration ? declaration.Mode
+            : selected?.OutputContract?.Mode ?? DataContractMode.Absent;
+        if (mode == DataContractMode.Absent && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool)
+        {
+            var (input, name) = EffectiveToolInput(tool);
+            if (FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } inherited)
+                return new(inherited, null, T("ContractSource.NextTool", name), tool.Tool with { InputSchema = input });
+        }
+        return new(schema, mode, T("ContractSource.CalledAgent"));
     }
 
     private JsonElement? ResolveStepOutputSchema(FlowStepDefinition? step)
@@ -649,8 +660,7 @@ public partial class FlowDesigner
             InputFlowStepDefinition input => ResolveSchema(input.SchemaBinding, input.Schema)
                 ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema),
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Manifest,
-            AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema
-                ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema) ?? InheritedToolHandoffOutput(agent)?.Schema,
+            AgentFlowStepDefinition agent => AgentOutputPreview(agent).Schema,
             FlowCompositionPointStepDefinition point => point.OutputSchema,
             TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Output?.Content,
             TransformFlowStepDefinition transform => ResolveSchema(transform.SchemaBinding, transform.Schema),

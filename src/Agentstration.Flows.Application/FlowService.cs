@@ -401,7 +401,8 @@ public sealed partial class FlowService(
                 throw new FlowValidationException("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
 
         foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
-            if ((agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema) is { } output
+            if (FlowDataContracts.HandoffAgent(graph, agent) is { } reference
+                && (reference.OutputSchema ?? reference.OutputContract?.Schema) is { } output
                 && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
                 && FlowDataContracts.ToolHandoffTarget(tool, agent.Name, tool.Tool.InputSchema) is { } input
                 && FlowGraphValidator.ToolHandoffIssue(agent, tool, output, input) is { } issue)

@@ -18,6 +18,26 @@ public static class FlowDataContracts
             : null;
     }
 
+    // Keep the expression on the step. Only a single possible Agent revision can supply a design-time contract.
+    public static FlowResourceReference? HandoffAgent(FlowGraphDefinition? graph, AgentFlowStepDefinition step)
+    {
+        if (!step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal)) return step.Agent;
+        var router = graph?.Steps.OfType<RouterFlowStepDefinition>()
+            .FirstOrDefault(candidate => step.Agent.ResourceId == "${steps." + candidate.Name + ".output.selectedAgent}");
+        if (router is null || router.Candidates.Count == 0) return null;
+
+        var target = router.Candidates[0].Agent;
+        bool SameTarget(FlowResourceReference other) =>
+            other.ResourceId == target.ResourceId && other.Namespace == target.Namespace && other.ScopeRef == target.ScopeRef
+            && other.Version == target.Version && other.VersionStrategy == target.VersionStrategy
+            && other.ResourceUid == target.ResourceUid && other.RevisionUid == target.RevisionUid
+            && other.DefinitionHash == target.DefinitionHash;
+
+        return !target.ResourceId.StartsWith("${", StringComparison.Ordinal)
+            && (router.Fallback is null || SameTarget(router.Fallback))
+            && router.Candidates.All(candidate => SameTarget(candidate.Agent)) ? target : null;
+    }
+
     public static JsonElement? ToolHandoffTarget(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
         tool.ArgumentsMapping is null ? SingleToolParameter(inputSchema)
             : IsIdentity(tool.ArgumentsMapping, agentStep) ? inputSchema : null;
@@ -31,6 +51,14 @@ public static class FlowDataContracts
     {
         if (tool.ArgumentsMapping is null || !DeclaresOutputContract(schema)) return schema;
 
+        // Whole-object constraints may still require outputContract. Keep the complete envelope
+        // for inference when removing the property alone could make the schema unsatisfiable.
+        if (schema.EnumerateObject().Any(property => property.Name is "allOf" or "anyOf" or "oneOf" or "enum"))
+            return schema;
+
+        // A business field can reference the property that is about to be removed.
+        try { schema = JsonSchemaSelection.ResolveLocalReferences(schema); }
+        catch (SchemaSelectionException) { return schema; } // Leave invalid definitions to normal contract validation.
         var business = JsonObject.Create(schema)!;
         if (producer is null || !DeclaresOutputContract(producer.Value))
             business["properties"]!.AsObject().Remove("outputContract");

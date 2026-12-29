@@ -506,10 +506,10 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 || !toolInputs.TryGetValue(tool.Name, out var schema)
                 || FlowDataContracts.ToolHandoffTarget(tool, agent.Name, schema) is not { } input) continue;
 
-            var reference = agent.Agent;
+            if (FlowDataContracts.HandoffAgent(graph, agent) is not { } reference) continue;
             var output = reference.OutputSchema ?? reference.OutputContract?.Schema;
             if (context.ResolveResources && constraintAgents is not null && context.OwnerScopeRef is { } owner
-                && context.OwnerFlowId is { } flow && !reference.ResourceId.StartsWith("${", StringComparison.Ordinal)
+                && context.OwnerFlowId is { } flow
                 && !issues.Any(issue => issue.StepId == agent.Name && issue.PropertyPath == "agent.resourceId"))
             {
                 try

@@ -276,6 +276,7 @@
   <data name="NoUpstreamAgentInstructions" xml:space="preserve"><value>No instructions configured.</value></data>
   <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Customize instructions</value></data>
   <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Restore Tool instructions</value></data>
+  <data name="ContractSource.RoutedAgent" xml:space="preserve"><value>Depends on the Agent selected by the Router</value></data>
   <data name="ContractSource.NextTool" xml:space="preserve"><value>Inherited from the input of {0}</value></data>
   <data name="TransitionTargetInput" xml:space="preserve"><value>Target input</value></data>
   <data name="ConnectionChoosePort" xml:space="preserve"><value>Choose a connection port</value></data>
@@ -331,6 +332,8 @@
   <data name="Validation.CollectionArray" xml:space="preserve"><value>Choose an array declared by the collection source.</value></data>
   <data name="Validation.CollectionArguments" xml:space="preserve"><value>Check the collection arguments against the selected operation.</value></data>
   <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choose a bounded collection source and remove the item mapping and partition.</value></data>
+  <data name="Validation.AgentToolContract" xml:space="preserve"><value>The output contract for Agent step “{0}” is incompatible with the downstream Tool input.</value></data>
+  <data name="Validation.UpstreamInstructions" xml:space="preserve"><value>Upstream Agent instructions for Tool step “{0}” cannot exceed {1} characters.</value></data>
   <data name="Validation.TargetInput" xml:space="preserve"><value>Select an input available on the target step.</value></data>
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>

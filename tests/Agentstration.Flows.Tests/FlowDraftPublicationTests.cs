@@ -80,6 +80,48 @@ public sealed class FlowDraftPublicationTests
     }
 
     [TestMethod]
+    public async Task PublicationChecksThePinnedOutputOfTheOnlyRoutedAgent()
+    {
+        var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var id = new FlowId("handoff");
+        var target = new FlowTargetReference(FlowTargetKind.Agent, "author");
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new RouterFlowStepDefinition { Name = "router", Candidates = [new("write", new("author"))], Fallback = new("author") },
+                new AgentFlowStepDefinition { Name = "writer", Agent = new("${steps.router.output.selectedAgent}") },
+                new ToolFlowStepDefinition { Name = "send", Tool = new("send") { InputSchema = JsonSerializer.SerializeToElement(
+                    new { type = "object", properties = new { title = new { type = "string" } } }) } },
+                new OutputFlowStepDefinition { Name = "done" }
+            ],
+            Transitions = [new("start", "input", "completed", "router"), new("route", "router", "selected", "writer"),
+                new("next", "writer", "success", "send"), new("failure", "writer", "error", "done"),
+                new("finish", "send", "success", "done"), new("error", "send", "error", "done")]
+        };
+        var flow = new FlowResource(owner, id, id.Value, null, "1.0.0", true, null,
+            new RoutingFlowDefinition(FlowRoutingStrategy.Deterministic, [target], target), new Dictionary<string, string>(),
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, Graph: graph);
+        var repository = new Mock<IFlowRepository>();
+        repository.Setup(r => r.GetExactAsync(owner, id, default)).ReturnsAsync(new StoredFlow(flow, "etag", flow.UpdatedAt));
+        repository.Setup(r => r.CreateVersionAsync(It.IsAny<FlowVersion>(), default))
+            .ReturnsAsync((FlowVersion version, CancellationToken _) => new StoredFlowVersion(version, "etag", version.PublishedAt));
+        var agents = new Mock<IFlowAgentReferenceResolver>();
+        agents.Setup(r => r.ResolveAsync(owner, id.Namespace, target, default)).ReturnsAsync(() => target with
+        {
+            ScopeRef = owner, Namespace = id.Namespace, Version = "3",
+            OutputSchema = JsonSerializer.SerializeToElement(new { type = "integer" })
+        });
+        var service = new FlowService(repository.Object, TimeProvider.System, [], Mock.Of<ISchemaBindingResolver>(), agentReferences: agents.Object);
+        var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            service.PublishVersionExactAsync(owner, id, "1.0.0", false, default));
+        Assert.AreEqual("flow_agent_tool_contract_incompatible", error.Code);
+        repository.Verify(r => r.CreateVersionAsync(It.IsAny<FlowVersion>(), default), Times.Never());
+    }
+
+    [TestMethod]
     public async Task PublishingRoutingFlowStoresThePinnedGraphAndItsHash()
     {
         var owner = ResourceScopeRef.Workspace(Guid.Parse("9d2ac4ab-365f-4def-b700-fe7ff0c46b68"));

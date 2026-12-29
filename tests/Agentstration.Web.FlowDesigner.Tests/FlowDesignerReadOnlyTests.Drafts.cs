@@ -210,6 +210,38 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "The output contract", "Upstream Agent instructions")]
+    [DataRow("fr-FR", "Le contrat de sortie", "Les instructions de l’Agent en amont")]
+    public async Task HandoffValidationUsesTheConsoleLanguage(string locale, string incompatible, string length)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext();
+        var backend = new BackendStub(readOnly: false)
+        {
+            Validation = new(false, [
+                new("flow_agent_tool_contract_incompatible", FlowValidationSeverity.Error, "raw contract diagnostic", "writer"),
+                new("flow_tool_upstream_instructions_too_long", FlowValidationSeverity.Error, "raw length diagnostic", "send")])
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(backend);
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true)
+            .SetResult(new Rectangle(0, 0, 1024, 768));
+
+        var rendered = context.Render<FlowDesignerComponent>(parameters => parameters
+            .Add(component => component.ResourceId, "sample"));
+        await rendered.InvokeAsync(() => InvokeDesignerAsync(rendered.Instance, "ValidateAsync"));
+        var issues = rendered.FindAll(".validation-dock li");
+        Assert.HasCount(2, issues);
+        StringAssert.Contains(issues[0].TextContent, incompatible);
+        StringAssert.Contains(issues[0].TextContent, "writer");
+        StringAssert.Contains(issues[1].TextContent, length);
+        StringAssert.Contains(issues[1].TextContent, "8192");
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Error", "Choose an array", "Select a published collection", "correct the draft errors")]
     [DataRow("fr-FR", "Erreur", "Choisissez un tableau", "Sélectionnez une source", "corrigez les erreurs du brouillon")]
     public async Task CollectionValidationAndPublicationRefusalUseTheConsoleLanguage(
