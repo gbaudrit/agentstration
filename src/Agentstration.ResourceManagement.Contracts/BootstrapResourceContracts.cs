@@ -83,8 +83,8 @@ public sealed class BootstrapPlanningContext
     public bool TryGetDocument(string kind, string name, string? parent, out BootstrapResourceDocument document) =>
         documents.TryGetValue((kind, name, parent), out document!);
 
-    public IEnumerable<BootstrapResourceDocument> Documents(string kind) =>
-        documents.Where(entry => entry.Key.Kind == kind).Select(entry => entry.Value);
+    public IEnumerable<BootstrapResourceDocument> Documents(params string[] kinds) =>
+        documents.Where(entry => kinds.Contains(entry.Key.Kind, StringComparer.Ordinal)).Select(entry => entry.Value);
 }
 
 public interface IBootstrapResourceHandler

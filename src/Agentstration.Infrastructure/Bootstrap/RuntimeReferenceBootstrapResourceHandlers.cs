@@ -131,8 +131,7 @@ internal sealed class BootstrapRuntimeReferenceCatalog(
                 }
             }
             var declaration = Declaration.Parse(resource);
-            var prior = planning.Documents(RuntimeReferenceBootstrapManifest.RuleKind)
-                .Concat(planning.Documents(RuntimeReferenceBootstrapManifest.PolicyKind))
+            var prior = planning.Documents(RuntimeReferenceBootstrapManifest.RuleKind, RuntimeReferenceBootstrapManifest.PolicyKind)
                 .Select(Declaration.Parse).ToArray();
             foreach (var previous in prior)
             {

@@ -87,10 +87,13 @@ public sealed class BootstrapStartupCoordinator(
         if (referenceInitialization is not null)
         {
             var directives = applications.SelectMany(application => application.Snapshot)
-                .SelectMany(profile => profile.Resources)
-                .Where(source => source.Resource.Kind == RuntimeReferenceBootstrapManifest.DefaultsKind).Take(2).ToArray();
+                .SelectMany(profile => profile.Resources
+                    .Where(source => source.Resource.Kind == RuntimeReferenceBootstrapManifest.DefaultsKind)
+                    .Select(source => (profile.Summary.Scope, source.Resource))).Take(2).ToArray();
             if (directives.Length > 1)
                 throw new BootstrapReferenceException("bootstrap_reference_duplicate", owner: ResourceScopeRef.Instance);
+            if (directives is [{ Scope: not BootstrapProfileScope.Instance }])
+                throw new BootstrapReferenceException("bootstrap_reference_initial_only", owner: ResourceScopeRef.Instance);
             var defaults = directives.Length == 0 ? null : RuntimeReferenceBootstrapManifest.Defaults(directives[0].Resource);
             await referenceInitialization.BeginAsync(defaults, cancellationToken);
         }

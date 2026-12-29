@@ -615,6 +615,10 @@ else
         "bootstrap_application_invalid" or "bootstrap_request_identity_required" or "bootstrap_selection_invalid" => T("ApplicationInvalid"),
         "bootstrap_request_identity_conflict" => T("RequestIdentityConflict"),
         "bootstrap_request_identity_limit" or "bootstrap_application_queue_full" => T("ApplicationQueueFull"),
+        "The bootstrap catalog or target changed after preview. Preview the application again."
+            or "The bootstrap catalog changed while the application was being prepared. Preview the application again."
+            => T("ApplicationPreviewChanged"),
+        _ when code.StartsWith("bootstrap_reference_", StringComparison.Ordinal) => PreviewMessage(code),
         _ => code
     };
     private string ScopeLabel(BootstrapProfileScope scope) => T($"Scope.{scope}");

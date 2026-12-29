@@ -392,6 +392,51 @@ Each supported kind is implemented by an `IBootstrapResourceHandler`, which owns
 
 Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. They also support `PackInstallation` with a bounded local ZIP source beneath the profile directory; those contained resources retain normal Pack ownership and immutability.
 
+### Runtime reference rules
+
+The `agentstration.io/v1` Bootstrap kinds `RuntimeReferenceRule` and
+`RuntimeReferencePolicy` support Instance, Tenant and Workspace profiles.
+Declare a custom rule before its policy in the selected document order.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: RuntimeReferenceRule
+metadata: { name: crm-client }
+definition:
+  displayName: Client IDs
+  detector: { type: regex, pattern: '\bCLI-[0-9]{10}\b' }
+---
+apiVersion: agentstration.io/v1
+kind: RuntimeReferencePolicy
+metadata: { name: crm-client-policy }
+definition:
+  ruleId: crm-client
+  contexts: { toolResults: enforce, userMessages: exclude }
+```
+
+The rule's `metadata.name` is its immutable ID. The display name can change in
+Runtime settings. The `builtin.` prefix is reserved. Policies address an ID
+visible from the profile's target. Omit `enabled` to inherit activation.
+Contexts accept `enforce`, `exclude` and `inherit` for `toolResults`,
+`knowledge`, `contextProviders`, `flowInputs`, `userMessages` and `history`.
+Inherited requirements and prohibitions apply at every descendant scope.
+
+Only the initial Instance Bootstrap may include `RuntimeReferenceDefaults`.
+The URL and UUID rules begin enabled when the Instance has no initial directive.
+Use `builtins: { defaultEnabled: false }` to start built-ins disabled while
+allowing a descendant to enable an optional rule. Use
+`builtins: { enabled: false }` to prohibit built-ins at all descendant scopes,
+including future built-ins. An initial `RuntimeReferencePolicy` with
+`ruleId: builtin.uuid` and `enabled: false` disables UUID alone. Startup
+records the initial choice independently of profile versions and seals it
+even when Bootstrap is disabled or no profile is selected. Manage the live
+replacement switch in Runtime settings.
+
+Manual preview checks the exact target and its inherited policy. Applying
+a profile creates missing entries and preserves compatible existing settings.
+Incompatible requests report the affected rule and controlling scope. If
+policy changes after preview, generate a fresh preview before applying.
+
 ### Agent generation preparation
 
 After creating an Agent, Bootstrap prepares its immutable executable revision

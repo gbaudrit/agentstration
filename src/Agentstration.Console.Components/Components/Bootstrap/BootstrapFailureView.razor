@@ -28,6 +28,7 @@
             || code.StartsWith("data_source_discovery_tool_", StringComparison.Ordinal)
             || code.StartsWith("data_source_acquisition_provider_", StringComparison.Ordinal)
             || code.StartsWith("data_source_discovery_provider_", StringComparison.Ordinal) => "FailureToolUnavailable",
+        { } code when code.StartsWith("bootstrap_reference_", StringComparison.Ordinal) => "Diagnostic." + code,
         _ => "Failure_" + Category
     };
     private string Category => Failure?.Category is "validation" or "access" or "dependency" or "timeout" or "storage" or "provider" or "configuration" ? Failure.Category : "unexpected";
