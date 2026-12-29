@@ -134,18 +134,6 @@ public sealed partial class RuntimeReferenceRegistry(
         return bag;
     }
 
-    public async Task<bool> IsRegisteredAsync(ResourceScopeRef scope, string runId, bool transientPayloads,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (transientPayloads)
-        {
-            lock (transientLock)
-                return transient.ContainsKey((scope, runId));
-        }
-        return await states.GetExactAsync(scope, runId, StateType, StateId, cancellationToken) is not null;
-    }
-
     public async Task PurgeExpiredAsync(CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
