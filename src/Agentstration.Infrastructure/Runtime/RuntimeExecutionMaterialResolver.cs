@@ -10,6 +10,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
+using Agentstration.Tools;
 using Microsoft.Extensions.Options;
 
 namespace Agentstration.Infrastructure.Runtime;
@@ -605,7 +606,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var enrichers = (presentationEnrichers ?? []).ToArray();
         System.Diagnostics.Activity.Current?.SetTag("agentstration.runtime.presentation.enricher_count", enrichers.Length);
         var presented = await RuntimeAgentPresentation.CreateAsync(resolved.Definition.EffectiveInstructions, resolvedTools, enrichers, cancellationToken);
-        var toolMaterials = presented.Tools.Select(tool => new RuntimeExecutionToolMaterial(
+        var toolMaterials = await Task.WhenAll(presented.Tools.Select(async tool => new RuntimeExecutionToolMaterial(
             tool.Id,
             tool.Namespace ?? default,
             tool.Name,
@@ -625,8 +626,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ProviderGeneration = tool.ProviderGeneration,
             Execution = tool.Execution,
             ReferencePresentationPreference = resolved.Definition.ToolPresentations.Where(item => item.ToolId == tool.Id)
-                .ToDictionary(item => item.Path, item => item.Preference, StringComparer.Ordinal)
-        }).ToArray();
+                .ToDictionary(item => item.Path, item => item.Preference, StringComparer.Ordinal),
+            SupportsSymbolicToolBindings = await SupportsSymbolicToolBindingsAsync(tool, cancellationToken)
+        }));
         return new RuntimeExecutionAgentMaterial(
             $"agent:{resolved.AgentId:N}:{resolved.Generation}",
             participantId,
@@ -655,4 +657,16 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             RuntimeProfileNamespace = resolved.RuntimeProfileNamespace
         };
     }
+    private async Task<bool> SupportsSymbolicToolBindingsAsync(IAgentTool tool, CancellationToken token)
+    {
+        if (resources is null || tool.ProviderId != AgentstrationToolProvider.Name
+            || tool.ScopeRef is not { } owner || tool.ExternalId is not { } publicationName
+            || !tool.InputSchema.GetRawText().Contains(RuntimeSymbolicToolBinding.SchemaKeyword, StringComparison.Ordinal))
+            return false;
+        var address = ScopedResourceAddress.Create(owner, tool.Namespace ?? default, ToolResourceKinds.ToolDefinitionVersion, publicationName);
+        var publication = await resources.GetExactAsync<ToolDefinitionVersionResource>(address, token);
+        return publication?.Value.Definition is RelayToolDefinitionProperties relay
+            && relay.Bindings.Any(binding => binding is SelectableToolArgumentBinding);
+    }
+
 }

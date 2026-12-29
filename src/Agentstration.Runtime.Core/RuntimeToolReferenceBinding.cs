@@ -16,10 +16,18 @@ public static class RuntimeToolReferenceBinding
             return new(arguments, []);
 
         var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
+        var hasSymbolicInputs = false;
         var output = await RuntimeReferenceJson.MapStringsAsync(input, tool.InputSchema,
             async (text, schema, _, token) =>
             {
                 if (!HasReferenceSyntax(text)) return text;
+                if (RuntimeSymbolicToolBinding.HasSyntax(text))
+                {
+                    if (!tool.SupportsSymbolicToolBindings || !RuntimeSymbolicToolBinding.Accepts(schema, text))
+                        throw Unavailable();
+                    hasSymbolicInputs = true;
+                    return text;
+                }
                 if (registry is null || !TryGetAlias(text, out var alias) || !ReferencePresentationSchema.AcceptsReference(schema))
                     throw Unavailable();
 
@@ -32,7 +40,7 @@ public static class RuntimeToolReferenceBinding
             }, cancellationToken);
         if (output.GetRawText().Length > 2 * 1024 * 1024)
             throw new RuntimeGovernedOperationException("reference_input_limit", "The resolved Tool input exceeds the allowed size.");
-        return new(output, resolved.Values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray());
+        return new(output, resolved.Values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray(), hasSymbolicInputs);
     }
 
     private static bool TryGetAlias(string text, out string alias)
@@ -46,7 +54,7 @@ public static class RuntimeToolReferenceBinding
     }
 
     private static bool HasReferenceSyntax(string text) => text.Contains("[[v:", StringComparison.Ordinal)
-        || text.Contains("[[p:", StringComparison.Ordinal) || text.Contains("[[s:", StringComparison.Ordinal)
+        || RuntimeSymbolicToolBinding.HasSyntax(text)
         || text.Contains("[[d:", StringComparison.Ordinal);
 
     private static bool MayContainReference(string text) => HasReferenceSyntax(text)
@@ -59,19 +67,21 @@ public static class RuntimeToolReferenceBinding
 public sealed class RuntimeToolResolvedInput
 {
     private readonly string[] resolvedValues;
+    private readonly bool hasSymbolicInputs;
 
-    internal RuntimeToolResolvedInput(JsonElement? arguments, string[] resolvedValues)
+    internal RuntimeToolResolvedInput(JsonElement? arguments, string[] resolvedValues, bool hasSymbolicInputs = false)
     {
         Arguments = arguments;
         this.resolvedValues = resolvedValues;
+        this.hasSymbolicInputs = hasSymbolicInputs;
     }
 
     public JsonElement? Arguments { get; }
-    public bool Resolved => resolvedValues.Length != 0;
+    public bool Resolved => hasSymbolicInputs || resolvedValues.Length != 0;
 
     public async Task<JsonElement?> ProtectOutputAsync(JsonElement? output, CancellationToken cancellationToken)
     {
-        if (!Resolved || output is not { } value) return output;
+        if (resolvedValues.Length == 0 || output is not { } value) return output;
         return await RuntimeReferenceJson.MapStringsAsync(value, null,
             (text, _, _, token) =>
             {

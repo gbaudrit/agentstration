@@ -43,6 +43,7 @@ public sealed record RuntimeExecutionToolMaterial(
     public RuntimeToolExecutionPolicy? Execution { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyDictionary<string, string> ReferencePresentationPreference { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    [System.Text.Json.Serialization.JsonIgnore] public bool SupportsSymbolicToolBindings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool UsesDataSourceQueryCursor { get; init; }

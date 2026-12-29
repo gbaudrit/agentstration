@@ -188,6 +188,26 @@ public sealed class OutgoingHttpDiagnosticsTests
     }
 
     [TestMethod]
+    public async Task ProtectedToolInvocationOmitsBodiesAndRestoresCaptureAfterItCompletes()
+    {
+        var logs = new Logs();
+        using var client = CreateClient(logs);
+        using (HttpDiagnosticPayloadScope.Suppress())
+        {
+            using var hidden = await client.PostAsync("http://localhost/probe", Json(RequestJson));
+            Assert.AreEqual(ResponseJson, await hidden.Content.ReadAsStringAsync());
+        }
+        Assert.DoesNotContain("diagnostic-request", logs.Text);
+        Assert.DoesNotContain("diagnostic-response", logs.Text);
+        StringAssert.Contains(logs.Text, "HTTP outgoing");
+
+        using var visible = await client.PostAsync("http://localhost/probe", Json(RequestJson));
+        Assert.AreEqual(ResponseJson, await visible.Content.ReadAsStringAsync());
+        StringAssert.Contains(logs.Text, "diagnostic-request");
+        StringAssert.Contains(logs.Text, "diagnostic-response");
+    }
+
+    [TestMethod]
     [DataRow("http://localhost/excluded", false)]
     [DataRow("http://otherhost/probe", false)]
     [DataRow("http://localhost/probe/ignored", false)]

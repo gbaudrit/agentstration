@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets.Abstractions;
 
 namespace Agentstration.Tools;
@@ -27,11 +28,15 @@ public static class ToolRelayArguments
                 try { ToolInputSchemaValidator.Validate(schema, literal.Value); }
                 catch (ToolInputValidationException) { throw Invalid("A fixed literal does not satisfy its source property schema."); }
             }
-            if (binding is SecretToolArgumentBinding
+            if ((binding is SecretToolArgumentBinding || binding is SelectableToolArgumentBinding selection
+                && selection.Choices.Any(choice => choice.Secret is not null))
                 && (!schema.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "string"))
                 throw Invalid("A Secret binding requires an explicitly string-typed source property.");
+            if (binding is SelectableToolArgumentBinding choices)
+                DeclareSelection(root, schema, choices);
         }
-        Prune(root, bindings.Select(value => (Segments(value.Path), value is not OmittedToolArgumentBinding)).ToArray());
+        Prune(root, bindings.Where(value => value is not SelectableToolArgumentBinding)
+            .Select(value => (Segments(value.Path), value is not OmittedToolArgumentBinding)).ToArray());
         if (inputEnvelope is not null)
         {
             ValidateEnvelope(inputEnvelope);
@@ -63,9 +68,14 @@ public static class ToolRelayArguments
         if (caller.ValueKind != JsonValueKind.Object || caller.GetRawText().Length > MaximumPayloadLength)
             throw Invalid("Relay input must be a bounded JSON object.");
         RejectDuplicateProperties(caller, 0);
+        var selectedPaths = bindings.OfType<SelectableToolArgumentBinding>()
+            .Where(binding => Select(binding, caller, inputEnvelope) is not null)
+            .Select(binding => binding.Path).ToHashSet(StringComparer.Ordinal);
         if (inputEnvelope is not null) caller = Wrap(caller, inputEnvelope);
+        RejectUnboundSymbols(caller, "", selectedPaths);
         foreach (var binding in bindings)
         {
+            if (binding is SelectableToolArgumentBinding) continue;
             var current = caller;
             var segments = Segments(binding.Path);
             for (var index = 0; index < segments.Length; index++)
@@ -91,8 +101,12 @@ public static class ToolRelayArguments
         foreach (var binding in bindings)
         {
             if (binding is OmittedToolArgumentBinding) continue;
-            var value = values.TryGetValue(binding.Path, out var resolved) ? resolved
-                : throw Invalid("A fixed binding has no resolved value.");
+            if (!values.TryGetValue(binding.Path, out var value))
+            {
+                if (binding is SelectableToolArgumentBinding selection && Select(selection, caller, inputEnvelope) is null)
+                    continue;
+                throw Invalid("A binding has no resolved value.");
+            }
             var current = root;
             var segments = Segments(binding.Path);
             for (var index = 0; index < segments.Length - 1; index++)
@@ -111,6 +125,59 @@ public static class ToolRelayArguments
         try { ToolInputSchemaValidator.Validate(sourceSchema, result, secretInputs); }
         catch (ToolInputValidationException) { throw Invalid("Reconstructed Tool input does not satisfy its pinned source contract."); }
         return result;
+    }
+
+    public static IEnumerable<(ToolArgumentBinding Binding, string? Alias)> ConfiguredBindings(IEnumerable<ToolArgumentBinding> bindings)
+    {
+        foreach (var binding in bindings)
+        {
+            if (binding is SelectableToolArgumentBinding selection)
+            {
+                foreach (var choice in selection.Choices)
+                    yield return (ToBinding(selection.Path, choice), choice.Alias);
+            }
+            else yield return (binding, null);
+        }
+    }
+
+    public static ToolArgumentSelection? Select(SelectableToolArgumentBinding selection, JsonElement caller, string? inputEnvelope)
+    {
+        var value = inputEnvelope is null ? caller : Wrap(caller, inputEnvelope);
+        foreach (var segment in Segments(selection.Path))
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+                throw Invalid("The input containing a binding selection must be an object.");
+            if (!value.TryGetProperty(segment, out value)) return null;
+        }
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var selected = selection.Choices.SingleOrDefault(choice => Marker(choice) == value.GetString());
+            if (selected is not null) return selected;
+        }
+        throw Invalid("The caller must select an allowed Parameter or Secret alias for this field.");
+    }
+
+    public static ToolArgumentBinding ToBinding(string path, ToolArgumentSelection choice) =>
+        choice.Secret is { } secret ? new SecretToolArgumentBinding { Path = path, Secret = secret }
+            : new ParameterToolArgumentBinding { Path = path, Parameter = choice.Parameter! };
+
+    private static string Marker(ToolArgumentSelection choice) =>
+        RuntimeSymbolicToolBinding.Marker(choice.Alias, choice.Secret is not null);
+
+    private static void DeclareSelection(JsonObject root, JsonElement schema, SelectableToolArgumentBinding selection)
+    {
+        if (schema.TryGetProperty(RuntimeSymbolicToolBinding.SchemaKeyword, out _))
+            throw Invalid("A binding cannot replace an existing alias selection.");
+        var segments = Segments(selection.Path);
+        var parent = root;
+        foreach (var segment in segments[..^1])
+            parent = (JsonObject)parent["properties"]![segment]!;
+        ((JsonObject)parent["properties"]!)[segments[^1]] = new JsonObject
+        {
+            ["type"] = "string",
+            ["enum"] = JsonSerializer.SerializeToNode(selection.Choices.Select(Marker).ToArray()),
+            [RuntimeSymbolicToolBinding.SchemaKeyword] = JsonSerializer.SerializeToNode(selection.Choices.Select(Marker).ToArray())
+        };
     }
 
     private static JsonElement Wrap(JsonElement caller, string inputEnvelope)
@@ -146,6 +213,13 @@ public static class ToolRelayArguments
             || binding is ParameterToolArgumentBinding { Parameter: null } or SecretToolArgumentBinding { Secret: null }))
             throw Invalid("Each fixed input requires a path and a configured value source.");
         if (bindings.Count > MaximumBindings) throw Invalid("Too many fixed inputs.");
+        var selections = bindings.OfType<SelectableToolArgumentBinding>().ToArray();
+        if (selections.Any(selection => selection.Choices is not { Count: > 0 and <= MaximumBindings }
+            || selection.Choices.Any(choice => choice is null || !RuntimeSymbolicToolBinding.IsAlias(choice.Alias)
+                || (choice.Parameter is null) == (choice.Secret is null))
+            || selection.Choices.Select(choice => choice.Alias).Distinct(StringComparer.Ordinal).Count() != selection.Choices.Count)
+            || selections.Sum(selection => selection.Choices.Count) > MaximumBindings)
+            throw Invalid("A binding selection requires bounded, unique aliases, each with one authorized Parameter or Secret.");
         if (bindings.Sum(binding => (long)binding.Path.Length + (binding is LiteralToolArgumentBinding literal ? literal.Value.GetRawText().Length : 0)) > MaximumPayloadLength)
             throw Invalid("Fixed inputs exceed the relay configuration size limit.");
         var paths = bindings.Select(value => Segments(value.Path)).ToArray();
@@ -215,6 +289,27 @@ public static class ToolRelayArguments
     {
         for (var index = required.Count - 1; index >= 0; index--)
             if (required[index]?.GetValue<string>() == name) required.RemoveAt(index);
+    }
+
+    private static void RejectUnboundSymbols(JsonElement value, string path, IReadOnlySet<string> selectedPaths)
+    {
+        if (value.ValueKind == JsonValueKind.String && RuntimeSymbolicToolBinding.HasSyntax(value.GetString()!)
+            && !selectedPaths.Contains(path))
+            throw Invalid("A symbolic reference requires an authorized selection on the exact caller field.");
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in value.EnumerateObject())
+            {
+                var escaped = property.Name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+                RejectUnboundSymbols(property.Value, path + "/" + escaped, selectedPaths);
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in value.EnumerateArray())
+                RejectUnboundSymbols(item, path + "/" + index++, selectedPaths);
+        }
     }
 
     private static void RejectDuplicateProperties(JsonElement value, int depth)

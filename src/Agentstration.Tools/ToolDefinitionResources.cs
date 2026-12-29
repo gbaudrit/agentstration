@@ -123,6 +123,7 @@ public sealed record ToolRelayTarget
 [JsonDerivedType(typeof(ParameterToolArgumentBinding), "parameter")]
 [JsonDerivedType(typeof(SecretToolArgumentBinding), "secret")]
 [JsonDerivedType(typeof(OmittedToolArgumentBinding), "omitted")]
+[JsonDerivedType(typeof(SelectableToolArgumentBinding), "selection")]
 public abstract record ToolArgumentBinding
 {
     public required string Path { get; init; }
@@ -149,7 +150,16 @@ public sealed record SecretToolArgumentBinding : ToolArgumentBinding
     public required SecretReference Secret { get; init; }
 }
 
-public sealed record ToolBindingIdentity(string Path, Guid Uid);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SelectableToolArgumentBinding : ToolArgumentBinding
+{
+    public required IReadOnlyList<ToolArgumentSelection> Choices { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ToolArgumentSelection(string Alias, ParameterReference? Parameter = null, SecretReference? Secret = null);
+
+public sealed record ToolBindingIdentity(string Path, Guid Uid, string? Alias = null);
 
 public sealed record ToolDefinitionUsage(string Kind, string Name, ResourceNamespace Namespace,
     ResourceScopeRef ScopeRef, string Version, string RelayVersion);
