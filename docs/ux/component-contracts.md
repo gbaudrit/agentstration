@@ -193,3 +193,7 @@ CreationWizard.OnStepReady optionally notifies its caller after an accepted step
 
 
 ConsoleResourceDetailsTemplate.DefinitionContextScope optionally supplies a family's already authenticated physical operational scope for inherited-definition presentation. Trigger uses the physical Workspace from ConsoleContextState, independently of its logical Instance/Tenant Flow authorization context (ADR-0186). It never changes the saved header owner or grants command/policy permissions; family commands still validate the owner and permissions. Omitted values retain the existing ownership rule. Optional AccessContent replaces only the Access region for families whose existing access contract describes a target resource; Trigger sets AllowAccess=false and supplies its independently authorized Flow-access information rather than inventing a Trigger policy. The caller owns that fragment's permissions and any draft guard. Protected Agent retains the default adapter behavior and is checked on desktop/mobile.
+
+## Console notification reader
+
+Left and Right follow the active filter. Keep focus on the current control when it survives a change of notification. If a focused link disappears and the browser drops focus to the page, focus the new notification’s labelled, scrollable content at the top. Do not move focus if another control has received it. Escape returns focus to the title that opened the reader.
