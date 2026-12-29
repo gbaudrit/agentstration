@@ -1,3 +1,4 @@
+using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 
@@ -6,10 +7,15 @@ namespace Agentstration.Infrastructure.Runtime;
 internal static class ExecutionToolEvidence
 {
     internal static ExecutionToolMetrics Project(IReadOnlyList<ExecutionToolAttempt> events,
-        IReadOnlyList<ExecutionModelObservation> models, bool noTools, RuntimeWorkerAssignment? assignment, string runId)
+        IReadOnlyList<ExecutionModelObservation> models, RuntimeWorkerAssignment? assignment, string runId,
+        bool finalJournal, FlowRun? flow, IEnumerable<ExecutionCausalEvidence> dependencies)
     {
-        var deferredCallIds = DeferredCallIds(assignment, runId);
-        var attempts = events.GroupBy(entry => (entry.CallId, entry.InvocationId))
+        var deferred = DeferredCalls(assignment, runId);
+        var deferredCallIds = deferred.ToLookup(call => (call.Id.ToString("D"), $"awp-deferred:{call.ExecutionId:D}"));
+        var identified = events.Where(entry => !string.IsNullOrWhiteSpace(entry.CallId)
+            && !string.IsNullOrWhiteSpace(entry.InvocationId)).ToArray();
+        var groups = identified.GroupBy(entry => (entry.CallId, entry.InvocationId)).ToArray();
+        var attempts = groups
             .Select(group =>
             {
                 var latest = group.MaxBy(entry => (entry.Terminal, entry.Sequence, entry.ObservedAt))!;
@@ -18,8 +24,8 @@ internal static class ExecutionToolEvidence
             })
             .Select(attempt => attempt with
             {
-                ModelToolCallId = deferredCallIds.TryGetValue((attempt.CallId, attempt.InvocationId), out var modelCallId)
-                    ? modelCallId : RuntimeToolCallIdentity.FromModelCallId(attempt.CallId)
+                ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(
+                    deferredCallIds[(attempt.CallId, attempt.InvocationId)].FirstOrDefault()?.CallId ?? attempt.CallId)
             }).ToArray();
         var completed = attempts.Where(attempt => attempt.Terminal).ToLookup(attempt => attempt.ModelToolCallId);
         var following = new Dictionary<(string CallId, string InvocationId), ExecutionModelObservation>();
@@ -38,8 +44,18 @@ internal static class ExecutionToolEvidence
         }
 
         var estimates = attempts.Select(attempt => attempt.EstimatedResultTokens).OfType<int>().Where(estimate => estimate >= 0).ToArray();
-        return new(attempts.Select(attempt => attempt.CallId).Distinct(StringComparer.Ordinal).Count(), attempts.Length,
-            attempts.Length > 0 ? ExecutionMetricCoverage.Partial : noTools ? ExecutionMetricCoverage.Complete : ExecutionMetricCoverage.Unavailable,
+        var calls = attempts.ToLookup(attempt => attempt.CallId, StringComparer.Ordinal);
+        var invocations = attempts.Select(attempt => attempt.InvocationId).ToHashSet(StringComparer.Ordinal);
+        var complete = finalJournal && identified.Length == events.Count && groups.All(Reconciled)
+            && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
+            && invocations.Count == attempts.Length
+            && dependencies.All(fact => invocations.Contains(fact.OperationId))
+            && DispatchesAccountedFor(assignment, runId, deferred, invocations)
+            && (flow is null ? MatchesStatus(events, calls) : MatchesFlow(flow, attempts, models, assignment));
+        var coverage = complete ? ExecutionMetricCoverage.Complete
+            : attempts.Length > 0 ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Unavailable;
+        var measured = coverage != ExecutionMetricCoverage.Unavailable;
+        return new(measured ? calls.Count : null, measured ? attempts.Length : null, coverage,
             estimates.Length == 0 ? null : estimates.Sum(value => (long)value), estimates.Length)
         {
             Attempts = attempts.Select(attempt => attempt with
@@ -47,17 +63,104 @@ internal static class ExecutionToolEvidence
         };
     }
 
+    // The governed pipeline awaits the owning sink before dispatch. A terminal write
+    // can still fail, and a snapshot or a governance trace cannot replace either fact.
+    private static bool Reconciled(IEnumerable<ExecutionToolAttempt> group)
+    {
+        var facts = group.Where(entry => entry.Fact != ToolFact.Snapshot)
+            .DistinctBy(entry => entry with { Sequence = 0 }).ToArray();
+        if (facts.Length < 2 || facts[0].Fact != ToolFact.Started || facts[^1].Fact != ToolFact.Finished
+            || !facts[^1].Terminal || facts[^1].ObservedAt < facts[0].ObservedAt
+            || facts.Skip(1).SkipLast(1).Any(entry => entry.Fact != ToolFact.Intermediate))
+            return false;
+
+        var start = facts[0];
+        return !string.IsNullOrWhiteSpace(start.ToolId) && facts.All(entry =>
+            entry.ToolId == start.ToolId && entry.ToolNamespace == start.ToolNamespace
+            && entry.StepName == start.StepName && entry.StepExecutionId == start.StepExecutionId
+            && entry.AttemptNumber == start.AttemptNumber && entry.StartedAt == start.StartedAt);
+    }
+
+    // Runtime updates the latest attempt and its counter before appending each
+    // event. Require the complete numbered history, including superseded attempts.
+    private static bool MatchesStatus(IReadOnlyList<ExecutionToolAttempt> events, ILookup<string, ExecutionToolAttempt> calls)
+    {
+        var snapshots = events.Where(entry => entry.Fact == ToolFact.Snapshot).ToLookup(entry => entry.CallId);
+        if (calls.Count == 0 || snapshots.Count != calls.Count) return false;
+        foreach (var call in calls)
+        {
+            var history = call.OrderBy(entry => entry.AttemptNumber).ToArray();
+            if (snapshots[call.Key].Count() != 1 || history.Where((entry, index) => entry.AttemptNumber != index + 1).Any())
+                return false;
+            var latest = history[^1];
+            var snapshot = snapshots[call.Key].Single();
+            if (!snapshot.Terminal || snapshot.AttemptNumber != history.Length || snapshot.InvocationId != latest.InvocationId
+                || snapshot.ToolId != latest.ToolId || snapshot.Outcome != latest.Outcome
+                || snapshot.StartedAt != latest.StartedAt || snapshot.ObservedAt != latest.ObservedAt)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool MatchesFlow(FlowRun run, ExecutionToolAttempt[] attempts,
+        IReadOnlyList<ExecutionModelObservation> models, RuntimeWorkerAssignment? assignment)
+    {
+        // Content-access operations execute outside the governed lifecycle sink.
+        if (run.ArtifactProcessing is { ContentAccess: true }) return false;
+        if (attempts.Length == 0)
+            return models.Count == 0 && FlowRunUsageMetrics.IsDeterministic(run)
+                && run.Steps.All(step => step.Tools.Count == 0 && step.ToolRoute is null
+                    && (step.StepType is "input" or "output" or "condition"
+                        || step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+                        || run.AuthorityCoordinated && step.StepType is not ("tool" or "toolRoute" or "agent")));
+
+        // A relay carries the physical step ID in place of its name. Only the
+        // owning Run's assignment can resolve it to a step in the snapshot.
+        var steps = assignment?.StepExecutions.Where(step => step.FlowRunId == run.Id).ToLookup(step => step.Id);
+        var byStep = attempts.ToLookup(entry => entry.StepExecutionId is { } id && entry.StepName == id.ToString("D")
+            ? steps?[id].FirstOrDefault()?.StepDefinitionId : entry.StepName);
+        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped)).ToArray();
+        var names = reached.Where(step => step.StepType is "agent" or "tool" or "toolRoute")
+            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
+        if (byStep.Any(group => group.Key is null || !names.Contains(group.Key))) return false;
+        foreach (var step in reached)
+        {
+            var observed = byStep[step.StepName];
+            if (step.Tools.Any(tool => !observed.Any(entry => entry.ToolId == tool || $"{entry.ToolNamespace}/{entry.ToolId}" == tool)))
+                return false;
+            if (step.StepType is not ("tool" or "toolRoute")) continue;
+
+            // A relay in the same step must not fill a missing retry of the direct Tool.
+            var direct = observed.GroupBy(entry => entry.CallId);
+            if (!direct.Any(call => call.Count() >= Math.Max(1, step.Attempt)
+                && (step.Status != FlowStepRunStatus.Succeeded || call.Any(entry => entry.Outcome == "succeeded"))
+                && (step.ToolRoute is not { } route || call.First().ToolId == route.ToolName
+                    && (call.First().ToolNamespace ?? ResourceNamespace.DefaultValue) == route.ToolNamespace.Value)))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool DispatchesAccountedFor(RuntimeWorkerAssignment? assignment, string runId,
+        RuntimeDeferredToolWork[] deferred, HashSet<string> invocations)
+    {
+        if (assignment?.TargetRunId == runId && (assignment.CurrentAttempt?.State == RuntimeAssignmentAttemptState.Active
+            || assignment.State is RuntimeAssignmentState.Assigned or RuntimeAssignmentState.Pending or RuntimeAssignmentState.WaitingForTool))
+            return false;
+        // An approval without a dispatch is not an attempt. A lost lease or an
+        // unrecorded dispatch leaves the history uncertain even on a final Run.
+        return deferred.All(call => !call.ExpiredWithoutResult && call.AttemptNumber == 1
+            && invocations.Contains($"awp-deferred:{call.ExecutionId:D}"));
+    }
+
     private static bool SameStep(ExecutionToolAttempt attempt, ExecutionModelObservation model) =>
         attempt.StepExecutionId is { } toolStep && model.StepExecutionId is { } modelStep
             ? toolStep == modelStep : attempt.StepName == model.StepName;
 
-    private static Dictionary<(string CallId, string InvocationId), Guid> DeferredCallIds(RuntimeWorkerAssignment? assignment, string runId)
+    private static RuntimeDeferredToolWork[] DeferredCalls(RuntimeWorkerAssignment? assignment, string runId)
     {
         if (assignment?.DeferredBatch is not { } batch) return [];
         var turns = assignment.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet();
-        return batch.Calls.Where(call => call.ExecutionId is not null && turns.Contains(call.TurnId))
-            .ToDictionary(call => (call.Id.ToString("D"), $"awp-deferred:{call.ExecutionId:D}"),
-                call => RuntimeToolCallIdentity.FromModelCallId(call.CallId));
+        return batch.Calls.Where(call => call.ExecutionId is not null && turns.Contains(call.TurnId)).ToArray();
     }
-
 }

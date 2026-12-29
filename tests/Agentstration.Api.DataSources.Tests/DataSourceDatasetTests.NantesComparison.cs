@@ -294,6 +294,8 @@ public sealed partial class DataSourceDatasetTests
                 Assert.AreEqual("reasoning-default", call.ModelProfile);
                 Assert.IsNotNull(call.AgentRevisionUid);
             }
+            Assert.AreEqual("Complete", row.DirectTools.Coverage, $"Direct Tool coverage for Run {index}");
+            Assert.AreEqual(row.DirectTools.ObservedCalls, row.DirectTools.ObservedAttempts);
             Assert.IsTrue(row.DirectTools.EstimatedResultTokens > 0);
             Assert.AreEqual(index switch { 0 or 4 => 1, 6 => 3, _ => 2 }, row.DirectTools.ObservedCalls);
             Assert.AreEqual(row.DirectTools.ObservedCalls, row.DirectTools.AttemptsWithResultEstimate);

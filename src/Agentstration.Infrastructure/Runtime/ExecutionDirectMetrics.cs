@@ -20,15 +20,20 @@ public sealed record ExecutionModelObservation(Guid Id, string? Model, string? P
     internal IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 }
 
-public sealed record ExecutionToolMetrics(int ObservedCalls, int ObservedAttempts, ExecutionMetricCoverage Coverage,
+public sealed record ExecutionToolMetrics(int? ObservedCalls, int? ObservedAttempts, ExecutionMetricCoverage Coverage,
     long? EstimatedResultTokens, int AttemptsWithResultEstimate)
 {
     internal IReadOnlyList<ExecutionToolAttempt> Attempts { get; init; } = [];
 }
 
+internal enum ToolFact { Snapshot, Started, Intermediate, Finished, Invalid }
+
 internal sealed record ExecutionToolAttempt(string ToolId, string? ToolNamespace, string Name, string CallId, string InvocationId,
     string? StepName, DateTimeOffset ObservedAt, bool Terminal, long Sequence, string? Outcome, int? EstimatedResultTokens)
 {
+    internal ToolFact Fact { get; init; }
+    internal int? AttemptNumber { get; init; }
+    internal DateTimeOffset? StartedAt { get; init; }
     public Guid? StepExecutionId { get; init; }
     public Guid? ModelToolCallId { get; init; }
     public ExecutionModelObservation? FollowingModelCall { get; init; }
