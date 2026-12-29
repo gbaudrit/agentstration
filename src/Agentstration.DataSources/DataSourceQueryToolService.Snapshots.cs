@@ -21,6 +21,24 @@ public sealed partial class DataSourceQueryToolService
     public async Task<(DataSourceSnapshotPolicy Policy, DataSourceSnapshotTool Offer, SnapshotAdmission Admission)?>
         SnapshotAdmissionAsync(ToolResource tool, string? admitted, CancellationToken ct)
     {
+        var binding = await SnapshotBindingAsync(tool, ct);
+        if (binding is null) return null;
+        var (anchor, offer, _, _) = binding.Value;
+        var grant = await queries.AdmitSnapshotAsync(anchor, offer, admitted, ct);
+        return (anchor.Definition.Snapshot!, offer, grant);
+    }
+
+    public async Task<DataSourceDocumentQueryResult> ReadSnapshotPageAsync(ToolResource tool,
+        DataSourceQueryVersionResource version, string evidence, CancellationToken ct)
+    {
+        var binding = await SnapshotBindingAsync(tool, ct) ?? throw DataSourceQueryService.Error("data_source_query_snapshot_tool");
+        return await queries.ReadSnapshotPageAsync(binding.Reference, binding.Anchor, binding.Offer,
+            binding.Publication, version, evidence, ct);
+    }
+
+    private async Task<(DataSourceQueryVersionResource Anchor, DataSourceSnapshotTool Offer,
+        DataSourceQueryReference Reference, Guid Publication)?> SnapshotBindingAsync(ToolResource tool, CancellationToken ct)
+    {
         ToolDefinitionVersionResource? publication;
         using (scopes.PushSystem()) publication = await ReadToolPublicationAsync(tool, ct);
         if (publication?.Definition is not RelayToolDefinitionProperties relay) return null;
@@ -35,7 +53,6 @@ public sealed partial class DataSourceQueryToolService
             || version.ContractDigest != values.SingleOrDefault(b => b.Path == "/contract")?.Value.GetString())
             throw DataSourceQueryService.Error("data_source_query_snapshot_tool");
         DataSourceQueryService.ValidateSnapshotTool(policy, offer);
-        var grant = await queries.AdmitSnapshotAsync(version, offer, admitted, ct);
-        return (policy, offer, grant);
+        return (version, offer, reference, publication.Uid);
     }
 }

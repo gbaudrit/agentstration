@@ -62,7 +62,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 {
                     documents = new[]
                     {
-                        new { id, revision = id, value = new { label = "news", nested = new { url }, count = 2, repeat = url + " and " + url, literal = "[[d:/NAME_1]]" } }
+                        new { id, revision = id, value = new { label = "news", nested = new { url }, count = 2,
+                            repeat = url + " and " + url, literal = "[[d:/NAME_1]]", mixed = "[[d:/NAME_1]] " + url } }
                     },
                     groups = new[] { url }
                 }
@@ -116,6 +117,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(2, content.GetProperty("count").GetInt32());
         Assert.AreEqual("news", content.GetProperty("label").GetString());
         Assert.AreEqual(@"\[[d:/NAME_1]]", content.GetProperty("literal").GetString());
+        Assert.StartsWith(@"\[[d:/NAME_1]] [[d:", content.GetProperty("mixed").GetString()!);
+        Assert.EndsWith("/mixed]]", content.GetProperty("mixed").GetString()!);
         var qualified = content.GetProperty("nested").GetProperty("url").GetString()!;
         Assert.StartsWith("[[d:", qualified);
         Assert.EndsWith("/url]]", qualified);

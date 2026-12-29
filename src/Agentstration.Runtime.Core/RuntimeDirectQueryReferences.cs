@@ -7,12 +7,13 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
-/// <summary>Server-only authorization evidence for a page of a direct acquisition. No source values.</summary>
+/// <summary>Server-only evidence for a direct acquisition or an immutable Snapshot member. No source values.</summary>
 public sealed record RuntimeDirectQueryRead(Guid Tenant, Guid Workspace, Guid Principal, ResourceScopeRef Consumer, string QueryReference,
     Guid VersionUid, string DefinitionDigest, string ContractDigest, string Acquisition, Guid AcquisitionUid,
     string Publication, string ProtectedPage)
 {
-    public override string ToString() => "[direct query receipt]";
+    public bool IsSnapshot { get; init; }
+    public override string ToString() => "[query receipt]";
 }
 
 public sealed record RuntimeQuerySourceTool(ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, Guid Uid, long Generation,

@@ -17,8 +17,9 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
     public async Task<RuntimeAuthorizedQueryPage?> ReadAsync(
         RuntimeDirectQueryRead evidence, RuntimeQuerySourceTool tool, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(evidence.ProtectedPage) || evidence.AcquisitionUid == Guid.Empty ||
-            evidence.Publication != evidence.Acquisition) return null;
+        if (string.IsNullOrEmpty(evidence.ProtectedPage) || string.IsNullOrEmpty(evidence.Publication) ||
+            (evidence.IsSnapshot ? evidence.AcquisitionUid != Guid.Empty || evidence.Acquisition.Length != 0
+                : evidence.AcquisitionUid == Guid.Empty || evidence.Publication != evidence.Acquisition)) return null;
         using var lifetime = services.CreateScope();
         var provider = lifetime.ServiceProvider;
         var current = provider.GetRequiredService<ICurrentRequestContext>();
@@ -57,20 +58,27 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
         var version = await provider.GetRequiredService<DataSourceQueryService>().ResolveAsync(query, ct);
         if (version.Uid != evidence.VersionUid || version.DefinitionDigest != evidence.DefinitionDigest ||
             version.ContractDigest != evidence.ContractDigest || !version.Definition.Enabled ||
-            version.Definition.Selection is not { Direct: true, StorePublication: null } selection ||
-            version.Definition.Snapshot is not null) return null;
+            version.Definition.Selection is not { StorePublication: null } selection ||
+            evidence.IsSnapshot != (version.Definition.Snapshot is not null) || selection.Direct == evidence.IsSnapshot) return null;
         var relays = provider.GetRequiredService<DataSourceQueryToolService>();
         if (!await relays.IsPublicationOwnerEnabledAsync(stored.Value, ct)) return null;
         if (selection.Source.ScopeRef is not { } owner || selection.Source.Namespace is not { } ns) return null;
         var source = await provider.GetRequiredService<DataSourceManagementService>()
             .ResolveForUseAsync(ns, selection.Source.Name, owner, consumer, ct);
         if (!source.Value.Definition.Enabled || source.Value.Uid != selection.SourceUid) return null;
-        try { await relays.ValidateRetainedUseAsync(stored.Value, source.Value, version, ct); }
+        DataSourceDocumentQueryResult result;
+        try
+        {
+            if (evidence.IsSnapshot)
+                result = await relays.ReadSnapshotPageAsync(stored.Value, version, evidence.ProtectedPage, ct);
+            else
+            {
+                await relays.ValidateRetainedUseAsync(stored.Value, source.Value, version, ct);
+                result = await provider.GetRequiredService<DataSourceDocumentAccessService>().QueryAsync(selection,
+                    new() { Cursor = evidence.ProtectedPage }, ct);
+            }
+        }
         catch (DataSourceValidationException) { return null; }
-        // The native direct continuation verifies source Use, caller and exact acquisition UID before
-        // reading the unexpired retained payload and checking its receipt. No new Tool effect is requested.
-        var result = await provider.GetRequiredService<DataSourceDocumentAccessService>().QueryAsync(selection,
-            new() { Cursor = evidence.ProtectedPage }, ct);
         if (result.AcquisitionId != evidence.Acquisition || result.AcquisitionUid != evidence.AcquisitionUid ||
             result.PublicationId != evidence.Publication || result.Contract != selection.Contract) return null;
         return new(JsonSerializer.SerializeToElement(result.Page.Documents, JsonSerializerOptions.Web), version.Shape?.RowSchema);

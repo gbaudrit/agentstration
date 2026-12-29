@@ -82,6 +82,29 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
 {
     public InternalMcpToolDefinition Definition => DataSourceQueryToolDefinitionProvider.Value;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    internal static JsonElement SerializeObserved(InternalMcpToolInvocation invocation, ICurrentRequestContext current,
+        DataSourceQueryExecutionResult result)
+    {
+        var serialized = JsonSerializer.SerializeToElement(result, Json);
+        var snapshot = result.Snapshot is not null;
+        var evidence = snapshot ? result.Result.SnapshotPageEvidence : result.Result.DirectPageEvidence;
+        if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation && !string.IsNullOrEmpty(evidence))
+        {
+            RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
+                invocation.TenantId, invocation.WorkspaceId.Value, invocation.PrincipalId,
+                current.AccessMode switch
+                {
+                    ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+                    ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(invocation.TenantId),
+                    _ => ResourceScopeRef.Workspace(invocation.WorkspaceId.Value)
+                },
+                JsonSerializer.Serialize(result.Query, Json), result.QueryVersionUid, result.DefinitionDigest,
+                result.ContractDigest, result.Result.AcquisitionId, result.Result.AcquisitionUid,
+                result.Result.PublicationId, evidence) { IsSnapshot = snapshot });
+        }
+        return serialized;
+    }
+
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct)
     {
         if (current.AccessMode is not (ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration)
@@ -102,23 +125,7 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
                 observePreparation: usageEvidence is null ? null : ReportPreparationAsync);
             if (!observed && usageEvidence is not null && result.Result.AcquisitionUid != Guid.Empty)
                 await usageEvidence.RecordPreparationAsync(invocation, ExecutionCausalEvidenceKind.ReusedPreparation, null, ct);
-            var serialized = JsonSerializer.SerializeToElement(result, Json);
-            if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation &&
-                result.Snapshot is null && result.Result.DirectPageEvidence is { Length: > 0 } evidence)
-            {
-                RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
-                    invocation.TenantId, invocation.WorkspaceId.Value, invocation.PrincipalId,
-                    current.AccessMode switch
-                    {
-                        ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
-                        ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(invocation.TenantId),
-                        _ => ResourceScopeRef.Workspace(invocation.WorkspaceId.Value)
-                    },
-                    JsonSerializer.Serialize(result.Query, Json), result.QueryVersionUid, result.DefinitionDigest,
-                    result.ContractDigest, result.Result.AcquisitionId, result.Result.AcquisitionUid,
-                    result.Result.PublicationId, evidence));
-            }
-            return serialized;
+            return SerializeObserved(invocation, current, result);
 
             async Task ReportPreparationAsync(ExecutionCausalEvidenceKind kind, string runId, CancellationToken token)
             {

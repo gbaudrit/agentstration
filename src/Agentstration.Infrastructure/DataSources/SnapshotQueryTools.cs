@@ -131,7 +131,7 @@ internal sealed class SnapshotQueryMcpTool(DataSourceQueryService queries, ICurr
                     ?? throw new JsonException(), ct, offer, caller, contract);
             var request = body.Deserialize<DataSourceQueryExecutionRequest>(Json) ?? throw new JsonException();
             var result = await queries.ExecuteAsync(query, request, contract, null, false, null, ct, offer, caller, true);
-            return JsonSerializer.SerializeToElement(result, Json);
+            return DataSourceQueryMcpTool.SerializeObserved(invocation, current, result);
         }
         catch (DataSourceValidationException e) { throw Invalid(e.Code); }
         catch (DataSourceAcquisitionException e) { throw Invalid(e.Code); }

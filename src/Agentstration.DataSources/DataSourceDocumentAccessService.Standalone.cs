@@ -92,6 +92,9 @@ public sealed partial class DataSourceDocumentAccessService
             return new("", Guid.Empty, publication.PublicationId, selection.Contract, page with { Cursor = null }, next,
                 next is null ? null : cursor.Expires)
             {
+                // Seal the page we actually read, even the first or the last. A continuation always reads
+                // the same principal-bound immutable publication and cannot start an acquisition.
+                SnapshotPageEvidence = snapshotConsumer is null ? null : request.Cursor ?? protector.Protect(JsonSerializer.Serialize(cursor, Json)),
                 StoreUid = publication.StoreUid,
                 Records = page.Documents.Select(document => membership[document.Id]).ToArray()
             };

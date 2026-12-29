@@ -137,9 +137,59 @@ public sealed partial class DataSourceQueryService
             "query/v1", referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective, pinned), Json));
         if (next?.Length > limits.NamedQueryMaximumCursorCharacters) throw Error("data_source_query_cursor_limit");
         await AuditAsync(SecurityAuditActions.DataSourceQueryExecuted, execution.ConsumerScope, ct);
+        var proof = caller is not null && tool is not null && result.SnapshotPageEvidence is { } page &&
+            target.ReferenceSnapshotUid is { } uid && uid != Guid.Empty && uid == verified.ReferenceSnapshotUid
+            ? protector.Protect(JsonSerializer.Serialize(new SnapshotPage(uid, version.Uid, target.Evidence,
+                pinned.Target, caller, GrantDigest(admission), page), Json))
+            : null;
         return new(exact, version.Uid, version.DefinitionDigest, version.ContractDigest,
-            result with { NextCursor = null, StoreUid = null, ArtifactId = target.Evidence.ArtifactId }, next)
+            result with { NextCursor = null, StoreUid = null, ArtifactId = target.Evidence.ArtifactId, SnapshotPageEvidence = proof }, next)
         { EffectiveQuery = effective, Snapshot = target.Evidence };
+    }
+
+    private sealed record SnapshotPage(Guid SnapshotUid, Guid VersionUid, DataSourceSnapshotEvidence Evidence,
+        string Target, SnapshotCaller Caller, string GrantDigest, string Cursor);
+
+    // Authority includes the live execution origin. At delivery authenticate the current reader independently
+    // and compare the complete release, selection and field grant, without impersonating the original caller.
+    private static string GrantDigest(SnapshotAdmission admission) => Digest(admission with { Authority = "" });
+
+    internal async Task<DataSourceDocumentQueryResult> ReadSnapshotPageAsync(DataSourceQueryReference reference,
+        DataSourceQueryVersionResource anchor, DataSourceSnapshotTool offer, Guid publication,
+        DataSourceQueryVersionResource version, string evidence, CancellationToken ct)
+    {
+        SnapshotPage saved;
+        try { saved = JsonSerializer.Deserialize<SnapshotPage>(protector.Unprotect(evidence), Json) ?? throw new JsonException(); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { throw Unavailable(); }
+        if (saved.SnapshotUid == Guid.Empty || saved.VersionUid != version.Uid || version.QueryUid != anchor.QueryUid ||
+            saved.Caller?.Exposure != publication.ToString("N") || offer.Discovery || saved.Caller.ToolName != offer.Name ||
+            saved.Caller.ToolVersion != offer.Version || string.IsNullOrEmpty(saved.Cursor) ||
+            !Identifier(saved.Evidence?.SnapshotId) || !Identifier(saved.Evidence?.Contribution) ||
+            !Identifier(saved.Evidence?.ArtifactId)) throw Unavailable();
+
+        await documents.EnsureSourceUseAsync(anchor.Definition.Selection, ct);
+        var pin = saved.Evidence!;
+        var admission = await SnapshotGateway.AuthorizeAsync(anchor, pin.Release, offer, saved.Caller, execution.ConsumerScope, ct);
+        if (GrantDigest(admission) != saved.GrantDigest || admission.QueryVersion != version.Version ||
+            admission.DefinitionDigest != version.DefinitionDigest || admission.ContractDigest != version.ContractDigest ||
+            !admission.Members.Contains(pin.Contribution, StringComparer.Ordinal)) throw Unavailable();
+        var target = await ExactAsync();
+        var page = await documents.QuerySnapshotAsync(version.Definition.Selection, target,
+            new() { Profile = version.Definition.Selection.Contract.Profile, Cursor = saved.Cursor }, ct);
+        await ReauthorizeAsync(reference, anchor, admission, offer, saved.Caller, ct);
+        _ = await ExactAsync();
+        return page with { NextCursor = null, SnapshotPageEvidence = null };
+
+        async Task<SnapshotTarget> ExactAsync()
+        {
+            var target = await SnapshotGateway.ResolveAsync(version, admission, saved.Caller, pin.SnapshotId,
+                pin.Contribution, pin.ArtifactId, execution.ConsumerScope, ct);
+            if (target.ReferenceSnapshotUid != saved.SnapshotUid || target.Evidence != pin || Digest(target) != saved.Target)
+                throw Unavailable();
+            return target;
+        }
+
+        static DataSourceValidationException Unavailable() => Error("data_source_query_snapshot_unavailable");
     }
 
     private async Task ReauthorizeAsync(DataSourceQueryReference reference, DataSourceQueryVersionResource anchor,
