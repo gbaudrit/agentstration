@@ -30,6 +30,51 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
         }
     }
 
+    public async Task<IReadOnlyList<FlowRunEvent>> PresentEventsAsync(FlowRun run, FlowRunScope reader,
+        IReadOnlyList<FlowRunEvent> events, long afterSequence, CancellationToken cancellationToken)
+    {
+        var root = run.RootFlowRunId ?? run.Id;
+        var active = new Dictionary<(Guid? Step, Guid Attempt), RuntimeReferenceOutputReader>();
+        var output = new List<FlowRunEvent>();
+        foreach (var item in events)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var presented = item;
+            if (item.ResponseTurnAttemptId is { } attempt)
+            {
+                var key = (item.StepExecutionId, attempt);
+                if (item.Type == FlowRunEventType.StepOutputDelta)
+                {
+                    if (item.Payload is { ValueKind: JsonValueKind.Object } payload
+                        && payload.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+                    {
+                        if (!active.TryGetValue(key, out var stream))
+                        {
+                            stream = delivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, root,
+                                run.Scope.PrincipalId, reader.PrincipalId, token => executionScopes.ValidateReadAsync(reader, token));
+                            active.Add(key, stream);
+                        }
+                        var text = await stream.ReadAsync(content.GetString()!, final: false, cancellationToken);
+                        presented = item with { Payload = JsonSerializer.SerializeToElement(new { content = text }) };
+                    }
+                    else
+                    {
+                        presented = item with { Payload = null };
+                    }
+                }
+                else if (item.Type == FlowRunEventType.ParticipantTurnCompleted && active.Remove(key, out var stream))
+                {
+                    var tail = await stream.ReadAsync("", final: true, cancellationToken);
+                    if (tail.Length > 0) presented = item with { ResponseTail = tail };
+                }
+            }
+
+            if (item.Sequence > afterSequence) output.Add(presented);
+        }
+
+        return output;
+    }
+
     public Task DeleteAsync(FlowRun run, CancellationToken cancellationToken) =>
         run.RootFlowRunId is null || string.Equals(run.RootFlowRunId, run.Id, StringComparison.Ordinal)
             ? registry.DeleteAsync(run.ExecutionScopeRef, run.Id, cancellationToken)

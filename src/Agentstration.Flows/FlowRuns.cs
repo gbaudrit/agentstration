@@ -59,6 +59,12 @@ public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long 
     [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? StepExecutionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ResponseTurnAttemptId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequiresResponsePresentation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ResponseTail { get; init; }
     public bool TransientPayloads { get; init; }
     public string? TransientPayloadTicket { get; init; }
     public FlowRunEvent(WorkspaceId workspaceId, string runId, long sequence, FlowRunEventType type, string? stepId,

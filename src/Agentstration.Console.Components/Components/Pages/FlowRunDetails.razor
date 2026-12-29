@@ -576,6 +576,11 @@
 
     private async Task ApplyEventAsync(FlowRunEvent runEvent)
     {
+        if (runEvent.RequiresResponsePresentation)
+        {
+            await ReplayAsync();
+            return;
+        }
         if (!AddEvent(runEvent)) return;
         if (runEvent.Type == FlowRunEventType.StepOutputDelta)
         {

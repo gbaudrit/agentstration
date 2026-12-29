@@ -257,7 +257,8 @@ public sealed class AwpAssignmentProjection(
                 break;
             case "ResponseDelta":
                 await AppendFlowEventAsync(stored.Value, FlowRunEventType.StepOutputDelta, step?.StepDefinitionId,
-                    executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
+                    executionEvent.Payload, executionEvent.OccurredAt, cancellationToken, step?.Id,
+                    responseTurn: executionEvent.TurnAttemptId ?? executionEvent.TurnId ?? Guid.Empty);
                 break;
             case "TurnStarted":
                 await AppendFlowEventAsync(stored.Value, FlowRunEventType.ParticipantTurnStarted, step?.StepDefinitionId,
@@ -265,7 +266,8 @@ public sealed class AwpAssignmentProjection(
                 break;
             case "TurnCompleted":
                 await AppendFlowEventAsync(stored.Value, FlowRunEventType.ParticipantTurnCompleted, step?.StepDefinitionId,
-                    executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
+                    executionEvent.Payload, executionEvent.OccurredAt, cancellationToken, step?.Id,
+                    responseTurn: executionEvent.TurnAttemptId ?? executionEvent.TurnId ?? Guid.Empty);
                 break;
             case "RunCompleted" when executionEvent.RunId != assignment.TargetRunId || assignment.RunDeadline is null:
                 if (stored.Value.Status.IsTerminal()) break;
@@ -434,11 +436,16 @@ public sealed class AwpAssignmentProjection(
     }
 
     private async Task AppendFlowEventAsync(FlowRun run, FlowRunEventType type, string? stepId,
-        JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken, Guid? stepExecutionId = null)
+        JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken, Guid? stepExecutionId = null,
+        Guid? responseTurn = null)
     {
         var appended = await flowRuns.AppendRunEventAsync(new FlowRunEvent(run.ExecutionScopeRef, run.Id, 0,
             type, stepId, payload?.Clone(), occurredAt)
-        { StepExecutionId = stepExecutionId }, cancellationToken);
+        {
+            StepExecutionId = stepExecutionId,
+            ResponseTurnAttemptId = responseTurn,
+            RequiresResponsePresentation = responseTurn is not null
+        }, cancellationToken);
         await flowEvents.PublishAsync(appended, cancellationToken);
     }
 

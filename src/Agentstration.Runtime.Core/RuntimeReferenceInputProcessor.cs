@@ -58,22 +58,27 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
                     if (!enabled || run is null) continue;
                     var value = await RuntimeReferenceJson.MapStringsAsync(result.Result, tool!.OutputSchema,
                         async (textValue, schema, pointer, _) => await RewriteTextAsync(textValue, schema,
-                            ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}"), cancellationToken);
+                            ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}", tool), cancellationToken);
                     contents[contentIndex] = result with { Result = value };
                 }
 
                 async ValueTask<string> RewriteTextAsync(string value, JsonElement? schema, ReferenceOrigin origin,
-                    string pointer, string baseLocation)
+                    string pointer, string baseLocation, RuntimeExecutionToolMaterial? toolMaterial = null)
                 {
-                    var presentation = ReadPresentation(RuntimeReferenceJson.ReadString(schema, "x-agentstration.presentation"));
+                    var preferences = toolMaterial is null
+                        ? (Field: RuntimeReferenceJson.ReadString(schema, "x-agentstration.presentation"), Binding: "auto")
+                        : ReferencePresentationSchema.Resolve(toolMaterial, pointer);
+                    var presentation = ReadPresentation(preferences.Field);
+                    var binding = ReadPresentation(preferences.Binding);
                     var format = RuntimeReferenceJson.ReadString(schema, "format");
                     IReadOnlyList<ReferenceMatch> matches;
                     try
                     {
-                        matches = ReferenceMatcher.Match(value, policy!, origin, presentation,
+                        matches = ReferenceMatcher.Match(value, policy!, origin, presentation, binding,
                             format: format, cancellationToken: cancellationToken);
                     }
-                    catch (ReferencePolicyException) when (presentation != ReferencePresentation.Reference
+                    catch (ReferencePolicyException) when (binding != ReferencePresentation.Reference
+                        && (binding == ReferencePresentation.Value || presentation != ReferencePresentation.Reference)
                         && !policy!.Rules.Any(rule => rule.Activation.Enabled && rule.Contexts[origin].Enabled
                             && (rule.Activation.Locked || rule.Contexts[origin].Locked)))
                     {

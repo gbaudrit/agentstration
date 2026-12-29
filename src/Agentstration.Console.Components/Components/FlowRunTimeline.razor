@@ -290,6 +290,7 @@
                 && runEvent.StepId is not null
                 && activeTurns.Remove(runEvent.StepId, out var completedTurn))
             {
+                if (runEvent.ResponseTail is { Length: > 0 } tail) completedTurn.Append(tail, runEvent.Sequence);
                 completedTurn.Complete(runEvent.Sequence);
                 continue;
             }

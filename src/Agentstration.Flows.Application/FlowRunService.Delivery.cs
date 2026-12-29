@@ -12,6 +12,8 @@ public interface IFlowRunPayloadAccess
 public interface IFlowRunOutputPresentation
 {
     Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken);
+    Task<IReadOnlyList<FlowRunEvent>> PresentEventsAsync(FlowRun run, FlowRunScope reader,
+        IReadOnlyList<FlowRunEvent> events, long afterSequence, CancellationToken cancellationToken);
     Task DeleteAsync(FlowRun run, CancellationToken cancellationToken);
 }
 
@@ -79,9 +81,12 @@ public sealed partial class FlowRunService
         CancellationToken cancellationToken)
     {
         var run = await RequiredAsync(runId, scope, cancellationToken);
-        var events = await repository.ListRunEventsExactAsync(scope.ScopeRef, runId, afterSequence, cancellationToken);
-        return await CanPresentPayloadAsync(run.Value, scope, cancellationToken)
-            ? events : events.Select(item => item with { Payload = null }).ToArray();
+        var events = await repository.ListRunEventsExactAsync(scope.ScopeRef, runId,
+            outputPresentation is null ? afterSequence : 0, cancellationToken);
+        if (!await CanPresentPayloadAsync(run.Value, scope, cancellationToken))
+            return events.Where(item => item.Sequence > afterSequence).Select(item => item with { Payload = null }).ToArray();
+        return outputPresentation is null ? events
+            : await outputPresentation.PresentEventsAsync(run.Value, scope, events, afterSequence, cancellationToken);
     }
 
     private static bool IsUnattributedProjection(FlowRun run) =>

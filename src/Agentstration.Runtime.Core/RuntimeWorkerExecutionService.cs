@@ -281,6 +281,18 @@ public sealed partial class RuntimeWorkerExecutionService(
                 UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs
             };
             input = await modelInputs.ProcessAsync(input, context, cancellationToken);
+            if (comparison is { Snapshot: null })
+            {
+                comparison.Begin(input, false, "");
+                for (var messageIndex = 0; messageIndex < input.Messages.Count; messageIndex++)
+                {
+                    var message = input.Messages[messageIndex];
+                    if (message.Role != RuntimeMessageRole.Tool) continue;
+                    for (var contentIndex = 0; contentIndex < message.Contents.Count; contentIndex++)
+                        comparison.Exclude(messageIndex, contentIndex);
+                }
+                comparison.End(input);
+            }
         }
 
         return new RuntimeGovernedModelRequest(agent, input.Messages, tools, options,

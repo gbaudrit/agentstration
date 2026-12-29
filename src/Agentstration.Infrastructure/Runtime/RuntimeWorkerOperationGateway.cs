@@ -859,7 +859,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {
         var tools = request.Agent.Tools.Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(
-            tool.Name, tool.Description, tool.InputSchema)).ToList();
+            tool.Name, tool.Description, ReferencePresentationSchema.Intermediate(tool.InputSchema))).ToList();
         var names = request.Agent.Tools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
         tools.AddRange(request.Tools
             .Where(tool => names.Add(tool.Name))
