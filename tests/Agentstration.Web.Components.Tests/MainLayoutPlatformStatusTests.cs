@@ -76,6 +76,47 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    public async Task NotificationFocusFollowsOpeningAndDismissalButNotRefreshOrNavigation()
+    {
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var source = new DelayedNotificationSource();
+        context.Services.AddSingleton<IConsoleNotificationSource>(source);
+        var rendered = RenderAgentsRoute(context);
+        const string trigger = "[data-testid='console-notifications-trigger']";
+        const string close = "[data-testid='console-notifications-close']";
+
+        void AssertFocus(int count, string selector)
+        {
+            context.JSInterop.VerifyFocusAsyncInvoke(count);
+            context.JSInterop.Invocations.Last(call => call.Identifier == "Blazor._internal.domWrapper.focus")
+                .Arguments[0]!.ShouldBeElementReferenceTo(rendered.Find(selector));
+        }
+
+        var opening = rendered.Find(trigger).ClickAsync(new());
+        rendered.WaitForAssertion(() => AssertFocus(1, close));
+        Assert.IsEmpty(rendered.FindAll(".notification-filter"));
+        source.Load.SetResult(new ConsoleNotificationInbox(
+            [new NotificationItem(Guid.NewGuid(), "Backup", "Ready", DateTimeOffset.UnixEpoch, UiStatus.Info)
+                { Category = "storage", ActionUrl = "/agents" }], 1) { Categories = ["storage"] });
+        await opening;
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".notification-filter")));
+        AssertFocus(1, close);
+
+        rendered.Find(close).Click();
+        AssertFocus(2, trigger);
+        rendered.Find(trigger).Click();
+        AssertFocus(3, close);
+        rendered.Find(trigger).Click();
+        AssertFocus(4, trigger);
+        rendered.Find(trigger).Click();
+        AssertFocus(5, close);
+        rendered.Find(".notice-controls a").Click();
+        Assert.IsEmpty(rendered.FindAll(close));
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Category", "Storage", "Sent by Daily backup", "Started by Alice", "View run")]
     [DataRow("fr-FR", "Catégorie", "Stockage", "Émis par Daily backup", "Lancé par Alice", "Voir l’exécution")]
     public void CategorizedNotificationsHaveACompactSummaryAndOrderedDetails(
@@ -306,6 +347,15 @@ public sealed class MainLayoutPlatformStatusTests
                 Categories = ["storage"]
             });
 
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class DelayedNotificationSource : IConsoleNotificationSource
+    {
+        public TaskCompletionSource<ConsoleNotificationInbox> Load { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
+            Load.Task.WaitAsync(cancellationToken);
+        public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
