@@ -60,12 +60,18 @@ still requires its own evidence of completeness.
   verifiable after replacement. Check the current dispatch against its result,
   including the work, execution and model call IDs and the recorded outcome.
   A Flow with multiple suspensions lacks this batch result history and cannot
-  prove complete Tool coverage.
+  prove complete Tool coverage. For a single batch, match each deferred
+  invocation to exactly one recorded dispatch and each dispatch to its lifecycle.
+  A refusal without a dispatch cannot explain an observed call. A direct Tool
+  step requires its own Flow and step identity and numbered attempts. A relay
+  or a deferred call to the same Tool cannot substitute for the direct call.
 - When a skipped or unstarted step has recorded activity, keep measured usage
   with partial coverage. Neither the step status nor the journal cursor proves
   that the number of calls was zero. Keep a step aggregate without an execution
   ID as partial evidence only for fields without identified measurements.
   Resolve relay step IDs within their own Flow before checking activity.
+  Reconcile the worker's step executions and Turns for that Run with its
+  reached steps before reporting zero. A sibling's activity is independent.
   Count identical completions once. Conflicting completions for one execution
   retain the first reported counters with partial coverage.
 - Count a physical model call once by its durable ID. Conflicting observations

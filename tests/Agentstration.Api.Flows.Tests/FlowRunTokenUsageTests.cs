@@ -113,14 +113,14 @@ public sealed partial class FlowTests
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
         const string operation = "agentstration.data-source.publication.seal";
-        foreach (var owner in new[] { ResourceScopeRef.Instance, scope })
+        foreach (var (owner, foreign) in new[] { (ResourceScopeRef.Instance, false), (scope, false), (ResourceScopeRef.Instance, true) })
         {
             var graph = new FlowGraphDefinition
             {
                 EntryStep = "seal",
                 Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(operation, ScopeRef: owner) }]
             };
-            var saved = UsageRun($"publication-{owner.Kind}", [new()
+            var saved = UsageRun($"publication-{owner.Kind}-{foreign}", [new()
             {
                 StepName = "seal", StepType = "tool", Status = FlowStepRunStatus.Succeeded
             }]);
@@ -137,12 +137,14 @@ public sealed partial class FlowTests
             Assert.IsNull(missing.Tokens.Total.Value);
             Assert.AreEqual(ExecutionMetricCoverage.Unavailable, missing.Tools.Coverage);
 
+            var direct = $"flow:{run.Id}:step:seal";
+            var invocation = foreign ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:1";
             await repository.AppendRunEventAsync(new(scope, run.Id, 0, FlowRunEventType.ToolCallCompleted, "seal",
-                JsonSerializer.SerializeToElement(new { ToolId = operation, ToolCallId = "seal", InvocationId = "attempt" }), Now), default);
+                JsonSerializer.SerializeToElement(new { ToolId = operation, ToolCallId = direct, InvocationId = invocation }), Now), default);
             var observed = await reader.GetAsync(reference, default);
             Assert.IsNotNull(observed);
             Assert.AreEqual(1, observed.Tools.ObservedAttempts);
-            if (owner == scope) Assert.IsNull(observed.Tokens.Total.Value);
+            if (owner == scope || foreign) Assert.IsNull(observed.Tokens.Total.Value);
             else Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
                 observed.Tokens.Total);
         }

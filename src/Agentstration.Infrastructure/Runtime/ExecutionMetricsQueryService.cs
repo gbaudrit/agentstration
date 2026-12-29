@@ -121,11 +121,12 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         }).ToArray();
         var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token);
-        events = FlowRunUsageMetrics.ResolveRelaySteps(events, assignment?.StepExecutions
-            .Where(step => step.FlowRunId == run.Id).Select(step => (step.Id, step.StepDefinitionId)));
+        var steps = assignment?.StepExecutions.Where(step => step.FlowRunId == run.Id).ToArray() ?? [];
+        events = FlowRunUsageMetrics.ResolveRelaySteps(events, steps.Select(step => (step.Id, step.StepDefinitionId)));
         var toolEvents = events.Where(entry => FlowRunUsageMetrics.IsToolActivity(entry.Type)).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
-        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent,
+        var workerConsistent = ConsistentFlowActivity(run, assignment, steps, tools, observations);
+        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent && workerConsistent,
             calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
@@ -135,12 +136,34 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
                 fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
-                && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts));
+                && workerConsistent && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts));
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
             .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
+    }
+
+    // A worker can persist step and Turn coordinates before their Flow events.
+    // Only the current Run's activity can contradict its inactive steps.
+    private static bool ConsistentFlowActivity(FlowRun run, RuntimeAssignmentMetrics? assignment,
+        RuntimeAssignmentMetrics.Step[] steps, ExecutionToolAttempt[] tools, ExecutionModelObservation[] models)
+    {
+        if (assignment is null) return true;
+        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.Skipped or FlowStepRunStatus.NotStarted))
+            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
+        var names = new Dictionary<Guid, string>();
+        foreach (var step in steps)
+            if (!reached.Contains(step.StepDefinitionId) || !names.TryAdd(step.Id, step.StepDefinitionId)) return false;
+
+        var observedTurns = models.Select(model => model.TurnId).ToHashSet();
+        foreach (var turn in assignment.Turns.Where(turn => turn.RunId == run.Id))
+            if (turn.StepExecutionId is { } id ? !names.ContainsKey(id) : !observedTurns.Contains(turn.Id)) return false;
+
+        bool MatchesStep(Guid? id, string? name) =>
+            id is null || !names.TryGetValue(id.Value, out var assigned) || assigned == name;
+        return tools.All(tool => MatchesStep(tool.StepExecutionId, tool.StepName))
+            && models.All(model => MatchesStep(model.StepExecutionId, model.StepName));
     }
 
     private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeAssignmentMetrics? assignment,
@@ -186,8 +209,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                     || work.ExecutionId != result.ExecutionId || work.OutcomeCode != result.ErrorCode
                     || (work.ExecutionId is not null || result.ModelToolCallId is not null)
                         && work.ModelToolCallId != result.ModelToolCallId)) return false;
-                if (result.ErrorCode is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
-                    or "deferred_tool_run_timeout" or "deferred_tool_total_timeout")
+                if (ExecutionToolEvidence.PrecludesDispatch(result.ErrorCode))
                 {
                     if (result.ExecutionId is not null || byWork.Contains(workId.ToString("D"))) return false;
                     continue;
@@ -214,7 +236,11 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         if (run.DefinitionSnapshot.Graph is not { } graph || tools.Count == 0) return null;
         // Only the pinned built-in publication operations are known here. An arbitrary
         // Tool, an unresolved route or an absent journal entry supplies no such proof.
-        var completed = tools.Where(tool => tool.Terminal && tool.Outcome == "succeeded")
+        var attempts = run.Steps.Where(step => step.StepType == "tool")
+            .ToDictionary(step => step.StepName, step => Math.Max(1, step.Attempt), StringComparer.Ordinal);
+        var completed = tools.Where(tool => tool.Terminal && tool.Outcome == "succeeded"
+                && tool.StepName is { } name && attempts.TryGetValue(name, out var number)
+                && tool.CallId == $"flow:{run.Id}:step:{name}" && tool.InvocationId == $"{tool.CallId}:attempt:{number}")
             .Select(tool => (tool.StepName, tool.ToolId)).ToHashSet();
         return graph.Steps.OfType<ToolFlowStepDefinition>()
             .Where(step => step.Tool.ScopeRef == ResourceScopeRef.Instance

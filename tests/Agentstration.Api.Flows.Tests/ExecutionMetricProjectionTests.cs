@@ -19,6 +19,68 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
+    public async Task ComparisonDoesNotReportZeroOrDeltasForSkippedStepWithStoredTurn()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+        var step = new FlowStepRun { StepName = "collect", StepType = "agent", Status = FlowStepRunStatus.Skipped };
+        var flow = ComparisonFlow(caller, "worker-activity", [step]);
+        await flows.CreateRunAsync(flow, default);
+        await flows.CreateRunAsync(ComparisonFlow(caller, "idle", [step]), default);
+        var physical = Guid.NewGuid();
+        await assignments.CreateAsync(new RuntimeWorkerAssignment
+        {
+            Id = new(Guid.NewGuid()),
+            WorkspaceId = flow.WorkspaceId,
+            TargetKind = RuntimeAssignmentTargetKind.FlowRun,
+            TargetRunId = flow.Id,
+            RuntimeCapability = "runtime",
+            RuntimeCapabilityVersion = "1",
+            ExecutionMaterialVersion = "1",
+            ExecutionMaterialDigest = "digest",
+            ExecutionMaterialId = "material",
+            CreatedAt = Now,
+            UpdatedAt = Now,
+            State = RuntimeAssignmentState.Succeeded,
+            StepExecutions = [new()
+            {
+                Id = physical, CommandId = Guid.NewGuid(), FlowRunId = flow.Id, FlowVersion = flow.FlowVersion,
+                FlowDefinitionHash = "hash", StepDefinitionId = step.StepName, StepName = step.StepName,
+                StepType = step.StepType, DefinitionPosition = 0, OpenedAt = Now
+            }],
+            Turns = [new()
+            {
+                Id = Guid.NewGuid(), CommandId = Guid.NewGuid(), RunId = flow.Id, StepExecutionId = physical,
+                AttemptId = Guid.NewGuid(), OpenedAt = Now
+            }]
+        }, default);
+
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(
+            [new("FlowRun", scope.Value, "idle"), new("FlowRun", scope.Value, flow.Id)], 0));
+        response.EnsureSuccessStatusCode();
+        var rows = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!.Runs;
+        Assert.AreEqual("Complete", rows[0].DirectTools.Coverage);
+        Assert.AreEqual(0, rows[0].DirectTools.ObservedCalls);
+        Assert.AreEqual(0L, rows[0].Direct.ProviderTotal.Value);
+        var active = rows[1];
+        Assert.AreEqual("Unavailable", active.DirectTools.Coverage);
+        Assert.IsNull(active.DirectTools.ObservedCalls);
+        Assert.IsNull(active.DirectTools.ObservedAttempts);
+        Assert.AreEqual("Unavailable", active.Direct.ModelCallCoverage);
+        Assert.AreEqual("Unavailable", active.Direct.ProviderTotal.Coverage);
+        Assert.IsNull(active.Direct.ProviderTotal.Value);
+        Assert.IsNull(active.Inclusive.ProviderTotal.Value);
+        Assert.IsNull(active.Deltas!.DirectToolCalls.Absolute);
+        Assert.IsNull(active.Deltas.DirectToolAttempts.Absolute);
+        Assert.IsNull(active.Deltas.Direct.ModelCalls.Absolute);
+        Assert.IsNull(active.Deltas.Direct.ProviderTotal.Absolute);
+    }
+
+    [TestMethod]
     [DataRow(0)]
     [DataRow(8001)]
     public async Task ComparisonKeepsEarlierDeferredLinksWithoutLoadingWorkerEvents(int fragments)

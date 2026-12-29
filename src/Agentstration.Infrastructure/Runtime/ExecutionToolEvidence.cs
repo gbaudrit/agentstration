@@ -59,7 +59,7 @@ internal static class ExecutionToolEvidence
             && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
             && attempts.DistinctBy(attempt => (attempt.StepName, attempt.InvocationId)).Count() == attempts.Length
             && dependencies.All(fact => invocations[fact.OperationId].Count() == 1)
-            && DispatchesAccountedFor(assignment, runId, deferred, invocations)
+            && DispatchesAccountedFor(assignment, runId, deferred, invocations, flow is not null)
             && (flow is null ? MatchesStatus(events, calls) : MatchesFlow(flow, attempts, models));
         var coverage = complete ? ExecutionMetricCoverage.Complete
             : attempts.Length > 0 ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Unavailable;
@@ -151,14 +151,13 @@ internal static class ExecutionToolEvidence
         // retries are separate calls, even if a relay targets the same Tool.
         var id = $"flow:{run.Id}:step:{step.StepName}";
         // GroupBy preserves first appearance. A late replay must not reorder retries.
-        var direct = observed.Where(entry => entry.CallId == id || !entry.CallId.Contains(":relay:", StringComparison.Ordinal)).ToArray();
-        if (direct.Length != Math.Max(1, step.Attempt)) return false;
-        var first = direct[0];
-        if (direct.Any(entry => entry.CallId != first.CallId)) return false;
-        if (first.CallId.StartsWith("flow:", StringComparison.Ordinal)
-            && (first.CallId != id || direct.Where((entry, index) => entry.InvocationId != $"{id}:attempt:{index + 1}").Any()))
+        var direct = observed.Where(entry => entry.CallId == id).ToArray();
+        var relayPrefix = $"{id}:relay:";
+        if (direct.Length != Math.Max(1, step.Attempt)
+            || direct.Where((entry, index) => entry.InvocationId != $"{id}:attempt:{index + 1}").Any()
+            || observed.Any(entry => entry.CallId != id && !entry.CallId.StartsWith(relayPrefix, StringComparison.Ordinal)))
             return false;
-
+        var first = direct[0];
         var ns = first.ToolNamespace ?? ResourceNamespace.DefaultValue;
         return (pinned is null || first.ToolId == pinned.ResourceId && ns == pinned.ResolveNamespace(run.FlowId.Namespace).Value)
             && (step.ToolRoute is not { } route || first.ToolId == route.ToolName && ns == route.ToolNamespace.Value)
@@ -167,24 +166,41 @@ internal static class ExecutionToolEvidence
     }
 
     private static bool DispatchesAccountedFor(RuntimeAssignmentMetrics? assignment, string runId,
-        RuntimeAssignmentMetrics.Dispatch[] deferred, ILookup<string, ExecutionToolAttempt> invocations)
+        RuntimeAssignmentMetrics.Dispatch[] deferred, ILookup<string, ExecutionToolAttempt> invocations, bool isFlow)
     {
         if (assignment?.TargetRunId == runId && (assignment.ActiveAttempt
             || assignment.State is RuntimeAssignmentState.Assigned or RuntimeAssignmentState.Pending or RuntimeAssignmentState.WaitingForTool))
             return false;
         // A Flow has no batch result journal. Each suspension replaces the
         // previous batch, so only one suspension can be reconciled here.
-        if (assignment is { TargetKind: RuntimeAssignmentTargetKind.FlowRun }
-            && assignment.Suspensions
-                > (assignment.DeferredBatch is null ? 0 : 1))
-            return false;
+        if (isFlow)
+        {
+            if (assignment is not null && assignment.Suspensions > (assignment.DeferredBatch is null ? 0 : 1))
+                return false;
+
+            // Check the reverse direction too. A denied or undispatched work item
+            // has no ExecutionId and cannot account for an observed invocation.
+            // Relay children inherit the invocation prefix but are not dispatches.
+            var dispatched = deferred.ToLookup(call => $"awp-deferred:{call.ExecutionId:D}", StringComparer.Ordinal);
+            foreach (var group in invocations)
+            {
+                if (!group.Key.StartsWith("awp-deferred:", StringComparison.Ordinal)) continue;
+                var relay = group.Key.IndexOf(":relay:", StringComparison.Ordinal);
+                var parent = relay < 0 ? group.Key : group.Key[..relay];
+                if (group.Count() != 1 || dispatched[parent].Count() != 1) return false;
+            }
+        }
 
         // An approval without a dispatch is not an attempt. A lost lease or an
         // unrecorded dispatch leaves the history uncertain even on a final Run.
         return deferred.All(call => !call.ExpiredWithoutResult && call.OutcomeCode != "deferred_tool_outcome_uncertain"
-            && call.AttemptNumber == 1
+            && !PrecludesDispatch(call.OutcomeCode) && call.AttemptNumber == 1
             && invocations[$"awp-deferred:{call.ExecutionId:D}"].Any(entry => MatchesDispatch(call, entry)));
     }
+
+    internal static bool PrecludesDispatch(string? outcome) =>
+        outcome is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
+            or "deferred_tool_run_timeout" or "deferred_tool_total_timeout";
 
     private static bool MatchesDispatch(RuntimeAssignmentMetrics.Dispatch work, ExecutionToolAttempt entry)
     {
