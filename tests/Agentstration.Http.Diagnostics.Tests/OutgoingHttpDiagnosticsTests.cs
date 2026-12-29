@@ -15,6 +15,17 @@ public sealed class OutgoingHttpDiagnosticsTests
     private const string ResponseJson = "{\"output\":\"diagnostic-response\",\"access_token\":\"response-secret\"}";
 
     [TestMethod]
+    public async Task SuppressesBothBodiesForReferencePolicySamples()
+    {
+        var logs = new Logs();
+        using var client = CreateClient(logs);
+        using var response = await client.PostAsync("http://localhost/api/runtime/reference-policies/simulate", Json(RequestJson));
+        Assert.AreEqual(ResponseJson, await response.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("diagnostic-request", logs.Text);
+        Assert.DoesNotContain("diagnostic-response", logs.Text);
+    }
+
+    [TestMethod]
     [DataRow("/health", "Healthy", true)]
     [DataRow("/health/live", "Degraded", true)]
     [DataRow("/health/ready", "Unhealthy", true)]

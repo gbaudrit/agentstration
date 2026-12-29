@@ -15,6 +15,7 @@ public static class RuntimeApiModule
         Agentstration.Web.Api.Runtime.RuntimeToolInputsEndpoint.MapFlow(endpoints);
         endpoints.MapAwpRuntimeWorkerEndpoints();
         RuntimeObservabilityEndpoints.Map(endpoints);
+        RuntimeReferencePolicyEndpoints.Map(endpoints);
         RuntimeProfileEndpoints.Map(endpoints.MapGroup("/api/runtimeprofiles"));
         RouteAndExecuteEndpoint.Map(endpoints.MapGroup("/api"));
         return endpoints;

@@ -73,3 +73,29 @@ mappings, ETags, bounded validation and protected consumer resolution.
 ## ToolDefinitions
 
 The [ToolDefinition and relay API](../tool-relays.md) owns `/api/tooldefinitions`, its `/{name}/versions` publication/listing routes and `/{name}/usages`. Draft writes use the existing ETag and exact scope/namespace conventions. `toolKind` selects Flow, relay or acquisition behavior. Publication creates an independently versioned ordinary Tool; consumers adopt it explicitly through their existing revision/version mechanisms. Execution remains under the governed `/api/tools/{name}/run` and MCP paths.
+
+## Runtime reference policies
+
+Open **Settings → Runtime processors** in the Console. The active administrative
+context selects the Instance, Tenant or Workspace. Read access requires
+`resources/read`. Saving requires `resources/write`. Only an Instance
+administrator may suspend or resume new substitutions.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/runtime/reference-policies` | Read the local settings, revision and effective processors and rules. Each explicit decision names its owner. |
+| `PUT /api/runtime/reference-policies` | Submit the reviewed `scope`, `revision` and complete `local` settings. A stale local or ancestor revision returns HTTP 412. Reload and review before retrying. |
+| `POST /api/runtime/reference-policies/simulate` | Supply `scope`, `input`, `origin` and optional `json`. Pass a `ruleId` or custom `draft` to test in isolation. Omit both to simulate the saved policy. |
+
+The default processor and rules `builtin.url` and `builtin.uuid` are on.
+A default can be overridden. An explicit on or off choice locks descendants.
+A required origin prevents a blanket disable. Other implicit origins still
+permit exceptions. Custom IDs are permanent. Use a display name for renames.
+Custom detectors use the .NET non-backtracking regular expression subset
+with at most 256 characters and cannot match the empty string.
+
+A simulation accepts up to 65,536 UTF-16 code units and 512 matches.
+Use synthetic examples. The operation issues temporary display handles,
+creates no Run or registry entry, and omits the HTTP bodies from diagnostics.
+The live Instance switch takes effect at the next model call. Turning it off
+preserves the catalog, existing references, access checks and masking.

@@ -78,7 +78,7 @@ internal sealed class BodyCapture(int maximumBytes)
             var normalized = Normalize(segment);
             return SensitiveNames.Contains(normalized) || normalized.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
-                normalized is "account" or "accounts" or "identity" or "auth" or "authentication" or "bootstrap" or
+                normalized is "referencepolicies" or "account" or "accounts" or "identity" or "auth" or "authentication" or "bootstrap" or
                     "login" or "logout" or "signin" or "signout" or "pairing" or "enrollment" or "redeem";
         });
     }

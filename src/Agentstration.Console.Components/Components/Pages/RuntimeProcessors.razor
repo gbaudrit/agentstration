@@ -1,0 +1,203 @@
+@page "/settings/runtime-processors"
+@implements IDisposable
+@inject IReferencePoliciesClient Client
+@inject ConsoleContextState Context
+@inject Microsoft.Extensions.Localization.IStringLocalizer<RuntimeProcessorsStrings> Localizer
+
+<PageTitle>@T("Title") · Agentstration</PageTitle>
+@if (snapshot != null)
+{
+    <section class="panel processor" data-testid="processor-settings">
+        <div class="panel-header">
+            <h2>@T("Scope") · @ScopeName(snapshot.Scope)</h2>
+            <span role="status">@T(snapshot.IssuanceEnabled ? "Live" : "IssuanceSuspended")</span>
+        </div>
+        @if (snapshot.Scope == ResourceScopeRef.Instance)
+        {
+            <button type="button" class="button-secondary" disabled="@(!MayWrite || busy)" @onclick="ToggleAsync">
+                @T(snapshot.IssuanceEnabled ? "Suspend" : "Resume")
+            </button>
+        }
+        <p class="muted">@T("SwitchHelp")</p>
+        @if (!MayWrite) { <p>@T("ReadOnly")</p> }
+        @foreach (var processor in snapshot.Processors)
+        {
+            <details>
+                <summary>@ProcessorName(processor.Id) · @T("Order") @processor.Order · @Decision(processor.Activation)</summary>
+                <fieldset disabled="@(!MayWrite || busy)">
+                    @Choice(processor.Id, null, processor.Activation, true)
+                    <label>@T("Order")
+                        <input type="number" min="0" max="10000" disabled="@Locked(processor.OrderOwner)"
+                               value="@LocalProcessor(processor.Id).Order" placeholder="@processor.Order.ToString()"
+                               @onchange="e => SetOrder(processor.Id, e.Value?.ToString())" />
+                    </label>
+                    @foreach (var pair in processor.Contexts)
+                    {
+                        @Choice(processor.Id, pair.Key, pair.Value, true)
+                    }
+                </fieldset>
+            </details>
+        }
+        @if (dirty)
+        {
+            <div class="commands">
+                <button type="button" class="button-primary" disabled="@(busy || !MayWrite)" @onclick="SaveAsync">@T("Save")</button>
+                <button type="button" class="button-secondary" disabled="@busy" @onclick="Discard">@T("Discard")</button>
+            </div>
+        }
+    </section>
+}
+
+@if (notice != null)
+{
+    <p role="status" class="panel" data-testid="processor-status">@T(notice)</p>
+}
+<ResourceCollectionTemplate TItem="EffectiveReferenceRule" Title="@T("Title")" Description="@T("Description")"
+    TestId="runtime-processors" ContextKey="@scopeKey" IconName="settings"
+    Items="@(snapshot?.Rules ?? [])" IdentityColumn="Identity" Columns="Columns"
+    LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync"
+    EmptyTitle="@T("NoRules")" EmptyMessage="@T("Description")">
+    <PrimaryActions>
+        @if (snapshot != null)
+        {
+            <button type="button" class="button-secondary" @onclick="() => OpenTest(null)">@T("TestAll")</button>
+            @if (MayWrite)
+            {
+                <button type="button" class="button-primary" @onclick="() => Edit(null)">@T("Create")</button>
+            }
+        }
+    </PrimaryActions>
+    <ItemActions Context="item">
+        <CollectionActions ResourceName="@item.Rule.Id">
+            <button type="button" @onclick="() => Edit(item)">@T("Configure")</button>
+            <button type="button" @onclick="() => OpenTest(item.Rule.Id)">@T("Test")</button>
+        </CollectionActions>
+    </ItemActions>
+</ResourceCollectionTemplate>
+
+@if (snapshot != null && editing)
+{
+    <section class="panel processor" data-testid="rule-editor">
+        <div class="panel-header">
+            <h2>@(selected == null ? T("Create") : selected.Rule.DisplayName)</h2>
+            <button type="button" class="button-secondary" @onclick="() => editing = false">@T("Close")</button>
+        </div>
+        <fieldset disabled="@(busy || !MayWrite || selected?.Rule.Retired == true)">
+            <legend>@T("Definition")</legend>
+            <div class="fields">
+                <label>@T("RuleId")<input value="@id" @onchange="e => id = e.Value?.ToString() ?? string.Empty" disabled="@(selected != null)" maxlength="63" /></label>
+                <label>@T("Name")<input @bind="name" disabled="@(!CanChangeDefinition)" maxlength="120" /></label>
+                <label>@T("Priority")<input type="number" @bind="priority" min="0" max="10000" disabled="@(!CanChangeDefinition)" /></label>
+            </div>
+            <label>@T("Pattern")<input @bind="pattern" maxlength="256" disabled="@(!CanChangeDefinition)" spellcheck="false" /></label>
+            @if (CanChangeDefinition)
+            {
+                <p class="muted">@T("PatternHelp")</p>
+                <button type="button" class="button-secondary" @onclick="TestDraft">@T("TestDraft")</button>
+            }
+            @if (selected != null)
+            {
+                @Choice(selected.Rule.Id, null, selected.Activation, false)
+                <p class="muted">@T("OriginsHelp")</p>
+                @foreach (var pair in selected.Contexts)
+                {
+                    @Choice(selected.Rule.Id, pair.Key, pair.Value, false)
+                }
+            }
+            @if (MayWrite)
+            {
+                <button type="button" class="button-primary" disabled="@busy" @onclick="SaveRuleAsync">@T("Save")</button>
+            }
+        </fieldset>
+    </section>
+}
+
+@if (snapshot != null && testing)
+{
+    <section class="panel processor" data-testid="rule-simulator">
+        <div class="panel-header"><h2>@T("TestTitle")</h2>
+            <button type="button" class="button-secondary" @onclick="ResetTest">@T("Reset")</button>
+        </div>
+        <p>@T("TestHelp")</p>
+        <fieldset disabled="@busy">
+            <legend>@T("Mode")</legend>
+            <div class="fields">
+                <label>@T("Mode")
+                    <select @bind="testId" @bind:after="ClearResult">
+                        <option value="">@T("Effective")</option>
+                        @if (draftTest != null) { <option value="@DraftKey">@T("DraftTest") · @draftTest.Id</option> }
+                        @foreach (var r in snapshot.Rules) { <option value="@r.Rule.Id">@r.Rule.DisplayName</option> }
+                    </select>
+                </label>
+                <label>@T("Origin")
+                    <select @bind="origin" @bind:after="ClearResult">
+                        @foreach (var value in Enum.GetValues<ReferenceOrigin>())
+                        { <option value="@value">@T(value.ToString())</option> }
+                    </select>
+                </label>
+                <label><input type="checkbox" @bind="json" @bind:after="ClearResult" /> @T("Json")</label>
+            </div>
+            @if (testId.Length == 0)
+            {
+                <div class="fields">
+                    <label>@T("Field")
+                        <select @bind="field" @bind:after="ClearResult">
+                            @foreach (var value in Enum.GetValues<ReferencePresentation>())
+                            { <option value="@value">@T(value.ToString())</option> }
+                        </select>
+                    </label>
+                    <label>@T("Binding")
+                        <select @bind="binding" @bind:after="ClearResult">
+                            @foreach (var value in Enum.GetValues<ReferencePresentation>())
+                            { <option value="@value">@T(value.ToString())</option> }
+                        </select>
+                    </label>
+                </div>
+            }
+            else { <strong>@T("Hypothetical")</strong> }
+            <div class="fields">
+                <label>@T("Before")<textarea rows="7" maxlength="65536" @bind="sample" @bind:event="oninput" @bind:after="ClearResult" spellcheck="false"></textarea></label>
+                <label>@T("After")<textarea readonly rows="7" value="@result?.Output"></textarea></label>
+            </div>
+            <button type="button" class="button-primary" @onclick="SimulateAsync">@T("RunTest")</button>
+        </fieldset>
+        @if (result != null)
+        {
+            <p role="status">@T("Matches") · @result.Matches.Count</p>
+            <ol>
+                @foreach (var match in result.Matches)
+                {
+                    <li><code>@match.RuleId</code> · <code>$@match.Path</code> · @match.Start (+@match.Length) → <code>@match.Handle</code></li>
+                }
+            </ol>
+            @foreach (var explanation in result.Explanations)
+            { <p><code>@explanation.RuleId</code> · @T(explanation.Reason)</p> }
+        }
+    </section>
+}
+
+@code {
+    private CollectionColumn<EffectiveReferenceRule> Identity => new("identity", T("RuleId"), item =>
+        @<div><strong>@item.Rule.DisplayName</strong><br/><code>@item.Rule.Id</code></div>);
+    private IReadOnlyList<CollectionColumn<EffectiveReferenceRule>> Columns =>
+    [
+        new("owner", T("Owner"), item => @<span>@ScopeName(item.Owner)</span>),
+        new("detector", T("Detector"), item => @<span>@(item.Rule.Id.StartsWith("builtin.", StringComparison.Ordinal) ? T("Builtin") : T("Pattern"))</span>),
+        new("priority", T("Priority"), item => @<span>@item.Rule.Priority</span>),
+        new("state", T("Activation"), item => @<span>@Decision(item.Activation)</span>)
+    ];
+
+    private RenderFragment Choice(string target, ReferenceOrigin? source, ReferenceDecision effective, bool processor) =>
+        @<div class="choice">
+            <label>@(source.HasValue ? T(source.ToString()!) : T("Activation"))
+                <select disabled="@(Locked(effective.Owner) || effective.Reason == "group")"
+                        value="@LocalChoice(target, source, processor)"
+                        @onchange="e => ChangeChoice(target, source, processor, e.Value?.ToString())">
+                    <option value="">@T("Inherit")</option>
+                    <option value="true">@T(source == null ? "Enable" : "Require")</option>
+                    <option value="false">@T(source == null ? "Disable" : "Exclude")</option>
+                </select>
+            </label>
+            <span>@Decision(effective)</span>
+        </div>;
+}

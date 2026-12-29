@@ -1,0 +1,12 @@
+.processor { display: grid; gap: 1rem; margin-block: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.processor fieldset { display: grid; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--border, #b6c4d6); border-radius: .6rem; }
+.processor .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .85rem; align-items: end; }
+.processor label { display: grid; gap: .4rem; min-width: 0; }
+.processor :is(input:not([type=checkbox]), select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; }
+.processor textarea { resize: vertical; font-family: monospace; }
+.processor .choice { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.processor .choice label { flex: 1 1 14rem; }
+.processor .choice span { flex: 2 1 14rem; }
+.processor summary { cursor: pointer; font-weight: 600; padding-block: .6rem; }
+.processor button { justify-self: start; }
+.processor .commands { display: flex; gap: .5rem; flex-wrap: wrap; }
