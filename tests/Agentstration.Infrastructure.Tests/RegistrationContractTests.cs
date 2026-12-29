@@ -73,7 +73,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (38, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (41, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
