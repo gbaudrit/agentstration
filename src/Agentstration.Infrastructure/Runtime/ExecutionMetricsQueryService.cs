@@ -96,6 +96,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
                 fullyRead && stable && run.Status.State.IsTerminal() && toolEvents.All(entry => entry.ToolCall is not null)
+                // A later suspension replaces the assignment batch, but the Run retains prior outcomes.
+                && !events.Any(entry => entry.DeferredTool?.ErrorCode == "deferred_tool_outcome_uncertain")
                 && Contiguous(events.Select(entry => entry.Sequence)), flow: null, facts));
         var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
             .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
@@ -139,12 +141,22 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
                 fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
-                && Contiguous(events.Select(entry => entry.Sequence)), run, facts));
+                && Contiguous(events.Select(entry => entry.Sequence)) && ConsistentStepJournal(run, events), run, facts));
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
             .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
+    }
+
+    private static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
+    {
+        if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+            && (step.StartedAt is not null || step.Attempt > 0))) return false;
+        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped))
+            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
+        return events.Where(entry => entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
+            or FlowRunEventType.StepRunFailed).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
     }
 
     private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, IReadOnlyList<ExecutionToolAttempt> tools)

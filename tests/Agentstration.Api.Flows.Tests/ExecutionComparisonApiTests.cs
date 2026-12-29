@@ -158,7 +158,8 @@ public sealed partial class FlowTests
         var agent = ComparisonAgent(caller, "retry", RuntimeRunState.Succeeded);
         await runs.CreateAsync(agent, default);
         await runs.CreateAsync(ComparisonAgent(caller, "legacy", RuntimeRunState.Succeeded), default);
-        var flow = ComparisonFlow(caller, "recorded", [AgentStep("collect", FlowStepRunStatus.Succeeded, null)]);
+        var flow = ComparisonFlow(caller, "recorded",
+            [AgentStep("collect", FlowStepRunStatus.Succeeded, null), AgentStep("check", FlowStepRunStatus.Succeeded, null)]);
         await flows.CreateRunAsync(flow, default);
         await flows.CreateRunAsync(ComparisonFlow(caller, "empty",
             [new() { StepName = "input", StepType = "input", Status = FlowStepRunStatus.Succeeded }]), default);
@@ -178,7 +179,7 @@ public sealed partial class FlowTests
         await pipeline.ExecuteAsync(attempt with { InvocationId = "retry" });
         var flowAttempt = attempt with { OwnerKind = ToolExecutionOwnerKind.FlowRun, RunId = flow.Id, FlowStepName = "collect" };
         await pipeline.ExecuteAsync(flowAttempt with { InvocationId = "first" });
-        await pipeline.ExecuteAsync(flowAttempt with { ToolCallId = "another", InvocationId = "second" });
+        await pipeline.ExecuteAsync(flowAttempt with { FlowStepName = "check", InvocationId = "second" });
         var journal = await flows.ListRunEventsExactAsync(scope, flow.Id, 0, default);
         foreach (var entry in journal) await flows.AppendRunEventAsync(entry, default);
 
@@ -192,6 +193,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(2, rows[0].DirectTools.ObservedAttempts);
         Assert.AreEqual("Complete", rows[1].DirectTools.Coverage);
         Assert.AreEqual(2, rows[1].DirectTools.ObservedCalls);
+        Assert.AreEqual(2, rows[1].DirectTools.Tools.Items.Single().ObservedCalls);
         Assert.AreEqual(2, rows[1].DirectTools.ObservedAttempts);
         Assert.AreEqual(1m, rows[1].Deltas!.DirectToolCalls.Absolute);
         Assert.AreEqual(0m, rows[1].Deltas!.DirectToolAttempts.Absolute);

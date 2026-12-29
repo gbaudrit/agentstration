@@ -148,7 +148,7 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
                     });
                 return new ComparedTool(group.Key.Id, group.Key.Namespace,
                     group.Select(attempt => attempt.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.Key.Id,
-                    group.Select(attempt => attempt.CallId).Distinct(StringComparer.Ordinal).Count(),
+                    group.Select(attempt => attempt.LogicalCall).Distinct().Count(),
                     following, Bounded(attempts))
                 {
                     TechnicalId = group.Select(attempt => attempt.ToolId).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)),
