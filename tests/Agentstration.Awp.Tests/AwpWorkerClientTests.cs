@@ -212,6 +212,26 @@ public sealed partial class AwpWorkerClientTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow("length")]
+    [DataRow("stop")]
+    public async Task StreamedTurnRetainsFinishReasonForRunDiagnostics(string reason)
+    {
+        using var credential = Credential();
+        using var client = new AwpClient(new Uri("https://authority.test"), credential,
+            new(Guid.NewGuid()), TimeProvider.System, 0, new ModelStreamHandler(true, reason));
+        var now = DateTimeOffset.UtcNow;
+        var session = new AwpAssignmentSession(client, Assignment(now.AddMinutes(2)), now,
+            TimeProvider.System, TimeSpan.FromSeconds(5));
+        using var chat = new AwpModelChatClient(session, AwpAssignmentExecutorTests.AgentMaterial(),
+            new(new(Guid.NewGuid()), new(new(Guid.NewGuid()), 1)));
+
+        await foreach (var _ in chat.GetStreamingResponseAsync([], cancellationToken: CancellationToken.None)) { }
+
+        Assert.AreEqual(reason, chat.LastFinishReason);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task ModelStreamRejectsMissingTerminalEvent()
     {
         using var credential = Credential();
@@ -363,7 +383,7 @@ public sealed partial class AwpWorkerClientTests
         };
     }
 
-    private sealed class ModelStreamHandler(bool includeTerminal) : HttpMessageHandler
+    private sealed class ModelStreamHandler(bool includeTerminal, string finishReason = "stop") : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -382,7 +402,7 @@ public sealed partial class AwpWorkerClientTests
                 new AwpModelUsage(streamId, 3, now, 2, 1)
             };
             if (includeTerminal)
-                events.Add(new AwpModelStreamCompleted(streamId, 4, now, "model", "provider", "stop"));
+                events.Add(new AwpModelStreamCompleted(streamId, 4, now, "model", "provider", finishReason));
             var frames = string.Concat(events.Select(streamEvent =>
                 $"data: {JsonSerializer.Serialize(new AwpEnvelope<AwpModelStreamEvent>(
                     AwpProtocol.Version, envelope!.MessageId, now, streamEvent), AwpProtocol.JsonOptions)}\n\n"));
