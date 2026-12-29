@@ -270,6 +270,10 @@ public interface IRuntimeExecutionStateStore
     Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken);
     Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This Runtime state store does not support immutable admission receipts.");
+    Task<bool> TryReplaceAsync(RuntimeExecutionState state, string expectedPayload, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support conditional replacement.");
+    Task<int> DeleteOlderThanAsync(string runtimeType, DateTimeOffset cutoff, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support expiration.");
     Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeExecutionState>> ListAsync(WorkspaceId workspaceId, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken);
     Task DeleteAsync(WorkspaceId workspaceId, string runId, string? runtimeType, CancellationToken cancellationToken);
