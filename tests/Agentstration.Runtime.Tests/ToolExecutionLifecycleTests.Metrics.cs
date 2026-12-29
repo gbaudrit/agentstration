@@ -87,7 +87,8 @@ public sealed partial class ToolExecutionLifecycleTests
             case "conflict":
                 await store.AppendEventAsync(events[^1] with
                 {
-                    Kind = RuntimeRunEventKind.ToolCallFailed, ToolCall = call with { State = RuntimeRunState.Failed }
+                    Kind = RuntimeRunEventKind.ToolCallFailed,
+                    ToolCall = call with { State = RuntimeRunState.Failed }
                 }, default);
                 break;
             case "missingPayload":
@@ -129,14 +130,21 @@ public sealed partial class ToolExecutionLifecycleTests
         var cancelled = scenario == "cancelled";
         var step = new FlowStepRun
         {
-            StepName = "collect", StepType = "tool", Tools = ["search"],
+            StepName = "collect",
+            StepType = "tool",
+            Tools = ["search"],
             Status = cancelled ? FlowStepRunStatus.Cancelled : FlowStepRunStatus.Succeeded,
             Attempt = scenario == "missingRetry" ? 3 : 2
         };
         var flow = new FlowRun
         {
-            Id = "flow-run", WorkspaceId = Workspace, Scope = new(scope.TenantId, Workspace, scope.PrincipalId),
-            FlowId = new("flow"), FlowVersion = "1.0.0", CreatedAt = now, Input = JsonSerializer.SerializeToElement(new { }),
+            Id = "flow-run",
+            WorkspaceId = Workspace,
+            Scope = new(scope.TenantId, Workspace, scope.PrincipalId),
+            FlowId = new("flow"),
+            FlowVersion = "1.0.0",
+            CreatedAt = now,
+            Input = JsonSerializer.SerializeToElement(new { }),
             DefinitionSnapshot = new(scope.ScopeRef, new("flow"), "1.0.0", null,
                 new DirectFlowDefinition(new(FlowTargetKind.Agent, "agent")), new Dictionary<string, string>(), now),
             Status = cancelled ? FlowRunStatus.Cancelled : FlowRunStatus.Succeeded,
@@ -165,8 +173,10 @@ public sealed partial class ToolExecutionLifecycleTests
         void Add(FlowRunEventType type, string invocation, string outcome, string tool = "search") =>
             events.Add(new(scope.ScopeRef, flow.Id, events.Count + 1, type, step.StepName, JsonSerializer.SerializeToElement(new
             {
-                ToolCallId = "call", InvocationId = scenario == "unidentified" ? " " : invocation,
-                ToolId = tool, Outcome = outcome
+                ToolCallId = "call",
+                InvocationId = scenario == "unidentified" ? " " : invocation,
+                ToolId = tool,
+                Outcome = outcome
             }), now));
     }
 
