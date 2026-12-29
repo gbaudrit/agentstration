@@ -89,6 +89,7 @@ public partial class InitialPostgreSql : Migration
                 ActiveWorkerId = table.Column<Guid>(type: "uuid", nullable: true),
                 ActiveWorkerSessionId = table.Column<Guid>(type: "uuid", nullable: true),
                 OwnershipTokenDigest = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                MetricsPayload = table.Column<string>(type: "text", nullable: false),
                 Payload = table.Column<string>(type: "text", nullable: false),
                 ETag = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                 CreatedAt = table.Column<long>(type: "bigint", nullable: false),

@@ -16,6 +16,13 @@ if (!Uri.TryCreate(endpointText, UriKind.Absolute, out var endpoint))
 var inferenceOptions = builder.Configuration.GetSection(OllamaInferenceOptions.SectionName).Get<OllamaInferenceOptions>() ?? new();
 inferenceOptions.Validate();
 builder.Services.AddSingleton(inferenceOptions);
+var diagnostics = builder.Configuration.GetSection(OllamaToolLogOptions.Section).Get<OllamaToolLogOptions>() ?? new();
+if (diagnostics.Enabled)
+{
+    builder.Services.AddSingleton(diagnostics);
+    builder.Services.AddSingleton<OllamaToolLog>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<OllamaToolLog>());
+}
 builder.Services.AddSingleton(new OllamaExtensionOptions(endpoint));
 builder.Services.AddHttpClient("ollama", client =>
 {
@@ -29,7 +36,8 @@ builder.Services.AddHttpClient(OllamaInferenceOptions.HttpClientName, client =>
     client.Timeout = inferenceOptions.Timeout;
 });
 builder.Services.AddSingleton<IChatClient>(services => new OllamaInferenceApiClient(
-    services.GetRequiredService<IHttpClientFactory>().CreateClient(OllamaInferenceOptions.HttpClientName)));
+    services.GetRequiredService<IHttpClientFactory>().CreateClient(OllamaInferenceOptions.HttpClientName),
+    services.GetService<OllamaToolLog>()));
 builder.Services.AddAgentstrationAep(options =>
 {
     options.Extension = new(

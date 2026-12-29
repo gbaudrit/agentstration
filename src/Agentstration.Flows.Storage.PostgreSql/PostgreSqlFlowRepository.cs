@@ -206,6 +206,11 @@ public sealed partial class PostgreSqlFlowRepository(IDbContextFactory<FlowDbCon
         document.PrincipalId = run.Scope.PrincipalId;
         document.Status = run.Status;
         context.Documents.Add(document);
+        // An event may have arrived before its Run. Preserve its sequence and observations.
+        var headerKey = MetricKey(run.ExecutionScopeRef, run.Id, ExecutionMetricCursor.Header);
+        if (!await context.Documents.AnyAsync(value => value.Key == headerKey, cancellationToken))
+            context.Documents.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
+                new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
         await SaveCreateAsync(context, cancellationToken);
         return new StoredFlowRun(run, document.ETag, now);
     }
@@ -379,7 +384,7 @@ public sealed partial class PostgreSqlFlowRepository(IDbContextFactory<FlowDbCon
         var documents = await context.Documents.Where(value =>
             value.ScopeRef == executionScopeRef.Value
             && (value.Key == RunKey(executionScopeRef, runId)
-                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == InputRequestKind || value.Kind == ToolResponseKind))))
+                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == ExecutionMetricCursor.Kind || value.Kind == InputRequestKind || value.Kind == ToolResponseKind))))
             .ToArrayAsync(cancellationToken);
         var run = documents.SingleOrDefault(value => value.Kind == RunKind)
             ?? throw new FlowRunNotFoundException(runId);
@@ -475,11 +480,53 @@ public sealed partial class PostgreSqlFlowRepository(IDbContextFactory<FlowDbCon
         var owner = await GetRunExactAsync(runEvent.ScopeRef, runEvent.RunId, cancellationToken);
         runEvent = runEvent with { TransientPayloads = owner?.Value.TransientPayloads == true };
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var existing = await context.Documents.AsNoTracking().Where(value => value.ScopeRef == runEvent.ScopeRef.Value && value.Kind == RunEventKind && value.FlowId == runEvent.RunId).CountAsync(cancellationToken);
-        var sequenced = runEvent with { Sequence = existing + 1 };
+        var key = MetricKey(runEvent.ScopeRef, runEvent.RunId, ExecutionMetricCursor.Header);
+        var header = await context.Documents.SingleOrDefaultAsync(value => value.Key == key, cancellationToken);
+        // Some callers append standalone events before the owning Run exists.
+        if (header is null && owner is null)
+        {
+            header = MetricDocument(runEvent.ScopeRef, runEvent.RunId, runEvent.Timestamp,
+                new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize()));
+            context.Documents.Add(header);
+        }
+        if (header is null) throw new FlowConcurrencyException("Missing Flow metric cursor.");
+        var cursor = ExecutionMetricCursor.Parse(header.Payload);
+        var sequenced = runEvent with { Sequence = checked(++cursor.Sequence) };
+        if (FlowRunUsageMetrics.Record(cursor, sequenced) is { } row)
+            context.Documents.Add(MetricDocument(runEvent.ScopeRef, runEvent.RunId, runEvent.Timestamp, row));
+        header.Payload = cursor.Serialize();
+        header.ETag = NewETag();
         context.Documents.Add(Document(runEvent.ScopeRef, RunEventKey(runEvent.ScopeRef, runEvent.RunId, sequenced.Sequence), RunEventKind, new FlowId(runEvent.RunId), sequenced.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), sequenced, runEvent.Timestamp));
         await SaveCreateAsync(context, cancellationToken);
         return sequenced;
+    }
+
+    private static string MetricKey(ResourceScopeRef scope, string runId, string ordinal) =>
+        $"scope:{scope.Value}:metrics:{runId}:{ordinal}";
+
+    private static FlowDocument MetricDocument(ResourceScopeRef scope, string runId, DateTimeOffset timestamp,
+        ExecutionMetricRow row) => new()
+        {
+            WorkspaceId = scope.Kind == ResourceScopeKind.Workspace ? scope.TargetId!.Value : Guid.Empty,
+            ScopeRef = scope.Value,
+            FlowId = runId,
+            Key = MetricKey(scope, runId, row.Key),
+            Kind = ExecutionMetricCursor.Kind,
+            Version = row.Key,
+            Payload = row.Payload,
+            ETag = NewETag(),
+            UpdatedAt = timestamp
+        };
+
+    public async Task<ExecutionMetricProjection<FlowRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef,
+        string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = context.Documents.AsNoTracking().Where(value => value.ScopeRef == scopeRef.Value
+            && value.Namespace == ResourceNamespace.DefaultValue && value.Kind == ExecutionMetricCursor.Kind && value.FlowId == runId)
+            .OrderBy(value => value.Version).Select(value => new ExecutionMetricRow(value.Version!, value.Payload));
+        return await ExecutionMetricCursor.ReadAsync<FlowRunEvent>(rows.AsAsyncEnumerable(),
+            entry => entry.ScopeRef == scopeRef && entry.RunId == runId ? entry.Sequence : 0, cancellationToken);
     }
 
     public async Task<IReadOnlyList<FlowRunEvent>> ListRunEventsExactAsync(ResourceScopeRef executionScopeRef, string runId, long afterSequence, CancellationToken cancellationToken)

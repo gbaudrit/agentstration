@@ -293,6 +293,26 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
+    [DataRow(RuntimeRunEventKind.ToolCallCompleted, RuntimeRunState.Succeeded)]
+    [DataRow(RuntimeRunEventKind.ToolCallFailed, RuntimeRunState.Failed)]
+    public void ToolOutcomeDoesNotEndObservationBeforeTheNextModelCall(RuntimeRunEventKind kind, RuntimeRunState outcome)
+    {
+        var state = new AgentRunnerState();
+        state.Reset(CreateRun("run-test"));
+        state.Apply(RunEvent(1, RuntimeRunEventKind.StatusChanged, state: RuntimeRunState.Running));
+        state.Apply(RunEvent(2, kind, state: outcome) with
+        {
+            ToolCall = new() { Id = "call", InvocationId = "one", ToolId = "lookup", Name = "lookup", State = outcome }
+        });
+
+        Assert.AreEqual(outcome, state.ToolCalls.Single().State);
+        Assert.AreEqual(RuntimeRunState.Running, state.State);
+        Assert.AreEqual(2L, state.LastSequence);
+        state.Apply(RunEvent(3, RuntimeRunEventKind.RunCompleted, state: RuntimeRunState.Succeeded));
+        Assert.AreEqual(RuntimeRunState.Succeeded, state.State);
+    }
+
+    [TestMethod]
     public void AgentRunnerRestoresToolCallsFromTheDurableRunProjection()
     {
         var persistedToolCall = new RuntimeToolCall

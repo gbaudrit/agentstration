@@ -773,8 +773,12 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
-    public void FlowRunSummaryShowsDirectAndInclusiveTokenUsageWithoutSelectingAStep()
+    [DataRow("en-US", false)]
+    [DataRow("en-US", true)]
+    [DataRow("fr-FR", true)]
+    public void FlowRunSummaryShowsDirectAndInclusiveTokenUsageWithoutSelectingAStep(string locale, bool noModel)
     {
+        using var culture = new TestCultureScope(locale);
         using var context = FlowContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         var workspaceId = new WorkspaceId(Guid.NewGuid());
@@ -798,6 +802,11 @@ public sealed partial class FlowDetailsDesignerTests
                 new(20, 5, 25, FlowRunTokenUsageCoverage.Complete, 1, 1),
                 new(27, 8, 35, FlowRunTokenUsageCoverage.Partial, 2, 3))
         };
+        if (noModel)
+        {
+            var zero = new FlowRunTokenUsageTotal(0, 0, 0, FlowRunTokenUsageCoverage.Complete, 0, 0);
+            run = run with { TokenUsage = new(FlowRunTokenUsageState.Final, zero, zero) };
+        }
         context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run));
         context.Services.AddSingleton<IConsoleRealtimeConnectionConfigurator>(NoOpRealtimeConfigurator.Instance);
         context.Services.AddSingleton(TimeProvider.System);
@@ -808,9 +817,18 @@ public sealed partial class FlowDetailsDesignerTests
         var summary = rendered.Find("[data-testid=flow-run-token-usage]");
         StringAssert.Contains(summary.TextContent, strings["DirectUsage"].Value);
         StringAssert.Contains(summary.TextContent, strings["InclusiveUsage"].Value);
-        StringAssert.Contains(summary.TextContent, "25");
-        StringAssert.Contains(summary.TextContent, "35");
-        StringAssert.Contains(summary.TextContent, strings["UsageCoverage.Partial"].Value);
+        if (noModel)
+        {
+            Assert.AreEqual(6, summary.QuerySelectorAll(".token-usage-values dd").Count(cell => cell.TextContent == "0"));
+            StringAssert.Contains(summary.TextContent, strings["UsageCoverage.Complete"].Value);
+            Assert.DoesNotContain(strings["UnavailableValue"].Value, summary.TextContent);
+        }
+        else
+        {
+            StringAssert.Contains(summary.TextContent, "25");
+            StringAssert.Contains(summary.TextContent, "35");
+            StringAssert.Contains(summary.TextContent, strings["UsageCoverage.Partial"].Value);
+        }
         Assert.AreEqual("overview", rendered.FindComponent<ResourceNavigation>().Instance.CurrentPath);
     }
 

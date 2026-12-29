@@ -9,6 +9,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Tools;
 using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
@@ -124,6 +125,7 @@ public sealed partial class FlowTests
 
         var measured = result.Runs[1];
         Assert.AreEqual("1.0.0", measured.Definition.Version);
+        Assert.AreEqual("Partial", measured.DirectTools.Coverage);
         Assert.AreEqual(1, measured.DirectTools.ObservedAttempts);
         Assert.AreEqual(900L, measured.DirectTools.EstimatedResultTokens);
         Assert.AreEqual(7L, measured.Direct.ProviderTotal.Value);
@@ -147,6 +149,83 @@ public sealed partial class FlowTests
         Assert.AreEqual(before!.ETag, (await runs.GetExactAsync(scope, sharedId, default))!.ETag);
         CollectionAssert.AreEqual(historyBefore.Select(entry => entry.EventId).ToArray(),
             (await runs.ListEventsExactAsync(scope, sharedId, 0, default)).Select(entry => entry.EventId).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ComparisonReturnsExactToolDeltasOnlyForReconciledRuns()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var agent = ComparisonAgent(caller, "retry", RuntimeRunState.Succeeded);
+        await runs.CreateAsync(agent, default);
+        await runs.CreateAsync(ComparisonAgent(caller, "legacy", RuntimeRunState.Succeeded), default);
+        var flow = ComparisonFlow(caller, "recorded",
+            [AgentStep("collect", FlowStepRunStatus.Succeeded, null), AgentStep("check", FlowStepRunStatus.Succeeded, null)]);
+        await flows.CreateRunAsync(flow, default);
+        await flows.CreateRunAsync(ComparisonFlow(caller, "empty",
+            [new() { StepName = "input", StepType = "input", Status = FlowStepRunStatus.Succeeded }]), default);
+
+        var pipeline = new ToolExecutionPipeline(new ComparisonInvoker(), factory.Services.GetServices<IToolExecutionEventSink>(), TimeProvider.System);
+        var attempt = new ToolExecutionContext
+        {
+            OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+            WorkspaceId = new WorkspaceId(caller.WorkspaceId),
+            RunId = agent.Id,
+            ToolId = "search",
+            ToolName = "Search",
+            ToolCallId = "logical",
+            InvocationId = "failed"
+        };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await pipeline.ExecuteAsync(attempt));
+        await pipeline.ExecuteAsync(attempt with { InvocationId = "retry" });
+        var flowAttempt = attempt with { OwnerKind = ToolExecutionOwnerKind.FlowRun, RunId = flow.Id, FlowStepName = "collect" };
+        await pipeline.ExecuteAsync(flowAttempt with { InvocationId = "first" });
+        // Both the logical and physical identifiers can recur in an unrelated step.
+        await pipeline.ExecuteAsync(flowAttempt with { FlowStepName = "check", InvocationId = "first" });
+        var journal = await flows.ListRunEventsExactAsync(scope, flow.Id, 0, default);
+        foreach (var entry in journal) await flows.AppendRunEventAsync(entry, default);
+
+        var request = new ExecutionComparisonRequest([new("AgentRun", scope.Value, agent.Id), new("FlowRun", scope.Value, flow.Id),
+            new("AgentRun", scope.Value, "legacy"), new("FlowRun", scope.Value, "empty")], 0);
+        using var response = await client.PostAsJsonAsync(ComparisonPath, request);
+        response.EnsureSuccessStatusCode();
+        var rows = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!.Runs;
+        Assert.AreEqual("Complete", rows[0].DirectTools.Coverage);
+        Assert.AreEqual(1, rows[0].DirectTools.ObservedCalls);
+        Assert.AreEqual(2, rows[0].DirectTools.ObservedAttempts);
+        Assert.AreEqual("Complete", rows[1].DirectTools.Coverage);
+        Assert.AreEqual(2, rows[1].DirectTools.ObservedCalls);
+        Assert.AreEqual(2, rows[1].DirectTools.Tools.Items.Single().ObservedCalls);
+        Assert.AreEqual(2, rows[1].DirectTools.ObservedAttempts);
+        Assert.AreEqual(1m, rows[1].Deltas!.DirectToolCalls.Absolute);
+        Assert.AreEqual(0m, rows[1].Deltas!.DirectToolAttempts.Absolute);
+        Assert.AreEqual("Unavailable", rows[2].DirectTools.Coverage);
+        Assert.IsNull(rows[2].DirectTools.ObservedCalls);
+        Assert.IsNull(rows[2].DirectTools.ObservedAttempts);
+        Assert.IsNull(rows[2].Deltas!.DirectToolCalls.Absolute);
+        Assert.AreEqual("Complete", rows[3].DirectTools.Coverage);
+        Assert.AreEqual(0, rows[3].DirectTools.ObservedCalls);
+        Assert.AreEqual(0, rows[3].DirectTools.ObservedAttempts);
+
+        await flows.AppendRunEventAsync(new(scope, flow.Id, 0, FlowRunEventType.ToolCallStarted, "collect",
+            JsonSerializer.SerializeToElement(new { ToolCallId = "incomplete" }), Now), default);
+        using var incomplete = await client.PostAsJsonAsync(ComparisonPath, request);
+        incomplete.EnsureSuccessStatusCode();
+        var partial = (await incomplete.Content.ReadFromJsonAsync<ExecutionComparison>())!.Runs[1];
+        Assert.AreEqual("Partial", partial.DirectTools.Coverage);
+        Assert.AreEqual(2, partial.DirectTools.ObservedAttempts);
+        Assert.IsNull(partial.Deltas!.DirectToolCalls.Absolute);
+        Assert.IsNull(partial.Deltas.DirectToolAttempts.Absolute);
+    }
+
+    private sealed class ComparisonInvoker : IToolInvoker
+    {
+        public ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken) =>
+            context.InvocationId == "failed" ? throw new InvalidOperationException() : ValueTask.FromResult<JsonElement?>(null);
     }
 
     [TestMethod]
@@ -243,6 +322,8 @@ public sealed partial class FlowTests
         var agentCalls = comparison.Runs[0].DirectEvidence.ModelCalls.Items;
         CollectionAssert.AreEqual(new long?[] { 111, 141, 231 }, agentCalls.Select(call => call.CumulativeProviderTotal).ToArray());
         Assert.IsFalse(agentTools.MissingDetails);
+        Assert.AreEqual("Partial", agentTools.Coverage); // Legacy events have no attempt numbers.
+        Assert.AreEqual("Partial", comparison.Runs[1].DirectTools.Coverage);
         Assert.AreEqual(2, agentTools.ObservedAttempts);
         Assert.HasCount(2, agentTools.Tools.Items);
         foreach (var tool in agentTools.Tools.Items)
