@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
@@ -10,10 +11,13 @@ public sealed partial record RuntimeModelInputContext
     public ReferenceOrigin UserMessageOrigin { get; init; } = ReferenceOrigin.UserMessages;
 }
 
-public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry registry) : IRuntimeModelInputProcessor
+public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry registry) : IRuntimeModelInputProcessor
 {
     public string Id => ReferencePolicyEvaluator.References;
     public int Order => 100;
+
+    [GeneratedRegex(@"\\?\[\[v:[a-f0-9]{32}\]\]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ValueHandles();
 
     public async ValueTask<RuntimeModelInput> ProcessAsync(RuntimeModelInput input, RuntimeModelInputContext context,
         CancellationToken cancellationToken)
@@ -40,12 +44,24 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
                     var candidates = toolNames[call.Name];
                     calls[call.CallId] = candidates.Count() == 1 && !calls.ContainsKey(call.CallId) ? candidates.First() : null;
                 }
-                else if (content is RuntimeGovernedModelText text && message.Role == RuntimeMessageRole.User
-                    && enabled && run is not null)
+                else if (content is RuntimeGovernedModelText text && enabled && run is not null
+                    && message.Role is RuntimeMessageRole.User or RuntimeMessageRole.Assistant)
                 {
-                    var schema = context.Agent.InputSchema;
-                    contents[contentIndex] = new RuntimeGovernedModelText(await RewriteTextAsync(text.Text, schema,
-                        context.UserMessageOrigin, "", location));
+                    var user = message.Role == RuntimeMessageRole.User;
+                    var schema = user ? context.Agent.InputSchema : null;
+                    var origin = user ? context.UserMessageOrigin : ReferenceOrigin.History;
+                    if (TryReadStructuredInput(text.Text, schema) is { } inputValue)
+                    {
+                        var rewritten = await RuntimeReferenceJson.MapStringsAsync(inputValue, schema,
+                            async (value, leaf, pointer, _) => await RewriteTextAsync(value, leaf, origin, pointer, location, (messageIndex, contentIndex)),
+                            cancellationToken);
+                        contents[contentIndex] = new RuntimeGovernedModelText(rewritten.GetRawText());
+                    }
+                    else
+                    {
+                        contents[contentIndex] = new RuntimeGovernedModelText(await RewriteTextAsync(text.Text, schema,
+                            origin, "", location, (messageIndex, contentIndex)));
+                    }
                 }
                 else if (message.Role == RuntimeMessageRole.Tool)
                 {
@@ -58,61 +74,107 @@ public sealed class RuntimeReferenceInputProcessor(RuntimeReferenceRegistry regi
                     if (!enabled || run is null) continue;
                     var value = await RuntimeReferenceJson.MapStringsAsync(result.Result, tool!.OutputSchema,
                         async (textValue, schema, pointer, _) => await RewriteTextAsync(textValue, schema,
-                            ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}", tool), cancellationToken);
+                            ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}", (messageIndex, contentIndex), tool), cancellationToken);
                     contents[contentIndex] = result with { Result = value };
-                }
-
-                async ValueTask<string> RewriteTextAsync(string value, JsonElement? schema, ReferenceOrigin origin,
-                    string pointer, string baseLocation, RuntimeExecutionToolMaterial? toolMaterial = null)
-                {
-                    var preferences = toolMaterial is null
-                        ? (Field: RuntimeReferenceJson.ReadString(schema, "x-agentstration.presentation"), Binding: "auto")
-                        : ReferencePresentationSchema.Resolve(toolMaterial, pointer);
-                    var presentation = ReadPresentation(preferences.Field);
-                    var binding = ReadPresentation(preferences.Binding);
-                    var format = RuntimeReferenceJson.ReadString(schema, "format");
-                    IReadOnlyList<ReferenceMatch> matches;
-                    try
-                    {
-                        matches = ReferenceMatcher.Match(value, policy!, origin, presentation, binding,
-                            format: format, cancellationToken: cancellationToken);
-                    }
-                    catch (ReferencePolicyException) when (binding != ReferencePresentation.Reference
-                        && (binding == ReferencePresentation.Value || presentation != ReferencePresentation.Reference)
-                        && !policy!.Rules.Any(rule => rule.Activation.Enabled && rule.Contexts[origin].Enabled
-                            && (rule.Activation.Locked || rule.Contexts[origin].Locked)))
-                    {
-                        observation?.Exclude(messageIndex, contentIndex);
-                        return RuntimeReferenceStream.EscapeLiteral(value);
-                    }
-                    catch (ReferencePolicyException failure)
-                    {
-                        throw new RuntimeGovernedOperationException(failure.Code, "The model input could not be processed safely.");
-                    }
-                    if (matches.Count == 0) return RuntimeReferenceStream.EscapeLiteral(value);
-                    var handles = await registry.RegisterAsync(run!, matches.Select(match => new RuntimeReferenceValue(
-                        origin.ToString(), $"{baseLocation}{pointer}/{match.Start}", value.Substring(match.Start, match.Length)))
-                        .ToArray(), cancellationToken);
-                    var rendered = new StringBuilder(value.Length);
-                    var start = 0;
-                    for (var index = 0; index < matches.Count; index++)
-                    {
-                        var match = matches[index];
-                        rendered.Append(RuntimeReferenceStream.EscapeLiteral(value[start..match.Start]));
-                        rendered.Append(handles[index]);
-                        observation?.Record(messageIndex, contentIndex, pointer, match.RuleId, handles[index]);
-                        start = match.Start + match.Length;
-                    }
-                    rendered.Append(RuntimeReferenceStream.EscapeLiteral(value[start..]));
-                    return rendered.ToString();
                 }
             }
             messages[messageIndex] = message with { Contents = contents };
         }
 
-        var updated = input with { Messages = messages };
+        var prepared = input.PreparedContext.ToArray();
+        if (enabled)
+        {
+            for (var index = 0; index < prepared.Length && index < context.Agent.ContextPreparations.Count; index++)
+            {
+                var preparation = context.Agent.ContextPreparations[index];
+                if (!HasOrdinaryOutput(preparation.Tool)) continue;
+                prepared[index] = await RewriteTextAsync(prepared[index], null, ReferenceOrigin.ContextProviders,
+                    "", $"{context.RunId}/context/{preparation.Digest}", null);
+            }
+        }
+
+        var updated = input with { Messages = messages, PreparedContext = prepared };
         observation?.End(updated);
         return updated;
+
+        async ValueTask<string> RewriteTextAsync(string value, JsonElement? schema, ReferenceOrigin origin,
+            string pointer, string baseLocation, (int Message, int Content)? point, RuntimeExecutionToolMaterial? toolMaterial = null)
+        {
+            var preferences = toolMaterial is null
+                ? (Field: RuntimeReferenceJson.ReadString(schema, "x-agentstration.presentation"), Binding: "auto")
+                : ReferencePresentationSchema.Resolve(toolMaterial, pointer);
+            var presentation = ReadPresentation(preferences.Field);
+            var binding = ReadPresentation(preferences.Binding);
+            var format = RuntimeReferenceJson.ReadString(schema, "format");
+            IReadOnlyList<ReferenceMatch> matches;
+            try
+            {
+                matches = ReferenceMatcher.Match(value, policy!, origin, presentation, binding,
+                    format: format, cancellationToken: cancellationToken);
+            }
+            catch (ReferencePolicyException) when (binding != ReferencePresentation.Reference
+                && (binding == ReferencePresentation.Value || presentation != ReferencePresentation.Reference)
+                && !policy!.Rules.Any(rule => rule.Activation.Enabled && rule.Contexts[origin].Enabled
+                    && (rule.Activation.Locked || rule.Contexts[origin].Locked)))
+            {
+                if (point is { } excluded) observation?.Exclude(excluded.Message, excluded.Content);
+                return await EscapeLiteralAsync(value, origin);
+            }
+            catch (ReferencePolicyException failure)
+            {
+                throw new RuntimeGovernedOperationException(failure.Code, "The model input could not be processed safely.");
+            }
+            if (matches.Count == 0) return await EscapeLiteralAsync(value, origin);
+            var handles = await registry.RegisterAsync(run!, matches.Select(match => new RuntimeReferenceValue(
+                origin.ToString(), $"{baseLocation}{pointer}/{match.Start}", value.Substring(match.Start, match.Length)))
+                .ToArray(), cancellationToken);
+            var rendered = new StringBuilder(value.Length);
+            var start = 0;
+            for (var index = 0; index < matches.Count; index++)
+            {
+                var match = matches[index];
+                rendered.Append(await EscapeLiteralAsync(value[start..match.Start], origin));
+                rendered.Append(handles[index]);
+                if (point is { } part) observation?.Record(part.Message, part.Content, pointer, match.RuleId, handles[index]);
+                start = match.Start + match.Length;
+            }
+            rendered.Append(await EscapeLiteralAsync(value[start..], origin));
+            return rendered.ToString();
+        }
+
+        async ValueTask<string> EscapeLiteralAsync(string value, ReferenceOrigin origin)
+        {
+            if (origin != ReferenceOrigin.History || run is null || !value.Contains("[[v:", StringComparison.Ordinal))
+                return RuntimeReferenceStream.EscapeLiteral(value);
+
+            StringBuilder? result = null;
+            var start = 0;
+            foreach (Match match in ValueHandles().Matches(value))
+            {
+                if (match.Value[0] == '\\') continue;
+                if (await registry.ResolveAsync(run, match.Value[4..^2], cancellationToken) is null) continue;
+                result ??= new StringBuilder(value.Length);
+                result.Append(RuntimeReferenceStream.EscapeLiteral(value[start..match.Index])).Append(match.Value);
+                start = match.Index + match.Length;
+            }
+            return result is null ? RuntimeReferenceStream.EscapeLiteral(value)
+                : result.Append(RuntimeReferenceStream.EscapeLiteral(value[start..])).ToString();
+        }
+    }
+
+    private static JsonElement? TryReadStructuredInput(string text, JsonElement? schema)
+    {
+        if (RuntimeReferenceJson.ReadString(schema, "type") is not ("object" or "array")
+            || text.Length > ReferenceMatcher.MaximumLength) return null;
+        try
+        {
+            var value = JsonSerializer.Deserialize<JsonElement>(text);
+            return value.ValueKind is JsonValueKind.Object or JsonValueKind.Array ? value : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static bool HasOrdinaryOutput(RuntimeExecutionToolMaterial? tool) => tool is
