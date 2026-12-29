@@ -11,8 +11,9 @@ public sealed record RuntimeReferenceRun(
 public sealed record RuntimeReferenceValue(string Origin, string Location, string Value);
 
 /// <summary>Stores ordinary values in the exact Run and owner that supplied them.</summary>
-public sealed class RuntimeReferenceRegistry(
-    IRuntimeExecutionStateStore states, IRuntimeDeferredPayloadProtector protector, TimeProvider timeProvider)
+public sealed partial class RuntimeReferenceRegistry(
+    IRuntimeExecutionStateStore states, IRuntimeDeferredPayloadProtector protector, TimeProvider timeProvider,
+    IRuntimeDocumentDisclosure? documents = null)
 {
     private const string StateType = "runtime-references";
     private const string StateId = "values";
@@ -26,7 +27,14 @@ public sealed class RuntimeReferenceRegistry(
     private readonly Dictionary<(ResourceScopeRef Scope, string RootRunId), TransientBag> transient = [];
     private int transientBytes;
 
-    public async Task<IReadOnlyList<string>> RegisterAsync(
+    public Task<IReadOnlyList<string>> RegisterAsync(
+        RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken)
+    {
+        if (values.Any(value => value.Origin.StartsWith('@'))) throw Unavailable();
+        return RegisterCoreAsync(run, values, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<string>> RegisterCoreAsync(
         RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -82,9 +90,15 @@ public sealed class RuntimeReferenceRegistry(
 
     public async Task<string?> ResolveAsync(RuntimeReferenceRun run, string alias, CancellationToken cancellationToken)
     {
+        if (!Guid.TryParseExact(alias, "N", out _)) return null;
+        var bag = await ReadBagAsync(run, cancellationToken);
+        return bag?.Entries.FirstOrDefault(entry => entry.Alias == alias && !entry.Value.Origin.StartsWith('@'))?.Value.Value;
+    }
+
+    private async Task<ReferenceBag?> ReadBagAsync(RuntimeReferenceRun run, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         Validate(run);
-        if (!Guid.TryParseExact(alias, "N", out _)) return null;
         var now = timeProvider.GetUtcNow();
         ReferenceBag? bag;
         if (run.TransientPayloads)
@@ -103,7 +117,7 @@ public sealed class RuntimeReferenceRegistry(
 
         if (bag is null) return null;
         VerifyOwner(run, bag);
-        return bag.Entries.FirstOrDefault(entry => string.Equals(entry.Alias, alias, StringComparison.Ordinal))?.Value.Value;
+        return bag;
     }
 
     public async Task<bool> IsRegisteredAsync(ResourceScopeRef scope, string runId, bool transientPayloads,

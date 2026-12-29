@@ -395,8 +395,12 @@ public enum KnowledgeSnapshotLifecycleState { Active, Superseded, Unavailable, R
 
 public enum KnowledgeContentAvailability { Unknown, Retired }
 
+public sealed record KnowledgeFragmentReceipt(string Id, string Digest, string RuleId, ResourceReference Dictionary);
+
 public sealed record KnowledgeSnapshotArtifact
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeFragmentReceipt? ProtectedFragments { get; init; }
     // Artifact registration may replace the prepared ID with a catalog identity.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PreparedArtifactId { get; init; }

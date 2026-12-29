@@ -31,6 +31,15 @@ public static class RuntimeToolReferenceBinding
                 if (registry is null || !TryGetAlias(text, out var alias) || !ReferencePresentationSchema.AcceptsReference(schema))
                     throw Unavailable();
 
+                if (text.StartsWith("[[d:", StringComparison.Ordinal))
+                {
+                    if (tool.Uid is not { } destination || destination == Guid.Empty) throw Unavailable();
+                    var fragment = await registry.ResolveDocumentAsync(run, alias, run.PrincipalId, destination, token)
+                        ?? throw Unavailable();
+                    // Never cache permission to disclose a second fragment.
+                    resolved[alias] = fragment;
+                    return fragment;
+                }
                 if (!resolved.TryGetValue(alias, out var value))
                 {
                     value = await registry.ResolveAsync(run, alias, token) ?? throw Unavailable();
@@ -46,6 +55,13 @@ public static class RuntimeToolReferenceBinding
     private static bool TryGetAlias(string text, out string alias)
     {
         alias = "";
+        if (text.Length is >= 40 and <= 103 && text.StartsWith("[[d:", StringComparison.Ordinal)
+            && text.EndsWith("]]", StringComparison.Ordinal) && text[36] == '/'
+            && Guid.TryParseExact(text.AsSpan(4, 32), "N", out _))
+        {
+            alias = text[4..^2];
+            return true;
+        }
         if (text.Length != 38 || !text.StartsWith("[[v:", StringComparison.Ordinal)
             || !text.EndsWith("]]", StringComparison.Ordinal) || !Guid.TryParseExact(text.AsSpan(4, 32), "N", out _))
             return false;

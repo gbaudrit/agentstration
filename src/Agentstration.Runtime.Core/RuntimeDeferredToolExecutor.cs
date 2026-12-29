@@ -152,6 +152,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads),
                 tool, arguments, executionToken);
             EnsureAttemptActive();
+            using var nativeRead = RuntimeDocumentReadCapture.Begin();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, toolCallId, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, binding.Arguments, binding.Resolved ? false : capture.PersistArguments)
@@ -173,6 +174,10 @@ public sealed class RuntimeDeferredToolExecutor(
             }, executionToken);
             EnsureAttemptActive();
             var protectedOutput = await binding.ProtectOutputAsync(result, executionToken);
+            await nativeRead.CompleteAsync(references,
+                new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads),
+                agent, tool, claim.StepExecutionId, RuntimeToolCallIdentity.FromModelCallId(claim.CallId), protectedOutput, executionToken);
+            EnsureAttemptActive();
             return (protectedOutput ?? JsonSerializer.SerializeToElement<object?>(null), null);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)

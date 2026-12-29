@@ -341,6 +341,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             new(assigned.ExecutionScopeRef, assigned.TargetRunId, assigned.Id, material.PrincipalId, assigned.TransientPayloads),
             tool, arguments, lease.Token);
         var capture = RuntimeToolCapturePolicy.Resolve(material, assigned.TransientPayloads);
+        using var nativeRead = RuntimeDocumentReadCapture.Begin();
         var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,
             material.TenantId, material.WorkspaceId, material.PrincipalId, material.RunId,
@@ -358,7 +359,11 @@ public sealed partial class RuntimeWorkerExecutionService(
             LogicalScopeRef = material.LogicalScopeRef,
             VerifiedOrigin = material.VerifiedOrigin
         }, lease.Token);
-        return await binding.ProtectOutputAsync(result, lease.Token);
+        var output = await binding.ProtectOutputAsync(result, lease.Token);
+        await nativeRead.CompleteAsync(references,
+            new(assigned.ExecutionScopeRef, assigned.TargetRunId, assigned.Id, material.PrincipalId, assigned.TransientPayloads),
+            agent, tool, turn.StepExecutionId, toolCallId, output, lease.Token);
+        return output;
     }
 
     private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>

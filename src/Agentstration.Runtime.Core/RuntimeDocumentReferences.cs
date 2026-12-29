@@ -1,0 +1,140 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+
+namespace Agentstration.Runtime.Core;
+
+public sealed record RuntimeDocumentOccurrence(int Offset, string Name);
+
+/// <summary>Exact native excerpt evidence. Contains no dictionary values or recipient list.</summary>
+public sealed record RuntimeDocumentRead(
+    Guid Tenant, Guid Workspace, Guid Principal, string SourceScope, string Namespace, string Source, Guid SourceUid,
+    string Snapshot, Guid SnapshotUid, string ArtifactId, string Sha256, string MappingId, string RuleId,
+    string Pointer, long Start, long End, RuntimeDocumentOccurrence[] Occurrences, bool CanDisclose);
+
+public interface IRuntimeDocumentDisclosure
+{
+    Task<string?> ResolveAsync(RuntimeDocumentRead read, string fragment, Guid recipient,
+        Guid? destinationTool, CancellationToken ct);
+}
+
+/// <summary>In-process evidence is collected only while the server dispatches one admitted Tool.
+/// A transport payload, even a byte-for-byte copy, cannot create an observation.</summary>
+public sealed class RuntimeDocumentReadCapture : IDisposable
+{
+    private static readonly AsyncLocal<RuntimeDocumentReadCapture?> Active = new();
+    private readonly RuntimeDocumentReadCapture? previous = Active.Value;
+    private readonly List<(JsonElement Result, RuntimeDocumentRead[] Reads)> observations = [];
+
+    private RuntimeDocumentReadCapture() => Active.Value = this;
+    public static RuntimeDocumentReadCapture Begin() => new();
+    public static bool IsActive => Active.Value is not null;
+
+    public static void Observe(JsonElement result, RuntimeDocumentRead[] reads)
+    {
+        if (Active.Value is not { } target || reads.Length == 0) return;
+        lock (target.observations) target.observations.Add((result, reads));
+    }
+
+    public async Task CompleteAsync(RuntimeReferenceRegistry? registry, RuntimeReferenceRun run,
+        RuntimeExecutionAgentMaterial agent, RuntimeExecutionToolMaterial tool, Guid? stepId, Guid callId,
+        JsonElement? output, CancellationToken ct)
+    {
+        if (registry is null || output is not { } result) return;
+        RuntimeDocumentRead[] reads;
+        lock (observations)
+        {
+            if (observations.Count != 1 || !JsonElement.DeepEquals(result, observations[0].Result)) return;
+            reads = observations[0].Reads;
+        }
+        await registry.ObserveAsync(run, Location(agent, tool, stepId, callId, result), reads, ct);
+    }
+
+    internal static string Location(RuntimeExecutionAgentMaterial agent, RuntimeExecutionToolMaterial tool,
+        Guid? stepId, Guid callId, JsonElement result) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { agent.ParticipantId, agent.RevisionUid, tool.Id, tool.Uid, tool.Generation, stepId, callId, result })));
+
+    public void Dispose()
+    {
+        if (Active.Value == this) Active.Value = previous;
+        GC.SuppressFinalize(this);
+    }
+}
+
+public sealed partial class RuntimeReferenceRegistry
+{
+    private const string Excerpt = "@native-excerpt";
+    private const string Document = "@issued-document";
+
+    internal Task<IReadOnlyList<string>> ObserveAsync(RuntimeReferenceRun run, string location,
+        IReadOnlyList<RuntimeDocumentRead> reads, CancellationToken ct) =>
+        RegisterCoreAsync(run, reads.Where(r => r.Principal == run.PrincipalId && run.Scope == ResourceScopeRef.Workspace(r.Workspace))
+            .Select(r => new RuntimeReferenceValue(Excerpt, location, JsonSerializer.Serialize(r))).ToArray(), ct);
+
+    internal async Task<JsonElement?> TryQualifyAsync(RuntimeModelInputContext context,
+        RuntimeExecutionToolMaterial tool, RuntimeGovernedModelToolResult result, CancellationToken ct)
+    {
+        if (context.ReferenceRun is not { } run || !result.Result.GetRawText().Contains("[[d:", StringComparison.Ordinal))
+            return null;
+        var location = RuntimeDocumentReadCapture.Location(context.Agent, tool, context.StepExecutionId,
+            RuntimeToolCallIdentity.FromModelCallId(result.CallId), result.Result);
+        var bag = await ReadBagAsync(run, ct);
+        if (bag is null) return null;
+        var reads = bag.Entries.Where(entry => entry.Value.Origin == Excerpt && entry.Value.Location == location)
+            .Select(entry => JsonSerializer.Deserialize<RuntimeDocumentRead>(entry.Value.Value)!).ToArray();
+        if (reads.Length == 0) return null;
+        var policy = context.Policy;
+        var processor = policy?.Processors.SingleOrDefault(p => p.Id == ReferencePolicyEvaluator.References);
+        const ReferenceOrigin origin = ReferenceOrigin.Knowledge;
+        var enabled = policy?.IssuanceEnabled == true && processor?.Activation.Enabled == true && processor.Contexts[origin].Enabled;
+        return await RuntimeReferenceJson.MapStringsAsync(result.Result, tool.OutputSchema, async (text, _, pointer, token) =>
+        {
+            var matches = reads.Where(read => read.Pointer == pointer).ToArray();
+            if (matches.Length != 1) return RuntimeReferenceStream.EscapeLiteral(text);
+            var read = matches[0];
+            var rule = policy?.Rules.SingleOrDefault(r => r.Rule.Id == read.RuleId);
+            var issue = enabled && rule?.Activation.Enabled == true && rule.Contexts[origin].Enabled;
+            var rendered = new StringBuilder(text.Length);
+            var position = 0;
+            string? alias = null;
+            foreach (var occurrence in read.Occurrences)
+            {
+                var literal = $"[[d:/{occurrence.Name}]]";
+                if (occurrence.Offset < position || occurrence.Offset > text.Length ||
+                    !text.AsSpan(occurrence.Offset).StartsWith(literal, StringComparison.Ordinal)) throw Unavailable();
+                rendered.Append(text, position, occurrence.Offset - position);
+                if (issue)
+                {
+                    if (alias is null)
+                    {
+                        var id = await RegisterCoreAsync(run,
+                            [new(Document, location, JsonSerializer.Serialize(read))], token);
+                        alias = id[0][4..^2];
+                    }
+                    rendered.Append($"[[d:{alias}/{occurrence.Name}]]");
+                }
+                else rendered.Append(RuntimeReferenceDelivery.UnavailableValue);
+                position = occurrence.Offset + literal.Length;
+            }
+            return rendered.Append(text, position, text.Length - position).ToString();
+        }, ct);
+    }
+
+    public async Task<string?> ResolveDocumentAsync(RuntimeReferenceRun run, string reference, Guid recipient,
+        Guid? destinationTool, CancellationToken ct)
+    {
+        if (documents is null || reference.Length is < 34 or > 97 || reference[32] != '/' ||
+            !Guid.TryParseExact(reference.AsSpan(0, 32), "N", out _) || recipient != run.PrincipalId) return null;
+        var bag = await ReadBagAsync(run, ct);
+        var value = bag?.Entries.SingleOrDefault(e => e.Alias == reference[..32] && e.Value.Origin == Document)?.Value;
+        if (value is null) return null;
+        var read = JsonSerializer.Deserialize<RuntimeDocumentRead>(value.Value);
+        var fragment = reference[33..];
+        if (read is not { CanDisclose: true } || read.Principal != run.PrincipalId ||
+            run.Scope != ResourceScopeRef.Workspace(read.Workspace) || !read.Occurrences.Any(o => o.Name == fragment)) return null;
+        return await documents.ResolveAsync(read, fragment, recipient, destinationTool, ct);
+    }
+}

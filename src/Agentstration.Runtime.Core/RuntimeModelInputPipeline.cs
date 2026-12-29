@@ -60,7 +60,9 @@ public sealed class RuntimeModelInputPipeline
         foreach (var processor in processors.OrderBy(p => order?.GetValueOrDefault(p.Id)?.Order ?? p.Order)
             .ThenBy(p => p.Id, StringComparer.Ordinal))
         {
-            if (order?.GetValueOrDefault(processor.Id) is { Activation.Enabled: false }) continue;
+            // The references processor still masks protected excerpts while issuance is disabled.
+            if (order?.GetValueOrDefault(processor.Id) is { Activation.Enabled: false }
+                && processor is not RuntimeReferenceInputProcessor) continue;
             input = await processor.ProcessAsync(input, context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
         }

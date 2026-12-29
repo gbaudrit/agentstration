@@ -56,6 +56,9 @@ public sealed record KnowledgeInputStatus(string BindingName, string? Acquisitio
 
 public sealed record KnowledgeAccessResult
 {
+    // Kept only in-process between the governed native read and its server-side Tool adapter.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public KnowledgeSnapshotResource? ProtectedSnapshot { get; init; }
     public KnowledgeContributionSelection? Contribution { get; init; }
     public IReadOnlyDictionary<string, string> DocumentArtifacts { get; init; } = new Dictionary<string, string>();
     public required string State { get; init; }

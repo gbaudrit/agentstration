@@ -24,7 +24,8 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
     {
         var policy = context.Policy;
         var run = context.ReferenceRun;
-        var enabled = policy?.IssuanceEnabled == true && run is not null;
+        var enabled = policy?.IssuanceEnabled == true && run is not null &&
+            policy.Processors.Any(p => p.Id == Id && p.Activation.Enabled);
         var observation = context.Comparison;
         observation?.Begin(input, enabled, policy?.Revision ?? "");
         var toolNames = context.Agent.Tools.ToLookup(tool => tool.Name, StringComparer.Ordinal);
@@ -65,6 +66,13 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                 }
                 else if (message.Role == RuntimeMessageRole.Tool)
                 {
+                    if (content is RuntimeGovernedModelToolResult native && calls.GetValueOrDefault(native.CallId) is { } source &&
+                        await registry.TryQualifyAsync(context, source, native, cancellationToken) is { } qualified)
+                    {
+                        observation?.Exclude(messageIndex, contentIndex);
+                        contents[contentIndex] = native with { Result = qualified };
+                        continue;
+                    }
                     if (content is not RuntimeGovernedModelToolResult result
                         || !calls.TryGetValue(result.CallId, out var tool) || !HasOrdinaryOutput(tool))
                     {
