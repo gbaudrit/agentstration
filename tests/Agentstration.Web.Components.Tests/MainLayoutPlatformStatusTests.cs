@@ -121,6 +121,12 @@ public sealed class MainLayoutPlatformStatusTests
         rendered.WaitForAssertion(() =>
         {
             Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+            var groups = rendered.FindAll(".reader-footer[data-modal-flex-footer] > .reader-actions");
+            Assert.HasCount(2, groups);
+            Assert.IsTrue(groups[0].ClassList.Contains("reader-navigation"));
+            Assert.HasCount(2, groups[0].QuerySelectorAll("button"));
+            CollectionAssert.AreEqual(new[] { "/flow-runs/daily-backup", "/flows/backup?context=%2Finstance#overview" },
+                groups[1].QuerySelectorAll("a").Select(link => link.GetAttribute("href")).ToArray());
             Assert.IsTrue(rendered.FindAll(".reader-actions button")[1].GetAttribute("aria-disabled") == "true");
         });
         rendered.Find(".reader-close").Click();
@@ -149,6 +155,8 @@ public sealed class MainLayoutPlatformStatusTests
             Assert.IsFalse(rendered.FindComponent<CopyableValue>().Instance.Value!.Contains(initiator, StringComparison.Ordinal));
             Assert.IsEmpty(rendered.FindAll(".console-notice-unread"));
             Assert.AreEqual(2, source.ReadCalls);
+            Assert.HasCount(1, rendered.FindAll(".reader-footer[data-modal-flex-footer] > .reader-actions"));
+            Assert.HasCount(2, rendered.FindAll(".reader-navigation button"));
         });
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
