@@ -14,7 +14,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     TimeProvider? clock = null,
     RuntimeDeferredToolOptions? deferredOptions = null,
     IRuntimeExecutionStateStore? executionStates = null,
-    RuntimeModelInputPipeline? modelInputs = null)
+    RuntimeModelInputPipeline? modelInputs = null,
+    ToolExecutionCaptureOptions? modelCaptureOptions = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -264,10 +265,15 @@ public sealed partial class RuntimeWorkerExecutionService(
 
         var preparedContext = await ReadPreparedContextAsync(assignment, material, agent, turn.StepExecutionId, cancellationToken);
         var input = new RuntimeModelInput(messages, preparedContext);
+        var comparison = options.PersistModelInputBeforeReplacement
+            ? new RuntimeModelInputObservation(options, modelCaptureOptions?.MaximumResponseLength ?? 65_536) : null;
         if (modelInputs is not null)
         {
             var context = new RuntimeModelInputContext(assignment.ExecutionScopeRef, material.PrincipalId, material.RunId,
-                assignment.TargetRunId, turn.Id, turn.AttemptId, turn.StepExecutionId, agent, assignment.TransientPayloads);
+                assignment.TargetRunId, turn.Id, turn.AttemptId, turn.StepExecutionId, agent, assignment.TransientPayloads)
+            {
+                Comparison = comparison
+            };
             input = await modelInputs.ProcessAsync(input, context, cancellationToken);
         }
 
@@ -282,6 +288,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
             StepName = StepName(assignment, turn.StepExecutionId),
+            ReplacementObservation = comparison?.Snapshot,
             AllowToolInputCapture = allowCapture
         };
     }

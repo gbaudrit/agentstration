@@ -35,6 +35,8 @@ public sealed record RuntimeGovernedModelRequest(
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
+    // Server-only handoff. Never serialize the retained sides into Worker execution material.
+    [JsonIgnore] public ModelInputComparison? ReplacementObservation { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
@@ -54,6 +56,8 @@ public sealed record RuntimeModelCall(
     public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
+    // Null means there is no retained comparison. Zero can still be a partial observation.
+    public int? RetainedReplacementCount { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 }

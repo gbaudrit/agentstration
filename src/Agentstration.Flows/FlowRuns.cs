@@ -98,6 +98,8 @@ public sealed record FlowModelCall(
     public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
+    // Null means there is no retained comparison. Zero can still be a partial observation.
+    public int? RetainedReplacementCount { get; init; }
 
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 

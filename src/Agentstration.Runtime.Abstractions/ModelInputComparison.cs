@@ -1,0 +1,13 @@
+namespace Agentstration.Runtime.Abstractions;
+
+/// <summary>One observed replacement at a JSON pointer or text position. Repeated matches stay separate.</summary>
+public sealed record ModelInputChange(string Path, string RuleId, string Alias);
+
+public sealed record ModelInputComparisonPart(
+    int MessageIndex, int ContentIndex, string Role, string? ToolCallId,
+    string Before, string Sent, IReadOnlyList<ModelInputChange> Changes, bool ChangedAfterReplacement = false);
+
+/// <summary>Authorized, bounded evidence for one physical call. Never include this in Run events.</summary>
+public sealed record ModelInputComparison(
+    Guid ModelCallId, Guid? TurnAttemptId, bool ReplacementEnabled, string PolicyRevision,
+    bool Partial, bool Truncated, bool Interrupted, IReadOnlyList<ModelInputComparisonPart> Parts);

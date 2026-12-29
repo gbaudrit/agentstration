@@ -7,7 +7,7 @@ public sealed record RuntimeModelInput(
     IReadOnlyList<RuntimeGovernedModelMessage> Messages,
     IReadOnlyList<string> PreparedContext);
 
-public sealed record RuntimeModelInputContext(
+public sealed partial record RuntimeModelInputContext(
     ResourceScopeRef Scope,
     Guid PrincipalId,
     string RunId,
