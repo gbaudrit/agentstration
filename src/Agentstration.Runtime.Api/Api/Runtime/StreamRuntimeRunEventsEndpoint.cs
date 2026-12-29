@@ -18,7 +18,7 @@ internal sealed class StreamRuntimeRunEventsEndpoint : IRuntimeEndpoint
         var scope = RuntimeHttp.CurrentScope(requestContext,
             string.IsNullOrWhiteSpace(requestedScopeValue) ? null : ResourceScopeRef.Parse(requestedScopeValue));
         await service.AuthorizeReadAsync(scope, cancellationToken);
-        if (await service.GetExactAsync(scope.ScopeRef, runId, cancellationToken) is null)
+        if (await service.GetExactAsync(scope.ScopeRef, runId, cancellationToken) is not { } stored)
         {
             response.StatusCode = StatusCodes.Status404NotFound;
             await response.WriteAsJsonAsync(new { title = "run_not_found", detail = $"Runtime run '{runId}' was not found.", status = 404 }, cancellationToken);
@@ -28,9 +28,9 @@ internal sealed class StreamRuntimeRunEventsEndpoint : IRuntimeEndpoint
         var afterSequence = long.TryParse(request.Headers["Last-Event-ID"].FirstOrDefault(), out var sequence) ? sequence : 0;
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "text/event-stream";
-        response.Headers.CacheControl = "no-cache";
+        response.Headers.CacheControl = "no-store";
         response.Headers.Connection = "keep-alive";
-        await foreach (var runEvent in service.ObserveExactAsync(scope.ScopeRef, runId, afterSequence, cancellationToken))
+        await foreach (var runEvent in service.ObserveResponseAsync(stored, scope, afterSequence, cancellationToken))
         {
             await response.WriteAsync($"id: {runEvent.Sequence}\n", cancellationToken);
             await response.WriteAsync($"event: {runEvent.Kind}\n", cancellationToken);

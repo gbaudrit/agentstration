@@ -14,7 +14,8 @@ public sealed class RuntimeRunService(
     IRuntimeAgentAccessValidator agentAccess,
     RuntimeRunStateManager stateManager,
     TimeProvider timeProvider,
-    IRuntimeExecutionMaterialResolver? materials = null)
+    IRuntimeExecutionMaterialResolver? materials = null,
+    RuntimeReferenceDelivery? referenceDelivery = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -40,6 +41,41 @@ public sealed class RuntimeRunService(
 
     public ValueTask AuthorizeReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         executionScopes.ValidateReadAsync(scope, cancellationToken);
+
+    public async Task<StoredRuntimeRun> PresentResponseAsync(StoredRuntimeRun stored, RuntimeRunScope reader,
+        CancellationToken cancellationToken)
+    {
+        var run = stored.Value;
+        if (referenceDelivery is null || run.Status.Response is not { } response || !response.Contains("[[", StringComparison.Ordinal))
+            return stored;
+        var output = referenceDelivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
+            run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
+        var visible = await output.ReadAsync(response, final: true, cancellationToken);
+        return stored with { Value = run with { Status = run.Status with { Response = visible } } };
+    }
+
+    public async IAsyncEnumerable<RuntimeRunEvent> ObserveResponseAsync(StoredRuntimeRun stored, RuntimeRunScope reader,
+        long afterSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var run = stored.Value;
+        var output = referenceDelivery?.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
+            run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
+        // Replay the symbolic deltas to reconstruct the parser state on reconnect.
+        // Sequence numbers belong to the durable events, including empty deltas.
+        await foreach (var item in ObserveExactAsync(run.ExecutionScopeRef, run.Id, output is null ? afterSequence : 0, cancellationToken))
+        {
+            if (output is not null && item.Kind == RuntimeRunEventKind.ResponseDelta && item.Content is { } content)
+            {
+                var delivered = await output.ReadAsync(content, final: false, cancellationToken);
+                if (item.Sequence > afterSequence)
+                    yield return item with { Content = delivered };
+            }
+            else if (item.Sequence > afterSequence)
+            {
+                yield return item;
+            }
+        }
+    }
 
     public async Task<StoredRuntimeRun> CreateAsync(
         RuntimeRunScope scope,

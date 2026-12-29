@@ -1,0 +1,109 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+
+namespace Agentstration.Runtime.Core;
+
+/// <summary>Renders ordinary references into a recipient-specific response copy.</summary>
+public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, IRuntimeWorkerAssignmentStore assignments)
+{
+    public const string UnavailableValue = "[unavailable]";
+
+    public RuntimeReferenceOutputReader Open(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
+        Guid issuer, Guid recipient, Func<CancellationToken, ValueTask> authorizeRead)
+    {
+        return new RuntimeReferenceOutputReader(async (alias, cancellationToken) =>
+        {
+            if (issuer != recipient) return null;
+            await authorizeRead(cancellationToken);
+            var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
+            if (stored is null) return null;
+            try
+            {
+                return await registry.ResolveAsync(new(scope, rootRunId, stored.Value.Id, issuer,
+                    stored.Value.TransientPayloads), alias, cancellationToken);
+            }
+            catch (RuntimeGovernedOperationException failure) when (failure.Code == "reference_unavailable")
+            {
+                return null;
+            }
+        });
+    }
+
+    public async Task<JsonElement> RenderJsonAsync(JsonElement input, ResourceScopeRef scope,
+        RuntimeAssignmentTargetKind targetKind, string rootRunId, Guid issuer, Guid recipient,
+        Func<CancellationToken, ValueTask> authorizeRead, CancellationToken cancellationToken)
+    {
+        if (!input.GetRawText().Contains("[[", StringComparison.Ordinal)) return input;
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+        await WriteAsync(input);
+        writer.Flush();
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
+
+        async Task WriteAsync(JsonElement value)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    writer.WriteStartObject();
+                    foreach (var item in value.EnumerateObject())
+                    {
+                        writer.WritePropertyName(item.Name);
+                        await WriteAsync(item.Value);
+                    }
+                    writer.WriteEndObject();
+                    break;
+                case JsonValueKind.Array:
+                    writer.WriteStartArray();
+                    foreach (var item in value.EnumerateArray())
+                        await WriteAsync(item);
+                    writer.WriteEndArray();
+                    break;
+                case JsonValueKind.String:
+                    var text = value.GetString()!;
+                    var reader = Open(scope, targetKind, rootRunId, issuer, recipient, authorizeRead);
+                    writer.WriteStringValue(await reader.ReadAsync(text, final: true, cancellationToken));
+                    break;
+                default:
+                    value.WriteTo(writer);
+                    break;
+            }
+        }
+    }
+}
+
+public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken, Task<string?>> resolve)
+{
+    private readonly RuntimeReferenceStream stream = new();
+    private bool failed;
+
+    public async Task<string> ReadAsync(string delta, bool final, CancellationToken cancellationToken)
+    {
+        if (failed) return "";
+        var rendered = new StringBuilder(delta.Length);
+        try
+        {
+            foreach (var item in stream.Read(delta, final))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item.Kind is null)
+                    rendered.Append(item.Text);
+                else if (item.Kind == RuntimeReferenceKind.Value)
+                    rendered.Append(await resolve(item.Text, cancellationToken) ?? RuntimeReferenceDelivery.UnavailableValue);
+                else
+                    rendered.Append(RuntimeReferenceDelivery.UnavailableValue);
+            }
+        }
+        catch (RuntimeGovernedOperationException exception) when (exception.Code == "invalid_reference_marker")
+        {
+            failed = true;
+            rendered.Append(RuntimeReferenceDelivery.UnavailableValue);
+        }
+        return rendered.ToString();
+    }
+}

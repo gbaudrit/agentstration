@@ -72,6 +72,7 @@ internal sealed class BodyCapture(int maximumBytes)
     internal static bool IsSensitivePath(string path)
     {
         var decoded = Uri.UnescapeDataString(path);
+        if (IsRuntimePayloadPath(decoded)) return true;
         return decoded.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(segment =>
         {
             var normalized = Normalize(segment);
@@ -81,6 +82,13 @@ internal sealed class BodyCapture(int maximumBytes)
                     "login" or "logout" or "signin" or "signout" or "pairing" or "enrollment" or "redeem";
         });
     }
+
+    private static bool IsRuntimePayloadPath(string path) =>
+        path.StartsWith("/api/internal/runtime/v1/references", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/runtime/runs", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/flowRuns", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/flows/", StringComparison.OrdinalIgnoreCase)
+            && path.Contains("/runs", StringComparison.OrdinalIgnoreCase);
 
     private static void Redact(Utf8JsonWriter writer, JsonElement element)
     {

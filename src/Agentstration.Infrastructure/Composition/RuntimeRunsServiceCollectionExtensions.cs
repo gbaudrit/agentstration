@@ -35,6 +35,8 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<RuntimeExecutionMaterialResolver>();
         services.AddSingleton<IRuntimeExecutionMaterialResolver>(provider => provider.GetRequiredService<RuntimeExecutionMaterialResolver>());
         services.AddSingleton<RuntimeModelInputPipeline>();
+        services.AddSingleton<RuntimeReferenceRegistry>();
+        services.AddSingleton<RuntimeReferenceDelivery>();
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
         services.AddSingleton<RuntimeFlowCollectionTraversal>();

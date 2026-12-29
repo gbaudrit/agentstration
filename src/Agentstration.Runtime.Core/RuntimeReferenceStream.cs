@@ -49,8 +49,9 @@ public sealed class RuntimeReferenceStream
             if (escaped)
             {
                 // Escaped source text has no registry meaning, even if it is malformed.
-                literal.Append(source[start]);
-                position = start + 1;
+                var end = close < 0 ? source.Length : close + 2;
+                literal.Append(source, start, end - start);
+                position = end;
                 continue;
             }
             if (close < 0 || close - start + 2 > MaximumMarkerLength || close == start + 4)

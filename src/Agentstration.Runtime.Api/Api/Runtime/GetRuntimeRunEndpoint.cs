@@ -16,6 +16,7 @@ internal sealed class GetRuntimeRunEndpoint : IRuntimeEndpoint
                 string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef));
             await service.AuthorizeReadAsync(scope, cancellationToken);
             var stored = await service.GetExactAsync(scope.ScopeRef, runId, cancellationToken) ?? throw new RuntimeRunNotFoundException(runId);
-            return RuntimeHttp.RunResult(stored, response, StatusCodes.Status200OK);
+            response.Headers.CacheControl = "no-store";
+            return RuntimeHttp.RunResult(await service.PresentResponseAsync(stored, scope, cancellationToken), response, StatusCodes.Status200OK);
         });
 }
