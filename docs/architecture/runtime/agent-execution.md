@@ -6,6 +6,28 @@ The Runtime owns technical execution, not the functional Work lifecycle. Model-p
 
 The Runtime Run scope comes from the authenticated server context and is persisted with the Run before it is queued. It is immutable and is restored only after authorization has been revalidated. Instance-wide deployment reconciliation is different: its hosted worker opens an explicit, short-lived system scope for each iteration and never presents that authority as a user Workspace context.
 
+## Reference processing
+
+The server snapshots execution-scope policy before the model call. It hands
+a processed message copy to the client and keeps the original input intact.
+The independent AWP Worker uses the intermediate schema for eligible references.
+The server resolves accepting Tool fields, checks the business contract and
+renders an authorized delivery copy. The Run or root Flow owns the protected
+registry. Optional comparison detail is stored separately from event metadata.
+
+The private Runtime listener supports `POST /api/internal/runtime/v1/references/register`
+and `POST /api/internal/runtime/v1/references/resolve`. Registration uses Worker
+ownership evidence. Resolution checks the server proof and current recipient
+authority. Each request is limited to 64 items and 65,536 bytes. Configure
+`Agentstration:RuntimeReferences:Transport` with a dedicated `InternalPort`
+and an HTTPS `Origin` for the private transport. Keep the listener off public
+ingress. These operations remain outside the public OpenAPI surface.
+
+See [server components](../c4/server-components.md),
+[operator guidance](../../guides/runtime-references.md) and
+[ADR-0361](../../decisions/0361-runtime-references-and-selective-streaming.md).
+Integration work is tracked in [#2427](https://github.com/gbaudrit/agentstration/issues/2427).
+
 ## Deferred Tool timing
 
 A direct Run with pinned deferred Tools uses execution material `1.4`. When a Turn suspends, the server stores the protected session and ordered calls together. It releases the Worker and keeps the Run identity. A compatible Worker can resume the same Run once every call in the batch has a result.

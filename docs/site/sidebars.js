@@ -23,6 +23,7 @@ const sidebars = {
         'guides/agentstration-documentation-knowledge-source',
         'guides/knowledge-releases',
         'guides/knowledge-snapshot-queries',
+        'guides/runtime-references',
       ],
     },
     {
