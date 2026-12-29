@@ -2,6 +2,7 @@ extern alias awpworker;
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
@@ -23,6 +24,7 @@ using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -523,6 +525,34 @@ public sealed class RuntimeRunTests
         var registry = factory.Services.GetRequiredService<RuntimeReferenceRegistry>();
         var bag = new RuntimeReferenceRun(proof.ExecutionScopeRef, run.Value.Id, proof.AssignmentId, current.PrincipalId, false);
         Assert.AreEqual(first.Value, await registry.ResolveAsync(bag, registered[0].Handles[0][4..^2], default));
+
+        var resolution = new RuntimeReferenceResolutionRequest(proof.ExecutionScopeRef, run.Value.Id, current.PrincipalId,
+            [new(registered[0].Handles[0], "/first"), new(registered[0].Handles[2], "/second"), new("[[s:prohibited]]", "/third")])
+        { TargetKind = RuntimeAssignmentTargetKind.RuntimeRun };
+        var response = await client.ResolveAsync(resolution, SignResolution(resolution), default);
+        Assert.HasCount(3, response.Results);
+        Assert.AreEqual(first.Value, response.Results[0].Value);
+        Assert.AreEqual(first.Value, response.Results[1].Value);
+        Assert.IsNull(response.Results[2].Value);
+        Assert.AreEqual("reference_unavailable", response.Results[2].ErrorCode);
+        var foreignRecipient = resolution with { RecipientId = Guid.NewGuid() };
+        var denied = await client.ResolveAsync(foreignRecipient, SignResolution(foreignRecipient), default);
+        Assert.IsTrue(denied.Results.All(item => item.Value is null && item.ErrorCode == "reference_unavailable"));
+        var changed = await Assert.ThrowsExactlyAsync<RuntimeReferenceHttpException>(() =>
+            client.ResolveAsync(foreignRecipient, SignResolution(resolution), default));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, changed.StatusCode);
+        using var resolveIngress = await user.PostAsJsonAsync(RuntimeReferenceTransport.ResolvePath, resolution);
+        Assert.AreEqual(HttpStatusCode.NotFound, resolveIngress.StatusCode);
+
+        RuntimeReferenceHttpAuthentication SignResolution(RuntimeReferenceResolutionRequest value) => (message, _, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions)));
+            var protector = factory.Services.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("Agentstration.Runtime.ReferenceResolution.v1").ToTimeLimitedDataProtector();
+            message.Headers.Add("X-Agentstration-Reference-Resolution", protector.Protect(digest, TimeSpan.FromSeconds(30)));
+            return ValueTask.CompletedTask;
+        };
 
         Task<RuntimeReferenceHttpException> RejectedAsync(RuntimeReferenceRegistrationRequest value) =>
             Assert.ThrowsExactlyAsync<RuntimeReferenceHttpException>(() => client.RegisterAsync(value, authenticate, default));
