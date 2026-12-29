@@ -22,13 +22,14 @@
         @if (!MayWrite) { <p>@T("ReadOnly")</p> }
         @foreach (var processor in snapshot.Processors)
         {
+            var localProcessor = LocalProcessor(processor.Id);
             <details>
                 <summary>@ProcessorName(processor.Id) · @T("Order") @processor.Order · @Decision(processor.Activation)</summary>
                 <fieldset disabled="@(!MayWrite || busy)">
                     @Choice(processor.Id, null, processor.Activation, true)
                     <FormField Label="@T("Order")">
                         <ClearableNumber TValue="int?" min="0" max="10000" disabled="@(!MayWrite || busy || Locked(processor.OrderOwner))"
-                                         Value="@LocalProcessor(processor.Id).Order" ValueExpression="@(() => LocalProcessor(processor.Id).Order)"
+                                         Value="@localProcessor.Order" ValueExpression="@(() => localProcessor.Order)"
                                          ValueChanged="value => SetOrder(processor.Id, value)" placeholder="@processor.Order.ToString()" />
                     </FormField>
                     @foreach (var pair in processor.Contexts)

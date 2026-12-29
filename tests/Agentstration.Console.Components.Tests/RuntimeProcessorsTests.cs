@@ -21,6 +21,7 @@ public sealed class RuntimeProcessorsTests
         using var context = CreateContext(client, new());
         var page = context.Render<RuntimeProcessors>();
         page.WaitForAssertion(() => Assert.Contains("builtin.url", page.Markup));
+        Assert.AreEqual("100", page.Find("input[type=number]").GetAttribute("placeholder"));
         await page.FindAll("button").First(x => x.TextContent.Trim() == suspend).ClickAsync();
         Assert.IsFalse(client.Snapshot.IssuanceEnabled);
         await page.FindAll("button").First(x => x.TextContent.Trim() == test).ClickAsync();
@@ -59,7 +60,8 @@ public sealed class RuntimeProcessorsTests
         public string? Sample { get; private set; }
         public ReferencePolicySnapshot Snapshot { get; private set; } = new(ResourceScopeRef.Instance, "revision", new(), true,
             [new(new("builtin.url", "URL", "test"), ResourceScopeRef.Instance, new(true, null, "default_on"),
-                new Dictionary<ReferenceOrigin, ReferenceDecision>())], []);
+                new Dictionary<ReferenceOrigin, ReferenceDecision>())],
+            [new("references", 100, new(true, null, "default_on"), new Dictionary<ReferenceOrigin, ReferenceDecision>(), null)]);
         public Task<ReferencePolicySnapshot> ReadAsync(CancellationToken ct) => Task.FromResult(Snapshot);
         public Task<ReferencePolicySnapshot> WriteAsync(ReferencePolicyChange change, CancellationToken ct)
         {
