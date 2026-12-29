@@ -6,7 +6,13 @@ The integration branch is `ux/unification-formulaires`; delivery is tracked by [
 
 `FormSection` and `FormGrid` compose existing panel/grid styles. `FormField` associates a localized label and optional help with one control through a stable generated ID. Its cascading presentation is consumed by `ClearableText`, `ClearableNumber<TValue>` and `ClearableSelect<TValue>`. Required/optional markers and aria-required share the field contract. Put field ValidationMessage content in the Validation slot so its message ID is associated with the input. Validation remains owned by the existing Blazor EditContext and domain model; use the original ValueExpression, normally supplied by `@bind-Value`, and the existing ValidationMessage.
 
+A native `ClearableSelect` keeps the browser arrow. Reserve extra space for the clear button only while it is displayed. The closed field uses an ellipsis for labels that still exceed the available width. Keep the complete localized label in the option. Collection filters, page sizes, query parameters and JSON Schema fields use this same spacing rule (#2822).
+
+Multiline JSON Schema fields and the raw JSON editor keep the same right padding when empty and populated. Let the shared `ClearableText` styles reserve space for the clear button at the top right. Typing and clearing must leave the line width unchanged (#2884).
+
 `FieldClearButton` supplies a fixed-size SVG action shared by the input wrappers and the Model Profile summary. The clear action is inside the control wrapper, uses `type="button"`, retains focus and updates the same bound value as typing. It does not submit, delete a resource or choose a default. Nullable numeric/select values clear to absence. In an EditForm, clearing a required number or enum creates an invalid input and retains the last valid typed value until correction; it never selects zero or the first enum option. FormDraftMonitor protects this unparsed draft as well as actual model changes. Outside an EditForm, use an absence-capable value and explicit domain validation. Read-only and disabled controls cannot be cleared. Secret replacement inputs retain their existing no-replacement semantics; clearing must never become secret deletion.
+
+For a single-choice `ClearableSelect` bound to a string or nullable value, set `IncludeEmptyOption="true"` when the field can be cleared and the caller has no empty choice of its own. This adds the localized `SelectValue` option at the start of the list. Selecting it uses the native change path and keeps focus on the select. Keep an existing domain choice such as “All statuses” or “No secret” instead of adding a second empty option. Non-nullable fields in an edit context already receive a validation placeholder. Keep the inline clear button outside sequential Tab order (#1272). Disabled and locked selectors retain their existing restrictions.
 
 A cleared Schema format remains selectable, with an inline required-field error. Reselecting the same format restores the chosen dialect. Changing the format or dialect revalidates the applied document, even when its content is unchanged. A cleared optional dialect uses the same default during validation and save. Pending source edits stay in the draft. Schemas with non-text enum values remain editable in Source to preserve their JSON types. A saved unavailable format remains locked and inspectable. Clearing a Model override removes the override and restores inheritance. A change made by clearing an override alone receives the same draft protection on direct entry to `#overrides` as it does through Edit. Clearing a Dashboard role keeps its row in the previous group, shows a required-field error and blocks saving and publishing until the user chooses a role or removes the row.
 
@@ -49,11 +55,19 @@ For example, an application-owned stylesheet can override these values without c
 
 This is an override example, not a shipped theme selector or a new persisted preference. Named-theme authoring, distribution and selection remain future work. Validate contrast, keyboard focus, both appearances and mobile layout for each real theme; changing a primary color alone is not sufficient evidence.
 
+## Console notification panel
+
+Opening the panel from the bell focuses Close once, without waiting for categories. Tab moves to the category filter when available or to the next available control. Refreshing the list must not redirect focus. Dismissing the panel restores focus to the bell. Following a notification link leaves focus management to the destination.
+
 ## Return to the owning collection
 
 `CollectionHref` and a localized `CollectionLabel` are optional on `ConsoleResourceDetailsTemplate`, `ResourceDetailsTemplate`, `ResourceHeader` and creation `PageHeader`. Families declare a real destination; the header places one icon-only `ResourceCollectionLink` last, after other actions and overflow. Remove duplicate Back/All links to that same collection, while keeping distinct parent/source links and commands that cancel or discard a draft.
 
 The shared link supplies its accessible name/tooltip, compact desktop size and 44 px touch target. It preserves explicit destination context, execution scope, query and fragment, and uses the existing optional `IConsoleNavigationContext` to add logical context only when missing. It has no inferred route, API calls or mutable global page state. Standard anchors retain router and unsaved-navigation guards. A known collection destination remains usable when resource content is loading or unavailable. Embedded editors rely on their owning header; specialized workshops can reuse the same link directly.
+
+## Notification reader footer
+
+Tab and Shift+Tab follow the visible groups. At widths up to 640 px the available links precede Previous and Next. Above 640 px navigation comes first. Within each group, keep the markup order. An absent link creates no tab stop. Resize must preserve focus and the next keystroke must use the new order. The modal wraps from its last visible control to Copy and back. Only opt in with `data-modal-flex-footer` on a trailing flex container whose direct children group the controls.
 
 ## Bounded model collections
 
@@ -207,3 +221,7 @@ CreationWizard.OnStepReady optionally notifies its caller after an accepted step
 
 
 ConsoleResourceDetailsTemplate.DefinitionContextScope optionally supplies a family's already authenticated physical operational scope for inherited-definition presentation. Trigger uses the physical Workspace from ConsoleContextState, independently of its logical Instance/Tenant Flow authorization context (ADR-0186). It never changes the saved header owner or grants command/policy permissions; family commands still validate the owner and permissions. Omitted values retain the existing ownership rule. Optional AccessContent replaces only the Access region for families whose existing access contract describes a target resource; Trigger sets AllowAccess=false and supplies its independently authorized Flow-access information rather than inventing a Trigger policy. The caller owns that fragment's permissions and any draft guard. Protected Agent retains the default adapter behavior and is checked on desktop/mobile.
+
+## Console notification reader
+
+Left and Right follow the active filter. Keep focus on the current control when it survives a change of notification. If a focused link disappears and the browser drops focus to the page, focus the new notification’s labelled, scrollable content at the top. Do not move focus if another control has received it. Escape returns focus to the title that opened the reader.

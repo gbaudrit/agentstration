@@ -25,6 +25,7 @@ export const TestIds = {
     nextTop: 'creation-wizard-next-top', previousTop: 'creation-wizard-previous-top', finishTop: 'creation-wizard-finish-top',
   },
   organizationMember: {
+    accountRole: 'organization-account-role',
     refresh: 'organization-member-refresh', role: 'organization-member-role', saveRole: 'organization-member-save-role',
     issuer: 'organization-member-issuer', subject: 'organization-member-subject', linkIdentity: 'organization-member-link-identity',
     unlinkIdentity: 'organization-member-unlink-identity', removeMembership: 'organization-member-remove-membership',

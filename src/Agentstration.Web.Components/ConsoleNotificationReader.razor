@@ -41,7 +41,7 @@
                 </div>
                 <ConsoleNotificationDetails Item="item" ShowMessage="true" />
             </section>
-            <footer class="reader-footer">
+            <footer class="reader-footer" data-modal-flex-footer>
                 <div class="reader-actions reader-navigation">
                     <button class="button-secondary" type="button" aria-disabled="@(!CanMove(-1) ? "true" : null)" @onclick="() => MoveAsync(-1)">
                         <UiIcon Name="chevron-left" /> @Localizer["NotificationPrevious"]
@@ -102,11 +102,11 @@
     {
         var previousId = renderedItemId;
         renderedItemId = Item?.Id;
-        if (previousId is null || renderedItemId is null || previousId == renderedItemId)
+        if (renderedItemId is null || previousId == renderedItemId)
             return;
 
         module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/resource-ui.js");
-        await module.InvokeVoidAsync("scrollToTop", readingArea);
+        await module.InvokeVoidAsync("updateNotificationReader", readingArea);
     }
 
     public async ValueTask DisposeAsync()

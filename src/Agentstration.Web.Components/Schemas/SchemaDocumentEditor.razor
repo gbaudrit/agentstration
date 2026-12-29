@@ -9,12 +9,12 @@
     <div class="schema-document-toolbar" role="tablist" aria-label="@Localizer["EditorMode"]">
         @if (visualSupported)
         {
-            <button type="button" role="tab" aria-selected="@(mode == EditorMode.Visual)" class="@(mode == EditorMode.Visual ? "button-primary" : "button-secondary")" data-testid="schema-visual-mode" @onclick="() => SetMode(EditorMode.Visual)">@Localizer["Visual"]</button>
+            <button type="button" role="tab" aria-selected="@((mode == EditorMode.Visual).ToString().ToLowerInvariant())" class="@(mode == EditorMode.Visual ? "button-primary" : "button-secondary")" data-testid="schema-visual-mode" @onclick="() => SetMode(EditorMode.Visual)">@Localizer["Visual"]</button>
         }
-        <button type="button" role="tab" aria-selected="@(mode == EditorMode.Source)" class="@(mode == EditorMode.Source ? "button-primary" : "button-secondary")" data-testid="schema-definition-source-mode" @onclick="() => SetMode(EditorMode.Source)">@Localizer["Source"]</button>
+        <button type="button" role="tab" aria-selected="@((mode == EditorMode.Source).ToString().ToLowerInvariant())" class="@(mode == EditorMode.Source ? "button-primary" : "button-secondary")" data-testid="schema-definition-source-mode" @onclick="() => SetMode(EditorMode.Source)">@Localizer["Source"]</button>
         @if (CanPreview)
         {
-            <button type="button" role="tab" aria-selected="@(mode == EditorMode.Preview)" class="@(mode == EditorMode.Preview ? "button-primary" : "button-secondary")" data-testid="schema-preview-mode" @onclick="() => SetMode(EditorMode.Preview)">@Localizer["Preview"]</button>
+            <button type="button" role="tab" aria-selected="@((mode == EditorMode.Preview).ToString().ToLowerInvariant())" class="@(mode == EditorMode.Preview ? "button-primary" : "button-secondary")" data-testid="schema-preview-mode" @onclick="() => SetMode(EditorMode.Preview)">@Localizer["Preview"]</button>
         }
     </div>
 

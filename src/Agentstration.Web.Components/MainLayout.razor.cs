@@ -243,6 +243,12 @@ public partial class MainLayout
             RefreshPlatformStatus();
         }
 
+        if (focusNotificationClose)
+        {
+            focusNotificationClose = false;
+            await notificationClose.FocusAsync(preventScroll: true);
+        }
+
         if (focusCommandInput && commandRegistration is not null)
         {
             focusCommandInput = false;

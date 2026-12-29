@@ -52,6 +52,52 @@ public sealed class ModelProfilePickerTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Clear selection")]
+    [DataRow("fr-FR", "Retirer la sélection")]
+    public async Task CatalogClearsOnlyTheCurrentReferenceAndRetainsTheSearch(string culture, string label)
+    {
+        using var language = new TestCultureScope(culture);
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var profile = Summary("original", "Original profile", ResourceScopeRef.Instance);
+        context.Services.AddSingleton<IModelProfilesClient>(new FakeModelProfilesClient([profile]));
+        var names = new List<string>();
+        var selections = new List<ModelProfileSummaryResponse?>();
+        var rendered = context.Render<ModelProfilePicker>(parameters => parameters
+            .Add(value => value.Value, profile.Name)
+            .Add(value => value.ScopeRef, profile.ScopeRef)
+            .Add(value => value.ValueChanged, value => names.Add(value))
+            .Add(value => value.SelectedChanged, value => selections.Add(value)));
+
+        const string action = "[data-testid=model-profile-clear-selection]";
+        const string search = "[data-testid=model-profile-search]";
+        Assert.IsEmpty(rendered.FindAll(action));
+        Assert.AreEqual("-1", rendered.Find(".model-profile-summary .field-clear").GetAttribute("tabindex"));
+        await rendered.Find("[data-testid=model-profile-toggle]").ClickAsync(new());
+        rendered.Find(search).Input("No matching profile");
+        Assert.IsEmpty(rendered.FindAll("[data-testid=model-profile-choice]"));
+        var button = rendered.Find(action);
+        Assert.AreEqual(label, button.TextContent);
+        Assert.AreEqual("button", button.GetAttribute("type"));
+        Assert.IsFalse(button.HasAttribute("tabindex"));
+        var focuses = context.JSInterop.Invocations.Count(call => call.Identifier == "Blazor._internal.domWrapper.focus");
+        await button.ClickAsync(new());
+        Assert.AreEqual(focuses + 1, context.JSInterop.Invocations.Count(call => call.Identifier == "Blazor._internal.domWrapper.focus"));
+        Assert.AreEqual(string.Empty, names.Single());
+        Assert.IsNull(selections.Single());
+
+        rendered.Render(parameters => parameters.Add(value => value.Value, string.Empty));
+        Assert.IsEmpty(rendered.FindAll(action));
+        Assert.IsEmpty(rendered.FindAll(".model-profile-summary .field-clear"));
+        Assert.AreEqual("No matching profile", rendered.Find(search).GetAttribute("value"));
+        rendered.Find(search).Input(string.Empty);
+        await rendered.Find("[data-profile='/instance|default|original']").ClickAsync(new());
+        Assert.AreEqual(profile.Name, names.Last());
+        Assert.AreEqual(profile, selections.Last());
+        Assert.IsEmpty(rendered.FindAll("[data-testid=model-profile-catalog]"));
+    }
+
+    [TestMethod]
     public async Task PagingAndFilteringRetainTheSelectedProfileOutsideTheVisiblePage()
     {
         using var culture = new TestCultureScope("en-US");

@@ -84,8 +84,7 @@ else
                                             <div class="workspace-entry-config @(role == DashboardItemRole.Primary ? "without-order" : null)">
                                                 <FormField Label="@T("Role")" Required="true">
                                                     <ChildContent>
-                                                        <ClearableSelect TValue="DashboardItemRole?" data-testid="dashboard-entry-role" Value="@(roleMissing ? (DashboardItemRole?)null : role)" title="@T("OnlyOnePrimaryEntry")" ValueChanged="changed => ChangeRole(entry, changed)" aria-invalid="@(roleMissing ? "true" : null)">
-                                                            @if (roleMissing) { <option value="">@Shared["SelectValue"]</option> }
+                                                        <ClearableSelect IncludeEmptyOption="true" TValue="DashboardItemRole?" data-testid="dashboard-entry-role" Value="@(roleMissing ? (DashboardItemRole?)null : role)" title="@T("OnlyOnePrimaryEntry")" ValueChanged="changed => ChangeRole(entry, changed)" aria-invalid="@(roleMissing ? "true" : null)">
                                                             <option value="Primary">@T("Role.Primary")</option>
                                                             <option value="Featured">@T("Role.Featured")</option>
                                                             <option value="Standard">@T("Role.Standard")</option>
