@@ -23,7 +23,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly Task processing;
     private int disposed;
 
-    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock)
+    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock,
+        TimeSpan assignmentTimeout)
     {
         this.credential = credential;
         this.client = client;
@@ -33,7 +34,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
                 NullLogger<AwpWorker.AwpAssignmentExecutor>.Instance),
             clock,
             NullLogger<AwpWorker.AwpRuntimeWorkerService>.Instance);
-        processing = Task.Run(ProcessAsync, CancellationToken.None);
+        processing = Task.Run(() => ProcessAsync(assignmentTimeout), CancellationToken.None);
     }
 
     public static void Configure(IWebHostBuilder builder)
@@ -48,7 +49,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     }
 
     public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
-        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null,
+        TimeSpan? assignmentTimeout = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -77,10 +79,10 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
                 [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"])])), default);
-        return new AwpTestWorker(credential, client, clock);
+        return new AwpTestWorker(credential, client, clock, assignmentTimeout ?? TimeSpan.FromSeconds(30));
     }
 
-    private async Task ProcessAsync()
+    private async Task ProcessAsync(TimeSpan assignmentTimeout)
     {
         try
         {
@@ -95,7 +97,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
                 }
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                timeout.CancelAfter(assignmentTimeout);
                 await runner.RunAsync(client, claim.Assignment, claim.ServerTime, options, timeout.Token);
             }
         }
