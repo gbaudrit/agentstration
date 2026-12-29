@@ -78,7 +78,13 @@ directory if the file must survive a restart. The extension keeps one
 `.previous.log` file when the current file would exceed 10 MiB. File errors
 produce a warning and inference continues.
 
-Each inference writes one JSON line when it ends, including streamed calls.
+At the end of each inference, including streamed calls, the extension queues
+one JSON line. A background writer serializes and appends entries in order.
+If 16 entries are already waiting, the new entry is dropped so inference can
+continue. The writer reports a count in a warning when it resumes. A graceful
+shutdown drains the queue within the host's shutdown budget. A missing line
+does not establish that the model skipped an inference.
+
 Use `started` (UTC), `traceId`, `inferenceId` and the model to find a turn.
 Each extension instance can serve multiple agents and workspaces.
 
@@ -88,7 +94,9 @@ Each extension instance can serve multiple agents and workspaces.
    means the logger observed no explicit supported value.
 2. Compare `nativeResponse.toolCalls`, `ollamaSharp.toolCalls` and
    `aepResponse.toolCalls`. A native `doneReason` of `stop` can accompany
-   a structured call. `textToolTag` indicates a literal `<tool_call>` in text.
+   a structured call. Response names that do not exactly match one of the
+   first 128 offered tools are recorded as `<unknown>`. This does not change
+   the response returned to the worker. `textToolTag` indicates a literal `<tool_call>` in text.
    `nonObjectArguments` counts calls with missing or non-object arguments.
 3. Match `aepResponse.callIds` with `aepRequest.priorCallIds` and
    `aepRequest.toolResultIds` on later turns. These lists also include history.

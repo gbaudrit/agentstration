@@ -5,7 +5,7 @@ using Microsoft.Extensions.AI;
 
 namespace Agentstration.Extensions.Ollama;
 
-internal sealed class OllamaToolTrace : IAsyncDisposable
+internal sealed class OllamaToolTrace : IDisposable
 {
     private const int ListLimit = 128;
     private const int RequestLimit = 2 * 1024 * 1024;
@@ -45,7 +45,7 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
         this.log = log;
         this.streaming = streaming;
         model = Label(request.Model);
-        offered = (request.Tools ?? []).Take(ListLimit).Select(t => Label(t.Name)).ToArray();
+        offered = (request.Tools ?? []).Take(ListLimit).Select(t => t.Name).ToArray();
         var history = request.Messages.SelectMany(m => m.Contents);
         priorCallIds = history.Select(c => c.ToolCall).OfType<AepToolCall>()
             .TakeLast(ListLimit).Select(c => Label(c.Id)).ToArray();
@@ -56,6 +56,10 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
     }
 
     private static string Label(string? value) => value is null ? "<missing>" : value.Length > 256 ? value[..256] : value;
+
+    // A generated function name is arbitrary model output until it matches an offered tool.
+    private string ResponseName(string? name) =>
+        name is null ? "<missing>" : offered.Contains(name, StringComparer.Ordinal) ? Label(name) : "<unknown>";
 
     private static JsonElement Field(JsonElement value, string name) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var item) ? item : default;
@@ -112,13 +116,18 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
             }
             nativeRequest = new
             {
-                model = Text(Field(body, "model")), stream = Field(body, "stream").ValueKind == JsonValueKind.True,
-                roles, messageLengths, systemPrompts = log.Options.IncludeSystemPrompt ? system : null, tools,
+                model = Text(Field(body, "model")),
+                stream = Field(body, "stream").ValueKind == JsonValueKind.True,
+                roles,
+                messageLengths,
+                systemPrompts = log.Options.IncludeSystemPrompt ? system : null,
+                tools,
                 think = think.ValueKind is JsonValueKind.False or JsonValueKind.True || Text(think) is "low" or "medium" or "high"
                     ? (JsonElement?)think.Clone() : null,
                 temperature = Field(options, "temperature") is { ValueKind: JsonValueKind.Number } temperature
                     ? (JsonElement?)temperature.Clone() : null,
-                num_ctx = Number(Field(options, "num_ctx")), num_predict = Number(Field(options, "num_predict"))
+                num_ctx = Number(Field(options, "num_ctx")),
+                num_predict = Number(Field(options, "num_predict"))
             };
         }
         catch (Exception) { Incomplete = true; }
@@ -134,7 +143,10 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
             nativeDone |= Field(frame, "done").ValueKind == JsonValueKind.True;
             nativeFinish = Text(Field(frame, "done_reason")) switch
             {
-                "stop" => "stop", "length" => "length", null => nativeFinish, _ => "other"
+                "stop" => "stop",
+                "length" => "length",
+                null => nativeFinish,
+                _ => "other"
             };
             inputTokens = Number(Field(frame, "prompt_eval_count")) ?? inputTokens;
             outputTokens = Number(Field(frame, "eval_count")) ?? outputTokens;
@@ -157,7 +169,7 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
                 if (Field(Field(call, "function"), "arguments").ValueKind != JsonValueKind.Object)
                     nonObjectArguments++;
                 if (nativeNames.Count < ListLimit)
-                    nativeNames.Add(Label(Text(Field(Field(call, "function"), "name"))));
+                    nativeNames.Add(ResponseName(Text(Field(Field(call, "function"), "name"))));
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
@@ -171,7 +183,7 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
         foreach (var call in contents.OfType<FunctionCallContent>())
         {
             mappedCalls++;
-            if (mappedNames.Count < ListLimit) mappedNames.Add(Label(call.Name));
+            if (mappedNames.Count < ListLimit) mappedNames.Add(ResponseName(call.Name));
         }
         foreach (var content in exported)
         {
@@ -186,23 +198,37 @@ internal sealed class OllamaToolTrace : IAsyncDisposable
         }
     }
 
-    public ValueTask DisposeAsync()
+    public void Dispose()
     {
         log.Current.Value = previous;
-        return log.WriteAsync(new
+        log.Enqueue(new
         {
-            started, traceId, inferenceId = Guid.NewGuid(), model, streaming, status = Status,
+            started,
+            traceId,
+            inferenceId = Guid.NewGuid(),
+            model,
+            streaming,
+            status = Status,
             incomplete = Incomplete || nativeRequest is null || !nativeDone,
-            aepRequest = new { tools = offered, priorCallIds, toolResultIds = resultIds },
+            aepRequest = new { tools = offered.Select(Label).ToArray(), priorCallIds, toolResultIds = resultIds },
             nativeRequest,
             nativeResponse = new
             {
-                toolCalls = nativeCalls, names = nativeNames, toolCallsField, nonObjectArguments,
-                done = nativeDone, doneReason = nativeFinish,
-                hasText, hasThinking, textToolTag, providerError, inputTokens, outputTokens
+                toolCalls = nativeCalls,
+                names = nativeNames.ToArray(),
+                toolCallsField,
+                nonObjectArguments,
+                done = nativeDone,
+                doneReason = nativeFinish,
+                hasText,
+                hasThinking,
+                textToolTag,
+                providerError,
+                inputTokens,
+                outputTokens
             },
-            ollamaSharp = new { toolCalls = mappedCalls, names = mappedNames },
-            aepResponse = new { toolCalls = aepCalls, callIds = aepIds, finishReason = finish }
+            ollamaSharp = new { toolCalls = mappedCalls, names = mappedNames.ToArray() },
+            aepResponse = new { toolCalls = aepCalls, callIds = aepIds.ToArray(), finishReason = finish }
         });
     }
 }

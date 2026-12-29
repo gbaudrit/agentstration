@@ -27,7 +27,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
     public async Task<AepChatResponse> ChatAsync(AepChatRequest request, CancellationToken cancellationToken)
     {
         Validate(request);
-        await using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: false);
+        using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: false);
         using var deadline = CreateDeadline(cancellationToken);
         try
         {
@@ -75,7 +75,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Validate(request);
-        await using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: true);
+        using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: true);
         using var deadline = CreateDeadline(cancellationToken);
         await using var updates = chatClient.GetStreamingResponseAsync(MapMessages(request.Messages), MapOptions(request), deadline.Token)
             .GetAsyncEnumerator(deadline.Token);

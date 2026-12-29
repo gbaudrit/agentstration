@@ -21,6 +21,7 @@ if (diagnostics.Enabled)
 {
     builder.Services.AddSingleton(diagnostics);
     builder.Services.AddSingleton<OllamaToolLog>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<OllamaToolLog>());
 }
 builder.Services.AddSingleton(new OllamaExtensionOptions(endpoint));
 builder.Services.AddHttpClient("ollama", client =>
@@ -50,7 +51,6 @@ builder.Services.AddAgentstrationAep(options =>
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 
 var app = builder.Build();
-if (diagnostics.Enabled) _ = app.Services.GetRequiredService<OllamaToolLog>();
 app.MapAgentstrationAep();
 await app.RunAsync();
 
