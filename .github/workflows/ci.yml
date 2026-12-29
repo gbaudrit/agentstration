@@ -364,8 +364,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    # Shard A also collects coverage for the full Fast lane.
-    timeout-minutes: ${{ matrix.shard == 'a' && 45 || 20 }}
+    # Allow the Integration job budget for B. A also collects the full Fast lane.
+    timeout-minutes: ${{ matrix.shard == 'a' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:

@@ -56,6 +56,64 @@ The main verified settings are:
 
 Provider-specific options and persisted model resources are described in [Model providers](../concepts/model-providers.md) and [Model profiles](../concepts/model-profiles.md). Do not store secrets in committed settings files.
 
+## Local Ollama tool diagnostics
+
+In `src/extensions/Agentstration.Extensions.Ollama/appsettings.json`, set the
+following section under the existing `Ollama` key, then restart the extension.
+The same settings work in the published extension's own configuration.
+
+```json
+"ToolDiagnostics": {
+  "Enabled": true,
+  "FilePath": "logs/ollama-tools.log",
+  "IncludeSystemPrompt": false,
+  "IncludeToolSchemas": false
+}
+```
+
+The feature is off by default. Relative paths start at the extension content
+root. The startup log reports the resolved path. Use a private, writable
+directory and a separate `.log` file per process. In a container, mount that
+directory if the file must survive a restart. The extension keeps one
+`.previous.log` file when the current file would exceed 10 MiB. File errors
+produce a warning and inference continues.
+
+At the end of each inference, including streamed calls, the extension queues
+one JSON line. A background writer serializes and appends entries in order.
+If 16 entries are already waiting, the new entry is dropped so inference can
+continue. The writer reports a count in a warning when it resumes. A graceful
+shutdown drains the queue within the host's shutdown budget. A missing line
+does not establish that the model skipped an inference.
+
+Use `started` (UTC), `traceId`, `inferenceId` and the model to find a turn.
+Each extension instance can serve multiple agents and workspaces.
+
+1. Compare `aepRequest.tools` with `nativeRequest.tools`. The latter comes from
+   the actual HTTP body sent to Ollama. Inspect `roles`, `messageLengths`,
+   `stream`, `think`, `temperature`, `num_ctx` and `num_predict`. A null option
+   means the logger observed no explicit supported value.
+2. Compare `nativeResponse.toolCalls`, `ollamaSharp.toolCalls` and
+   `aepResponse.toolCalls`. A native `doneReason` of `stop` can accompany
+   a structured call. Response names that do not exactly match one of the
+   first 128 offered tools are recorded as `<unknown>`. This does not change
+   the response returned to the worker. `textToolTag` indicates a literal `<tool_call>` in text.
+   `nonObjectArguments` counts calls with missing or non-object arguments.
+3. Match `aepResponse.callIds` with `aepRequest.priorCallIds` and
+   `aepRequest.toolResultIds` on later turns. These lists also include history.
+   The worker runs in another process. Check the run history for actual tool
+   execution and success, since a returned result can contain an error.
+4. Check `status` and `incomplete` before interpreting a zero count. The
+   observer skips request bodies over 2 MiB and response lines over 512 KiB.
+   Lists show at most 128 entries. A missing native terminal frame also marks
+   the observation incomplete.
+
+The file excludes request headers, user messages, model text, reasoning text,
+call arguments and result bodies. `IncludeSystemPrompt` adds the final system
+instructions. `IncludeToolSchemas` adds tool descriptions and parameter
+schemas. These may contain sensitive data. Use the switches only on an
+isolated test instance, review both files before sharing, and turn off
+`Enabled` and restart the extension after testing.
+
 ## Inference HTTP timeouts
 
 Two independent, finite budgets apply when using the Ollama AEP extension:
