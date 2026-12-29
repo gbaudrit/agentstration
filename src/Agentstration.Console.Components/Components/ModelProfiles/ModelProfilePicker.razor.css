@@ -27,6 +27,7 @@
 .model-profile-catalog-heading p { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); color: var(--muted); }
 .model-profile-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-3); min-width: 0; }
 .model-profile-filters ::deep :is(input, select) { min-height: var(--field-height); border-radius: var(--field-radius); box-shadow: var(--field-shadow); }
+.model-profile-clear-selection { justify-self: start; }
 .model-profile-choices { display: grid; gap: var(--space-2); max-height: min(48vh, 28rem); overflow-y: auto; scrollbar-gutter: stable; }
 .model-profile-choice { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--form-radius); background: var(--surface-2); }
 .model-profile-choice.is-selected { border-color: var(--primary); background: var(--primary-soft); }
