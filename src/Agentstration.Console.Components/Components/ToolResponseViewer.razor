@@ -9,7 +9,11 @@
 
 <div class="tool-response-viewer">
     <button type="button" class="button-secondary response-trigger" aria-haspopup="dialog" @onclick="OpenAsync">
-        @if (CompactTrigger)
+        @if (RetainedReplacementCount is { } count && ModelCallId is { } callId)
+        {
+            <UiIcon Name="document" />@T("CompareInput", Count(count), callId.ToString("N")[..8])
+        }
+        else if (CompactTrigger)
         {
             @T("ShowCaptureData")
         }
@@ -33,10 +37,14 @@
             {
                 <p class="response-feedback" role="status">@T("Loading")</p>
             }
+            else if (comparison is not null)
+            {
+                <ModelComparisonDetail Comparison="comparison" />
+            }
             else if (capture is null)
             {
                 <div class="response-feedback">
-                    <p role="status">@T(ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
+                    <p role="status">@T(RetainedReplacementCount.HasValue ? "ComparisonUnavailable" : ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
                     <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
                 </div>
             }
@@ -68,6 +76,7 @@
 @code {
     [Parameter] public InspectionToolCall? Call { get; set; }
     [Parameter] public Guid? ModelCallId { get; set; }
+    [Parameter] public int? RetainedReplacementCount { get; set; }
     [Parameter] public bool ShowPrompt { get; set; }
     [Parameter] public bool CompactTrigger { get; set; }
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
@@ -82,10 +91,12 @@
     private readonly string titleId = $"tool-response-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
     private ToolResponseCapture? capture;
+    private ModelInputComparison? comparison;
+    private long loadVersion;
     private string? formatted;
     private string? feedback;
     private bool isOpen, loading, showRaw;
-    private string CaptureTitle => ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
+    private string CaptureTitle => RetainedReplacementCount.HasValue ? "CompareTitle" : ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
     private IJSObjectReference? module;
 
     private async Task OpenAsync()
@@ -95,13 +106,27 @@
         if (capture is null && !loading) await LoadAsync();
     }
 
-    private void Close() => isOpen = false;
+    private void Close()
+    {
+        isOpen = false;
+        comparison = null;
+        loading = false;
+        loadVersion++;
+    }
 
     private async Task LoadAsync()
     {
         loading = true;
+        var version = ++loadVersion;
         try
         {
+            if (RetainedReplacementCount.HasValue && ModelCallId is { } callId)
+            {
+                var response = await AuditClient.GetModelComparisonAsync(Owner, RunId, Scope, callId, lifetime.Token);
+                if (version == loadVersion && response.ModelCallId == callId) comparison = response;
+                return;
+            }
+
             capture = ModelCallId switch
             {
                 { } id when ShowPrompt => await AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
@@ -112,7 +137,7 @@
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { }
-        finally { loading = false; }
+        finally { if (version == loadVersion) loading = false; }
     }
 
     private static string? FormatJson(ToolResponseCapture response)

@@ -31,6 +31,30 @@ public sealed class ToolGovernanceAuditReader(
         CancellationToken cancellationToken = default) =>
         ReadModelCaptureAsync(query, modelCallId, prompt: true, cancellationToken);
 
+    public async Task<ModelInputComparison?> GetModelComparisonAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default)
+    {
+        Validate(query);
+        if (modelCallId == Guid.Empty)
+            throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
+        // The authorized prompt reader may differ from the owner of the retained Tool lane.
+        var scoped = await AuthorizeCaptureAsync(query, cancellationToken, prompt: true);
+        if (captures is null) return null;
+        var comparison = await captures.ReadComparisonAsync(scoped, modelCallId, cancellationToken);
+        if (comparison is null || comparison.ModelCallId != modelCallId) return null;
+        if (comparison.Parts.Any(part => part.ToolCallId is not null))
+        {
+            try { await AuthorizeCaptureAsync(query, cancellationToken); }
+            catch (ToolGovernanceAuditRunNotFoundException)
+            {
+                var permitted = comparison.Parts.Where(part => part.ToolCallId is null).ToArray();
+                if (permitted.Length == 0) throw;
+                return comparison with { Parts = permitted, Partial = true };
+            }
+        }
+        return comparison;
+    }
+
     private async Task<ToolResponseCapture?> ReadModelCaptureAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
         bool prompt, CancellationToken cancellationToken)
     {

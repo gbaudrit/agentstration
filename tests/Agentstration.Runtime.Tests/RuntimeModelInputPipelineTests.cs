@@ -35,6 +35,33 @@ public sealed class RuntimeModelInputPipelineTests
     }
 
     [TestMethod]
+    public void ObservationHonorsBoundariesAndNeverRecoversExcludedContent()
+    {
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("allowed"), new RuntimeGovernedModelText("protected")]),
+            new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(new string('x', 500))])
+        ], ["omitted"]);
+        var observation = new RuntimeModelInputObservation(new()
+        {
+            PersistModelInputBeforeReplacement = true, PersistModelPrompt = true
+        }, 64);
+        observation.Begin(input, false, "v2");
+        observation.Exclude(0, 1);
+        observation.Record(0, 1, "/excluded", "builtin.url", "[[v:18]]");
+        observation.End(input);
+        Assert.IsNotNull(observation.Snapshot);
+        Assert.IsFalse(observation.Snapshot.ReplacementEnabled);
+        Assert.IsTrue(observation.Snapshot.Partial);
+        Assert.IsTrue(observation.Snapshot.Truncated);
+        Assert.AreEqual("allowed", observation.Snapshot.Parts.Single().Before);
+        Assert.IsEmpty(observation.Snapshot.Parts.Single().Changes);
+        var off = new RuntimeModelInputObservation(new(), 64);
+        off.Begin(input, true, "v1");
+        off.End(input);
+        Assert.IsNull(off.Snapshot);
+    }
+
+    [TestMethod]
     public async Task EmptyPipelinePreservesInput()
     {
         var input = new RuntimeModelInput([], []);

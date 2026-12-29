@@ -92,4 +92,22 @@
   <data name="DurationApprovalWait" xml:space="preserve">
     <value>dont {0} d’attente d’approbation</value>
   </data>
+  <data name="CompareTitle" xml:space="preserve"><value>Comparaison des entrées du modèle</value></data>
+  <data name="CompareInput" xml:space="preserve"><value>Comparer les entrées · {0} remplacements · {1}</value></data>
+  <data name="ComparisonUnavailable" xml:space="preserve"><value>La comparaison est indisponible ou les droits d’accès ont changé.</value></data>
+  <data name="CompareBoundary" xml:space="preserve"><value>Ces entrées ont été transmises au client du modèle. Le fournisseur peut les encoder différemment. La réponse de l’Agent est distincte.</value></data>
+  <data name="CompareAttempt" xml:space="preserve"><value>Tentative du tour</value></data>
+  <data name="CompareRevision" xml:space="preserve"><value>Révision de la politique</value></data>
+  <data name="CompareOff" xml:space="preserve"><value>Le remplacement par référence était suspendu pour cet appel.</value></data>
+  <data name="CompareInterrupted" xml:space="preserve"><value>Cet appel au modèle a été interrompu. Seules les entrées enregistrées sont disponibles.</value></data>
+  <data name="ComparePartial" xml:space="preserve"><value>Comparaison partielle. Certains contenus sont exclus, protégés ou indisponibles.</value></data>
+  <data name="CompareEmpty" xml:space="preserve"><value>Aucun contenu comparable n’a été conservé.</value></data>
+  <data name="CompareUnchanged" xml:space="preserve"><value>Les entrées comparées sont identiques.</value></data>
+  <data name="CompareMessage" xml:space="preserve"><value>Message {0} · partie {1}</value></data>
+  <data name="CompareTool" xml:space="preserve"><value>Résultat de l’outil</value></data>
+  <data name="CompareBefore" xml:space="preserve"><value>Avant remplacement</value></data>
+  <data name="CompareSent" xml:space="preserve"><value>Envoyé au modèle</value></data>
+  <data name="CompareChanges" xml:space="preserve"><value>Modifications ({0})</value></data>
+  <data name="CompareLater" xml:space="preserve"><value>Un autre processeur a ensuite modifié ce contenu.</value></data>
+  <data name="CompareNotRetained" xml:space="preserve"><value>Aucune comparaison enregistrée pour cet appel.</value></data>
 </root>

@@ -118,6 +118,11 @@
                                 #@item.FirstSequence
                                 @if (!hasActivityLabels) { <text> · @EventTypeLabel(item.Type)</text> }
                             </small>
+                            @if (item.Comparison is { } compared)
+                            {
+                                <ToolResponseViewer @key="(compared.Id, true)" ModelCallId="compared.Id" RetainedReplacementCount="compared.RetainedReplacementCount"
+                                    Owner="Owner" Scope="item.Scope" RunId="@item.RunId" />
+                            }
                             @if (item.ModelPrompt is { } promptId)
                             {
                                 <ToolResponseViewer ModelCallId="promptId" ShowPrompt="true" Owner="Owner" Scope="item.Scope" RunId="@item.RunId" />
@@ -412,6 +417,7 @@
         private readonly StringBuilder text = new();
         private TimelineItem(FlowRunEvent runEvent, bool isStream, bool isTurn, string initialText) { Type = runEvent.Type; Scope = runEvent.ScopeRef; RunId = runEvent.RunId;
             var call = FlowModelCall.Read(runEvent);
+            Comparison = call is { RetainedReplacementCount: not null } ? call : null;
             ModelToolInput = call is { HasToolInput: true } ? call.Id : null;
             ModelPrompt = call is { HasPrompt: true } ? call.Id : null; StepId = runEvent.StepId; Timestamp = runEvent.Timestamp; FirstSequence = runEvent.Sequence; LastSequence = runEvent.Sequence; IsStream = isStream; IsTurn = isTurn; Turn = isTurn ? PayloadInt(runEvent.Payload, "turn") : null; text.Append(initialText); Detail = isStream || isTurn ? string.Empty : initialText; HandoffFrom = PayloadString(runEvent.Payload, "from") ?? (runEvent.Type == FlowRunEventType.ParticipantHandoff ? runEvent.StepId : null); HandoffTo = PayloadString(runEvent.Payload, "to"); DeltaCount = isStream ? 1 : 0; }
         public FlowRunEventType Type { get; }
@@ -432,6 +438,7 @@
         public string RunId { get; }
         public Guid? ModelToolInput { get; }
         public Guid? ModelPrompt { get; }
+        public FlowModelCall? Comparison { get; }
         public static TimelineItem Stream(FlowRunEvent runEvent, string text) => new(runEvent, true, false, text);
         public static TimelineItem ParticipantTurn(FlowRunEvent runEvent) => new(runEvent, false, true, string.Empty);
         public static TimelineItem Event(FlowRunEvent runEvent, string detail) => new(runEvent, false, false, detail);

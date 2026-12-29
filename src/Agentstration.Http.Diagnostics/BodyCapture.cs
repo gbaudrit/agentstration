@@ -76,6 +76,7 @@ internal sealed class BodyCapture(int maximumBytes)
         return decoded.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(segment =>
         {
             var normalized = Normalize(segment);
+            if (normalized == "toolgovernance") return true;
             return SensitiveNames.Contains(normalized) || normalized.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
                 normalized is "referencepolicies" or "account" or "accounts" or "identity" or "auth" or "authentication" or "bootstrap" or

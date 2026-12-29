@@ -19,6 +19,7 @@ public sealed class AgentRunnerModel
     public ToolArgumentRetentionMode ToolArgumentRetention { get; set; } = ToolArgumentRetentionMode.DoNotRetain;
     public bool PersistToolResponses { get; set; }
     public bool PersistModelPrompt { get; set; }
+    public bool PersistModelInputBeforeReplacement { get; set; }
     [Range(1, 600)] public int TimeoutSeconds { get; set; } = 120;
 
     public CreateRuntimeRunRequest ToRequest(AgentResource agent)
@@ -77,6 +78,7 @@ public sealed class AgentRunnerModel
                 },
                 PersistToolResponses = PersistToolResponses,
                 PersistModelPrompt = PersistModelPrompt,
+                PersistModelInputBeforeReplacement = PersistModelInputBeforeReplacement,
                 TimeoutSeconds = TimeoutSeconds,
                 Parameters = parameters
             },

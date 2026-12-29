@@ -1,0 +1,54 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<div class="comparison-body" tabindex="0" role="region" aria-label="@T("CompareTitle")">
+    <p>@T("CompareBoundary")</p>
+    <dl class="comparison-meta">
+        <div><dt>@T("ModelCall")</dt><dd><code>@Comparison.ModelCallId</code></dd></div>
+        @if (Comparison.TurnAttemptId is { } attempt)
+        {
+            <div><dt>@T("CompareAttempt")</dt><dd><code>@attempt</code></dd></div>
+        }
+        <div><dt>@T("CompareRevision")</dt><dd><code>@Comparison.PolicyRevision</code></dd></div>
+    </dl>
+    <div role="status">
+        @if (!Comparison.ReplacementEnabled) { <p>@T("CompareOff")</p> }
+        @if (Comparison.Interrupted) { <p>@T("CompareInterrupted")</p> }
+        @if (Comparison.Partial) { <p>@T("ComparePartial")</p> }
+        @if (Comparison.Truncated) { <p>@T("CaptureTruncated")</p> }
+        @if (Comparison.Parts.Count == 0) { <p>@T("CompareEmpty")</p> }
+        else if (!Comparison.Partial && !Comparison.Truncated && !Comparison.Interrupted
+            && Comparison.Parts.All(part => part.Changes.Count == 0 && !part.ChangedAfterReplacement
+                && part.Before == part.Sent))
+        {
+            <p>@T("CompareUnchanged")</p>
+        }
+    </div>
+    @foreach (var part in Comparison.Parts)
+    {
+        <section>
+            <h3>@T("CompareMessage", part.MessageIndex + 1, part.ContentIndex + 1) · <code>@part.Role</code></h3>
+            @if (part.ToolCallId is { } toolId) { <p>@T("CompareTool") · <code>@toolId</code></p> }
+            <div class="comparison-values">
+                <div><h4>@T("CompareBefore")</h4><pre>@part.Before</pre></div>
+                <div><h4>@T("CompareSent")</h4><pre>@part.Sent</pre></div>
+            </div>
+            @if (part.Changes.Count > 0)
+            {
+                <h4>@T("CompareChanges", part.Changes.Count)</h4>
+                <ol>
+                    @foreach (var change in part.Changes)
+                    {
+                        <li><code>@(change.Path.Length == 0 ? "/" : change.Path)</code>
+                            · <code>@change.RuleId</code> · <mark>@change.Alias</mark></li>
+                    }
+                </ol>
+            }
+            @if (part.ChangedAfterReplacement) { <p>@T("CompareLater")</p> }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ModelInputComparison Comparison { get; set; } = default!;
+    private string T(string key, params object[] values) => Localizer[key, values];
+}

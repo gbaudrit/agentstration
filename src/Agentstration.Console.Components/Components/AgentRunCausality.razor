@@ -26,6 +26,10 @@
             <StatusBadge Text="@Localizer[call.Succeeded ? "RunState.Succeeded" : "RunState.Failed"]"
                 Status="@PlatformDashboardService.ToStatus(call.Succeeded ? "Succeeded" : "Failed")" />
         </div>
+        @if (call.RetainedReplacementCount is { } count)
+        {
+            <ToolResponseViewer ModelCallId="call.Id" RetainedReplacementCount="count" Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="Run.ExecutionScopeRef" RunId="@Run.Id" />
+        }
         @if (received.Length > 0)
         {
             <h3>@Localizer["ReturnedToModel"]</h3>

@@ -282,4 +282,7 @@
   <data name="ToolCapture.Help" xml:space="preserve"><value>Prompts include the instructions and text messages sent at each model call. Retaining tool responses also captures tool results sent to the model. Host capture limits apply.</value></data>
   <data name="GoToResourceList" xml:space="preserve"><value>Go to the resource list</value></data>
   <data name="ToolCapture.Prompt" xml:space="preserve"><value>Retain model prompts</value></data>
+  <data name="ToolCapture.Before" xml:space="preserve"><value>Retain input before reference replacement</value></data>
+  <data name="ToolCapture.BeforeHelp" xml:space="preserve"><value>Comparison stores an extra copy of eligible prompts and tool results for each call. Protected content remains excluded.</value></data>
+  <data name="ToolCapture.NoCategory" xml:space="preserve"><value>Enable prompt or tool response retention to make comparisons available.</value></data>
 </root>

@@ -458,6 +458,55 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Before replacement", "Partial comparison")]
+    [DataRow("fr-FR", "Avant remplacement", "Comparaison partielle")]
+    public void ComparisonIsOnDemandAndPinnedToTheSameCallAcrossInspectionViews(
+        string culture, string before, string partial)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            using var context = new BunitContext();
+            context.JSInterop.Mode = JSRuntimeMode.Loose;
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            var audit = new CaptureClient(new("unrelated", 9));
+            context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+            var run = InspectionRun();
+            var call = new RuntimeModelCall(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, false, false, new())
+            {
+                HasPrompt = true, HasToolInput = true, RetainedReplacementCount = 2
+            };
+            var model = Entry(run, 1, RuntimeRunEventKind.ModelCallCompleted) with { ModelCall = call };
+            var activity = context.Render<FlowRunTimeline>(parameters => parameters
+                .Add(value => value.Events, ExecutionInspectionProjection.RuntimeActivity(run, [model]))
+                .Add(value => value.View, FlowRunTimeline.TimelineView.Activity)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun));
+            var causal = context.Render<AgentRunCausality>(parameters => parameters.Add(value => value.Run, run)
+                .Add(value => value.Events, new[] { model }));
+            Assert.AreEqual(0, audit.Reads);
+            Assert.DoesNotContain("example.test", activity.Markup);
+            Assert.DoesNotContain("example.test", causal.Markup);
+            var trigger = activity.FindAll(".response-trigger").Single(node => node.TextContent.Contains(call.Id.ToString("N")[..8], StringComparison.Ordinal));
+            trigger.Click();
+            Assert.AreEqual(1, audit.Reads);
+            Assert.AreEqual((run.ExecutionScopeRef, run.Id, call.Id), audit.ModelRequest);
+            Assert.Contains(before, activity.Find("dialog").TextContent);
+            Assert.Contains(partial, activity.Find("dialog").TextContent);
+            Assert.HasCount(2, activity.FindAll("dialog li mark"));
+            Assert.Contains("example.test", activity.Find("dialog pre").TextContent);
+            activity.Find("dialog button.icon-button").Click();
+            Assert.DoesNotContain("example.test", activity.Markup);
+            causal.Find(".response-trigger").Click();
+            Assert.AreEqual(2, audit.Reads);
+            Assert.AreEqual((run.ExecutionScopeRef, run.Id, call.Id), audit.ModelRequest);
+            var row = ExecutionInspectionProjection.RuntimeRows(run, [model], []).Single(item => item.ModelCallId == call.Id);
+            Assert.AreEqual(2, row.RetainedReplacementCount);
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
+    }
+
     private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
     {
         public int Reads { get; private set; }
@@ -474,6 +523,16 @@ public sealed class ExecutionInspectionTests
         }
 
         public (ResourceScopeRef Scope, string Run, Guid Call) PromptRequest { get; private set; }
+
+        public Task<ModelInputComparison> GetModelComparisonAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            ModelRequest = (scopeRef, runId, modelCallId);
+            ModelInputChange match = new("", "builtin.url", "[[v:18]]");
+            return Task.FromResult(new ModelInputComparison(modelCallId, Guid.NewGuid(), true, "v1", true, false, false,
+                [new(0, 0, "user", null, "https://example.test/a https://example.test/a", "[[v:18]] [[v:18]]", [match, match])]));
+        }
 
         public Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId,
             ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken)

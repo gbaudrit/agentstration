@@ -21,6 +21,12 @@ public sealed class ToolGovernanceAuditApiClient(HttpClient httpClient) : IToolG
             $"api/tool-governance/{OwnerPath(ownerKind)}/{Uri.EscapeDataString(runId)}/model-calls/{modelCallId:D}/tool-input?scopeRef={Uri.EscapeDataString(scopeRef.Value)}",
             cancellationToken);
 
+    public Task<ModelInputComparison> GetModelComparisonAsync(ToolExecutionOwnerKind ownerKind, string runId,
+        ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ModelInputComparison>(httpClient,
+            $"api/tool-governance/{OwnerPath(ownerKind)}/{Uri.EscapeDataString(runId)}/model-calls/{modelCallId:D}/comparison?scopeRef={Uri.EscapeDataString(scopeRef.Value)}",
+            cancellationToken);
+
     public Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId,
         ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<ToolResponseCapture>(httpClient,

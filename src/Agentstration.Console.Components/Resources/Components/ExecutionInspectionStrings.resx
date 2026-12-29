@@ -92,4 +92,22 @@
   <data name="DurationApprovalWait" xml:space="preserve">
     <value>including {0} waiting for approval</value>
   </data>
+  <data name="CompareTitle" xml:space="preserve"><value>Model input comparison</value></data>
+  <data name="CompareInput" xml:space="preserve"><value>Compare inputs · {0} replacements · {1}</value></data>
+  <data name="ComparisonUnavailable" xml:space="preserve"><value>The comparison is unavailable or access has changed.</value></data>
+  <data name="CompareBoundary" xml:space="preserve"><value>This is the input passed to the model client. The provider may encode it differently. The Agent reply is separate.</value></data>
+  <data name="CompareAttempt" xml:space="preserve"><value>Turn attempt</value></data>
+  <data name="CompareRevision" xml:space="preserve"><value>Policy revision</value></data>
+  <data name="CompareOff" xml:space="preserve"><value>Reference replacement was suspended for this call.</value></data>
+  <data name="CompareInterrupted" xml:space="preserve"><value>This model call was interrupted. Only recorded input is available.</value></data>
+  <data name="ComparePartial" xml:space="preserve"><value>Partial comparison. Some content was excluded, protected or unavailable.</value></data>
+  <data name="CompareEmpty" xml:space="preserve"><value>No comparable content was retained.</value></data>
+  <data name="CompareUnchanged" xml:space="preserve"><value>The compared inputs are identical.</value></data>
+  <data name="CompareMessage" xml:space="preserve"><value>Message {0} · part {1}</value></data>
+  <data name="CompareTool" xml:space="preserve"><value>Tool result</value></data>
+  <data name="CompareBefore" xml:space="preserve"><value>Before replacement</value></data>
+  <data name="CompareSent" xml:space="preserve"><value>Sent to model</value></data>
+  <data name="CompareChanges" xml:space="preserve"><value>Changes ({0})</value></data>
+  <data name="CompareLater" xml:space="preserve"><value>A later processor also changed this content.</value></data>
+  <data name="CompareNotRetained" xml:space="preserve"><value>No comparison recorded for this call.</value></data>
 </root>

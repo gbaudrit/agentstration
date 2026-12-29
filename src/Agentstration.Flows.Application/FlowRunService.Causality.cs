@@ -111,6 +111,11 @@ public sealed partial class FlowRunService
             agents,
             ProjectToolCalls(events))
         {
+            ModelComparisons = events.Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry)))
+                .Where(item => item.Call?.RetainedReplacementCount is not null)
+                .Select(item => new FlowModelComparisonLink(item.Call!.Id, item.Call.TurnAttemptId, item.StepId,
+                    item.Call.RetainedReplacementCount!.Value))
+                .DistinctBy(link => link.CallId).ToArray(),
             ProcessOrigin = run.ProcessOrigin,
             ErrorOrigin = run.Error?.Origin,
             TokenUsage = run.TokenUsage,

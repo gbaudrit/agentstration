@@ -10,6 +10,7 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
 {
     private const string StateType = "tool-response";
     private const string ModelInputType = "model-tool-input";
+    private const string ComparisonType = "model-input-comparison";
     private const string ModelPromptType = "model-prompt";
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -28,20 +29,27 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
         StoreAsync(owner, scope, runId, ModelInputType, ModelInputKey(modelCallId), capture, timestamp, cancellationToken);
 
     internal Task<ToolResponseCapture?> ReadModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken) =>
-        ReadAsync(query, ModelInputType, ModelInputKey(modelCallId), cancellationToken);
+        ReadAsync<ToolResponseCapture>(query, ModelInputType, ModelInputKey(modelCallId), cancellationToken);
 
     internal Task StoreModelPromptAsync(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId, Guid modelCallId,
         ToolResponseCapture capture, DateTimeOffset timestamp, CancellationToken cancellationToken) =>
         StoreAsync(owner, scope, runId, ModelPromptType, $"prompt-{modelCallId:N}", capture, timestamp, cancellationToken);
 
     internal Task<ToolResponseCapture?> ReadModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken) =>
-        ReadAsync(query, ModelPromptType, $"prompt-{modelCallId:N}", cancellationToken);
+        ReadAsync<ToolResponseCapture>(query, ModelPromptType, $"prompt-{modelCallId:N}", cancellationToken);
 
     internal Task<ToolResponseCapture?> ReadAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken) =>
-        ReadAsync(query, StateType, Key(query.ToolCallId!, query.InvocationId!), cancellationToken);
+        ReadAsync<ToolResponseCapture>(query, StateType, Key(query.ToolCallId!, query.InvocationId!), cancellationToken);
 
-    private async Task StoreAsync(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId, string type, string key,
-        ToolResponseCapture capture, DateTimeOffset timestamp, CancellationToken cancellationToken)
+    internal Task StoreComparisonAsync(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId,
+        ModelInputComparison comparison, DateTimeOffset timestamp, CancellationToken cancellationToken) =>
+        StoreAsync(owner, scope, runId, ComparisonType, $"comparison-{comparison.ModelCallId:N}", comparison, timestamp, cancellationToken);
+
+    internal Task<ModelInputComparison?> ReadComparisonAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken) =>
+        ReadAsync<ModelInputComparison>(query, ComparisonType, $"comparison-{modelCallId:N}", cancellationToken);
+
+    private async Task StoreAsync<T>(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId, string type, string key,
+        T capture, DateTimeOffset timestamp, CancellationToken cancellationToken)
     {
         var payload = JsonSerializer.SerializeToElement(capture, WireJson);
         if (owner == ToolExecutionOwnerKind.FlowRun)
@@ -50,12 +58,12 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
             await runtime.StoreAsync(new(scope, runId, type, key, payload, timestamp), cancellationToken);
     }
 
-    private async Task<ToolResponseCapture?> ReadAsync(ToolGovernanceAuditQuery query, string type, string key, CancellationToken cancellationToken)
+    private async Task<T?> ReadAsync<T>(ToolGovernanceAuditQuery query, string type, string key, CancellationToken cancellationToken) where T : class
     {
         var payload = query.OwnerKind == ToolExecutionOwnerKind.FlowRun
             ? await flows.GetToolResponseAsync(query.ScopeRef, query.RunId, key, cancellationToken)
             : (await runtime.GetExactAsync(query.ScopeRef, query.RunId, type, key, cancellationToken))?.Payload;
-        return payload?.Deserialize<ToolResponseCapture>(WireJson);
+        return payload?.Deserialize<T>(WireJson);
     }
 
     private static string ModelInputKey(Guid modelCallId) => $"model-{modelCallId:N}";

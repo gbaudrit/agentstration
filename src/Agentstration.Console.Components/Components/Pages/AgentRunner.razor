@@ -76,7 +76,7 @@
                     <FormField Label="@T("TimeoutSeconds")"><Validation><ValidationMessage For="() => model.TimeoutSeconds" /></Validation><ChildContent><ClearableNumber @bind-Value="model.TimeoutSeconds" /></ChildContent></FormField>
                     <FormField Label="@T("Streaming")"><HelpContent>@T("StreamingHelp")</HelpContent><ChildContent><ClearableSelect @bind-Value="model.Streaming">@foreach (var value in Enum.GetValues<StreamingMode>()) { <option value="@value">@T($"Streaming.{value}")</option> }</ClearableSelect></ChildContent></FormField>
                     <div class="form-span-2">
-                        <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" @bind-Prompt="model.PersistModelPrompt" Disabled="@(IsBusy || creating)" />
+                        <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" @bind-Prompt="model.PersistModelPrompt" @bind-BeforeReplacement="model.PersistModelInputBeforeReplacement" Disabled="@(IsBusy || creating)" />
                     </div>
                 </FormGrid></div>
             </FormGrid>
@@ -220,7 +220,7 @@
     private bool invalidInput, creating, workerVisited, disposed;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private AgentResource? newerAgent;
-    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments"), [nameof(model.PersistToolResponses)] = Inspection["ToolResponses"], [nameof(model.PersistModelPrompt)] = Inspection["ModelPrompt"] };
+    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments"), [nameof(model.PersistToolResponses)] = Inspection["ToolResponses"], [nameof(model.PersistModelPrompt)] = Inspection["ModelPrompt"], [nameof(model.PersistModelInputBeforeReplacement)] = Shared["ToolCapture.Before"] };
     private string? loadedKey, baseline;
     private long loadVersion;
     private string Fingerprint => JsonSerializer.Serialize(model);

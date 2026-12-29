@@ -1,0 +1,25 @@
+.comparison-body {
+    padding: var(--space-4);
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+.comparison-body h3, .comparison-body h4, .comparison-body p, .comparison-meta dd { margin: 0 0 var(--space-2); }
+.comparison-meta { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: .85rem; }
+.comparison-meta dt { color: var(--muted); }
+.comparison-body section { border-top: 1px solid var(--border); padding-block: var(--space-3); }
+.comparison-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.comparison-values pre {
+    margin: 0 0 var(--space-3);
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+    padding: var(--space-3);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: .85rem/1.6 var(--font-mono);
+}
+.comparison-body li { margin-bottom: var(--space-1); }
+.comparison-body mark { color: var(--primary); background: var(--surface-2); font-family: var(--font-mono); }
+@media (max-width: 700px) {
+    .comparison-values { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

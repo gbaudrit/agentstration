@@ -161,6 +161,22 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
+    public async Task ModelInputComparisonResponseCannotEnterHttpDiagnostics()
+    {
+        var logs = new Logs();
+        var builder = Builder(logs);
+        await using var app = builder.Build();
+        app.UseAgentstrationHttpDiagnostics();
+        const string path = "/api/tool-governance/flow/run/model-calls/id/comparison";
+        app.MapGet(path, () => new { before = "sensitive-model-input" });
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync(path);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "sensitive-model-input");
+        Assert.DoesNotContain("sensitive-model-input", logs.Text);
+    }
+
+    [TestMethod]
     public async Task IncomingResponseFlushesBeforeEndpointFinishes()
     {
         var logs = new Logs();

@@ -161,6 +161,12 @@
                                 @foreach (var contracts in selected.ArtifactContracts) { <pre>@Pretty(JsonSerializer.SerializeToElement(contracts))</pre> }
                                 @if (selected.MoreArtifactContracts) { <p>@T("AdditionalArtifactContracts")</p> }
                             </details>
+                            @foreach (var call in TopologyEvents.Where(entry => entry.StepId == selected.StepName)
+                                .Select(FlowModelCall.Read).OfType<FlowModelCall>().Where(call => call.RetainedReplacementCount.HasValue).DistinctBy(call => call.Id))
+                            {
+                                <ToolResponseViewer @key="call.Id" ModelCallId="call.Id" RetainedReplacementCount="call.RetainedReplacementCount"
+                                    Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@run.Id" />
+                            }
                             @if (selected.Process is { } admission)
                             { <FlowProcessSummary Admission="admission" OwnerRunId="@run.Id" StepName="@selected.StepName" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="@(causality?.Value ?? [])" /> }
                             @if (IsContractFailure(selected.Error))
@@ -251,6 +257,14 @@
                                                 }
                                             </ul>
                                         </section>
+                                    }
+                                    @foreach (var link in node.ModelComparisons)
+                                    {
+                                        <div @key="link.CallId">
+                                            <code>@link.StepName</code>
+                                            <ToolResponseViewer ModelCallId="link.CallId" RetainedReplacementCount="link.RetainedReplacementCount"
+                                                Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" />
+                                        </div>
                                     }
                                     @if (node.ToolCalls.Count > 0)
                                     {

@@ -17,6 +17,8 @@ public static class ToolGovernanceAuditEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/prompt", GetModelPromptAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/comparison", GetModelComparisonAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         return endpoints;
     }
 
@@ -38,8 +40,14 @@ public static class ToolGovernanceAuditEndpoints
         ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
             reader.GetModelPromptAsync(query, modelCallId, cancellationToken));
 
-    private static async Task<IResult> ReadCaptureAsync(string ownerKind, string runId, string? scopeRef, HttpResponse response,
-        ICurrentRequestContext requestContext, Func<ToolGovernanceAuditQuery, Task<ToolResponseCapture?>> read)
+    private static Task<IResult> GetModelComparisonAsync(string ownerKind, string runId, Guid modelCallId,
+        string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader, ICurrentRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetModelComparisonAsync(query, modelCallId, cancellationToken));
+
+    private static async Task<IResult> ReadCaptureAsync<T>(string ownerKind, string runId, string? scopeRef, HttpResponse response,
+        ICurrentRequestContext requestContext, Func<ToolGovernanceAuditQuery, Task<T?>> read) where T : class
     {
         response.Headers.CacheControl = "no-store";
         try

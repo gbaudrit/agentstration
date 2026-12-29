@@ -101,6 +101,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var options = ToOptions(request);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
+        request = ObserveClientInput(request, call, messages);
         ChatResponse response;
         try
         {
@@ -143,6 +144,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var call = StartModelCall(request, metadata?.ContributionId);
         var messages = ToMessages(request);
         var options = ToOptions(request);
+        request = ObserveClientInput(request, call, messages);
         var toolCallIds = new HashSet<Guid>();
         try
         {
@@ -205,6 +207,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             var captured = await CaptureModelToolInputAsync(request, runId, call.Id, messages, completedAt, cancellationToken);
             call = call with { HasToolInput = captured };
         }
+        call = await StoreComparisonAsync(request, call, runId, completedAt, cancellationToken);
         if (request.StepName is { } stepName)
         {
             var entry = await flowRunRepository.AppendRunEventAsync(new FlowRunEvent(request.ExecutionScopeRef, runId, 0,

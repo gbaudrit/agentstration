@@ -152,6 +152,14 @@ public sealed partial class FlowTests
                 DurationMilliseconds = 12d
             }), startedAt.AddMilliseconds(12)), default);
 
+        var modelId = Guid.NewGuid();
+        var attemptId = Guid.NewGuid();
+        await fixture.Repository.AppendRunEventAsync(new(
+            TestScope.WorkspaceId, childId, 0, FlowRunEventType.ModelCallCompleted, "notify",
+            JsonSerializer.SerializeToElement(new FlowModelCall(modelId, "agent", null, startedAt, true, false, false, new())
+            {
+                TurnAttemptId = attemptId, RetainedReplacementCount = 2, ModelProfile = "must-not-leak"
+            }), startedAt.AddMilliseconds(19)), default);
         var first = await runs.GetCausalityAsync(childId, 0, 1, TestScope, default);
         Assert.AreEqual("root-causal", first.Origin.RootFlowRunId);
         Assert.AreEqual(FlowInvocationOrigin.Mcp, first.Origin.InvocationOrigin);
@@ -169,6 +177,8 @@ public sealed partial class FlowTests
         Assert.AreEqual("analyze", child.ParentStepName);
         Assert.AreEqual("1.0.0", child.FlowVersion);
         Assert.IsTrue(child.ResolvedFromActiveReference);
+        Assert.IsEmpty(first.Items[0].ModelComparisons);
+        Assert.AreEqual(new FlowModelComparisonLink(modelId, attemptId, "notify", 2), child.ModelComparisons.Single());
         Assert.HasCount(1, child.ToolCalls);
         var call = child.ToolCalls.Single();
         Assert.AreEqual(toolCallId, call.LogicalCallId);
