@@ -372,7 +372,12 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(first.Result.DirectPageEvidence);
         Assert.DoesNotContain(first.Result.DirectPageEvidence, JsonSerializer.Serialize(first));
         var authority = factory.Services.GetRequiredService<IRuntimeDirectQueryAuthority>();
-        var sourceTool = new RuntimeQuerySourceTool(Owner, tool.Namespace, tool.Name, tool.Uid, tool.Generation);
+        var provider = tool.Definition.Provider;
+        Assert.IsNotNull(provider);
+        var currentProvider = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolProviderResource>(
+            new(provider.ScopeRef!.Value, provider.Namespace!.Value, ToolResourceKinds.ToolProvider, provider.Name), default))!.Value;
+        var sourceTool = new RuntimeQuerySourceTool(Owner, tool.Namespace, tool.Name, tool.Uid, tool.Generation,
+            currentProvider.Uid, currentProvider.Generation);
         var evidence = new RuntimeDirectQueryRead(fixture.Context.TenantId, fixture.Context.WorkspaceId,
             fixture.Context.PrincipalId, Owner, JsonSerializer.Serialize(first.Query, JsonSerializerOptions.Web),
             first.QueryVersionUid, first.DefinitionDigest, first.ContractDigest, first.Result.AcquisitionId,
@@ -384,6 +389,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNull(await authority.ReadAsync(evidence with { AcquisitionUid = Guid.NewGuid() }, sourceTool, default));
         Assert.IsNull(await authority.ReadAsync(evidence with { Principal = Guid.NewGuid() }, sourceTool, default));
         Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with { Uid = Guid.NewGuid() }, default));
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with { ProviderUid = Guid.NewGuid() }, default));
         var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
         var descendant = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
         var toolIdentity = new ResourceAccessIdentity(tool.Uid, Owner, tool.Namespace, tool.Kind);
@@ -468,7 +474,9 @@ public sealed partial class DataSourceDatasetTests
         var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
         var other = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
             new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, defaultTool.Tool!.Name), default))!.Value;
-        Assert.IsNull(await authority.ReadAsync(evidence, new(Owner, other.Namespace, other.Name, other.Uid, other.Generation), default));
+        Assert.AreEqual(provider, other.Definition.Provider);
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with
+        { Name = other.Name, Uid = other.Uid, Generation = other.Generation }, default));
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, operation, default));
         var bound = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<KnowledgeBindingResource>(
             new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, binding.Metadata.Name), default))!.Value;

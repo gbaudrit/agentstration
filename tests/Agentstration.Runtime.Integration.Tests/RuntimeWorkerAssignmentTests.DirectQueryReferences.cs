@@ -37,7 +37,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             queryAuthority: authority);
         var tool = new RuntimeExecutionToolMaterial("news", ResourceNamespace.Default, "news", null,
             JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
-        { Uid = authority.Tool, Generation = 1, ScopeRef = run.Scope, UsesDataSourceQueryCursor = true };
+        { Uid = authority.Tool, Generation = 1, ProviderUid = Guid.NewGuid(), ProviderGeneration = 1, ScopeRef = run.Scope, UsesDataSourceQueryCursor = true };
         var agent = new RuntimeExecutionAgentMaterial("id", "main", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
         var receipt = new RuntimeDirectQueryRead(Guid.NewGuid(), Workspace.Value, run.PrincipalId, run.Scope, "query-id",

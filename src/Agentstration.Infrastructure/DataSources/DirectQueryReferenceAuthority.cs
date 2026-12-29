@@ -33,12 +33,23 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
             ResourceScopeKind.Instance => current.AccessMode != ControlPlaneAccessMode.Instance,
             _ => true
         }) return null;
-        var stored = await provider.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+        var resources = provider.GetRequiredService<IResourceStore>();
+        var stored = await resources.GetExactAsync<ToolResource>(
             new(tool.Scope, tool.Namespace, ToolResourceKinds.Tool, tool.Name), ct);
         if (stored is null || stored.Value.Uid != tool.Uid || stored.Value.Generation != tool.Generation ||
             !stored.Value.Definition.Enabled) return null;
-        if (tool.Scope != consumer && !(await provider.GetRequiredService<IResourceAccessPolicyService>().EvaluateAsync(
-            new(tool.Uid, tool.Scope, tool.Namespace, stored.Value.Kind, tool.Generation), consumer, ResourceAccessAction.Use, ct)).Allowed)
+        if (stored.Value.Definition.Provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } reference)
+            return null;
+        var currentProvider = (await resources.GetExactAsync<ToolProviderResource>(
+            new(providerScope, providerNamespace, ToolResourceKinds.ToolProvider, reference.Name), ct))?.Value;
+        if (currentProvider is null || currentProvider.Uid != tool.ProviderUid ||
+            currentProvider.Generation != tool.ProviderGeneration || !currentProvider.Definition.Enabled)
+            return null;
+        var policies = provider.GetRequiredService<IResourceAccessPolicyService>();
+        if (!(await policies.EvaluateAsync(new(tool.Uid, tool.Scope, tool.Namespace, stored.Value.Kind, tool.Generation),
+                consumer, ResourceAccessAction.Use, ct)).Allowed ||
+            !(await policies.EvaluateAsync(new(currentProvider.Uid, providerScope, providerNamespace, currentProvider.Kind,
+                currentProvider.Generation), consumer, ResourceAccessAction.Use, ct)).Allowed)
             return null;
 
         var query = JsonSerializer.Deserialize<DataSourceQueryReference>(evidence.QueryReference, JsonSerializerOptions.Web);

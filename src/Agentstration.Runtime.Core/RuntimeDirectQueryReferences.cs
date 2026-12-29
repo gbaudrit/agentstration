@@ -15,7 +15,8 @@ public sealed record RuntimeDirectQueryRead(Guid Tenant, Guid Workspace, Guid Pr
     public override string ToString() => "[direct query receipt]";
 }
 
-public sealed record RuntimeQuerySourceTool(ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, Guid Uid, long Generation);
+public sealed record RuntimeQuerySourceTool(ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, Guid Uid, long Generation,
+    Guid ProviderUid, long ProviderGeneration);
 public sealed record RuntimeAuthorizedQueryPage(JsonElement Documents, JsonElement? RowSchema);
 
 public interface IRuntimeDirectQueryAuthority
@@ -36,10 +37,11 @@ public sealed partial class RuntimeReferenceRegistry
         RuntimeDirectQueryRead query, CancellationToken ct)
     {
         if (run.PrincipalId != query.Principal || run.Scope != ResourceScopeRef.Workspace(query.Workspace) ||
-            tool.ScopeRef is not { } scope || tool.Uid is not { } uid || uid == Guid.Empty || tool.Generation is not { } generation)
+            tool.ScopeRef is not { } scope || tool.Uid is not { } uid || uid == Guid.Empty || tool.Generation is not { } generation ||
+            tool.ProviderUid is not { } provider || provider == Guid.Empty || tool.ProviderGeneration is not { } providerGeneration)
             return;
         var id = tool.CanonicalToolId ?? tool.Id;
-        var receipt = new SourceRead(query, new(scope, tool.Namespace, id[(id.LastIndexOf('/') + 1)..], uid, generation));
+        var receipt = new SourceRead(query, new(scope, tool.Namespace, id[(id.LastIndexOf('/') + 1)..], uid, generation, provider, providerGeneration));
         var existing = await ReadBagAsync(run, ct);
         if (existing?.Entries.Any(entry => entry.Value.Origin == QueryRead && entry.Value.Location == location) == true)
             return; // A retry can seal a different ciphertext for the same verified page.
