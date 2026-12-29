@@ -479,10 +479,12 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
     public async Task SelectedToolBindingsResolveAtInvocationAndProtectRotatedSecrets()
     {
         var handler = new SourceHandler { EchoSelectedValues = true };
+        var events = new RelayExecutionEvents();
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IInternalMcpToolDefinitionProvider>(handler);
             services.AddSingleton<IInternalMcpToolHandler>(handler);
+            services.AddSingleton<IToolExecutionEventSink>(events);
         }));
         var context = await GetBootstrapContextAsync(factory);
         using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
@@ -514,7 +516,8 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         }, default);
         await SetSecretAsync("synthetic-original-value");
         var relay = Relay(source, "1.0.0", "public-store");
-        var definition = await factory.Services.GetRequiredService<ToolDefinitionService>().PutAsync(new ToolDefinitionResource
+        var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
+        var definition = await definitions.PutAsync(new ToolDefinitionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.ToolDefinition,
@@ -579,9 +582,23 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Assert.AreEqual("tool_definition_binding_unavailable", revoked.Code);
         Assert.AreEqual(2, handler.Calls);
 
+        var publishedRelay = (RelayToolDefinitionProperties)definition.Value.Definition;
+        await definitions.PutAsync(new ToolDefinitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolDefinition,
+            Metadata = new() { Name = "parameter-only-relay" },
+            ScopeRef = scope,
+            Definition = publishedRelay with
+            {
+                Publish = true,
+                Bindings = publishedRelay.Bindings.Where(binding => binding.Path != "/accessCode").ToArray()
+            }
+        }, null, true, default);
         var parameterOnly = await executor.ExecuteAsync(invocation with
         {
             CallId = "parameter-only",
+            ToolName = "parameter-only-relay.v1.0.0",
             Arguments = Json("""{"count":"[[p:standard]]","query":"approved"}""")
         }, default);
         Assert.AreEqual(3, handler.Calls);
@@ -591,6 +608,9 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Assert.AreEqual("[REDACTED]", safeEcho.GetProperty("count").GetString());
         Assert.AreEqual("Selected [REDACTED]", safeEcho.GetProperty("message").GetString());
         Assert.AreEqual("complete", safeEcho.GetProperty("status").GetString());
+        var completed = events.Completed.Single(item => item.Context.ToolCallId.StartsWith("parameter-only:relay:", StringComparison.Ordinal));
+        Assert.IsTrue(completed.Context.HasSensitiveArguments);
+        Assert.IsNull(completed.Response);
 
         async Task<ParameterReference> ParameterAsync(string name, int count)
         {
@@ -912,6 +932,17 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Bindings = [new LiteralToolArgumentBinding { Path = "/store", Value = JsonSerializer.SerializeToElement(new { id = store }) }]
     };
     private static JsonElement Json(string value) => JsonSerializer.Deserialize<JsonElement>(value);
+    private sealed class RelayExecutionEvents : IToolExecutionEventSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<ToolExecutionCompleted> Completed { get; } = new();
+
+        public ValueTask PublishAsync(ToolExecutionLifecycleEvent executionEvent, CancellationToken cancellationToken = default)
+        {
+            if (executionEvent is ToolExecutionCompleted completed) Completed.Enqueue(completed);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class SourceHandler : IInternalMcpToolHandler
     {
         public ICurrentRequestContext? Context { get; set; }
