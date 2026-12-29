@@ -1643,6 +1643,8 @@ public sealed class DependencyTests
         {
             "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
                 project is "Agentstration.Api.Flows.Tests",
+            "tests/ApiResourceTestFixtures/DeferredKnowledgeProcessWorker.cs" =>
+                project is "Agentstration.Api.DataSources.Tests" or "Agentstration.ModelProviders.MockServer.Integration.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>
