@@ -41,7 +41,7 @@
                 </div>
                 <ConsoleNotificationDetails Item="item" ShowMessage="true" />
             </section>
-            <footer class="reader-footer">
+            <footer class="reader-footer" data-modal-flex-footer>
                 <div class="reader-actions reader-navigation">
                     <button class="button-secondary" type="button" aria-disabled="@(!CanMove(-1) ? "true" : null)" @onclick="() => MoveAsync(-1)">
                         <UiIcon Name="chevron-left" /> @Localizer["NotificationPrevious"]

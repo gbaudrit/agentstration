@@ -65,6 +65,10 @@ Opening the panel from the bell focuses Close once, without waiting for categori
 
 The shared link supplies its accessible name/tooltip, compact desktop size and 44 px touch target. It preserves explicit destination context, execution scope, query and fragment, and uses the existing optional `IConsoleNavigationContext` to add logical context only when missing. It has no inferred route, API calls or mutable global page state. Standard anchors retain router and unsaved-navigation guards. A known collection destination remains usable when resource content is loading or unavailable. Embedded editors rely on their owning header; specialized workshops can reuse the same link directly.
 
+## Notification reader footer
+
+Tab and Shift+Tab follow the visible groups. At widths up to 640 px the available links precede Previous and Next. Above 640 px navigation comes first. Within each group, keep the markup order. An absent link creates no tab stop. Resize must preserve focus and the next keystroke must use the new order. The modal wraps from its last visible control to Copy and back. Only opt in with `data-modal-flex-footer` on a trailing flex container whose direct children group the controls.
+
 ## Bounded model collections
 
 The Console client uses `GET /api/modelprofiles/queries/lookup` for inline profile choices and `GET /api/modelprofiles/{name}/usages/page` for authorized direct consumers. Continuations are protected and query-bound; existing list/usages endpoints remain compatible. Choice rows omit usage totals rather than report a fabricated zero. The shared summary contract represents an unknown UsageCount with null; legacy list responses still provide their known totals.
