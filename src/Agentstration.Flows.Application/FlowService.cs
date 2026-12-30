@@ -474,7 +474,8 @@ public sealed partial class FlowService(
     {
         if (agentReferences is null) return definition;
         async Task<FlowTargetReference> Resolve(FlowTargetReference reference) => reference.Kind == FlowTargetKind.Agent
-            ? await agentReferences.ResolveAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken)
+            ? (await agentReferences.ResolveAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken))
+                with { AuthorizedToolIds = null, ToolCallPolicies = null }
             : reference;
         return definition switch
         {
