@@ -185,6 +185,9 @@
   <data name="ToolContentEvidence.published_metadata" xml:space="preserve"><value>Current Snapshot metadata is available. Content availability has not been checked.</value></data>
   <data name="ToolContentEvidence.declared_json" xml:space="preserve"><value>Declared document model; no published content has been inspected.</value></data>
   <data name="ToolContentEvidence.not_checked" xml:space="preserve"><value>Content has not been inspected.</value></data>
+  <data name="ToolIssue.AcquisitionMissing" xml:space="preserve"><value>No successful acquisition with artifacts is available for this Data Source. Run an acquisition, then refresh the proposed Tools.</value></data>
+  <data name="ToolIssue.AcquisitionStale" xml:space="preserve"><value>The latest acquisition exceeds the maximum age for this binding. Run a new acquisition, then refresh the proposed Tools.</value></data>
+  <data name="ToolIssue.DataSourceDisabled" xml:space="preserve"><value>This Data Source is disabled. Enable it, then refresh the proposed Tools.</value></data>
   <data name="ToolIssue.NameConflict" xml:space="preserve"><value>A generated Tool or ToolSet name is already used by another resource. Resolve the conflict before publishing.</value></data>
   <data name="ToolIssue.UnresolvedContribution" xml:space="preserve"><value>Save a valid Data Source binding before publishing this contribution.</value></data>
   <data name="ToolIssue.MissingEvidence" xml:space="preserve"><value>The Snapshot does not identify this contribution unambiguously. Publish a projection with traceable output before exposing this access.</value></data>

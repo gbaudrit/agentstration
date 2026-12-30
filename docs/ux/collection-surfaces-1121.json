@@ -5,7 +5,7 @@
     {
       "id": "agent-runner-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
-      "line": 60,
+      "line": 67,
       "host": "console",
       "routes": [
         "/agents/{Name}/run",
@@ -1100,7 +1100,7 @@
     {
       "id": "tool-set-details-published-tool-set-member",
       "source": "src/Agentstration.Console.Components/Components/Pages/ToolSetDetails.razor",
-      "line": 48,
+      "line": 70,
       "host": "console",
       "routes": [
         "/tools/sets/{Name}"
@@ -1371,7 +1371,7 @@
     {
       "id": "bootstrap-profiles-bootstrap-resource-preview",
       "source": "src/Agentstration.Console.Components/Components/Pages/BootstrapProfiles.razor",
-      "line": 113,
+      "line": 196,
       "host": "console",
       "routes": [
         "/settings/bootstrap"
@@ -1461,7 +1461,7 @@
     {
       "id": "bootstrap-profiles-bootstrap-application-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/BootstrapProfiles.razor",
-      "line": 138,
+      "line": 126,
       "host": "console",
       "routes": [
         "/settings/bootstrap"
@@ -3984,7 +3984,6 @@
       "line": 611,
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "CollectionView",
@@ -4035,7 +4034,6 @@
       "line": 677,
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "CollectionView",
@@ -4084,7 +4082,6 @@
       "line": 693,
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "CollectionView",
@@ -4133,7 +4130,6 @@
       "line": 707,
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "CollectionView",
@@ -4577,7 +4573,7 @@
     {
       "id": "knowledge-source-details-knowledge-source-tool-operation-exposure",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 1082,
+      "line": 1085,
       "host": "console",
       "routes": [
         "/data-projections/{Name}"
@@ -5280,7 +5276,7 @@
     {
       "id": "agent-runner-runtime-run",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
-      "line": 152,
+      "line": 186,
       "host": "console",
       "routes": [
         "/agents/{Name}/run",
@@ -5475,10 +5471,9 @@
     {
       "id": "tool-relay-editor-tool-definition-version-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/ToolRelayEditor.razor",
-      "line": 151,
+      "line": 176,
       "host": "console",
       "routes": [
-        "/tools/definitions/new",
         "/tools/definitions/{Name}"
       ],
       "renderer": "CollectionView",
@@ -5509,10 +5504,9 @@
     {
       "id": "tool-relay-editor-tool-definition-usage",
       "source": "src/Agentstration.Console.Components/Components/Pages/ToolRelayEditor.razor",
-      "line": 163,
+      "line": 188,
       "host": "console",
       "routes": [
-        "/tools/definitions/new",
         "/tools/definitions/{Name}"
       ],
       "renderer": "CollectionView",
@@ -5827,7 +5821,7 @@
     {
       "id": "connected-service-discovery-panel-connected-service-operation-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/ConnectedServiceDiscoveryPanel.razor",
-      "line": 29,
+      "line": 32,
       "host": "console",
       "routes": [
         "/connected-services/{Name}"
@@ -5838,6 +5832,7 @@
       "state": true,
       "actions": true,
       "informationKeys": [
+        "Discovery.Response",
         "Enabled",
         "Generation"
       ],
@@ -5846,7 +5841,7 @@
         "sourceReviewed": true,
         "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
         "routeEvidence": [],
-        "interpretation": "New main delta: source adoption is distinct from fresh populated browser evidence. See sync-main-1174.md and final PR validation."
+        "interpretation": "Discovery.Response appears only when the operation inventory includes response details. The enabled state and generation remain available independently."
       },
       "compactAdoption": {
         "decision": "shared-identity-and-applicable-markers",
@@ -5860,7 +5855,7 @@
     {
       "id": "connected-service-discovery-panel-connected-service-operation-discovery-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/ConnectedServiceDiscoveryPanel.razor",
-      "line": 46,
+      "line": 93,
       "host": "console",
       "routes": [
         "/connected-services/{Name}"
@@ -5980,10 +5975,9 @@
     {
       "id": "data-source-dataset-editor-data-source-acquisition-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
-      "line": 662,
+      "line": 674,
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "CollectionView",
@@ -6394,7 +6388,7 @@
     {
       "id": "tool-set-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/ToolSetResourceSummary.razor",
-      "line": 37,
+      "line": 39,
       "host": "console",
       "routes": [
         "/tools/sets/{Name}",
@@ -6464,7 +6458,7 @@
     {
       "id": "tool-definition-published-versions",
       "source": "src/Agentstration.Console.Components/Components/Pages/ToolDefinitionEditor.razor",
-      "line": 36,
+      "line": 49,
       "host": "console",
       "routes": [
         "/tools/definitions/{Name}"
@@ -6499,7 +6493,7 @@
     {
       "id": "tool-definition-consumers",
       "source": "src/Agentstration.Console.Components/Components/Pages/ToolDefinitionEditor.razor",
-      "line": 40,
+      "line": 53,
       "host": "console",
       "routes": [
         "/tools/definitions/{Name}"
@@ -7602,18 +7596,19 @@
     {
       "id": "store-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
-      "line": 133,
+      "line": 176,
       "host": "console",
       "routes": [
-        "/stores/{Name}",
-        "/stores/new"
+        "/stores/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "(string Label, string Value)",
       "scope": false,
       "state": false,
       "actions": false,
-      "informationKeys": [],
+      "informationKeys": [
+        "Saved"
+      ],
       "validation": "source-adopted-current-validation-pending",
       "verification": {
         "sourceReviewed": true,
@@ -7647,26 +7642,33 @@
     {
       "id": "store-model-properties",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreModelSchema.razor",
-      "line": 13,
+      "line": 19,
       "host": "console",
       "routes": [
         "/stores/{Name}",
-        "/stores/new",
         "/data-materializations/{Name}",
-        "/data-materializations/new"
+        "/data-materializations/new",
+        "/data-sources/new",
+        "/data-sources/{Name}",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "PropertyRow",
       "scope": false,
       "state": false,
       "actions": false,
-      "informationKeys": [],
+      "informationKeys": [
+        "Store.PropertyType",
+        "Store.PropertyConstraints"
+      ],
       "validation": "source-adopted-current-validation-pending",
       "verification": {
         "sourceReviewed": true,
         "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
         "routeEvidence": [],
-        "interpretation": "Displays modeled properties under their actual entity set without assigning resource identities to individual properties."
+        "interpretation": "Expand an entity set in the saved Store model or adoption preview. MaterializationMapping also hosts the schema for a selected version or a preview with a target and mapping, including structured dataset and projection destinations."
       }
     },
     {
@@ -7776,7 +7778,7 @@
     {
       "id": "knowledge-definition-units",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
-      "line": 36,
+      "line": 38,
       "host": "console",
       "routes": [
         "/knowledge/definitions/{Name}"
@@ -7802,7 +7804,7 @@
     {
       "id": "knowledge-definition-operation-requirements",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
-      "line": 190,
+      "line": 356,
       "host": "console",
       "routes": [
         "/knowledge/definitions/new",
@@ -7814,7 +7816,9 @@
       "scope": false,
       "state": false,
       "actions": true,
-      "informationKeys": [],
+      "informationKeys": [
+        "Bindings.AssociatedTool"
+      ],
       "validation": "source-reviewed-current-validation-pending",
       "trackingIssue": 1608,
       "verification": {
@@ -7837,7 +7841,7 @@
       "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
       "verification": {
         "sourceReviewed": true,
-        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990 and awaits UX acceptance."
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990. The #1989 acceptance predates #2893. Recheck the changed rendering on the current revision."
       }
     },
     {
@@ -7852,7 +7856,7 @@
       "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
       "verification": {
         "sourceReviewed": true,
-        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990 and awaits UX acceptance."
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990. The #1989 acceptance predates #2893. Recheck the changed rendering on the current revision."
       }
     },
     {
@@ -7867,7 +7871,7 @@
       "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
       "verification": {
         "sourceReviewed": true,
-        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1642 under #1990 and awaits UX acceptance."
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1642 under #1990. The #1989 acceptance predates #2893. Recheck the changed rendering on the current revision."
       }
     },
     {
@@ -10714,7 +10718,6 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceAcquisitionArtifacts.razor",
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "native-specialized",
@@ -11763,7 +11766,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11801,7 +11805,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11839,7 +11844,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11877,7 +11883,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11915,7 +11922,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11953,7 +11961,8 @@
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -17640,14 +17649,14 @@
     },
     {
       "id": "dataset-storage-choices",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
+      "source": "src/Agentstration.Console.Components/Components/Materializations/DataSourceStorageSection.razor",
       "host": "console",
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Storage choices preserve exact scoped pin and generation alongside explicit direct-input behavior.",
+      "adaptation": "Content Storage choices retain the scoped pin and generation. Direct input and structured destinations bypass the content selector.",
       "validation": "source-reviewed-current-validation-pending",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
@@ -17659,7 +17668,7 @@
       "compactAdoption": {
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
-        "domainSemantics": "Storage choices preserve exact scoped pin and generation alongside explicit direct-input behavior.",
+        "domainSemantics": "Content Storage choices retain the scoped pin and generation. Direct input and structured destinations bypass the content selector.",
         "evidenceStatus": "Fresh validation pending final merged source."
       }
     },
@@ -17668,7 +17677,6 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "native-specialized",
@@ -17690,14 +17698,13 @@
     },
     {
       "id": "dataset-manifest-artifacts",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceAcquisitionArtifacts.razor",
       "host": "console",
       "routes": [
-        "/data-sources/new",
         "/data-sources/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Acquisition manifest members keep exact artifact IDs and existing durable artifact destinations.",
+      "adaptation": "The dataset acquisition details host DataSourceAcquisitionArtifacts for a non-retired manifest. Multiple members enable the selector. The selected ID and kind determine the staged or durable viewer.",
       "validation": "source-reviewed-current-validation-pending",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
@@ -17709,7 +17716,7 @@
       "compactAdoption": {
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
-        "domainSemantics": "Acquisition manifest members keep exact artifact IDs and existing durable artifact destinations.",
+        "domainSemantics": "The dataset acquisition details host DataSourceAcquisitionArtifacts for a non-retired manifest. Multiple members enable the selector. The selected ID and kind determine the staged or durable viewer.",
         "evidenceStatus": "Fresh validation pending final merged source."
       }
     },
@@ -17845,7 +17852,8 @@
         "/data-projections/new",
         "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
-        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
+        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Function candidates retain exact descriptor/reference keys, schema compatibility and required selection semantics.",
@@ -17874,7 +17882,8 @@
         "/data-projections/new",
         "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
-        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
+        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Child Flow candidates preserve exact scope/namespace/id and compatible typed contracts; unavailable saved pins remain represented.",
@@ -17903,7 +17912,8 @@
         "/data-projections/new",
         "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
-        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
+        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Immutable child Flow version selection preserves exact versions and full links; these historical dependencies are not list publication metadata.",
@@ -17932,7 +17942,8 @@
         "/data-projections/new",
         "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
-        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
+        "/namespaces/{FlowNamespace}/flows/{FlowId}/designer",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Ordered Flow/function calls retain schema-bound parameters, direct move/remove/add commands, read-only restrictions and existing 32/200 limits; no fabricated resource identity.",
@@ -17959,7 +17970,8 @@
         "/data-sources/new",
         "/data-sources/{Name}",
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Orchestration candidates retain exact typed Flow references and standard orchestration semantics.",
@@ -17986,7 +17998,8 @@
         "/data-sources/new",
         "/data-sources/{Name}",
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Named declared/orphaned composition points retain ordered nested editors, validation and direct orphan-removal controls.",
@@ -18175,11 +18188,12 @@
     },
     {
       "id": "knowledge-source-output-storage-choices",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
+      "source": "src/Agentstration.Console.Components/Components/KnowledgeSourceStorageSection.razor",
       "host": "console",
       "routes": [
         "/data-projections/new",
-        "/data-projections/{Name}/edit"
+        "/data-projections/{Name}/edit",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Authorized output Storage choices preserve exact scoped pins and allow only valid source output contracts.",
@@ -18555,11 +18569,10 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
       "host": "console",
       "routes": [
-        "/stores/{Name}",
-        "/stores/new"
+        "/stores/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Lists immutable model revisions and entity sets with exact active revision context.",
+      "adaptation": "The saved Store model selector uses revision UIDs and marks the active revision. Entity sets are expanded under the selected model.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
@@ -18575,7 +18588,9 @@
       "id": "store-adoption-producer-impact",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
       "host": "console",
-      "routes": ["/stores/{Name}"],
+      "routes": [
+        "/stores/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Shows the visible producers bound to the Store and their pinned mappings during model review. Only an authorized Data Source offers consumer inspection.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18584,7 +18599,9 @@
       "id": "store-adoption-consumers",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
       "host": "console",
-      "routes": ["/stores/{Name}"],
+      "routes": [
+        "/stores/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Shows bounded lists of visible Queries and published Tool versions for the selected producer. Separate unavailable states distinguish missing access from empty results.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18594,10 +18611,11 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "host": "console",
       "routes": [
+        "/knowledge/definitions/new",
         "/knowledge/definitions/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Lists stable keys and descriptions in the selected Knowledge publication. Browser coverage is tracked in #1608.",
+      "adaptation": "This historical ID tracks unit cards in the definition editor and creation wizard. The editable list starts from the saved definition and retains local changes. Published units are shown separately in knowledge-publication-summary. Browser coverage is tracked in #1608.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
@@ -18630,7 +18648,7 @@
         "/knowledge/definitions/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Shows the selected publication's unit-to-target mappings, active operations and published Tool names.",
+      "adaptation": "A selected publication with a local binding shows published units, target mappings and active operations. Published Tool names require a matching active offer for the binding generation and version.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
@@ -18668,14 +18686,14 @@
         "/agents/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Lists existing Tool names alongside the qualified names for selected Knowledge operations. Browser coverage is tracked in #1609.",
+      "adaptation": "Selected Knowledge operations expose their qualified Tool names, descriptions and schemas inline. The separate access tab lists effective Tools across origins. Browser coverage is tracked in #1609.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
       "id": "projection-knowledge-release-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeProjectionRelease.razor",
       "host": "console",
-      "routes": ["/data-projections/new", "/data-projections/{Name}/edit"],
+      "routes": ["/data-projections/{Name}/edit", "/data-projections/{Name}"],
       "renderer": "native-specialized",
       "adaptation": "The release selector retains the scoped Knowledge version, UID and digest. An unavailable saved release remains visible and disabled. Independent journey coverage is tracked by #1612.",
       "validation": "source-reviewed-current-validation-pending"
@@ -19978,13 +19996,13 @@
     },
     {
       "source": "src/Agentstration.Console.Components/Components/KnowledgeSourceStorageSection.razor",
-      "classification": "non-collection-control",
-      "reason": "The output type and Storage selector configure one Snapshot destination. Structured output uses a Store."
+      "classification": "inventoried",
+      "reason": "KnowledgeSourceEditor delegates the scoped Storage selector and its retained destination to this section in content mode."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Materializations/DataSourceStorageSection.razor",
-      "classification": "non-collection-control",
-      "reason": "Storage choices configure one Data Source destination."
+      "classification": "inventoried",
+      "reason": "DataSourceDatasetEditor delegates the stored content selector to this section when direct input and structured output are both off."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationTargetTree.razor",
@@ -20070,6 +20088,11 @@
       "source": "src/Agentstration.Console.Components/Components/RetryPolicyEditor.razor",
       "classification": "non-collection-control",
       "reason": "The retry policy form renders the fixed RetryDelayProgression enum values as options in a single select field."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreLifecyclePanel.razor",
+      "classification": "non-collection-control",
+      "reason": "The retirement preview displays three fixed facts from one inspection result: reference count, removal guarantee and retention date. It does not enumerate the referenced resources."
     }
   ],
   "reconciliation": {

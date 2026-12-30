@@ -149,7 +149,11 @@ public sealed record KnowledgeSourceReadiness(
     ResolvedKnowledgeFlowBinding? Retrieval,
     IReadOnlyList<string> Issues,
     ResolvedKnowledgeFlowBinding? Projection = null,
-    IReadOnlyList<KnowledgeDataSourceBindingReadiness>? DataSources = null);
+    IReadOnlyList<KnowledgeDataSourceBindingReadiness>? DataSources = null)
+{
+    [JsonIgnore]
+    public IReadOnlyList<KnowledgeProposalIssue> IssueDetails { get; init; } = [];
+}
 
 public sealed record KnowledgeDataSourceBindingReadiness(
     string Name,
@@ -157,7 +161,11 @@ public sealed record KnowledgeDataSourceBindingReadiness(
     Guid? DataSourceUid,
     bool Ready,
     string? Issue,
-    ResolvedKnowledgeFlowBinding? Transformation);
+    ResolvedKnowledgeFlowBinding? Transformation)
+{
+    [JsonIgnore]
+    public KnowledgeProposalIssue? IssueDetail { get; init; }
+}
 
 public sealed record KnowledgeSourceToolOperationExposure
 {

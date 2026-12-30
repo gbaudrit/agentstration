@@ -23,6 +23,24 @@ public sealed class ResourceCollectionTemplateTests
     };
 
     [TestMethod]
+    [DataRow("en-US", "1 loaded resource", "2 loaded resources")]
+    [DataRow("fr-FR", "1 ressource chargée", "2 ressources chargées")]
+    public void UnknownTotalAnnouncesTheLoadedCountInTheSelectedLanguage(string locale, string singular, string plural)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = Context();
+        var cut = context.Render<ResourceCollectionTemplate<string>>(p => p
+            .Add(c => c.Title, "Services").Add(c => c.IdentityColumn, Identity)
+            .Add(c => c.Items, ["First"]));
+        const string status = ".collection-result-count[role=status]";
+        Assert.AreEqual(singular, cut.Find(status).TextContent.Trim());
+        cut.Render(p => p.Add(c => c.Items, ["First", "Second"]));
+        Assert.AreEqual(plural, cut.Find(status).TextContent.Trim());
+        cut.Render(p => p.Add(c => c.Items, []));
+        Assert.IsEmpty(cut.FindAll(status));
+    }
+
+    [TestMethod]
     public void EmbeddedCollectionsCanOmitOnlyThePageHeader()
     {
         using var context = Context();

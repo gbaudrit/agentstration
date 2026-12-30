@@ -102,9 +102,15 @@ public sealed class KnowledgeProjectionInputResolver(
         try
         {
             var source = await ResolveSourceAsync(executionScope, ownerNamespace, binding, dependency, cancellationToken);
+            KnowledgeDataSourceBindingReadiness NotReady(string code, string message) =>
+                new(binding.Name, source.Value.ScopeRef, source.Value.Uid, false, message, null)
+                {
+                    IssueDetail = new(code, new(source.Value.Name, source.Value.ScopeRef, source.Value.Namespace), source.Value.Uid)
+                };
+
             if (!source.Value.Definition.Enabled)
-                return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, false,
-                    $"Data Source '{source.Value.Address}' is disabled.", null);
+                return NotReady("knowledge_projection_data_source_disabled",
+                    $"Data Source '{source.Value.Address}' is disabled.");
             var values = await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name,
                 source.Value.ScopeRef, cancellationToken);
             var target = await ResolveTargetAsync(executionScope, ownerNamespace, source.Value, binding, cancellationToken);
@@ -112,17 +118,20 @@ public sealed class KnowledgeProjectionInputResolver(
             if (binding.RefreshIfNecessary || source.Value.Definition.Dataset?.Lifecycle is not null)
                 return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, true, null, null);
             if (latest is null)
-                return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, false,
-                    $"Data Source '{source.Value.Address}' has no successful acquisition with artifacts.", null);
+                return NotReady("knowledge_projection_acquisition_missing",
+                    $"Data Source '{source.Value.Address}' has no successful acquisition with artifacts.");
             if (IsStale(binding, latest.CompletedAt))
-                return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, false,
-                    $"Data Source acquisition '{latest.Name}' is older than the maximum age configured for binding '{binding.Name}'.", null);
+                return NotReady("knowledge_projection_acquisition_stale",
+                    $"Data Source acquisition '{latest.Name}' is older than the maximum age configured for binding '{binding.Name}'.");
             return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, true, null, null);
         }
         catch (Exception exception) when (exception is ResourceReferenceOutsideScopeException
             or ResourceReferenceAmbiguousException or KnowledgeProjectionException)
         {
-            return new(binding.Name, null, null, false, exception.Message, null);
+            return new(binding.Name, null, null, false, exception.Message, null)
+            {
+                IssueDetail = new(exception is KnowledgeProjectionException error ? error.Code : "knowledge_source_dependency_stale")
+            };
         }
     }
 

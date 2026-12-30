@@ -717,8 +717,40 @@
     private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     private static string ShortIdentifier(string value) => value.Length > 28 ? $"{value[..28]}…" : value;
     private string OperationLabel(KnowledgeSourceOperation operation) => T($"Operation.{operation}");
+    // Older responses mixed technical codes and free-form diagnostics in the same field.
+    private static KnowledgeProposalIssue LegacyProposalIssue(string value) =>
+        new(value.Contains('_') && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_')
+            ? value : string.Empty);
+
+    private static List<KnowledgeProposalIssue> ProposalIssues(KnowledgeSourceToolProposal proposal) =>
+        proposal.IssueDetails.Concat(proposal.Issues.Skip(proposal.IssueDetails.Count).Select(LegacyProposalIssue))
+            .Distinct().ToList();
+
+    private static KnowledgeProposalIssue? CandidateIssue(KnowledgeToolProposal tool) =>
+        tool.IssueDetail ?? (tool.Issue is { } value ? LegacyProposalIssue(value) : null);
+
+    private static string? ProposalDescription(KnowledgeToolProposal tool, List<KnowledgeProposalIssue> issues)
+    {
+        if (CandidateIssue(tool) is not { } issue) return null;
+        var index = issues.IndexOf(issue);
+        return index >= 0 ? $"knowledge-proposal-issue-{index}" : null;
+    }
+
+    private RenderFragment ProposalIssueText(KnowledgeProposalIssue issue) => @<span class="knowledge-proposal-issue">
+        @if (issue.DataSource is { ScopeRef: { } scope, Namespace: { } ns } sourceRef)
+        {
+            <code>@ScopedResourceAddress.Create(scope, ns, DataSourceResourceKinds.DataSource, sourceRef.Name)</code>
+        }
+        @ProposalIssueLabel(issue.Code)
+        @if (!string.IsNullOrEmpty(issue.Code)) { <code>@issue.Code</code> }
+    </span>;
+
     private string ProposalIssueLabel(string issue) => T(issue switch
     {
+        "knowledge_projection_source_disabled" => "ProjectionDisabled",
+        "knowledge_projection_acquisition_missing" => "ToolIssue.AcquisitionMissing",
+        "knowledge_projection_acquisition_stale" => "ToolIssue.AcquisitionStale",
+        "knowledge_projection_data_source_disabled" => "ToolIssue.DataSourceDisabled",
         "knowledge_source_tool_set_conflict" or "knowledge_source_tool_definition_conflict" => "ToolIssue.NameConflict",
         "knowledge_contribution_unresolved" => "ToolIssue.UnresolvedContribution",
         "knowledge_contribution_evidence_unavailable" => "ToolIssue.MissingEvidence",
@@ -1040,10 +1072,17 @@
             <button class="button-secondary" type="button" data-testid="knowledge-refresh-tools" disabled="@(!interactive || refreshingTools || busy || resourceRefreshing)" @onclick="() => RefreshToolsAsync(notify: true)">@T("RefreshToolProposal")</button>
         </div>
         @if (proposalError is not null) { <p class="inline-warning" role="status">@proposalError</p> }
-        @if (CanManage && readiness?.Ready != true) { <p class="inline-warning">@T("ReadyRequired")</p> }
+        @if (CanManage && readiness?.Ready != true && toolProposal is not ({ Issues.Count: > 0 } or { IssueDetails.Count: > 0 }))
+        {
+            <p class="inline-warning">@T("ReadyRequired")</p>
+        }
         @if (toolProposal is { } proposal)
         {
-            @foreach (var issue in proposal.Issues) { <p class="inline-warning">@ProposalIssueLabel(issue) <code>@issue</code></p> }
+            var issues = ProposalIssues(proposal);
+            @for (var index = 0; index < issues.Count; index++)
+            {
+                <p class="inline-warning" id="knowledge-proposal-issue-@index" data-testid="knowledge-proposal-issue">@ProposalIssueText(issues[index])</p>
+            }
             var items = FilterProposedTools(proposal);
             var pagination = GetToolPagination(items.Length);
             <CollectionView TItem="KnowledgeToolProposal" Items="@ToolPageItems(items, pagination)" Compact ShowViewSwitch="false" ShowItems="@(items.Length > 0)"
@@ -1062,12 +1101,15 @@
                 <Information Context="candidate">
                     <CollectionValue Label="@T("ProposalChange")">
                         <StatusBadge Text="@T($"ProposalChange.{candidate.Change}")" Status="@ToolChangeTone(candidate.Change)" />
-                        @if (candidate.Issue is { } issue) { <small>@ProposalIssueLabel(issue)</small> }
+                        @if (CandidateIssue(candidate) is { } issue && !issues.Contains(issue))
+                        {
+                            <small>@ProposalIssueText(issue)</small>
+                        }
                     </CollectionValue>
                 </Information>
                 <Actions Context="candidate">
                     <CollectionActions ResourceName="@candidate.DisplayName">
-                        <button type="button" data-testid="knowledge-tool-preview" @onclick="() => OpenProposedToolPreview(candidate)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+                        <button type="button" data-testid="knowledge-tool-preview" aria-describedby="@ProposalDescription(candidate, issues)" @onclick="() => OpenProposedToolPreview(candidate)"><UiIcon Name="eye" />@Shared["Preview"]</button>
                     </CollectionActions>
                 </Actions>
             </CollectionView>

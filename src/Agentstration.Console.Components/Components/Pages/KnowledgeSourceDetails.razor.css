@@ -521,6 +521,18 @@
     width: 23%;
 }
 
+.knowledge-proposal-issue {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
+}
+
+.knowledge-proposal-issue,
+.knowledge-proposal-issue code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
 .knowledge-tools-view > p,
 .knowledge-tools ::deep .panel-heading-copy p {
     margin: 0;

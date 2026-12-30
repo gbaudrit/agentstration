@@ -323,6 +323,7 @@
   <data name="Store.ModelVersionExists" xml:space="preserve"><value>Choose a model version that has not been adopted yet.</value></data>
   <data name="Store.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>This store changed. Refresh it before adopting a model.</value></data>
+  <data name="Store.AdoptionUnavailable" xml:space="preserve"><value>This Store profile does not support model compatibility checks. Use a Store whose profile supports structured data.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
   <data name="Store.Binding.Title" xml:space="preserve"><value>Bind a Store</value></data>
   <data name="Store.Binding.Target" xml:space="preserve"><value>Store selection</value></data>
