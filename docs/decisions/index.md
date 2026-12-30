@@ -511,3 +511,15 @@ Use **Proposed** when implementation or repository evidence does not establish a
 363. [ADR-0363 — Unit manifest catalogs pin native resource content](0363-unit-manifest-catalogs-pin-native-resource-content.md)
 
 364. [ADR-0364 — Pack profile indexes pin explicit archive content](0364-pack-profile-indexes-pin-explicit-archive-content.md)
+
+365. [ADR-0365 — Prepare typed bindings against native unit definitions](0365-prepare-typed-bindings-against-native-unit-definitions.md)
+
+366. [ADR-0366: Versioned Bootstrap compositions select profile revisions and unit roots](0366-versioned-bootstrap-compositions-select-profile-revisions-and-unit-roots.md)
+
+367. [ADR-0367 — Resolve native dependencies from pinned candidates](0367-resolve-native-dependencies-from-pinned-candidates.md)
+
+368. [ADR-0368: AEP publishes frozen declarative catalogues](0368-aep-publishes-frozen-declarative-catalogues.md)
+
+369. [ADR-0369 — Bootstrap declarative preview pins approved effects](0369-bootstrap-declarative-preview-pins-approved-effects.md)
+
+370. [ADR-0370 — Bootstrap executes approved revisions with native receipts](0370-bootstrap-executes-approved-revisions-with-native-receipts.md)

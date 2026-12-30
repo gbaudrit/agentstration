@@ -1,8 +1,8 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
-using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;

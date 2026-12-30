@@ -84,8 +84,12 @@ public sealed class BootstrapDeclarativeRecoveryTests
                 Metadata = new() { Name = name },
                 Definition = new()
                 {
-                    Scope = BootstrapProfileScope.Instance, ActorPrincipalId = actor, Digest = fingerprint,
-                    Selection = new([]), Status = BootstrapApplicationStatus.Running, StartedAt = clock.GetUtcNow(),
+                    Scope = BootstrapProfileScope.Instance,
+                    ActorPrincipalId = actor,
+                    Digest = fingerprint,
+                    Selection = new([]),
+                    Status = BootstrapApplicationStatus.Running,
+                    StartedAt = clock.GetUtcNow(),
                     DeclarativeExecution = running
                 }
             }, null, true, token);

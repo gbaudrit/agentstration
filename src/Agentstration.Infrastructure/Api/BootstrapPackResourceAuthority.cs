@@ -12,13 +12,13 @@ internal sealed class BootstrapPackResourceAuthority(BootstrapPackCompositionRea
     {
         if (RequiresFamilyReceipt(target.Kind))
             throw new DeclarativeBootstrapException("This Pack command requires an exact receipt from its native resource family.");
-        var resource = await ReadVerifiedClaimAsync(pin, application, target, cancellationToken);
+        var resource = await ReadVerifiedClaimAsync(pin, application, target, cancellationToken, approvedVariant);
         return await deployments.ReconcileVerifiedProfileResourceAsync(pin.Selection.Archive, application, target, currentGovernance, approvedVariant,
             token => apply(resource, token), cancellationToken);
     }
 
     internal async Task<BootstrapResourceSource> ReadVerifiedClaimAsync(BootstrapPackProfilePin pin,
-        ResourceBootstrapApplication application, ScopedResourceAddress target, CancellationToken cancellationToken)
+        ResourceBootstrapApplication application, ScopedResourceAddress target, CancellationToken cancellationToken, string? approvedVariant = null)
     {
         if (target.ScopeRef.Kind != ResourceScopeKind.Workspace || application.TargetScope != target.ScopeRef)
             throw Invalid();
@@ -26,6 +26,8 @@ internal sealed class BootstrapPackResourceAuthority(BootstrapPackCompositionRea
         if (loaded.Summary.Scope != BootstrapProfileScope.Workspace || loaded.Summary.Name != application.Profile
             || loaded.Summary.Version != application.Version)
             throw Invalid();
+        if (loaded.Summary.Infrastructure is not null)
+            loaded = BootstrapVariantSelection.Select([loaded], approvedVariant, out _).Single();
         return loaded.Resources.SingleOrDefault(value => value.Resource.Metadata.Namespace == target.Namespace
             && value.Resource.Kind == target.Kind && value.Resource.Metadata.Name == target.Name && value.Location == application.Location)
             ?? throw Invalid();

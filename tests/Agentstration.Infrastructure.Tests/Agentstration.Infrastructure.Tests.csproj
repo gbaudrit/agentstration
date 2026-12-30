@@ -5,6 +5,8 @@
     <Compile Include="../PackArchiveFixtures/PackArchiveFixtures.cs" Link="PackArchiveFixtures.cs" />
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/02-rss-2-0-json.yaml" Link="RssProfiles/02-rss-2-0-json.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/03-rss-2-0-mapping.yaml" Link="RssProfiles/03-rss-2-0-mapping.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../deploy/bootstrap/profiles/rss-2-0-complete/*.yaml" Link="NantesPack/rss-2-0-complete/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../deploy/bootstrap/profiles/nantes-infrastructure/*.yaml" Link="NantesPack/nantes-infrastructure/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Moq" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Server/Agentstration.Asc.Server.csproj" />

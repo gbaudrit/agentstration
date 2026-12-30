@@ -1,0 +1,240 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Infrastructure.Packs;
+using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+
+namespace Agentstration.Infrastructure.Tests;
+
+[TestClass]
+public sealed class NantesPackQualificationTests
+{
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
+    private static readonly PackIdentity Identity = new("agentstration", "nantes");
+    private static readonly Dictionary<(string Kind, string Name), string> External = new()
+    {
+        [("Vault", "rss-2-0-postgresql-vault")] = "nantes-alertes-vault",
+        [("Secret", "rss-2-0-postgresql-password")] = "nantes-alertes-postgresql-password",
+        [("ConnectedService", "rss-2-0-postgresql")] = "nantes-alertes-postgresql",
+        [("ModelProvider", "nantes-ollama")] = "bootstrap-ollama or foundry"
+    };
+    private static readonly Dictionary<string, string> ModelRoles = new(StringComparer.Ordinal)
+    {
+        ["nantes-ollama-chat"] = "nantes-tool-chat",
+        ["nantes-ollama-classifier"] = "nantes-json-classifier"
+    };
+    private static readonly HashSet<string> ReferenceFields = new(StringComparer.Ordinal)
+    {
+        "agent", "binding", "connectedService", "dataSource", "existingStore", "flow", "itemSchema", "knowledge",
+        "materialization", "modelProfile", "producer", "projectionFlow", "reference", "resource", "resourceRef",
+        "schema", "storage", "store", "target", "technicalAdaptation"
+    };
+    private const string MainRoot = "profiles/nantes/";
+    private const string SecondRoot = "profiles/qualification-marker/";
+
+    [TestMethod]
+    public async Task OneVerifiedNantesArchiveContainsTheSameBusinessRootsForBothWorkspaceVariants()
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "NantesPack");
+        var historical = ReadDirectory(Path.Combine(fixtures, "rss-2-0-complete"));
+        Assert.HasCount(37, historical);
+        var shared = historical.Where(resource => !External.ContainsKey((resource.Kind, resource.Metadata.Name))
+            && resource.Kind != "ModelProfile").ToArray();
+        CollectionAssert.AreEquivalent(External.Keys.ToArray(), historical
+            .Where(resource => External.ContainsKey((resource.Kind, resource.Metadata.Name)))
+            .Select(resource => (resource.Kind, resource.Metadata.Name)).ToArray());
+        CollectionAssert.AreEquivalent(ModelRoles.Keys.ToArray(), historical.Where(resource => resource.Kind == "ModelProfile")
+            .Select(resource => resource.Metadata.Name).ToArray());
+        Assert.HasCount(31, shared);
+
+        var alternatives = Path.Combine(fixtures, "nantes-infrastructure");
+        var fileMap = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+        var common = new List<string>();
+        var local = shared.Select(resource => resource.Metadata.Name).Concat(ModelRoles.Values).ToHashSet(StringComparer.Ordinal);
+        for (var position = 0; position < shared.Length; position++)
+        {
+            var entry = $"{MainRoot}common/{position + 1:D2}-{shared[position].Metadata.Name}.json";
+            fileMap.Add(entry, Serialize(Portable(shared[position], local)));
+            common.Add(entry);
+        }
+
+        string[] AddVariant(string filename, string name, string expectedProvider)
+        {
+            var models = ReadFile(Path.Combine(alternatives, filename));
+            Assert.HasCount(2, models);
+            var files = new List<string>();
+            foreach (var original in models)
+            {
+                Assert.AreEqual(expectedProvider, original.Definition.GetProperty("provider").GetProperty("name").GetString());
+                Assert.AreEqual("/instance", original.Definition.GetProperty("provider").GetProperty("scopeRef").GetString());
+                var document = Portable(original, local);
+                var path = $"{MainRoot}{name}/{document.Metadata.Name}.json";
+                fileMap.Add(path, Serialize(document));
+                files.Add(path);
+            }
+            return [.. files];
+        }
+
+        var ollama = AddVariant("10-ollama.yaml", "ollama", "bootstrap-ollama");
+        var foundry = AddVariant("20-foundry.yaml", "foundry", "foundry");
+        var roles = new[]
+        {
+            new BootstrapInfrastructureModelRole(BootstrapModelRole.ToolChat, new("nantes-tool-chat", @namespace: Identity.Namespace)),
+            new BootstrapInfrastructureModelRole(BootstrapModelRole.JsonClassification, new("nantes-json-classifier", @namespace: Identity.Namespace))
+        };
+        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", new BootstrapInfrastructureChoice([
+            new("ollama", ollama, roles), new("foundry", foundry, roles)
+        ]))));
+        fileMap.Add(SecondRoot + "profile.json", Serialize(Manifest("qualification-marker", "Nantes qualification marker", null)));
+        fileMap.Add(SecondRoot + "marker.json", Serialize(new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = "Schema",
+            Metadata = new() { Namespace = Identity.Namespace, Name = "nantes-qualification-marker" },
+            Definition = JsonSerializer.SerializeToElement(new
+            {
+                displayName = "Nantes qualification marker",
+                format = "json-schema",
+                dialect = "https://json-schema.org/draft/2020-12/schema",
+                version = "1.0.0",
+                content = new { type = "object" }
+            }, Json)
+        }));
+        fileMap.Add("pack.json", Serialize(new PackManifest
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackKinds.Pack,
+            Metadata = new()
+            {
+                Name = Identity.Name,
+                Publisher = Identity.Publisher,
+                Version = "1.0.0",
+                Purpose = PackPurpose.Sample,
+                DisplayName = "Nantes"
+            },
+            Definition = new()
+            {
+                TargetScope = ResourceScopeKind.Workspace,
+                Profiles = [
+                    Entry("nantes", MainRoot, [.. common, .. ollama, .. foundry]),
+                    Entry("qualification-marker", SecondRoot, [SecondRoot + "marker.json"])
+                ]
+            }
+        }));
+
+        await using var zip = Archive(fileMap);
+        await using var repeated = Archive(fileMap);
+        CollectionAssert.AreEqual(zip.ToArray(), repeated.ToArray());
+        var token = TestContext.CancellationToken;
+        var archive = await new ZipPackArchiveReader().ReadAsync(zip, "nantes-1.0.0.pack.zip", token);
+        var index = archive.ProfileIndex!;
+        Assert.AreEqual(Identity, index.Identity);
+        Assert.HasCount(2, index.Profiles);
+        var main = index.Profiles.Single(profile => profile.Identity.Name == "nantes");
+        var second = index.Profiles.Single(profile => profile.Identity.Name == "qualification-marker");
+        Assert.HasCount(35, main.Resources);
+        Assert.HasCount(33, main.Resources.Select(resource => resource.Identity).Distinct().ToArray());
+        Assert.AreEqual("nantes-qualification-marker", second.Resources.Single().Identity.Name);
+        Assert.IsTrue(main.Resources.All(resource => resource.Identity.Namespace == Identity.Namespace));
+        var stored = fileMap.Where(item => item.Key.StartsWith(MainRoot + "common/", StringComparison.Ordinal))
+            .Select(item => ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(System.Text.Encoding.UTF8.GetString(item.Value))).ToArray();
+        var storage = stored.Single(item => item.Kind == "Storage").Definition.GetProperty("connectedService").GetProperty("resourceRef");
+        Assert.AreEqual("nantes-alertes-postgresql", storage.GetProperty("name").GetString());
+        Assert.AreEqual("/instance", storage.GetProperty("scopeRef").GetString());
+        Assert.IsTrue(stored.Where(item => item.Kind == "Agent").All(agent =>
+            !agent.Definition.GetProperty("modelProfile").TryGetProperty("scopeRef", out _)));
+
+        var output = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_PACK_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(output))
+            await File.WriteAllBytesAsync(output, zip.ToArray(), token);
+    }
+
+    private static BootstrapResourceDocument Portable(BootstrapResourceDocument original, IReadOnlySet<string> local)
+    {
+        var document = JsonNode.Parse(original.Definition.GetRawText())!;
+        Rebind(document, string.Empty, local);
+        return original with
+        {
+            Metadata = original.Metadata with { Namespace = Identity.Namespace },
+            Definition = JsonSerializer.SerializeToElement(document, Json)
+        };
+    }
+
+    private static void Rebind(JsonNode node, string field, IReadOnlySet<string> local)
+    {
+        if (node is JsonArray list)
+        {
+            foreach (var item in list.OfType<JsonNode>()) Rebind(item, field, local);
+            return;
+        }
+        if (node is not JsonObject value) return;
+        var key = value["resourceId"] is JsonValue ? "resourceId" : field == "target" && value["id"] is JsonValue ? "id" : "name";
+        if ((key != "name" || ReferenceFields.Contains(field))
+            && value[key] is JsonValue reference && reference.TryGetValue<string>(out var name))
+        {
+            if (ModelRoles.TryGetValue(name, out var model)) name = model;
+            var database = field is "connectedService" or "resourceRef" && name == "rss-2-0-postgresql";
+            if (database)
+            {
+                value[key] = External[("ConnectedService", name)];
+                value["namespace"] = ResourceNamespace.Default.Value;
+                value["scopeRef"] = ResourceScopeRef.Instance.Value;
+            }
+            else if (local.Contains(name))
+            {
+                value[key] = name;
+                value["namespace"] = Identity.Namespace.Value;
+                value.Remove("scopeRef");
+            }
+        }
+        foreach (var item in value.ToArray())
+            if (item.Value is not null) Rebind(item.Value, item.Key, local);
+    }
+
+    private static BootstrapResourceDocument[] ReadDirectory(string path) => Directory.GetFiles(path, "*.yaml")
+        .Where(file => Path.GetFileName(file) != "profile.yaml").Order(StringComparer.Ordinal).SelectMany(ReadFile).ToArray();
+
+    private static IReadOnlyList<BootstrapResourceDocument> ReadFile(string path) =>
+        ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path));
+
+    private static BootstrapResourceDocument Manifest(string name, string display, BootstrapInfrastructureChoice? infrastructure) =>
+        new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = "BootstrapProfile",
+            Metadata = new() { Name = name, Namespace = Identity.Namespace },
+            Definition = JsonSerializer.SerializeToElement(new
+            {
+                version = "1.0.0",
+                displayName = display,
+                targetScope = "workspace",
+                infrastructure
+            }, Json)
+        };
+
+    private static PackProfileEntry Entry(string name, string root, string[] resources) =>
+        new() { Name = name, Namespace = Identity.Namespace.Value, Version = "1.0.0", Path = root + "profile.json", Resources = resources };
+
+    private static byte[] Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Json);
+
+    private static MemoryStream Archive(IReadOnlyDictionary<string, byte[]> files)
+    {
+        var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var (path, bytes) in files)
+            {
+                var member = zip.CreateEntry(path, CompressionLevel.NoCompression);
+                member.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                using var output = member.Open();
+                output.Write(bytes);
+            }
+        stream.Position = 0;
+        return stream;
+    }
+
+    public TestContext TestContext { get; set; }
+}

@@ -83,8 +83,12 @@ public sealed class PackProfileCatalogTests
         var resources = new MemoryResourceStore(context);
         resources.Add(new PackDeploymentResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = target, Kind = PackDeploymentResource.ResourceKind, Uid = deploymentUid,
-            Metadata = new() { Name = archive.Identity.ResourceName }, Governance = ResourceGovernance.Core("packs.deployment"),
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = target,
+            Kind = PackDeploymentResource.ResourceKind,
+            Uid = deploymentUid,
+            Metadata = new() { Name = archive.Identity.ResourceName },
+            Governance = ResourceGovernance.Core("packs.deployment"),
             Definition = new(archive.Identity, [profile], null,
                 new(application.ApplicationId, new(archive.Version, archive.ArchiveDigest["sha256:".Length..]), [profile],
                     DateTimeOffset.UnixEpoch, PackDeploymentAttemptStatus.Running, null, []))

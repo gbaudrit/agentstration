@@ -19,7 +19,9 @@ internal static class BootstrapDeclarativeJournal
         var steps = plan.Actions.Select(action => new BootstrapDeclarativeStep(action.Id,
             ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new
             {
-                ApplicationId = applicationId, plan.Fingerprint, ActionId = action.Id
+                ApplicationId = applicationId,
+                plan.Fingerprint,
+                ActionId = action.Id
             }, Json)), BootstrapDeclarativeStepState.Pending, 0)).ToArray();
         return new(applicationId, plan, steps);
     }
@@ -70,8 +72,14 @@ internal static class BootstrapDeclarativeJournal
         if (current != next || current.Attempts >= MaximumAttempts || current.State is not (BootstrapDeclarativeStepState.Pending or BootstrapDeclarativeStepState.AwaitingProvider)
             || action.DependsOn.Any(dependency => !Completed(Step(record, dependency).State)))
             throw Invalid("bootstrap_execution_action_not_ready");
-        return SetStep(record, current with { State = BootstrapDeclarativeStepState.Running, Attempts = checked(current.Attempts + 1),
-            StartedAt = now, CompletedAt = null, Code = null });
+        return SetStep(record, current with
+        {
+            State = BootstrapDeclarativeStepState.Running,
+            Attempts = checked(current.Attempts + 1),
+            StartedAt = now,
+            CompletedAt = null,
+            Code = null
+        });
     }
 
     public static BootstrapDeclarativeExecution Commit(BootstrapDeclarativeExecution record, BootstrapDeclarativeExecutionLease claim,
