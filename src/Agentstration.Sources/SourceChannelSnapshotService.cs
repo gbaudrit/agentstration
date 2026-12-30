@@ -252,45 +252,52 @@ public sealed class SourceChannelSnapshotService(
             var materialized = await materializer.MaterializeAsync(invocation, resolved.Revision, limits, cancellationToken);
             if (!string.Equals(materialized.Revision, resolved.Revision, StringComparison.Ordinal))
                 throw new SourceRetrievalException("source_revision_mismatch", "The Source Provider materialized a different revision than it resolved.");
-            var artifact = await artifacts.SaveAsync(materialized, cancellationToken);
             var manifestCatalogs = version.Definition.PublishedDefinition.Catalogs
                 .Where(declaration => declaration.Kind == SourceCatalogKinds.ResourceManifest).ToArray();
             var verifiedManifests = manifestCatalogs.Length == 0 ? null
                 : await (manifestPublication ?? throw new InvalidOperationException("Resource manifest publication is unavailable."))
-                    .VerifyAsync(scopeRef, source, manifestCatalogs, artifact, cancellationToken);
+                    .VerifyAsync(scopeRef, source, manifestCatalogs, materialized, limits, cancellationToken);
             var snapshotName = SnapshotName(versionUid, channel.Name, provider.Value, resolved.Revision);
-            SourceChannelSnapshotResource snapshot;
-            try
+            var snapshotAddress = ScopedResourceAddress.Create(scopeRef, source.Namespace, SourceResourceKinds.SourceChannelSnapshot, snapshotName);
+            var snapshot = verifiedManifests is null ? null
+                : (await store.GetExactAsync<SourceChannelSnapshotResource>(snapshotAddress, cancellationToken))?.Value;
+            if (snapshot is null)
             {
-                snapshot = (await store.CreateImmutableAsync(new SourceChannelSnapshotResource
+                var artifact = await artifacts.SaveAsync(materialized, cancellationToken);
+                try
                 {
-                    ApiVersion = ResourceApiVersions.CoreV1,
-                    Kind = SourceResourceKinds.SourceChannelSnapshot,
-                    Metadata = new() { Namespace = source.Namespace, Name = snapshotName },
-                    ScopeRef = scopeRef,
-                    Definition = new()
+                    snapshot = (await store.CreateImmutableAsync(new SourceChannelSnapshotResource
                     {
-                        SourceUid = source.Uid,
-                        SourceVersionUid = version.Uid,
-                        SourceVersion = version.Definition.Version,
-                        Channel = channel.Name,
-                        RequestedConfiguration = channel.Configuration with { Values = channel.Configuration.Values.Clone() },
-                        ResolvedRevision = resolved.Revision,
-                        ResolvedIntegrity = resolved.Integrity,
-                        Provider = Identity(provider.Value),
-                        Artifact = artifact,
-                        MaterializedAt = now,
-                        ResourceManifestCatalogs = verifiedManifests
-                    }
-                }, cancellationToken)).Value;
+                        ApiVersion = ResourceApiVersions.CoreV1,
+                        Kind = SourceResourceKinds.SourceChannelSnapshot,
+                        Metadata = new() { Namespace = source.Namespace, Name = snapshotName },
+                        ScopeRef = scopeRef,
+                        Definition = new()
+                        {
+                            SourceUid = source.Uid,
+                            SourceVersionUid = version.Uid,
+                            SourceVersion = version.Definition.Version,
+                            Channel = channel.Name,
+                            RequestedConfiguration = channel.Configuration with { Values = channel.Configuration.Values.Clone() },
+                            ResolvedRevision = resolved.Revision,
+                            ResolvedIntegrity = resolved.Integrity,
+                            Provider = Identity(provider.Value),
+                            Artifact = artifact,
+                            MaterializedAt = now,
+                            ResourceManifestCatalogs = verifiedManifests
+                        }
+                    }, cancellationToken)).Value;
+                }
+                catch (ResourceConcurrencyException)
+                {
+                    snapshot = (await store.GetExactAsync<SourceChannelSnapshotResource>(snapshotAddress, cancellationToken))?.Value;
+                    if (snapshot is null) throw;
+                }
             }
-            catch (ResourceConcurrencyException)
-            {
-                var existing = await store.GetExactAsync<SourceChannelSnapshotResource>(
-                    ScopedResourceAddress.Create(scopeRef, source.Namespace, SourceResourceKinds.SourceChannelSnapshot, snapshotName), cancellationToken);
-                if (existing is null) throw;
-                snapshot = existing.Value;
-            }
+            if (verifiedManifests is not null
+                && !string.Equals(snapshot.Definition.Artifact.Sha256, materialized.Integrity.Digest, StringComparison.OrdinalIgnoreCase))
+                throw Invalid("source_revision_conflict", "This immutable Source revision is already backed by a different archive.");
+
             var saved = await SaveObservedAsync(scopeRef, source, versionUid, channel.Name, observed, now,
                 SourceChannelRefreshOutcome.Created, snapshot.Uid, resolved.Revision, provider.Value, trigger, null, null, cancellationToken);
             return Result(SourceChannelRefreshOutcome.Created, snapshot, saved.Value);

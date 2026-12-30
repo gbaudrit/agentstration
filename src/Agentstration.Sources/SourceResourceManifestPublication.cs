@@ -14,9 +14,9 @@ public sealed class SourceResourceManifestPublication(
 
     public async Task<IReadOnlyList<ResourceManifestCatalogIndex>> VerifyAsync(
         ResourceScopeRef scope, SourceResource source, IReadOnlyList<SourceCatalogDefinition> declarations,
-        SourceSnapshotArtifactReference artifact, CancellationToken cancellationToken)
+        MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken)
     {
-        await using var content = await contentReader.OpenAsync(artifact, cancellationToken);
+        await using var content = await contentReader.OpenUnpublishedAsync(revision, limits, cancellationToken);
         var indexNames = new HashSet<string>(StringComparer.Ordinal);
         var indices = new List<ResourceManifestCatalogIndex>();
         var remaining = MaximumPublicationBytes;

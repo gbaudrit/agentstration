@@ -581,6 +581,8 @@ public interface ISourceSnapshotContent : IAsyncDisposable
 public interface ISourceSnapshotContentReader
 {
     Task<ISourceSnapshotContent> OpenAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken);
+    Task<ISourceSnapshotContent> OpenUnpublishedAsync(
+        MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken);
 }
 
 public sealed record SourceCatalogContentSelection(
