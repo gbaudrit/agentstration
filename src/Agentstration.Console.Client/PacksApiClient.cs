@@ -9,6 +9,12 @@ namespace Agentstration.Web.Console;
 public interface IPacksClient
 {
     Task<IReadOnlyList<InstalledPackResource>> GetPacksAsync(CancellationToken cancellationToken);
+    Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
+        PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack deployment inventory.");
+    Task<PackDeploymentInventoryDetails> GetDeploymentInventoryAsync(ResourceScopeRef workspace, PackIdentity identity,
+        Guid deploymentUid, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack deployment inventory.");
     Task<ResourceSnapshot<InstalledPackResource>> GetPackAsync(string publisher, string name, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> GetPackAtScopeAsync(ResourceScopeRef scopeRef, string publisher, string name, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This client does not support exact scoped Pack inspection.");
@@ -45,6 +51,20 @@ public interface IPacksClient
 public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
+        PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken)
+    {
+        var path = FormattableString.Invariant($"api/pack-deployments?scopeRef={Uri.EscapeDataString(workspace.Value)}&limit={limit}");
+        if (cursor is not null)
+            path += FormattableString.Invariant($"&installationOffset={cursor.InstallationOffset}&profileOffset={cursor.ProfileOffset}");
+        return ApiResponse.ReadAsync<PackDeploymentInventoryPage>(httpClient, path, workspace, cancellationToken);
+    }
+
+    public Task<PackDeploymentInventoryDetails> GetDeploymentInventoryAsync(ResourceScopeRef workspace, PackIdentity identity,
+        Guid deploymentUid, CancellationToken cancellationToken) => ApiResponse.ReadAsync<PackDeploymentInventoryDetails>(httpClient,
+            $"api/pack-deployments/{Uri.EscapeDataString(identity.Publisher)}/{Uri.EscapeDataString(identity.Name)}/profiles/{deploymentUid:D}?scopeRef={Uri.EscapeDataString(workspace.Value)}",
+            workspace, cancellationToken);
 
     public async Task<IReadOnlyList<InstalledPackResource>> GetPacksAsync(CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<InstalledPackResource[]>(httpClient, "api/packs", cancellationToken);

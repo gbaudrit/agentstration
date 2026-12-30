@@ -1,0 +1,178 @@
+@page "/packs/deployments/{Publisher}/{PackName}/{DeploymentUid:guid}"
+@implements IDisposable
+@inject IPacksClient Client
+@inject IBootstrapProfilesApiClient Bootstrap
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+
+<PageTitle>@T("Deployments.DetailTitle") · Agentstration</PageTitle>
+
+<ResourceDetailsTemplate Name="@(details?.Deployment.Deployment.Profile ?? T("Deployments.DetailTitle"))" ResourceType="@T("Deployments.DetailTitle")"
+                         TechnicalName="@(details is null ? null : PackDeploymentPresentation.Coordinate(details.Deployment.Identity))" IconName="package"
+                         ScopeRef="details?.Deployment.Target" ResourceUid="details?.Deployment.Deployment.Uid" Version="@details?.Deployment.ActiveRelease?.Version"
+                         CollectionHref="@ResourceOwnershipContext.PreserveNavigation(PackDeploymentPresentation.CollectionPath, Services)"
+                         CollectionLabel="@T("Deployments.Title")" TestId="pack-deployment-details" LoadState="loadState" OnRetry="RetryAsync">
+    <Content>
+        @if (details is { } inventory)
+        {
+            var row = inventory.Deployment;
+            <FormSection Title="@T("Deployments.ActiveRelease")">
+                <dl>
+                    <dt>@T("Pack")</dt><dd><code>@PackDeploymentPresentation.Coordinate(row.Identity)</code></dd>
+                    <dt>@T("Deployments.Target")</dt><dd><ResourceScopeBadge ScopeRef="row.Target" JoinedName /></dd>
+                    <dt>@T("Deployments.ActiveVersion")</dt><dd>@(row.ActiveRelease?.Version ?? T("Deployments.NotActive"))</dd>
+                    @if (row.ActiveRelease is not null)
+                    {
+                        <dt>@T("Deployments.ActiveVariant")</dt><dd>@(row.ActiveVariant ?? T("Deployments.UnrecordedVariant"))</dd>
+                    }
+                </dl>
+            </FormSection>
+            <FormSection Title="@T("Deployments.LatestAttempt")">
+                @if (row.LatestAttempt is { } attempt)
+                {
+                    <dl>
+                        <dt>@T("Status")</dt><dd><StatusBadge Text="@T(PackDeploymentPresentation.StatusKey(attempt.Status))" Status="@PackDeploymentPresentation.StatusTone(attempt.Status)" /></dd>
+                        <dt>@T("Version")</dt><dd>@attempt.Release.Version</dd>
+                        @if (attempt.Variant is { } variant) { <dt>@T("Deployments.AttemptVariant")</dt><dd>@variant</dd> }
+                        <dt>@T("Deployments.AttemptedAt")</dt><dd><time datetime="@((attempt.CompletedAt ?? attempt.StartedAt).ToString("O"))">@((attempt.CompletedAt ?? attempt.StartedAt).ToLocalTime().ToString("g"))</time></dd>
+                    </dl>
+                    @if (historyHref is not null) { <a href="@historyHref">@T("Deployments.History")</a> }
+                }
+                else { <p>@T("Deployments.NoAttempt")</p> }
+            </FormSection>
+            <FormSection Title="@T("Deployments.Managed")">
+                @if (inventory.ManagedInventory.Count == 0) { <p>@T("Deployments.NoManaged")</p> }
+                else { <ul>@foreach (var resource in inventory.ManagedInventory) { <li>@Reference(resource, row.Target)</li> }</ul> }
+            </FormSection>
+            <FormSection Title="@T("Deployments.Borrowed")">
+                @if (inventory.BorrowedReferences.Count == 0) { <p>@T("Deployments.NoBorrowed")</p> }
+                else { <ul>@foreach (var resource in inventory.BorrowedReferences) { <li>@Reference(resource, row.Target)</li> }</ul> }
+            </FormSection>
+            <FormSection Title="@T("Deployments.Partial")">
+                @if (inventory.PartialEffects.Count == 0) { <p>@T("Deployments.NoPartial")</p> }
+                else
+                {
+                    <ul>
+                        @foreach (var effect in inventory.PartialEffects)
+                        {
+                            <li><StatusBadge Status="UiStatus.Neutral" Text="@T(effect.Kind == PackDeploymentEffectKind.Managed ? "Deployments.ManagedEffect" : "Deployments.BorrowedEffect")" /> @Reference(effect.Resource, row.Target)</li>
+                        }
+                    </ul>
+                }
+            </FormSection>
+        }
+    </Content>
+</ResourceDetailsTemplate>
+
+@code {
+    [Parameter] public string Publisher { get; set; } = string.Empty;
+    [Parameter] public string PackName { get; set; } = string.Empty;
+    [Parameter] public Guid DeploymentUid { get; set; }
+    [Parameter, SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? request;
+    private PackDeploymentInventoryDetails? details;
+    private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
+    private string? loadedKey, historyHref;
+    private bool disposed;
+
+    private string PageKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}|{Publisher}|{PackName}|{DeploymentUid:D}|{ScopeRef}";
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+
+    private RenderFragment Reference(PackDeploymentNativeReference resource, ResourceScopeRef target) => @<text>
+        <span>@resource.Kind <code>@(resource.Namespace.Value)/@resource.Name</code></span>
+        <ResourceScopeBadge ScopeRef="resource.Owner" DisplayName="@OwnerDisplayName(resource.Owner)" JoinedName />
+        @if (resource.Owner != target) { <span>@T("Deployments.Inherited")</span> }
+        @if (resource.Version is { } version) { <span>@T("Deployments.NativeVersion", version)</span> }
+        else { <span>@T("Deployments.NativeGeneration", resource.Generation)</span> }
+    </text>;
+
+    private string? OwnerDisplayName(ResourceScopeRef owner) => Context.Current is { TenantId: var tenantId } current
+        && tenantId != Guid.Empty && owner == ResourceScopeRef.Tenant(tenantId) ? current.TenantDisplayName : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Context.EnsureLoadedAsync(lifetime.Token);
+        if (!disposed) Context.Changed += ContextChanged;
+    }
+
+    protected override Task OnParametersSetAsync() => loadedKey == PageKey ? Task.CompletedTask : LoadAsync();
+
+    private async Task RetryAsync()
+    {
+        if (Context.Error is not null) await Context.LoadAsync(lifetime.Token);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (disposed) return;
+        request?.Cancel();
+        request?.Dispose();
+        request = new();
+        var token = request.Token;
+        var key = loadedKey = PageKey;
+        details = null;
+        historyHref = null;
+        if (Context.Error is not null) { loadState = new(ResourceLoadStatus.Failed); return; }
+        if (PackDeploymentPresentation.Workspace(Context) is not { } target || target.Value != ScopeRef)
+        {
+            loadState = new(ResourceLoadStatus.Forbidden);
+            return;
+        }
+        loadState = new(ResourceLoadStatus.Loading);
+        var identity = new PackIdentity(Publisher, PackName);
+        var deploymentUid = DeploymentUid;
+        try
+        {
+            var found = await Client.GetDeploymentInventoryAsync(target, identity, deploymentUid, token);
+            if (!IsCurrent(key, token)) return;
+            if (found.Deployment.Target != target || found.Deployment.Identity != identity || found.Deployment.Deployment.Uid != deploymentUid)
+            {
+                loadState = new(ResourceLoadStatus.NotFound);
+                return;
+            }
+            details = found;
+            loadState = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (IsCurrent(key, token)) loadState = PackDeploymentPresentation.LoadFailure(exception);
+        }
+
+        if (IsCurrent(key, token) && details?.Deployment.LatestAttempt is { } attempt
+            && Context.Current?.Contexts.Any(option => option.Kind == ConsoleContextKind.Instance) == true)
+        {
+            // Confirm the exact approved application is available under the ordinary Bootstrap history permission.
+            var id = attempt.ApplicationId.ToString("N");
+            try
+            {
+                var application = await Bootstrap.GetApplicationAsync(id, token);
+                if (IsCurrent(key, token) && application?.Name == id && application.ScopeRef == target)
+                    historyHref = ResourceOwnershipContext.PreserveNavigation($"/settings/bootstrap?applicationId={id}", Services);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException) { }
+        }
+    }
+
+    private bool IsCurrent(string key, CancellationToken token) => !disposed && !token.IsCancellationRequested && key == PageKey;
+
+    private void ContextChanged()
+    {
+        if (disposed) return;
+        _ = InvokeAsync(async () => { var load = LoadAsync(); StateHasChanged(); await load; StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Context.Changed -= ContextChanged;
+        request?.Cancel();
+        request?.Dispose();
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

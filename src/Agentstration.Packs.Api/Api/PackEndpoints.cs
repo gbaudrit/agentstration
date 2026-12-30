@@ -16,6 +16,9 @@ internal sealed class PackEndpoints : IManagementEndpoint
         group.MapPost("/packs/preview", PreviewAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/packs", InstallAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/packs", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/pack-deployments", ListDeploymentInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/pack-deployments/{publisher}/{name}/profiles/{deploymentUid:guid}", GetDeploymentInventoryAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/packs/{publisher}/{name}", GetAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/packs/{publisher}/{name}/resources/source", ListInstalledPackResourcesAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/packs/{publisher}/{name}/source", AttachSourceAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -113,6 +116,20 @@ internal sealed class PackEndpoints : IManagementEndpoint
 
     private static Task<IResult> ListAsync(PackManagementService service, CancellationToken cancellationToken) =>
         PacksApiHttp.ExecuteAsync(async () => Results.Ok((await service.ListAsync(cancellationToken)).Select(value => value.Value)));
+
+    private static Task<IResult> ListDeploymentInventoryAsync(string scopeRef, int? limit, int? installationOffset, int? profileOffset,
+        PackDeploymentService service, CancellationToken cancellationToken) => PacksApiHttp.ExecuteAsync(async () =>
+            Results.Ok(await service.ListInventoryAsync(DeploymentTarget(scopeRef), limit ?? 20,
+                new(installationOffset ?? 0, profileOffset ?? 0), cancellationToken)));
+
+    private static Task<IResult> GetDeploymentInventoryAsync(string scopeRef, string publisher, string name, Guid deploymentUid,
+        PackDeploymentService service, CancellationToken cancellationToken) => PacksApiHttp.ExecuteAsync(async () =>
+            await service.GetInventoryAsync(DeploymentTarget(scopeRef), new(publisher, name), deploymentUid, cancellationToken) is { } details
+                ? Results.Ok(details) : Results.NotFound());
+
+    private static ResourceScopeRef DeploymentTarget(string scopeRef) =>
+        ResourceScopeRef.TryParse(scopeRef, out var target) && target.Kind == ResourceScopeKind.Workspace && target.Value == scopeRef
+            ? target : throw new PackValidationException("pack_deployment_scope_invalid", "Choose a canonical Workspace deployment scope.");
 
     private static Task<IResult> GetAsync(
         string publisher,

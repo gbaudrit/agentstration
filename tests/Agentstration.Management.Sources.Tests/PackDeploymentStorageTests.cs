@@ -40,8 +40,9 @@ public sealed class PackDeploymentStorageTests
     private static async Task ExerciseAsync(string connection, bool postgres, CancellationToken token)
     {
         PackIdentity pack = new("fixtures", "field-notes");
-        var first = new PackDeploymentAdmission(Guid.NewGuid(), new("1.0.0", new string('a', 64)), ["notes", "search"]);
-        var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("2.0.0", new string('b', 64)), ["notes", "history"]);
+        var first = new PackDeploymentAdmission(Guid.NewGuid(), new("1.0.0", new string('a', 64)), ["notes", "search"]) { Variant = "local" };
+        var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("2.0.0", new string('b', 64)), ["notes", "history"]) { Variant = "remote" };
+        PackIdentity secondPack = new("fixtures", "other-notes");
         var actorA = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var actorB = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var scopeA = ResourceScopeRef.Workspace(actorA.WorkspaceId);
@@ -93,6 +94,8 @@ public sealed class PackDeploymentStorageTests
                 await AssertIssueAsync("pack_deployment_attempt_in_progress", () => deployments.BeginAsync(scopeA, pack, upgrade, started.ETag, token));
                 await AssertIssueAsync("pack_deployment_admission_conflict", () => deployments.BeginAsync(scopeA, pack,
                     first with { EnabledProfiles = ["notes"] }, null, token));
+                await AssertIssueAsync("pack_deployment_admission_conflict", () => deployments.BeginAsync(scopeA, pack,
+                    first with { Variant = "Local" }, null, token));
                 await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => deployments.GetAsync(scopeB, pack, token));
                 await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => deployments.BeginAsync(scopeB, pack, first, null, token));
 
@@ -112,6 +115,7 @@ public sealed class PackDeploymentStorageTests
                 Assert.IsNotNull(activated.Value.Definition.Active);
                 original = activated.Value.Definition.Active;
                 Assert.AreEqual(first.Release, original.Release);
+                Assert.AreEqual(first.Variant, original.Variant);
                 Assert.AreEqual(first.ApplicationId, original.ApplicationId);
                 Assert.AreEqual(clock.GetUtcNow(), original.ActivatedAt);
                 Assert.AreEqual(ownedA, original.Profiles.Single(value => value.Deployment == notes).ManagedInventory.Single().Native);
@@ -141,6 +145,13 @@ public sealed class PackDeploymentStorageTests
                 Assert.AreEqual(original.ApplicationId, failed.Value.Definition.Active?.ApplicationId);
                 await AssertIssueAsync("pack_deployment_attempt_finished", () => deployments.FinishAsync(scopeA, pack,
                     upgrade.ApplicationId, PackDeploymentAttemptStatus.Succeeded, failed.ETag, token));
+                var legacy = await deployments.BeginAsync(scopeA, secondPack,
+                    first with { ApplicationId = Guid.NewGuid(), EnabledProfiles = ["notes"], Variant = null }, null, token);
+                var legacyActive = await deployments.FinishAsync(scopeA, secondPack, legacy.Value.Definition.LatestAttempt.ApplicationId,
+                    PackDeploymentAttemptStatus.Succeeded, legacy.ETag, token);
+                var json = JsonSerializer.SerializeToElement(legacyActive.Value.Definition, JsonSerializerOptions.Web);
+                Assert.IsFalse(json.GetProperty("latestAttempt").TryGetProperty("variant", out _));
+                Assert.IsFalse(json.GetProperty("active").TryGetProperty("variant", out _));
             }
 
             using (context.Push(actorB))
@@ -175,6 +186,45 @@ public sealed class PackDeploymentStorageTests
             CollectionAssert.AreEqual(original.Profiles.SelectMany(value => value.BorrowedReferences).ToArray(), active.Profiles.SelectMany(value => value.BorrowedReferences).ToArray());
             Assert.AreEqual(upgrade.ApplicationId, stored.Value.Definition.LatestAttempt.ApplicationId);
             Assert.AreEqual(partial, stored.Value.Definition.LatestAttempt.Effects.Single());
+
+            var historyPage = await tracker.ListInventoryAsync(scopeA, 1, null, token);
+            var failedProfile = historyPage.Items.Single();
+            Assert.AreEqual(historyProfile, failedProfile.Deployment.Uid);
+            Assert.AreEqual(scopeA, failedProfile.Target);
+            Assert.AreEqual(uidA, failedProfile.InstallationUid);
+            Assert.IsNull(failedProfile.ActiveRelease);
+            Assert.AreEqual(upgrade.Variant, failedProfile.LatestAttempt?.Variant);
+            Assert.AreEqual(PackDeploymentAttemptStatus.Failed, failedProfile.LatestAttempt?.Status);
+            Assert.IsNotNull(historyPage.Next);
+            var notesPage = await tracker.ListInventoryAsync(scopeA, 2, historyPage.Next, token);
+            CollectionAssert.AreEqual(new[] { "notes", "search" }, notesPage.Items.Select(row => row.Deployment.Profile).ToArray());
+            Assert.IsTrue(notesPage.Items.All(row => row.InstallationUid == uidA && row.ActiveVariant == first.Variant));
+            Assert.AreEqual(first.Release, notesPage.Items[0].ActiveRelease);
+            Assert.AreEqual(upgrade.Release, notesPage.Items[0].LatestAttempt?.Release);
+            Assert.IsNull(notesPage.Items[1].LatestAttempt);
+            Assert.IsNotNull(notesPage.Next);
+            var lastPage = await tracker.ListInventoryAsync(scopeA, 2, notesPage.Next, token);
+            Assert.AreEqual(secondPack, lastPage.Items.Single().Identity);
+            Assert.AreEqual(first.Release, lastPage.Items.Single().ActiveRelease);
+            Assert.IsNull(lastPage.Items.Single().ActiveVariant);
+            Assert.IsNull(lastPage.Items.Single().LatestAttempt?.Variant);
+            Assert.IsNull(lastPage.Next);
+
+            var partialInventory = await tracker.GetInventoryAsync(scopeA, pack, historyProfile, token);
+            Assert.IsNotNull(partialInventory);
+            Assert.AreEqual(partial.Resource.Native.Uid, partialInventory.PartialEffects.Single().Resource.Uid);
+            Assert.IsEmpty(partialInventory.ManagedInventory);
+            var managedInventory = await tracker.GetInventoryAsync(scopeA, pack, notesPage.Items[0].Deployment.Uid, token);
+            Assert.IsNotNull(managedInventory);
+            Assert.AreEqual(scopeA, managedInventory.ManagedInventory.Single().Owner);
+            Assert.IsEmpty(managedInventory.PartialEffects);
+            var inheritedInventory = await tracker.GetInventoryAsync(scopeA, pack, notesPage.Items[1].Deployment.Uid, token);
+            Assert.IsNotNull(inheritedInventory);
+            Assert.AreEqual(ResourceScopeRef.Tenant(actorA.TenantId), inheritedInventory.BorrowedReferences.Single().Owner);
+            Assert.IsNull(await tracker.GetInventoryAsync(scopeA, secondPack, historyProfile, token));
+            await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => tracker.ListInventoryAsync(scopeB, 20, null, token));
+            await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => tracker.GetInventoryAsync(scopeB, pack, historyProfile, token));
+            await AssertIssueAsync("pack_deployment_page_invalid", () => tracker.ListInventoryAsync(scopeA, 101, null, token));
             var retry = await tracker.BeginAsync(scopeA, pack, upgrade with { ApplicationId = Guid.NewGuid() }, stored.ETag, token);
             Assert.AreEqual(historyProfile, retry.Value.Definition.LatestAttempt.Profiles.Single(value => value.Profile == "history").Uid);
             Assert.IsEmpty(retry.Value.Definition.LatestAttempt.Effects);
@@ -206,9 +256,17 @@ public sealed class PackDeploymentStorageTests
             Assert.AreEqual(uidB, untouched.Value.Uid);
             Assert.AreEqual(retainedB.ETag, untouched.ETag);
             Assert.AreEqual(first.Release, untouched.Value.Definition.Active?.Release);
+            var independent = await tracker.ListInventoryAsync(scopeB, 20, null, token);
+            Assert.HasCount(2, independent.Items);
+            Assert.IsTrue(independent.Items.All(row => row.InstallationUid == uidB && row.Target == scopeB));
+            Assert.IsNull(await tracker.GetInventoryAsync(scopeB, pack, historyProfile, token));
         }
         using (reopenedContext.Push(actorA with { PrincipalId = Guid.NewGuid() }))
+        {
             await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => tracker.GetAsync(scopeA, pack, token));
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => tracker.ListInventoryAsync(scopeA, 20, null, token));
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => tracker.GetInventoryAsync(scopeA, pack, historyProfile, token));
+        }
     }
 
     private static PackDeploymentEffect Effect(PackProfileDeployment profile, PackDeploymentEffectKind kind, ResourceIdentitySnapshot native) =>

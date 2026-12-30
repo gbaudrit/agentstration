@@ -63,4 +63,35 @@
   <data name="Binding.KnowledgeBinding" xml:space="preserve"><value>Knowledge binding</value></data>
   <data name="Binding.StoreProfile" xml:space="preserve"><value>Store profile</value></data>
   <data name="NoBindingTarget" xml:space="preserve"><value>No available target in this scope</value></data>
+<data name="Deployments.Title"><value>Deployments</value></data>
+<data name="Deployments.DetailTitle"><value>Pack deployment</value></data>
+<data name="Deployments.Empty"><value>No Pack deployments</value></data>
+<data name="Deployments.EmptyHelp"><value>Approved Pack applications for this workspace appear here.</value></data>
+<data name="Deployments.Profile"><value>Profile</value></data>
+<data name="Deployments.OpenProfile"><value>Open {1} in {0}</value></data>
+<data name="Deployments.Target"><value>Target workspace</value></data>
+<data name="Deployments.ActiveRelease"><value>Active deployment</value></data>
+<data name="Deployments.ActiveVersion"><value>Active version</value></data>
+<data name="Deployments.ActiveVariant"><value>Active variant</value></data>
+<data name="Deployments.UnrecordedVariant"><value>No variant recorded</value></data>
+<data name="Deployments.NotActive"><value>No active version</value></data>
+<data name="Deployments.LatestAttempt"><value>Latest attempt</value></data>
+<data name="Deployments.NoAttempt"><value>Profile absent from the latest attempt</value></data>
+<data name="Deployments.AttemptedAt"><value>Attempt date</value></data>
+<data name="Deployments.AttemptVariant"><value>Attempted variant</value></data>
+<data name="Deployments.Status.Running"><value>In progress</value></data>
+<data name="Deployments.Status.Succeeded"><value>Succeeded</value></data>
+<data name="Deployments.Status.Failed"><value>Failed</value></data>
+<data name="Deployments.History"><value>Open application history</value></data>
+<data name="Deployments.Managed"><value>Managed resources</value></data>
+<data name="Deployments.Borrowed"><value>Borrowed dependencies</value></data>
+<data name="Deployments.Partial"><value>Partial effects</value></data>
+<data name="Deployments.NoManaged"><value>No managed resources in the active release.</value></data>
+<data name="Deployments.NoBorrowed"><value>No borrowed dependencies in the active release.</value></data>
+<data name="Deployments.NoPartial"><value>No partial effects in the latest attempt.</value></data>
+<data name="Deployments.ManagedEffect"><value>Managed resource</value></data>
+<data name="Deployments.BorrowedEffect"><value>Borrowed dependency</value></data>
+<data name="Deployments.Inherited"><value>Inherited</value></data>
+<data name="Deployments.NativeVersion"><value>Version {0}</value></data>
+<data name="Deployments.NativeGeneration"><value>Generation {0}</value></data>
 </root>

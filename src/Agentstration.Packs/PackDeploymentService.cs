@@ -5,7 +5,7 @@ using Agentstration.Resources;
 namespace Agentstration.Packs;
 
 /// <summary>Tracks the exact deployment effects reported by an approved Bootstrap application.</summary>
-public sealed class PackDeploymentService(
+public sealed partial class PackDeploymentService(
     IResourceStore store,
     IResourceScopeOperations scopes,
     DescendantResourceUseAuthorizer scopeAccess,
@@ -31,6 +31,8 @@ public sealed class PackDeploymentService(
         var names = NormalizeProfiles(admission.EnabledProfiles);
         if (admission.ApplicationId == Guid.Empty || !IsSha256(admission.Release.ArchiveSha256))
             throw Invalid("pack_deployment_admission_invalid", "An exact Pack release and approved application ID are required.");
+        if (admission.Variant is { } variant && !IsSelectionName(variant))
+            throw Invalid("pack_deployment_variant_invalid", "The approved Pack variant must name one declared variant.");
         PackAuthoringService.ValidateCoordinate(identity.Publisher, identity.Name, admission.Release.Version);
 
         return scopes.WriteAsync(address.Kind, target, AuthorizationPermissions.ResourcesWrite, async token =>
@@ -60,7 +62,7 @@ public sealed class PackDeploymentService(
                 enabled.Add(profile);
             }
             var attempt = new PackDeploymentAttempt(admission.ApplicationId, admission.Release, enabled.ToArray(),
-                timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, []);
+                timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, []) { Variant = admission.Variant };
             var next = new PackDeploymentProperties(identity, registry.Values.OrderBy(profile => profile.Profile, StringComparer.Ordinal).ToArray(),
                 previous?.Active, attempt);
             try { return await SaveAsync(address, current, next, token); }
@@ -146,10 +148,16 @@ public sealed class PackDeploymentService(
         ScopedResourceAddress address, PackIdentity identity, CancellationToken cancellationToken)
     {
         var stored = await store.GetExactAsync<PackDeploymentResource>(address, cancellationToken);
-        if (stored is not null && (stored.Value.Definition.Identity != identity || stored.Value.ScopeRef != address.ScopeRef
-            || stored.Value.Governance.ManagedBy != Authority.ManagedBy || stored.Value.Governance.Origin != Authority.Origin))
-            throw Invalid("pack_deployment_ownership_mismatch", "The deployment record is not owned by the Pack deployment service.");
+        if (stored is not null) RequireOwned(stored.Value, address, identity);
         return stored;
+    }
+
+    private static void RequireOwned(PackDeploymentResource resource, ScopedResourceAddress address, PackIdentity identity)
+    {
+        if (resource.Definition.Identity != identity || resource.ScopeRef != address.ScopeRef || resource.Metadata.Name != address.Name
+            || resource.Metadata.Namespace != address.Namespace || resource.Governance.ManagedBy != Authority.ManagedBy
+            || resource.Governance.Origin != Authority.Origin)
+            throw Invalid("pack_deployment_ownership_mismatch", "The deployment record is not owned by the Pack deployment service.");
     }
 
     private async Task<PackDeploymentEffect> ValidateEffectAsync(PackDeploymentEffect effect, ResourceScopeRef target,
@@ -206,15 +214,16 @@ public sealed class PackDeploymentService(
                 effects.Where(effect => effect.Kind == PackDeploymentEffectKind.Managed).Select(effect => effect.Resource).ToArray(),
                 effects.Where(effect => effect.Kind == PackDeploymentEffectKind.Borrowed).Select(effect => effect.Resource).ToArray());
         }).ToArray();
-        return new(attempt.ApplicationId, attempt.Release, completed, profiles);
+        return new(attempt.ApplicationId, attempt.Release, completed, profiles) { Variant = attempt.Variant };
     }
 
     private static StoredResource<PackDeploymentResource>? ReplayAdmission(StoredResource<PackDeploymentResource>? current,
         PackDeploymentAdmission admission, IReadOnlyList<string> names)
     {
         if (current?.Value.Definition.LatestAttempt is not { } attempt || attempt.ApplicationId != admission.ApplicationId) return null;
-        if (attempt.Release != admission.Release || !attempt.Profiles.Select(profile => profile.Profile).SequenceEqual(names, StringComparer.Ordinal))
-            throw Invalid("pack_deployment_admission_conflict", "The application ID already has a different approved Pack release or profile set.");
+        if (attempt.Release != admission.Release || attempt.Variant != admission.Variant
+            || !attempt.Profiles.Select(profile => profile.Profile).SequenceEqual(names, StringComparer.Ordinal))
+            throw Invalid("pack_deployment_admission_conflict", "The application ID already has a different approved Pack release, profile set or variant.");
         return current;
     }
 
@@ -235,8 +244,7 @@ public sealed class PackDeploymentService(
 
     private static string[] NormalizeProfiles(IReadOnlyList<string>? profiles)
     {
-        if (profiles is null || profiles.Any(name => string.IsNullOrWhiteSpace(name) || name != name.Trim()
-            || name is "." or ".." || name.Any(character => char.IsControl(character) || character is '/' or '\\')))
+        if (profiles is null || profiles.Any(name => !IsSelectionName(name)))
             throw Invalid("pack_deployment_profile_invalid", "Each enabled Pack profile must name one declared profile.");
         var names = profiles.Order(StringComparer.Ordinal).Distinct(StringComparer.Ordinal).ToArray();
         if (names.Length != profiles.Count)
@@ -244,14 +252,22 @@ public sealed class PackDeploymentService(
         return names;
     }
 
+    private static bool IsSelectionName(string? name) => !string.IsNullOrWhiteSpace(name) && name == name.Trim()
+        && name is not ("." or "..") && !name.Any(character => char.IsControl(character) || character is '/' or '\\');
+
     private static ScopedResourceAddress Address(ResourceScopeRef target, PackIdentity identity)
     {
-        if (target.Kind != ResourceScopeKind.Workspace)
-            throw new ResourceScopePolicyException("Choose an exact Workspace for the Pack deployment.");
+        RequireWorkspace(target);
         if (string.IsNullOrWhiteSpace(identity.Publisher) || string.IsNullOrWhiteSpace(identity.Name)
             || identity.Publisher.Length > 60 || identity.Name.Length > 60)
             throw Invalid("pack_deployment_identity_invalid", "An exact Pack publisher and name are required.");
         return new(target, ResourceNamespace.Default, PackDeploymentResource.ResourceKind, identity.ResourceName);
+    }
+
+    private static void RequireWorkspace(ResourceScopeRef target)
+    {
+        if (target.Kind != ResourceScopeKind.Workspace)
+            throw new ResourceScopePolicyException("Choose an exact Workspace for the Pack deployment.");
     }
 
     private static PackValidationException Invalid(string code, string message) => new(code, message);

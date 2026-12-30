@@ -8,7 +8,11 @@ namespace Agentstration.Packs.Contracts;
 public sealed record PackDeploymentRelease(string Version, string ArchiveSha256);
 
 /// <summary>The full enabled profile set and exact release from one approved Bootstrap application.</summary>
-public sealed record PackDeploymentAdmission(Guid ApplicationId, PackDeploymentRelease Release, IReadOnlyList<string> EnabledProfiles);
+public sealed record PackDeploymentAdmission(Guid ApplicationId, PackDeploymentRelease Release, IReadOnlyList<string> EnabledProfiles)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Variant { get; init; }
+}
 
 public sealed record PackProfileDeployment(Guid Uid, string Profile);
 
@@ -34,13 +38,21 @@ public enum PackDeploymentAttemptStatus
 
 public sealed record PackDeploymentAttempt(
     Guid ApplicationId, PackDeploymentRelease Release, IReadOnlyList<PackProfileDeployment> Profiles, DateTimeOffset StartedAt,
-    PackDeploymentAttemptStatus Status, DateTimeOffset? CompletedAt, IReadOnlyList<PackDeploymentEffect> Effects);
+    PackDeploymentAttemptStatus Status, DateTimeOffset? CompletedAt, IReadOnlyList<PackDeploymentEffect> Effects)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Variant { get; init; }
+}
 
 public sealed record PackProfileDeploymentInventory(
     PackProfileDeployment Deployment, IReadOnlyList<PackDeployedResource> ManagedInventory, IReadOnlyList<PackDeployedResource> BorrowedReferences);
 
 public sealed record PackDeploymentActivation(
-    Guid ApplicationId, PackDeploymentRelease Release, DateTimeOffset ActivatedAt, IReadOnlyList<PackProfileDeploymentInventory> Profiles);
+    Guid ApplicationId, PackDeploymentRelease Release, DateTimeOffset ActivatedAt, IReadOnlyList<PackProfileDeploymentInventory> Profiles)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Variant { get; init; }
+}
 
 public sealed record PackDeploymentProperties(
     PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt);
