@@ -3,7 +3,6 @@ using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
-using NativeGraph = Agentstration.ResourceGraph.ResourceGraph;
 
 namespace Agentstration.Web.Hosting;
 
@@ -81,8 +80,9 @@ public sealed partial class DeclarativeBootstrapService
             await BootstrapVariantSelection.ValidateCapabilitiesAsync(loaded.Profiles, document, address.ScopeRef, modelProfiles, cancellationToken);
             if (action.Kind != BootstrapDeclarativeActionKind.Create || native.Disposition != BootstrapResourceDisposition.Create)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed");
-            var record = new ResourceBootstrapApplication(NativeGraph.Id(address), profile.Summary.Name, profile.Summary.Version ?? "1.0.0",
-                execution.ApplicationId, address.ScopeRef, source.Location);
+            var declaration = profile.UnitOnly ? null : profile.CompositionRevision;
+            var record = new ResourceBootstrapApplication(declaration is null ? string.Empty : BootstrapVersionHistory.DeclarativeProfileId(declaration),
+                declaration?.Profile ?? string.Empty, declaration?.Version ?? string.Empty, execution.ApplicationId, address.ScopeRef, source.Location);
             applicationScope = governance.PushBootstrap(record, (kind, ns, name, _) => kind == address.Kind && ns == address.Namespace && name == address.Name,
                 (_, _, _, _, _) => { });
             await ensureFence(cancellationToken);

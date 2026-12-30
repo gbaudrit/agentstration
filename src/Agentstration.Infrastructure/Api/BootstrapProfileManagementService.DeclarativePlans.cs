@@ -60,6 +60,8 @@ public sealed partial class BootstrapProfileManagementService
             var incoming = dependency.Edges.Where(edge => edge.TargetAddress == address).ToArray();
             var reasons = incoming.Select(ReasonFor).ToList();
             if (rootAddresses.Contains(address)) reasons.Add("selected");
+            if (pin.Catalog is null && proof.Profiles.Any(profile => profile.Profile == row.Profile))
+                reasons.Add("profile:" + row.Profile);
             reasons.AddRange(proof.Profiles.Where(profile => pin.Catalog is not null && profile.UnitRoots.Any(unit => unit.Pin == pin.Catalog))
                 .Select(profile => "profile:" + profile.Profile));
             var prerequisites = dependency.Edges.Where(edge => edge.Consumer == address && edge.OrdersApplication && edge.TargetAddress is not null)

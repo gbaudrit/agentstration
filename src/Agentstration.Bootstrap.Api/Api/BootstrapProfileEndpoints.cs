@@ -68,6 +68,9 @@ public static class BootstrapProfileEndpoints
         group.MapGet("/applied-profiles/{profileId}/versions/{version}/applications", ListScopedHistoryAsync)
             .Produces<IReadOnlyList<ScopedBootstrapApplication>>().ProducesProblem(400)
             .WithSummary("List the applications of an exact Bootstrap version at one scope");
+        group.MapGet("/scoped-applications", FindDeclarativeHistoryAsync)
+            .Produces<IReadOnlyList<ScopedBootstrapApplication>>().ProducesProblem(400)
+            .WithSummary("Find scoped Bootstrap applications that reference an exact resource or extension registration");
         group.MapGet("/scoped-applications/{id:guid}", GetScopedApplicationAsync)
             .Produces<ScopedBootstrapApplication>().Produces(404).ProducesProblem(400)
             .WithSummary("Get a Bootstrap application by its exact scope and identifier");
@@ -100,6 +103,15 @@ public static class BootstrapProfileEndpoints
         if (!ResourceScopeRef.TryParse(scope, out var exactScope))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "bootstrap_scope_invalid");
         return Results.Ok(await history.ListHistoryAsync(exactScope, profileId, version, token));
+    }
+
+    private static async Task<IResult> FindDeclarativeHistoryAsync(string scope, Guid? resourceUid, Guid? extensionRegistrationUid,
+        IBootstrapVersionHistory history, CancellationToken cancellationToken)
+    {
+        if (!ResourceScopeRef.TryParse(scope, out var exactScope))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "bootstrap_scope_invalid");
+        return await ExecuteAsync(async () => Results.Ok(await history.FindDeclarationsAsync(exactScope,
+            new(resourceUid, extensionRegistrationUid), cancellationToken)));
     }
 
     private static async Task<IResult> GetScopedApplicationAsync(Guid id, string scope,

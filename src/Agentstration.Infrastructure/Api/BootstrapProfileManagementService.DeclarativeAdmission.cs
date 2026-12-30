@@ -25,7 +25,7 @@ public sealed partial class BootstrapProfileManagementService
         };
         var applicationId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{owner.Value}/{requestId:N}")).AsSpan(0, 16));
         var name = applicationId.ToString("N");
-        if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, cancellationToken) is { } prior)
+        if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, request.SupersedesApplicationId, cancellationToken) is { } prior)
             return prior;
 
         var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings,
@@ -37,6 +37,9 @@ public sealed partial class BootstrapProfileManagementService
         };
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         var preview = await PreviewAsync(selection, actor, cancellationToken);
+        if (selection.Inputs?.Any(input => !preview.Inputs.Any(declaration =>
+                declaration.Profile == input.Profile && declaration.Configuration == input.Configuration)) == true)
+            throw new DeclarativeBootstrapException("bootstrap_input_selection_invalid");
         var plan = preview.DeclarativePlan ?? throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         var approved = BootstrapDeclarativeJournal.Approve(applicationId, plan, request.ExpectedDigest, actor);
         var approvedOwner = plan.Target.ExistingScope ?? (plan.Target.PlannedWorkspace is { } planned
@@ -46,9 +49,11 @@ public sealed partial class BootstrapProfileManagementService
         await applicationLock.Admission.WaitAsync(cancellationToken);
         try
         {
-            if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, cancellationToken) is { } duplicate)
+            if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, request.SupersedesApplicationId, cancellationToken) is { } duplicate)
                 return duplicate;
             using var system = scopes.PushSystem();
+            if (request.SupersedesApplicationId is { } previousId)
+                await RequirePriorDeclarationAsync(owner, request.Target?.TenantId, previousId, approved.ApprovedPlan, cancellationToken);
             var applications = await store.ListAllAsync<BootstrapApplicationResource>(BootstrapKinds.BootstrapApplication, cancellationToken);
             if (applications.Count(application => application.Value.Definition.Status == BootstrapApplicationStatus.Running) >= 16)
                 throw new DeclarativeBootstrapException("bootstrap_application_queue_full");
@@ -74,13 +79,14 @@ public sealed partial class BootstrapProfileManagementService
                     Selection = selection with { DeclarativePlanOptions = selection.DeclarativePlanOptions! with { PlannedWorkspace = plan.Target.PlannedWorkspace } },
                     RequestIds = [requestId],
                     RequestFingerprint = plan.Fingerprint,
-                    DeclarativeExecution = approved
+                    DeclarativeExecution = approved,
+                    SupersedesApplicationId = request.SupersedesApplicationId
                 }
             };
             try { return (await store.PutExactAsync(owner, resource, null, true, cancellationToken)).Value; }
             catch (ResourceConcurrencyException)
             {
-                if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, cancellationToken) is { } concurrent)
+                if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, request.SupersedesApplicationId, cancellationToken) is { } concurrent)
                     return concurrent;
                 throw;
             }
@@ -88,13 +94,36 @@ public sealed partial class BootstrapProfileManagementService
         finally { applicationLock.Admission.Release(); }
     }
 
-    private async Task<BootstrapApplicationResource?> FindDeclarativeApplicationAsync(ResourceScopeRef owner, string name, string expectedFingerprint, Guid actor,
-        CancellationToken cancellationToken)
+    private async Task RequirePriorDeclarationAsync(ResourceScopeRef owner, Guid? tenantId, Guid previousId,
+        BootstrapDeclarativePlan approved, CancellationToken cancellationToken)
+    {
+        var previousName = previousId.ToString("N");
+        var saved = await store.GetExactAsync<BootstrapApplicationResource>(
+            new(owner, ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, previousName), cancellationToken);
+        if (saved is null && owner.Kind == ResourceScopeKind.Workspace && tenantId is { } tenant)
+            saved = await store.GetExactAsync<BootstrapApplicationResource>(
+                new(ResourceScopeRef.Tenant(tenant), ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, previousName), cancellationToken);
+
+        var current = saved?.Value;
+        var prior = current?.Definition.DeclarativeExecution;
+        if (prior is null || prior.ApplicationId != previousId || prior.ApprovedPlan.ActorPrincipalId != approved.ActorPrincipalId
+            || current!.Definition.Status == BootstrapApplicationStatus.Running
+            || (prior.CreatedWorkspace?.WorkspaceId is { } workspace
+                ? approved.Target.ExistingScope != ResourceScopeRef.Workspace(workspace)
+                : prior.ApprovedPlan.Target != approved.Target))
+            throw new DeclarativeBootstrapException("bootstrap_prior_approval_unavailable");
+        if (prior.ApprovedPlan.Fingerprint == approved.Fingerprint)
+            throw new DeclarativeBootstrapException("bootstrap_resume_existing_approval");
+    }
+
+    private async Task<BootstrapApplicationResource?> FindDeclarativeApplicationAsync(ResourceScopeRef owner, string name,
+        string expectedFingerprint, Guid actor, Guid? supersedes, CancellationToken cancellationToken)
     {
         using var system = scopes.PushSystem();
         var existing = (await store.GetExactAsync<BootstrapApplicationResource>(new(owner, ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, name), cancellationToken))?.Value;
         if (existing is null) return null;
-        if (existing.Definition.ActorPrincipalId != actor || existing.Definition.DeclarativeExecution is not { } recorded
+        if (existing.Definition.ActorPrincipalId != actor || existing.Definition.SupersedesApplicationId != supersedes
+            || existing.Definition.DeclarativeExecution is not { } recorded
             || !string.Equals(recorded.ApprovedPlan.Fingerprint, expectedFingerprint, StringComparison.Ordinal))
             throw new DeclarativeBootstrapException("bootstrap_request_identity_conflict");
         return existing;
