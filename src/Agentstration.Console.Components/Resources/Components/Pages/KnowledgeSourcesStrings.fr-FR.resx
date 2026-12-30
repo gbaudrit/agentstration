@@ -146,6 +146,17 @@
   <data name="ProjectionElapsed" xml:space="preserve"><value>Durée : {0}</value></data>
   <data name="ProjectionRefreshUnavailable" xml:space="preserve"><value>Le suivi n’a pas pu être actualisé. Le traitement peut continuer ; réessayez l’actualisation.</value></data>
   <data name="ProjectionDisabled" xml:space="preserve"><value>Cette projection de données est désactivée. Activez-la avant de lancer une projection.</value></data>
+  <data name="ReadinessIssue.DataSourceProfileStale" xml:space="preserve"><value>Un profil de source de données associé à une liaison n’est plus à jour. Vérifiez la liaison.</value></data>
+  <data name="ReadinessIssue.DataSourceStale" xml:space="preserve"><value>Une source de données associée à une liaison n’est plus à jour ou est indisponible. Vérifiez la liaison.</value></data>
+  <data name="ReadinessIssue.BindingUnresolved" xml:space="preserve"><value>La liaison ne désigne pas une source de données précise. Vérifiez la liaison et enregistrez-la.</value></data>
+  <data name="ReadinessIssue.CompositionMissing" xml:space="preserve"><value>Aucune définition de la projection n’est prête à être exécutée. Vérifiez sa configuration et enregistrez-la.</value></data>
+  <data name="ReadinessIssue.CompositionInvalid" xml:space="preserve"><value>La composition ordonnée des Flows est indisponible ou incompatible. Vérifiez sa configuration.</value></data>
+  <data name="ReadinessIssue.FlowStale" xml:space="preserve"><value>Une version de Flow référencée n’est plus à jour ou est indisponible.</value></data>
+  <data name="ReadinessIssue.FlowScopeMissing" xml:space="preserve"><value>Le périmètre propriétaire d’un Flow référencé n’a pas pu être déterminé.</value></data>
+  <data name="ReadinessIssue.TargetMissing" xml:space="preserve"><value>La cible d’acquisition sélectionnée est indisponible.</value></data>
+  <data name="ReadinessIssue.TargetMismatch" xml:space="preserve"><value>La cible d’acquisition sélectionnée appartient à une autre source de données.</value></data>
+  <data name="ReadinessIssue.TargetDisabled" xml:space="preserve"><value>La cible d’acquisition sélectionnée est désactivée.</value></data>
+  <data name="ReadinessIssue.TargetStale" xml:space="preserve"><value>La cible d’acquisition sélectionnée n’est plus à jour. Vérifiez la cible.</value></data>
   <data name="ProjectionAcquisitionMissing" xml:space="preserve"><value>Aucune acquisition correspondante. Lancez une acquisition sur la source de données liée, puis relancez la projection.</value></data>
   <data name="ProjectionAcquisitionEmpty" xml:space="preserve"><value>L’acquisition ne contient aucun contenu publiable. Vérifiez la sortie de la source de données avant de relancer la projection.</value></data>
   <data name="ProjectionAcquisitionRefreshFailed" xml:space="preserve"><value>L’actualisation de l’acquisition requise a échoué. Vérifiez la source de données liée avant de relancer la projection.</value></data>

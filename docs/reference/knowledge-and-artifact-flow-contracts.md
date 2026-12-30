@@ -166,6 +166,16 @@ validated output schema. Artifact processing and Snapshot publication preserve
 concrete evidence after validating content. See
 [effective data contracts](artifact-transformations.md#effective-data-contracts).
 
+## Projection readiness
+
+`GET /api/projections/{name}/readiness` keeps the diagnostic text in `issues`
+and in each input's `dataSources[].issue`. When available, `issueCodes` pairs
+stable reason codes with the top-level messages by index. A null entry means
+that a message has no code. Each input can also include an `issueCode`.
+Clients can localize recognized codes and fall back to the original text for
+unknown codes or older responses. These fields contain codes only and use the
+same access checks as the existing readiness response.
+
 ## Asynchronous projection launch
 
 `POST /api/projections/{name}/runs` returns `202 Accepted`, the durable

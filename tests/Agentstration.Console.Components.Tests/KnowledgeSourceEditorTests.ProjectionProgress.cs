@@ -81,6 +81,65 @@ public sealed partial class KnowledgeSourceEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "A pinned Data Source profile is out of date. Review the binding.")]
+    [DataRow("fr-FR", "Un profil de source de données associé à une liaison n’est plus à jour. Vérifiez la liaison.")]
+    public async Task ProjectionOverviewLocalizesReadinessCodesAndPreservesUnmappedDiagnostics(string language, string localized)
+    {
+        using var culture = new TestCultureScope(language);
+        const string stale = "Pinned Data Source Profile dependency for binding 'reference' is stale.";
+        const string staleCode = "knowledge_projection_data_source_profile_stale";
+        const string unknown = "The provider reported a new condition.";
+        const string legacy = "Readiness details from an older server.";
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source)
+        {
+            ReadinessOverride = new(false, true, null, [unknown, stale, legacy],
+                DataSources:
+                [
+                    new("reference", null, null, false, stale, null) { IssueCode = staleCode },
+                    new("provider", null, null, false, unknown, null) { IssueCode = "provider_condition_new" },
+                    new("older", null, null, false, legacy, null)
+                ])
+            {
+                IssueCodes = ["provider_condition_new", staleCode, null]
+            }
+        };
+        await using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+
+        Assert.AreEqual($"{unknown} · {localized} · {legacy}", rendered.WaitForElement(".metric-card small").TextContent.Trim());
+        var bindings = rendered.Find("[data-testid=knowledge-input-bindings]");
+        foreach (var expected in new[] { localized, unknown, legacy })
+            Assert.Contains(expected, bindings.TextContent);
+        Assert.DoesNotContain(stale, bindings.TextContent);
+        Assert.DoesNotContain(staleCode, rendered.Markup);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ProjectionOverviewKeepsOriginalTextWhenSummaryCodesAreMissingOrMisaligned(bool misaligned)
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        const string first = "Original readiness diagnostic.";
+        const string second = "Another readiness diagnostic.";
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source)
+        {
+            ReadinessOverride = new(false, true, null, [first, second],
+                DataSources: [new("reference", null, null, false, second, null)])
+            {
+                IssueCodes = misaligned ? ["knowledge_projection_data_source_profile_stale"] : []
+            }
+        };
+        await using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+
+        Assert.AreEqual($"{first} · {second}", rendered.WaitForElement(".metric-card small").TextContent.Trim());
+        Assert.Contains(second, rendered.Find("[data-testid=knowledge-input-bindings]").TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "No matching acquisition", "no publishable content")]
     [DataRow("fr-FR", "Aucune acquisition correspondante", "aucun contenu publiable")]
     public async Task ProjectionLocalizesAcquisitionFailuresAndPreservesReferences(string language, string missing, string empty)

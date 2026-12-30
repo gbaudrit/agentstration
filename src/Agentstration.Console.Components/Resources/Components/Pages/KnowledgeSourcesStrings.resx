@@ -146,6 +146,17 @@
   <data name="ProjectionElapsed" xml:space="preserve"><value>Elapsed: {0}</value></data>
   <data name="ProjectionRefreshUnavailable" xml:space="preserve"><value>Progress could not be refreshed. Processing may still continue; try refreshing again.</value></data>
   <data name="ProjectionDisabled" xml:space="preserve"><value>This Data Projection is disabled. Enable it before starting a projection.</value></data>
+  <data name="ReadinessIssue.DataSourceProfileStale" xml:space="preserve"><value>A pinned Data Source profile is out of date. Review the binding.</value></data>
+  <data name="ReadinessIssue.DataSourceStale" xml:space="preserve"><value>A pinned Data Source is out of date or unavailable. Review the binding.</value></data>
+  <data name="ReadinessIssue.BindingUnresolved" xml:space="preserve"><value>The binding does not reference an exact Data Source. Verify and save the binding.</value></data>
+  <data name="ReadinessIssue.CompositionMissing" xml:space="preserve"><value>The Projection has no resolved definition to run. Review and save its configuration.</value></data>
+  <data name="ReadinessIssue.CompositionInvalid" xml:space="preserve"><value>The ordered Flow composition is unavailable or incompatible. Review its configuration.</value></data>
+  <data name="ReadinessIssue.FlowStale" xml:space="preserve"><value>A pinned Flow version is out of date or unavailable.</value></data>
+  <data name="ReadinessIssue.FlowScopeMissing" xml:space="preserve"><value>A pinned Flow has no resolved ownership scope.</value></data>
+  <data name="ReadinessIssue.TargetMissing" xml:space="preserve"><value>The selected acquisition target is unavailable.</value></data>
+  <data name="ReadinessIssue.TargetMismatch" xml:space="preserve"><value>The selected acquisition target belongs to another Data Source.</value></data>
+  <data name="ReadinessIssue.TargetDisabled" xml:space="preserve"><value>The selected acquisition target is disabled.</value></data>
+  <data name="ReadinessIssue.TargetStale" xml:space="preserve"><value>The selected acquisition target is out of date. Review the target.</value></data>
   <data name="ProjectionAcquisitionMissing" xml:space="preserve"><value>No matching acquisition was found. Run an acquisition on the linked Data Source, then retry the projection.</value></data>
   <data name="ProjectionAcquisitionEmpty" xml:space="preserve"><value>The acquisition has no publishable content. Check the Data Source output before retrying the projection.</value></data>
   <data name="ProjectionAcquisitionRefreshFailed" xml:space="preserve"><value>The required acquisition refresh failed. Check the linked Data Source before retrying the projection.</value></data>
