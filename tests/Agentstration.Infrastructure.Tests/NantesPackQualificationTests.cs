@@ -7,6 +7,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Web.Hosting;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -29,9 +30,10 @@ public sealed class NantesPackQualificationTests
     };
     private static readonly HashSet<string> ReferenceFields = new(StringComparer.Ordinal)
     {
-        "agent", "binding", "connectedService", "dataSource", "existingStore", "flow", "itemSchema", "knowledge",
-        "materialization", "modelProfile", "producer", "projectionFlow", "reference", "resource", "resourceRef",
-        "schema", "storage", "store", "target", "technicalAdaptation"
+        "agent", "binding", "connectedService", "dataSource", "engine", "existingStore", "flow", "function", "input",
+        "itemSchema", "knowledge", "materialization", "modelProfile", "output", "producer", "profile", "projectionFlow",
+        "provider", "reference", "resource", "resourceRef", "runtimeProfile", "schema", "storage", "store", "target",
+        "technicalAdaptation"
     };
     private const string MainRoot = "profiles/nantes/";
     private const string SecondRoot = "profiles/qualification-marker/";
@@ -40,7 +42,10 @@ public sealed class NantesPackQualificationTests
     public async Task OneVerifiedNantesArchiveContainsTheSameBusinessRootsForBothWorkspaceVariants()
     {
         var fixtures = Path.Combine(AppContext.BaseDirectory, "NantesPack");
-        var historical = ReadDirectory(Path.Combine(fixtures, "rss-2-0-complete"));
+        var historicalDirectory = Path.Combine(fixtures, "rss-2-0-complete");
+        var historicalProfile = ReadFile(Path.Combine(historicalDirectory, "profile.yaml")).Single();
+        Assert.AreEqual("1.1.0", historicalProfile.Definition.GetProperty("version").GetString());
+        var historical = ReadDirectory(historicalDirectory);
         Assert.HasCount(37, historical);
         var shared = historical.Where(resource => !External.ContainsKey((resource.Kind, resource.Metadata.Name))
             && resource.Kind != "ModelProfile").ToArray();
@@ -148,6 +153,16 @@ public sealed class NantesPackQualificationTests
         Assert.IsTrue(stored.Where(item => item.Kind == "Agent").All(agent =>
             !agent.Definition.GetProperty("modelProfile").TryGetProperty("scopeRef", out _)));
 
+        Assert.IsTrue(stored.All(document => BootstrapCompositionDependencyPlanner.Describe(document) is not null));
+        var discovered = stored.Where(document => document.Kind == "ConnectedServiceOperationDiscovery")
+            .SelectMany(document => BootstrapCompositionDependencyPlanner.Describe(document)!.Outputs).Select(output => output.Name).ToArray();
+        CollectionAssert.AreEquivalent(new[] { "rss", "alertes" }, discovered);
+        var binding = BootstrapCompositionDependencyPlanner.Describe(stored.Single(document =>
+            document.Kind == "DataSourceQueryExposure" && document.Metadata.Name == "rss-2-0-actualites"))!
+            .Requirements.Single().References.Single();
+        Assert.AreEqual("rss-2-0-actualites", binding.Resource.Name);
+        Assert.AreEqual(Identity.Namespace, binding.Resource.Namespace);
+
         var output = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_PACK_OUTPUT");
         if (!string.IsNullOrWhiteSpace(output))
             await File.WriteAllBytesAsync(output, zip.ToArray(), token);
@@ -190,6 +205,9 @@ public sealed class NantesPackQualificationTests
                 value["namespace"] = Identity.Namespace.Value;
                 value.Remove("scopeRef");
             }
+            else if (value["scopeRef"] is JsonValue scope && scope.GetValue<string>() == ResourceScopeRef.Instance.Value
+                && value["namespace"] is null)
+                value["namespace"] = ResourceNamespace.Default.Value;
         }
         foreach (var item in value.ToArray())
             if (item.Value is not null) Rebind(item.Value, item.Key, local);

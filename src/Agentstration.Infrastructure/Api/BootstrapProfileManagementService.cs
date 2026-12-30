@@ -41,7 +41,8 @@ public sealed partial class BootstrapProfileManagementService(
     IBootstrapWorkspaceDestinationService? workspaceDestinations = null,
     Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver? planDependencyReader = null,
     Agentstration.Flows.Application.FlowService? planFlows = null,
-    Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null) : IBootstrapProfileApiService
+    Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null,
+    IBootstrapExtensionReferenceResolver? planExtensionReferences = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

@@ -45,7 +45,8 @@ public sealed partial class BootstrapProfileManagementService
             }
             if (root.Publication.ManagementIntent == Agentstration.ResourceManagement.Contracts.ResourceManifestManagementIntent.ExtensionManaged)
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
-            var description = BootstrapCompositionDependencyPlanner.Describe(root.Document);
+            var prepared = await BootstrapCompositionDependencyPlanner.PrepareAsync(root.Document, tenant, planExtensionReferences, cancellationToken);
+            var description = BootstrapCompositionDependencyPlanner.Describe(prepared);
             if (description is null)
             {
                 issues.Add(new("bootstrap_plan_native_resource_unresolved", id));

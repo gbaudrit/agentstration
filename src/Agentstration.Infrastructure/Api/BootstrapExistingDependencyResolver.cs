@@ -1,6 +1,7 @@
 using System.Globalization;
 using Agentstration.Agents;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.Parameters;
@@ -10,6 +11,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets;
+using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Web.Hosting;
 
@@ -57,6 +59,26 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                     || !await descendantUse.CanUseAsync(address.ScopeRef, lookup.Consumer.ScopeRef, service.Value.Definition.UsePolicy, cancellationToken))
                     return null;
                 return await AuthorizedAsync(service, lookup, address, service.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken);
+            case ConnectedServiceResourceKinds.ConnectedService:
+                var connection = await store.GetExactAsync<ConnectedServiceResource>(address, cancellationToken);
+                return await AuthorizedAsync(connection, lookup, address, [], cancellationToken);
+            case ConnectedServiceResourceKinds.ConnectedServiceOperation:
+                var operation = await store.GetExactAsync<ConnectedServiceOperationResource>(address, cancellationToken);
+                return operation is { Value.Enabled: true }
+                    ? await AuthorizedAsync(operation, lookup, address, [], cancellationToken) : null;
+            case StorageResourceKinds.StorageType:
+                var storage = await store.GetExactAsync<StorageTypeResource>(address, cancellationToken);
+                if (storage is not { Value.Definition.Enabled: true }
+                    || !await descendantUse.CanUseAsync(address.ScopeRef, lookup.Consumer.ScopeRef, storage.Value.Definition.UsePolicy, cancellationToken))
+                    return null;
+                return await AuthorizedAsync(storage, lookup, address, storage.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken);
+            case FunctionResourceKinds.TransformationFunction:
+                var function = await store.GetExactAsync<TransformationFunctionResource>(address, cancellationToken);
+                return function is { Value.Definition.Enabled: true }
+                    ? await AuthorizedAsync(function, lookup, address, function.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken)
+                    : null;
+            case SecretResourceKinds.Vault:
+                return await AuthorizedAsync(await store.GetExactAsync<VaultResource>(address, cancellationToken), lookup, address, [], cancellationToken);
             case AgentResourceKinds.Agent:
                 var agent = await store.GetExactAsync<AgentResource>(address, cancellationToken);
                 if (agent is null) return null;
