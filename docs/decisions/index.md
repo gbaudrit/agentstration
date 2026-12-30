@@ -509,3 +509,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)
 
 363. [ADR-0363 — Unit manifest catalogs pin native resource content](0363-unit-manifest-catalogs-pin-native-resource-content.md)
+
+364. [ADR-0364 — Pack profile indexes pin explicit archive content](0364-pack-profile-indexes-pin-explicit-archive-content.md)

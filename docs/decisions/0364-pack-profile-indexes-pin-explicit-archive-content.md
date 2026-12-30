@@ -1,0 +1,43 @@
+# ADR-0364 — Pack profile indexes pin explicit archive content
+
+## Status
+
+Proposed
+
+## Context
+
+Pack archives can already list resources for direct installation through `definition.resources`. A Pack that distributes Bootstrap profiles needs an explicit immutable inventory for each profile, with independent profile versions and a separate distribution and application lifecycle. This is the index validation boundary of #2943 under the identity and authority decision in #2029.
+
+## Decision
+
+- An archive opts in with `definition.profiles`. Each entry specifies `name`, `namespace`, `version`, the descriptor `path`, and the ordered `resources` paths. Paths are relative to the ZIP root and must name the exact members. Each claimed file is a single UTF-8 JSON or YAML native document. The descriptor uses kind `BootstrapProfile` and declares the indexed name, namespace and `X.Y.Z` version. The underlying Bootstrap profile format governs its target scope and bindings.
+- The reader retains the publisher, Pack name and version, archive SHA-256, exact descriptor path and raw SHA-256, and the ordered native resource identities, paths and raw SHA-256 digests. It verifies duplicate profile identities, descriptor paths, and file and native resource claims within each profile. Multiple profiles may explicitly claim an identical resource file. Unclaimed attachments are counted toward archive limits and remain inert. A profile cannot select another profile, Pack, Pack installation or unit catalogue as a resource.
+- The archive reader caps compressed input at 17 MiB and retains the existing limits of 128 files, 4 MiB per file and 16 MiB expanded. The explicit index and its claimed documents also use the existing 1 MiB strict manifest limit. There are at most 256 descriptor and resource claims across the index. The ZIP reader bounds actual reads as well as advertised sizes.
+- Compare a candidate with trusted prior indexes before publication. An already published Pack publisher, name and version identify the exact archive bytes. A repeated profile namespace, name and version within the same Pack must retain the descriptor path and bytes and the ordered resource claims. This lets a new Pack version carry unchanged profiles alongside independently versioned changes. Byte differences count even when the parsed content is equivalent.
+- The verified profile index is separate from the existing flat installation resource list. Reading an archive assigns no management authority and performs no operational writes. Core admission owns authorization, management intent and native receipts. Authored resource dependencies continue to use the catalogue reference contract. #2944 owns verified profile exposure and fixed selections for older archives. #2946 owns reviewed imports and supplies the historical index at the publication boundary.
+
+## Example
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: Pack
+metadata:
+  publisher: example
+  name: operations
+  version: 3.0.0
+definition:
+  profiles:
+    - name: onboarding
+      namespace: example.operations
+      version: 2.0.0
+      path: profiles/onboarding/profile.yaml
+      resources:
+        - profiles/onboarding/10-parameter.yaml
+        - profiles/onboarding/20-flow.yaml
+    - name: maintenance
+      namespace: example.operations
+      version: 1.1.0
+      path: profiles/maintenance/profile.yaml
+      resources:
+        - profiles/maintenance/10-flow.yaml
+```
