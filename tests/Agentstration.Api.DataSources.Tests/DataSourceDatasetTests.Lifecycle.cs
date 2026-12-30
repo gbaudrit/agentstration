@@ -53,11 +53,11 @@ public sealed partial class DataSourceDatasetTests
             Definition = definition.Definition with
             { Dataset = definition.Definition.Dataset! with { Lifecycle = new() { TimeToLive = TimeSpan.FromHours(1) } } }
         }, default);
-        var management = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var management = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var knowledge = await management.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "ttl-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -69,7 +69,7 @@ public sealed partial class DataSourceDatasetTests
                 DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
             }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var first = await projections.StartAsync(id, new(), default);
@@ -168,7 +168,7 @@ public sealed partial class DataSourceDatasetTests
         public Task<StoragePublicationReference> PrepareRecordsAsync(StorageContentRequest target, string publicationId, IReadOnlyList<JsonElement> records,
             CancellationToken cancellationToken, DateTimeOffset? notAfter = null) => FailWrites && target.Consumer.Consumer.Kind == DataSourceResourceKinds.DataSource
             ? throw new StorageException("fixture_write_failed", "Synthetic refresh failure.")
-            : FailSnapshotWrites && target.Consumer.Consumer.Kind == KnowledgeResourceKinds.KnowledgeSource
+            : FailSnapshotWrites && target.Consumer.Consumer.Kind == KnowledgeResourceKinds.Projection
                 ? throw new StorageException("fixture_publication_failed", "Synthetic publication failure.")
                 : inner.PrepareRecordsAsync(target, publicationId, records, cancellationToken, notAfter);
         public Task<StoragePublicationReference> PrepareAsync(StorageContentRequest target, string publicationId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
@@ -223,10 +223,10 @@ public sealed partial class DataSourceDatasetTests
                 new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input), new("completed", FlowNodeKind.Output)], [new("input", "completed")], ["completed"]), Graph: graph), ResourceNamespace.Default, default);
             await flows.PublishVersionExactAsync(Owner, new("direct-artifact-transform"), "1.0.0", true, default);
         }
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "mixed-lifecycle" },
             ScopeRef = Owner,
             Definition = new()

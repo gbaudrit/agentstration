@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
-using Agentstration.DataSpaces;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -9,6 +8,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -25,11 +25,11 @@ public sealed partial class KnowledgeMetadataTests
         var alerts = ContributionInput("alertes", Guid.NewGuid());
         var news = ContributionInput("actualites", Guid.NewGuid());
         var scopeOperations = new Mock<IResourceScopeOperations>(MockBehavior.Loose);
-        scopeOperations.Setup(value => value.DefaultScopeRef(DataSpaceResourceKinds.DataSpace)).Returns(owner);
+        scopeOperations.Setup(value => value.DefaultScopeRef(StoreResourceKinds.Store)).Returns(owner);
         var policy = new Mock<IResourceAccessPolicyService>(MockBehavior.Loose);
-        var spaces = new DataSpaceService(f.Store, scopeOperations.Object, null!, null!, policy.Object, null!, [], f.Clock);
-        var validator = new DataSpacePublicationQuery(spaces, null!, new());
-        var gateway = new Mock<IDataSpacePublicationQuery>(MockBehavior.Loose);
+        var spaces = new StoreService(f.Store, scopeOperations.Object, null!, null!, policy.Object, null!, [], f.Clock);
+        var validator = new StorePublicationQuery(spaces, null!, new());
+        var gateway = new Mock<IStorePublicationQuery>(MockBehavior.Loose);
         var empty = JsonSerializer.SerializeToElement(new { });
         var alertArtifact = AddContributionModel(alerts, "titre", "debut", f.Snapshot.Artifacts[0]);
         var newsArtifact = AddContributionModel(news, "title", "publishedAt", f.Snapshot.Artifacts[1]);
@@ -84,7 +84,7 @@ public sealed partial class KnowledgeMetadataTests
             var detail = await access.DescribeAsync(f.Id, new("published-contributions", snapshot.Name, Input: selection.BindingName), default);
             var contribution = detail.Contributions.Single();
             Assert.AreEqual(selection, contribution.Selection);
-            Assert.AreEqual(artifact.Content!.DataSpace!.EntitySetUid, contribution.Publications.Single().EntitySetUid);
+            Assert.AreEqual(artifact.Content!.Store!.EntitySetUid, contribution.Publications.Single().EntitySetUid);
             var schema = contribution.RecordSchemas.Single().GetProperty("properties");
             Assert.IsTrue(schema.TryGetProperty(label, out _));
             Assert.IsFalse(schema.TryGetProperty(foreign, out _));
@@ -101,7 +101,7 @@ public sealed partial class KnowledgeMetadataTests
             Assert.Contains("$select", unknown.Message);
         }
         Assert.AreEqual(0, f.Store.Writes);
-        gateway.Verify(port => port.QueryAsync(It.IsAny<DataSpaceMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
+        gateway.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
             It.IsAny<StorageDocumentQuery>(), default, null), Times.Never());
 
         KnowledgeSnapshotArtifact AddContributionModel(KnowledgeProjectionInputEvidence input, string label, string date, KnowledgeSnapshotArtifact artifact)
@@ -113,34 +113,34 @@ public sealed partial class KnowledgeMetadataTests
                     "Container":{"$Kind":"EntityContainer","Records":{"$Collection":true,"$Type":"Fixture.Record"}}
                 }}
                 """);
-            var address = new ScopedResourceAddress(owner, ResourceNamespace.Default, DataSpaceResourceKinds.DataSpace, input.BindingName);
+            var address = new ScopedResourceAddress(owner, ResourceNamespace.Default, StoreResourceKinds.Store, input.BindingName);
             var content = artifact.Content!;
-            var publication = content.DataSpace! with
+            var publication = content.Store! with
             {
                 Address = address,
-                DataSpaceUid = Guid.NewGuid(),
+                StoreUid = Guid.NewGuid(),
                 ModelRevisionUid = Guid.NewGuid(),
                 EntitySetUid = Guid.NewGuid(),
                 ModelDigest = AscStructuredEvidence.Digest(model)
             };
-            var revision = new DataSpaceModelRevision(publication.ModelRevisionUid, "1.0.0",
+            var revision = new StoreModelRevision(publication.ModelRevisionUid, "1.0.0",
                 new("/model", "csdl-json", "4.01", model, publication.ModelDigest), [new(publication.EntitySetUid, "Records")], f.Clock.GetUtcNow());
-            f.Store.Add(new DataSpaceResource
+            f.Store.Add(new StoreResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = address.Kind,
                 Metadata = new() { Name = address.Name },
                 ScopeRef = owner,
-                Uid = publication.DataSpaceUid,
+                Uid = publication.StoreUid,
                 Generation = 1,
                 Definition = new(input.BindingName, content.Target.Storage),
                 ModelRevisions = [revision]
             });
-            policy.Setup(port => port.EvaluateAsync(new(publication.DataSpaceUid, owner, address.Namespace, address.Kind, 1),
+            policy.Setup(port => port.EvaluateAsync(new(publication.StoreUid, owner, address.Namespace, address.Kind, 1),
                 owner, ResourceAccessAction.Use, default)).ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
-            var pin = new DataSpaceReference(address, publication.DataSpaceUid, publication.ModelRevisionUid);
+            var pin = new StoreReference(address, publication.StoreUid, publication.ModelRevisionUid);
             gateway.Setup(port => port.ValidateQueryAsync(pin, publication.EntitySetUid, It.IsAny<JsonElement>(), null, default))
-                .Returns((DataSpaceReference reference, Guid set, JsonElement query, StorageQueryProfilePin? profile, CancellationToken token) =>
+                .Returns((StoreReference reference, Guid set, JsonElement query, StorageQueryProfilePin? profile, CancellationToken token) =>
                     validator.ValidateQueryAsync(reference, set, query, profile, token));
             gateway.Setup(port => port.DescribeRetainedModelAsync(publication, new(owner, f.Source.Address), default))
                 .Returns(async () =>
@@ -150,7 +150,7 @@ public sealed partial class KnowledgeMetadataTests
                     return new StorageDocumentDescription(new(true, false, false, true, true, [new(profile.Id, profile.Version, profile.Encoding)]),
                         new(Query: true), [profile], schema, publication.ModelDigest);
                 });
-            return artifact with { Contribution = new(input.BindingName, input.DataSourceUid), Content = content with { DataSpace = publication } };
+            return artifact with { Contribution = new(input.BindingName, input.DataSourceUid), Content = content with { Store = publication } };
         }
 
         static KnowledgeToolProposal QueryTool(KnowledgeContributionSelection selection) => new()
@@ -167,7 +167,7 @@ public sealed partial class KnowledgeMetadataTests
 
         static ResolvedKnowledgeDataSourceBinding Pin(KnowledgeProjectionInputEvidence input, KnowledgeSnapshotArtifact artifact)
         {
-            var publication = artifact.Content!.DataSpace!;
+            var publication = artifact.Content!.Store!;
             return new()
             {
                 BindingName = input.BindingName,
@@ -176,7 +176,7 @@ public sealed partial class KnowledgeMetadataTests
                 DataSourceNamespace = input.DataSourceNamespace,
                 DataSourceScopeRef = input.DataSourceScopeRef,
                 DataSourceGeneration = input.DataSourceGeneration,
-                DataSpace = new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid),
+                Store = new(publication.Address, publication.StoreUid, publication.ModelRevisionUid),
                 EntitySetUid = publication.EntitySetUid
             };
         }

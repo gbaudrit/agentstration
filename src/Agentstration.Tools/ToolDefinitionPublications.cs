@@ -67,8 +67,7 @@ public sealed partial class ToolDefinitionService
             : await store.GetAsync<ToolDefinitionVersionResource>(new(ToolResourceKinds.ToolDefinitionVersion, name, @namespace), cancellationToken);
         if (publication is null) return null;
         var version = publication.Value;
-        var owner = await GetExactAsync(version.DefinitionName, @namespace, version.ScopeRef!.Value, cancellationToken);
-        if (owner is null || owner.Value.Uid != version.DefinitionUid || !owner.Value.Definition.Enabled)
+        if (!await IsPublicationOwnerEnabledAsync(version, cancellationToken))
             throw new ToolDefinitionInvocationException("tool_definition_disabled", "The owning ToolDefinition is disabled, removed or replaced.");
         if (!await IsPublishedRelayAvailableAsync(version.Definition, cancellationToken))
             throw new ToolDefinitionInvocationException("tool_definition_not_found", "The Tool dependency is unavailable or not authorized.");
@@ -82,6 +81,13 @@ public sealed partial class ToolDefinitionService
             Generation = version.Generation,
             Definition = version.Definition
         }, publication.ETag, publication.UpdatedAt);
+    }
+
+    public async Task<bool> IsPublicationOwnerEnabledAsync(ToolDefinitionVersionResource version, CancellationToken cancellationToken)
+    {
+        if (version.ScopeRef is not { } scope) return false;
+        var owner = await GetExactAsync(version.DefinitionName, version.Namespace, scope, cancellationToken);
+        return owner?.Value.Uid == version.DefinitionUid && owner.Value.Definition.Enabled;
     }
 
     public Task<StoredResource<ToolDefinitionVersionResource>?> GetPublicationAsync(string name,
@@ -198,16 +204,7 @@ public sealed partial class ToolDefinitionService
         var key = ScopedResourceAddress.Create(scope, @namespace, ToolResourceKinds.Tool,
             AgentstrationToolProvider.ToolResourceName(publication.Name));
         if (await store.GetExactAsync<ToolResource>(key, cancellationToken) is null)
-            await MaterializeAsync(new ToolDefinitionResource
-            {
-                ApiVersion = publication.ApiVersion,
-                Kind = ToolResourceKinds.ToolDefinition,
-                Metadata = publication.Metadata,
-                ScopeRef = scope,
-                Uid = publication.Uid,
-                Generation = 1,
-                Definition = publication.Definition
-            }, cancellationToken, publication.DefinitionUid, publication.RelayDepth);
+            await MaterializeAsync(publication, cancellationToken);
         return publication;
     }
 
@@ -228,6 +225,13 @@ public sealed partial class ToolDefinitionService
     public async Task<ToolRelaySource> ResolveRelaySourceAsync(ToolRelayTarget target, ResourceScopeRef consumerScope,
         CancellationToken cancellationToken)
     {
+        var (tool, provider) = await ResolveRelaySourceDocumentsAsync(target, consumerScope, cancellationToken);
+        return new(tool.Value, provider.Value);
+    }
+
+    private async Task<(StoredResource<ToolResource> Tool, StoredResource<ToolProviderResource> Provider)> ResolveRelaySourceDocumentsAsync(
+        ToolRelayTarget target, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
+    {
         var reference = new ResourceReference(target.Name, target.ScopeRef, target.Namespace);
         var tool = references is not null
             ? await references.ResolveAsync<ToolResource>(reference, target.Namespace, ToolResourceKinds.Tool, consumerScope, cancellationToken)
@@ -245,7 +249,7 @@ public sealed partial class ToolDefinitionService
             providerNamespace, ToolResourceKinds.ToolProvider, providerReference.Name), cancellationToken);
         if (provider is null || !provider.Value.Definition.Enabled)
             throw new ToolDefinitionValidationException("tool_definition_target_unavailable", "The source provider is unavailable.");
-        return new(tool.Value, provider.Value);
+        return (tool, provider);
     }
 
     private static void ValidateVersion(string version)

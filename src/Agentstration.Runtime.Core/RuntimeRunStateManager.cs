@@ -141,18 +141,22 @@ public sealed class RuntimeRunStateManager
                 .ToArray();
             try
             {
-                await runs.UpdateAsync(
+                // A competing append must roll back the attempt counter as well as the event.
+                await runs.UpdateWithEventAsync(
                     current.Value with { Status = current.Value.Status with { ToolCalls = calls } },
                     current.ETag,
+                    new RuntimeRunEvent
+                    {
+                        ScopeRef = scopeRef,
+                        RunId = runId,
+                        EventId = Guid.NewGuid(),
+                        Kind = EventKind(executionEvent),
+                        Timestamp = timeProvider.GetUtcNow(),
+                        Message = EventMessage(executionEvent),
+                        State = projected.State,
+                        ToolCall = projected
+                    },
                     cancellationToken);
-                await AppendEventAsync(
-                    scopeRef,
-                    runId,
-                    EventKind(executionEvent),
-                    EventMessage(executionEvent),
-                    state: projected.State,
-                    toolCall: projected,
-                    cancellationToken: cancellationToken);
                 return projected;
             }
             catch (RuntimeRunConcurrencyException) when (retry < 2)
@@ -170,6 +174,7 @@ public sealed class RuntimeRunStateManager
             ToolExecutionStarted started => new RuntimeToolCall
             {
                 Id = context.ToolCallId,
+                ModelToolCallId = context.ModelToolCallId,
                 InvocationId = context.InvocationId,
                 ToolId = context.ToolId,
                 Name = context.ToolName,
@@ -183,6 +188,11 @@ public sealed class RuntimeRunStateManager
                 CorrelationId = context.CorrelationId
             },
             ToolExecutionGovernanceEvaluated governance => Governance(current, governance),
+            ToolExecutionAcquisitionStarted acquisition when current is not null => current with
+            {
+                AcquisitionId = acquisition.AcquisitionId,
+                AcquisitionFlowRunId = acquisition.FlowRunId
+            },
             ToolExecutionCompleted completed => Terminal(
                 current,
                 completed.Context,
@@ -212,6 +222,7 @@ public sealed class RuntimeRunStateManager
         ToolExecutionGovernanceEvaluated evaluated) => new()
         {
             Id = evaluated.Context.ToolCallId,
+            ModelToolCallId = evaluated.Context.ModelToolCallId,
             InvocationId = evaluated.Context.InvocationId,
             ToolId = evaluated.Context.ToolId,
             Name = evaluated.Context.ToolName,
@@ -237,6 +248,7 @@ public sealed class RuntimeRunStateManager
         string? errorCode = null) => new()
         {
             Id = context.ToolCallId,
+            ModelToolCallId = context.ModelToolCallId,
             InvocationId = context.InvocationId,
             ToolId = context.ToolId,
             Name = context.ToolName,
@@ -252,6 +264,8 @@ public sealed class RuntimeRunStateManager
             Error = error,
             FailureKind = failureKind,
             ErrorCode = errorCode,
+            AcquisitionId = current?.AcquisitionId,
+            AcquisitionFlowRunId = current?.AcquisitionFlowRunId,
             CorrelationId = context.CorrelationId,
             Governance = current?.Governance ?? []
         };
@@ -260,6 +274,7 @@ public sealed class RuntimeRunStateManager
     {
         ToolExecutionStarted => RuntimeRunEventKind.ToolCallStarted,
         ToolExecutionGovernanceEvaluated => RuntimeRunEventKind.ToolCallGovernanceEvaluated,
+        ToolExecutionAcquisitionStarted => RuntimeRunEventKind.ToolCallAcquisitionStarted,
         ToolExecutionCompleted => RuntimeRunEventKind.ToolCallCompleted,
         ToolExecutionFailed => RuntimeRunEventKind.ToolCallFailed,
         _ => throw new ArgumentOutOfRangeException(nameof(executionEvent))
@@ -269,6 +284,7 @@ public sealed class RuntimeRunStateManager
     {
         ToolExecutionStarted => "Tool call started",
         ToolExecutionGovernanceEvaluated => "Tool call governance evaluated",
+        ToolExecutionAcquisitionStarted => "Tool call acquisition started",
         ToolExecutionCompleted => "Tool call completed",
         ToolExecutionFailed failed when failed.Cancelled => "Tool call cancelled",
         ToolExecutionFailed failed when failed.FailureKind == ToolExecutionFailureKind.Denied => "Tool call denied",

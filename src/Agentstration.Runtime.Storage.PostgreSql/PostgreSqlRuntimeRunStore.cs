@@ -3,6 +3,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Agentstration.Runtime.Storage.PostgreSql;
 
@@ -87,7 +88,7 @@ internal sealed class RuntimeRunEventDocument
 
 public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext> contextFactory, TimeProvider timeProvider) : IRuntimeRunStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -102,6 +103,8 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         var now = timeProvider.GetUtcNow();
         var versioned = run with { ETag = etag };
         context.Runs.Add(ToDocument(versioned, etag, now));
+        context.ExecutionStates.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
+            new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeRun(versioned, etag, now);
@@ -131,6 +134,37 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         return documents.Select(Deserialize).ToArray();
     }
 
+    public async Task<IReadOnlyList<StoredRuntimeRun>> ListByIdentityAsync(RuntimeRunIdentityQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.AgentUid is null && query.RevisionUid is null || query.Take is < 1 or > 201)
+            throw new ArgumentException("A bounded exact Runtime identity is required.", nameof(query));
+        var agent = query.AgentUid?.ToString("D") ?? "";
+        var revision = query.RevisionUid?.ToString("D") ?? "";
+        var generation = query.Generation?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        var invocation = (query.InvocationScope ?? query.ExecutionScope).Value;
+        var hash = query.DefinitionHash ?? "";
+        var deployment = query.DeploymentUid?.ToString("D") ?? "";
+        var configuration = query.DeploymentConfigurationId?.ToString("D") ?? "";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.Runs.FromSqlInterpolated($"""
+            SELECT * FROM "runtime"."RuntimeRuns"
+            WHERE "ScopeRef" = {query.ExecutionScope.Value}
+              AND jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'scopeRef') = {query.DefinitionOwner.Value}
+              AND COALESCE(jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'namespace'), 'default') = {query.Namespace.Value}
+              AND ({agent} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'resourceUid') = {agent})
+              AND ({revision} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'revisionUid') = {revision})
+              AND ({generation} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'version') = {generation})
+              AND COALESCE(jsonb_extract_path_text("Payload"::jsonb, 'scope', 'logicalScopeRef'), "ScopeRef") = {invocation}
+              AND ({hash} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'definitionHash') = {hash})
+              AND ({deployment} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'deployment', 'uid') = {deployment})
+              AND ({configuration} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'properties', 'agent', 'deployment', 'configurationId') = {configuration})
+              AND ("UpdatedAt" >= {query.WindowStart.UtcTicks} OR "State" NOT IN ('Succeeded','Failed','Cancelled','TimedOut'))
+            ORDER BY "CreatedAt" DESC, "RunId" DESC LIMIT {query.Take}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize).ToArray();
+    }
+
     public async Task<IReadOnlyList<RuntimeRunKey>> ListRecoverableAsync(int skip, int take, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
@@ -146,7 +180,19 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         return values.Select(value => new RuntimeRunKey(ResourceScopeRef.Parse(value.ScopeRef), value.RunId)).ToArray();
     }
 
-    public async Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken)
+    public Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken) =>
+        UpdateCoreAsync(run, expectedETag, null, cancellationToken);
+
+    public Task UpdateWithEventAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runEvent);
+        if (runEvent.ScopeRef != run.ExecutionScopeRef || runEvent.RunId != run.Id)
+            throw new ArgumentException("The event must belong to the updated Runtime Run.", nameof(runEvent));
+        return UpdateCoreAsync(run, expectedETag, runEvent, cancellationToken);
+    }
+
+    private async Task<StoredRuntimeRun> UpdateCoreAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent? runEvent,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await context.Runs.SingleOrDefaultAsync(value => value.ScopeRef == run.ExecutionScopeRef.Value && value.RunId == run.Id, cancellationToken);
@@ -168,8 +214,11 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         document.Payload = JsonSerializer.Serialize(versioned, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
+        if (runEvent is not null) await StageEventAsync(context, runEvent, cancellationToken);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
+        catch (DbUpdateException exception) when (runEvent is not null && IsEventCollision(exception))
+        { throw new RuntimeRunConcurrencyException(exception.Message); }
         return new StoredRuntimeRun(versioned, etag, now);
     }
 
@@ -185,8 +234,9 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
             throw new RuntimeRunConcurrencyException("The supplied ETag does not match the current Runtime Run version.");
         context.Events.RemoveRange(await context.Events.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
         context.ExecutionStates.RemoveRange(await context.ExecutionStates.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
-        if (scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId)
-            context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value => value.WorkspaceId == workspaceId && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
+        context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value =>
+            value.ScopeRef == scopeRef.Value && value.TargetKind == nameof(RuntimeAssignmentTargetKind.RuntimeRun)
+            && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
         context.Runs.Remove(run);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
@@ -196,21 +246,66 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await context.Runs.AnyAsync(value => value.ScopeRef == runEvent.ScopeRef.Value && value.RunId == runEvent.RunId, cancellationToken)) throw new RuntimeRunNotFoundException(runEvent.RunId);
-        var sequence = (await context.Events.Where(value => value.ScopeRef == runEvent.ScopeRef.Value && value.RunId == runEvent.RunId).MaxAsync(value => (long?)value.Sequence, cancellationToken) ?? 0) + 1;
-        var sequenced = runEvent with { Sequence = sequence };
-        context.Events.Add(new RuntimeRunEventDocument
-        {
-            ScopeRef = runEvent.ScopeRef.Value,
-            WorkspaceId = runEvent.WorkspaceId.Value,
-            RunId = runEvent.RunId,
-            Sequence = sequence,
-            Payload = JsonSerializer.Serialize(sequenced, JsonOptions),
-            Timestamp = runEvent.Timestamp
-        });
+        var sequenced = await StageEventAsync(context, runEvent, cancellationToken);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return sequenced;
     }
+
+    internal static bool IsEventCollision(DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "RuntimeRunEvents" or "RuntimeExecutionStates" };
+
+    // Both the public append path and worker state transitions commit the
+    // cursor, metric observation and uniquely sequenced event in one SaveChanges.
+    internal static async Task<RuntimeRunEvent> StageEventAsync(RuntimeRunDbContext context, RuntimeRunEvent entry,
+        CancellationToken cancellationToken)
+    {
+        var header = await context.ExecutionStates.SingleAsync(state => state.ScopeRef == entry.ScopeRef.Value
+            && state.RunId == entry.RunId && state.RuntimeType == ExecutionMetricCursor.Kind
+            && state.StateId == ExecutionMetricCursor.Header, cancellationToken);
+        var cursor = ExecutionMetricCursor.Parse(header.Payload);
+        var sequenced = entry with { Sequence = checked(++cursor.Sequence) };
+        if (RuntimeRunUsageMetrics.Record(cursor, sequenced) is { } row)
+            context.ExecutionStates.Add(MetricDocument(entry.ScopeRef, entry.RunId, entry.Timestamp, row));
+        header.Payload = cursor.Serialize();
+        context.Events.Add(new RuntimeRunEventDocument
+        {
+            ScopeRef = entry.ScopeRef.Value,
+            WorkspaceId = entry.WorkspaceId.Value,
+            RunId = entry.RunId,
+            Sequence = sequenced.Sequence,
+            Payload = JsonSerializer.Serialize(sequenced, JsonOptions),
+            Timestamp = entry.Timestamp
+        });
+        return sequenced;
+    }
+
+    private static RuntimeExecutionStateDocument MetricDocument(ResourceScopeRef scope, string runId,
+        DateTimeOffset timestamp, ExecutionMetricRow row) => new()
+        {
+            ScopeRef = scope.Value,
+            WorkspaceId = scope.Kind == ResourceScopeKind.Workspace ? scope.TargetId!.Value : Guid.Empty,
+            RunId = runId,
+            RuntimeType = ExecutionMetricCursor.Kind,
+            StateId = row.Key,
+            Payload = row.Payload,
+            CreatedAt = timestamp.UtcTicks
+        };
+
+    public async Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef,
+        string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadMetricsAsync(context, scopeRef, runId, cancellationToken);
+    }
+
+    internal static Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsAsync(RuntimeRunDbContext context,
+        ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
+        ExecutionMetricCursor.ReadAsync<RuntimeRunEvent>(context.ExecutionStates.AsNoTracking()
+            .Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == ExecutionMetricCursor.Kind)
+            .OrderBy(state => state.StateId).Select(state => new ExecutionMetricRow(state.StateId, state.Payload)).AsAsyncEnumerable(),
+            entry => entry.ScopeRef == scopeRef && entry.RunId == runId ? entry.Sequence : 0, cancellationToken);
 
     public async Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken)
         => await ListEventsExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), runId, afterSequence, cancellationToken);
@@ -254,25 +349,27 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
 public sealed class PostgreSqlRuntimeExecutionStateStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory) : IRuntimeExecutionStateStore
 {
+    public async Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(state.RuntimeType, ExecutionMetricCursor.Kind);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        context.ExecutionStates.Add(ToDocument(state));
+        try { await context.SaveChangesAsync(cancellationToken); return true; }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException
+        { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        { return false; }
+    }
+
     public async Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfEqual(state.RuntimeType, ExecutionMetricCursor.Kind);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var existing = await context.ExecutionStates.SingleOrDefaultAsync(value =>
             value.ScopeRef == state.ScopeRef.Value && value.RunId == state.RunId && value.RuntimeType == state.RuntimeType && value.StateId == state.StateId,
             cancellationToken);
         if (existing is null)
         {
-            context.ExecutionStates.Add(new RuntimeExecutionStateDocument
-            {
-                ScopeRef = state.ScopeRef.Value,
-                WorkspaceId = state.WorkspaceId.Value,
-                RunId = state.RunId,
-                RuntimeType = state.RuntimeType,
-                StateId = state.StateId,
-                ParentStateId = state.ParentStateId,
-                Payload = state.Payload.GetRawText(),
-                CreatedAt = state.CreatedAt.UtcTicks
-            });
+            context.ExecutionStates.Add(ToDocument(state));
         }
         else
         {
@@ -282,6 +379,18 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
         await context.SaveChangesAsync(cancellationToken);
     }
 
+    private static RuntimeExecutionStateDocument ToDocument(RuntimeExecutionState state) => new()
+    {
+        ScopeRef = state.ScopeRef.Value,
+        WorkspaceId = state.WorkspaceId.Value,
+        RunId = state.RunId,
+        RuntimeType = state.RuntimeType,
+        StateId = state.StateId,
+        ParentStateId = state.ParentStateId,
+        Payload = state.Payload.GetRawText(),
+        CreatedAt = state.CreatedAt.UtcTicks
+    };
+
     public async Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken)
         => await GetExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), runId, runtimeType, stateId, cancellationToken);
 
@@ -289,7 +398,7 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var value = await context.ExecutionStates.AsNoTracking().SingleOrDefaultAsync(state =>
-            state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == runtimeType && state.StateId == stateId,
+            state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType != ExecutionMetricCursor.Kind && state.RuntimeType == runtimeType && state.StateId == stateId,
             cancellationToken);
         return value is null ? null : ToState(value);
     }
@@ -300,7 +409,7 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
     public async Task<IReadOnlyList<RuntimeExecutionState>> ListExactAsync(ResourceScopeRef scopeRef, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var query = context.ExecutionStates.AsNoTracking().Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == runtimeType);
+        var query = context.ExecutionStates.AsNoTracking().Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType != ExecutionMetricCursor.Kind && state.RuntimeType == runtimeType);
         if (parentStateId is not null) query = query.Where(state => state.ParentStateId == parentStateId);
         var values = await query.OrderBy(state => state.CreatedAt).ToArrayAsync(cancellationToken);
         return values.Select(ToState).ToArray();
@@ -312,7 +421,8 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
     public async Task DeleteExactAsync(ResourceScopeRef scopeRef, string runId, string? runtimeType, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var query = context.ExecutionStates.Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId);
+        var query = context.ExecutionStates.Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId
+            && state.RuntimeType != ExecutionMetricCursor.Kind);
         if (runtimeType is not null) query = query.Where(state => state.RuntimeType == runtimeType);
         context.ExecutionStates.RemoveRange(await query.ToArrayAsync(cancellationToken));
         await context.SaveChangesAsync(cancellationToken);

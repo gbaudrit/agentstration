@@ -9,7 +9,10 @@ using Agentstration.Resources;
 public sealed record FlowValidationContext(
     bool ResolveResources = true,
     WorkspaceId? WorkspaceId = null,
-    FlowId? OwnerFlowId = null);
+    FlowId? OwnerFlowId = null)
+{
+    public ResourceScopeRef? OwnerScopeRef { get; init; }
+}
 
 public sealed record ResolvedFlowCall(
     FlowId FlowId,
@@ -108,7 +111,8 @@ public interface IFlowResourceReferenceResolver
         CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowToolRoute?>(null);
 }
 
-public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources) : IFlowDefinitionValidator
+public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources, FlowCollectionSourceCatalog? collections = null,
+    IFlowAgentReferenceResolver? constraintAgents = null) : IFlowDefinitionValidator
 {
     public const int MaximumRepeatIterations = 1000;
     public const long MaximumStepArtifactBytes = 64 * 1024 * 1024;
@@ -132,6 +136,12 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
             await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
+            if (step is AgentFlowStepDefinition { Constraints.Count: > 0 } agent)
+                await ValidateAgentConstraintsAsync(agent, context, issues, cancellationToken);
+            if (context.ResolveResources && context.OwnerScopeRef is { } owner && context.OwnerFlowId is { } flow
+                && collections is not null && step is ForeachFlowStepDefinition iteration
+                && await collections.ValidateAsync(iteration, owner, flow.Namespace, cancellationToken) is { } issue)
+                issues.Add(issue);
             if (step is AgentFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition or ForeachArtifactsFlowStepDefinition
                 && !definition.Transitions.Any(transition => transition.FromStep == step.Name && transition.Event == "error"))
                 issues.Add(Error(
@@ -158,7 +168,15 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         {
             if (!transitionIds.Add(transition.Id)) issues.Add(Error("transition_id_duplicate", $"Transition '{transition.Id}' is duplicated.", transitionId: transition.Id));
             if (!steps.ContainsKey(transition.FromStep)) issues.Add(Error("transition_source_unknown", $"Transition source '{transition.FromStep}' does not exist.", transitionId: transition.Id));
-            if (!steps.ContainsKey(transition.ToStep)) issues.Add(Error("transition_target_unknown", $"Transition target '{transition.ToStep}' does not exist.", transitionId: transition.Id));
+            if (!steps.TryGetValue(transition.ToStep, out var target))
+                issues.Add(Error("transition_target_unknown", $"Transition target '{transition.ToStep}' does not exist.", transitionId: transition.Id));
+            else if (transition.TargetInput is { } targetInput)
+            {
+                if (!FlowProcessGraph.SupportsTargetInput(target, targetInput))
+                    issues.Add(Error("transition_target_input_unknown", $"Step '{target.Name}' does not expose input '{targetInput}'.", target.Name, transition.Id, "targetInput"));
+                else if (FlowProcessGraph.IsInRegion(definition, target, transition.FromStep) != (targetInput == FlowProcessGraph.ProcessResultInput))
+                    issues.Add(Error("transition_target_input_region_invalid", "Use the result input for returns from the owning process region and the input port for activation from outside that region.", target.Name, transition.Id, "targetInput"));
+            }
             if (steps.GetValueOrDefault(transition.FromStep) is { } source
                 && source is not FlowCallStepDefinition
                 && source is not RepeatFlowStepDefinition
@@ -172,7 +190,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             var reachable = Reachable(definition.EntryStep, definition.Transitions);
             foreach (var step in steps.Keys.Where(name => !reachable.Contains(name)))
                 issues.Add(new FlowValidationIssue("step_unreachable", FlowValidationSeverity.Warning, $"Step '{step}' is unreachable.", step));
-            IReadOnlyList<FlowTransitionDefinition> executionTransitions = definition.Transitions;
+            var executionTransitions = FlowProcessGraph.ExecutionTransitions(definition);
             foreach (var processing in definition.Steps.Where(step => step.Region() is not null))
             {
                 try
@@ -180,7 +198,6 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                     var region = FlowProcessGraph.Extract(definition, processing);
                     if (HasCycle(region.EntryStep, FlowProcessGraph.ExecutionTransitions(region)))
                         issues.Add(Error("artifact_processing_cycle", "Artifact processing must be acyclic.", processing.Name));
-                    executionTransitions = FlowProcessGraph.ExecutionTransitions(definition);
                 }
                 catch (InvalidOperationException exception)
                 { issues.Add(Error("artifact_processing_connections_invalid", exception.Message, processing.Name)); }
@@ -199,6 +216,30 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         }
 
         return new FlowValidationResult(issues);
+    }
+
+    private async Task ValidateAgentConstraintsAsync(AgentFlowStepDefinition agent, FlowValidationContext context,
+        List<FlowValidationIssue> issues, CancellationToken ct)
+    {
+        if (!agent.AreValid())
+        {
+            issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, supported rules and a bounded correction budget.", agent.Name, property: "constraints"));
+            return;
+        }
+
+        var toolRules = agent.Constraints!.OfType<FlowToolCallsConstraint>().ToArray();
+        if (toolRules.Length == 0 || !context.ResolveResources || constraintAgents is null || context.OwnerScopeRef is not { } owner || context.OwnerFlowId is not { } flow)
+            return;
+        try
+        {
+            var eligible = await constraintAgents.GetConstraintToolsAsync(owner, flow.Namespace, agent.Agent, ct);
+            if (toolRules.Any(rule => rule.ResolveExposure(eligible) is null))
+                issues.Add(Error("agent_constraint_tool_unavailable", "Select an eligible Tool of the Agent revision.", agent.Name, property: "constraints"));
+        }
+        catch (FlowValidationException error)
+        {
+            issues.Add(Error("agent_constraint_tool_unavailable", error.Message, agent.Name, property: "constraints"));
+        }
     }
 
     private async Task ValidateStepAsync(
@@ -268,6 +309,12 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 if (iteration.MaximumItems is < 1 or > 128 || iteration.MaximumConcurrency is < 1 or > 16)
                     issues.Add(Error("foreach_limits_invalid", "Foreach requires bounded item count and concurrency.", step.Name));
                 ValidateJsonExpressions(iteration.ItemsMapping, issues, step.Name, "itemsMapping");
+                if (iteration.Source is { } source)
+                {
+                    if (!source.IsValid() || iteration.ItemsMapping is not null || iteration.Partition is not null)
+                        issues.Add(Error("foreach_source_invalid", "Declare a bounded collection source with no item mapping or partition.", step.Name, property: "source"));
+                    ValidateJsonExpressions(source.Arguments, issues, step.Name, "source.arguments");
+                }
                 if (!ValidContractSchema(iteration.ItemSchema) || !ValidContractSchema(iteration.ResultSchema))
                     issues.Add(Error("foreach_contract_invalid", "Foreach requires supported item and result contracts.", step.Name));
                 break;

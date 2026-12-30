@@ -52,6 +52,7 @@ public sealed class PackagingTests
                 Assert.IsTrue(legacyProperties.GetProperty(name).TryGetProperty("maximum", out _));
                 Assert.IsFalse(properties.GetProperty(name).TryGetProperty("maximum", out _));
             }
+            Assert.IsNotNull(version.Asc);
             Assert.AreEqual(AscDocuments.Profile, version.Asc.Profile);
             Assert.AreEqual(AscContract.Identity, version.Asc.Contract);
             Assert.AreEqual(AscContract.Version, version.Asc.Revision);

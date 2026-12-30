@@ -90,7 +90,7 @@ public sealed partial class ApiClientTests
             "documentation",
             new PublishKnowledgeSourceToolExposureRequest { Version = "2.0.0", RequiresApproval = true, ProposalDigest = "reviewed" });
 
-        Assert.AreEqual("/api/knowledgesources/documentation/tool-exposure?namespace=shared.knowledge", requested!.PathAndQuery);
+        Assert.AreEqual("/api/projections/documentation/tool-exposure?namespace=shared.knowledge", requested!.PathAndQuery);
         Assert.AreEqual("2.0.0", submitted!.Version);
         Assert.IsTrue(submitted.RequiresApproval);
         Assert.AreEqual("reviewed", submitted.ProposalDigest);
@@ -133,7 +133,7 @@ public sealed partial class ApiClientTests
                 AcquisitionIds = new Dictionary<string, string> { ["website"] = "acquisition-selected" }
             });
 
-        Assert.AreEqual("/api/knowledgesources/documentation/projections?namespace=shared.knowledge",
+        Assert.AreEqual("/api/projections/documentation/runs?namespace=shared.knowledge",
             requested!.PathAndQuery);
         Assert.AreEqual("acquisition-selected", submitted!.AcquisitionIds["website"]);
         Assert.AreEqual("\"projection-etag\"", snapshot.ETag);
@@ -198,7 +198,7 @@ public sealed partial class ApiClientTests
         }))
         { BaseAddress = new Uri("http://localhost/") };
         var proposal = await new KnowledgeSourcesApiClient(http).GetToolProposalAsync(new("shared.knowledge"), "documentation");
-        Assert.AreEqual("/api/knowledgesources/documentation/tool-proposal?namespace=shared.knowledge", requested!.PathAndQuery);
+        Assert.AreEqual("/api/projections/documentation/tool-proposal?namespace=shared.knowledge", requested!.PathAndQuery);
         Assert.IsNull(proposal!.PublishedVersion);
         Assert.IsFalse(proposal.Ready);
     }

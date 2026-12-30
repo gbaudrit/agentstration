@@ -46,16 +46,20 @@ export const exerciseBootstrapProvenance: Journey<ExerciseBootstrapProvenanceInp
     data: { ...selection, expectedDigest: preview.digest },
   });
   expect(applicationResponse.status(), await applicationResponse.text()).toBe(202);
-  const accepted = await applicationResponse.json() as { metadata: { name: string } };
-  const path = `/api/bootstrap/applications/${encodeURIComponent(accepted.metadata.name)}`;
-  expect(applicationResponse.headers().location).toBe(path);
-  await expect.poll(async () => {
-    const current = await page.request.get(`${context.consoleUrl}${path}`);
+  const started = await applicationResponse.json() as { metadata: { name: string } };
+  const applicationPath = `/api/bootstrap/applications/${encodeURIComponent(started.metadata.name)}`;
+  expect(applicationResponse.headers().location).toBe(applicationPath);
+  const applicationUrl = `${context.consoleUrl}${applicationPath}`;
+  const readApplication = async () => {
+    const current = await page.request.get(applicationUrl);
     expect(current.status(), await current.text()).toBe(200);
-    const application = await current.json() as { definition: { status: string; error: string | null; profiles: string[] } };
-    const { status, error, profiles } = application.definition;
-    return { status, error, profiles };
-  }, { timeout: 60_000 }).toEqual({ status: 'succeeded', error: null, profiles });
+    return await current.json() as { definition: { status: string; error: string | null; profiles: string[] } };
+  };
+  await expect.poll(async () => (await readApplication()).definition.status, { timeout: 60_000 }).toBe('succeeded');
+  const application = await readApplication();
+  expect(application.definition.status).toBe('succeeded');
+  expect(application.definition.error).toBeNull();
+  expect(application.definition.profiles).toEqual(profiles);
   const namespace = 'agentstration.assistant';
 
   await context.pages.entryEditor.open(context.consoleUrl, namespace, 'ask-agentstration');

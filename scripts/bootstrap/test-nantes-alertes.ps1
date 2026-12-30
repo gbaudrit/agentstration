@@ -133,11 +133,11 @@ try {
             if ($null -eq $completed.publication) { throw "Acquisition has no retained publication: $sourceName" }
             $acquisitions[$(if($sourceName -eq 'nantes-alertes'){'alertes'}else{'actualites'})] = $runName
         }
-        $run = Api POST '/api/knowledgesources/nantes-alertes/projections?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitions;idempotencyKey=[Guid]::NewGuid().ToString('N')}
+        $run = Api POST '/api/projections/nantes-alertes/runs?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitions;idempotencyKey=[Guid]::NewGuid().ToString('N')}
         $runName = $run.metadata.name
-        Until { $script:completed = Api GET "/api/knowledgeprojections/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Knowledge projection'
-        if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Knowledge projection failed: $($completed.errorCode)" }
-        Write-Host 'Both live acquisitions and the combined Knowledge projection passed. JSONB writes were not tested.'
+        Until { $script:completed = Api GET "/api/projection-runs/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Projection'
+        if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Projection failed: $($completed.errorCode)" }
+        Write-Host 'Both live acquisitions and the combined Projection passed. JSONB writes were not tested.'
     }
     # Exercise PR #1218 using the full, unmodified RSS query and local publication.
     $run = Api POST '/api/datasources/nantes-actualites/acquisitions?scopeRef=/instance&namespace=default' @{ dataSourceScopeRef = '/instance' }
@@ -151,13 +151,13 @@ try {
     Write-Host 'RSS acquisition and retained local publication succeeded.'
 
     # Reapplication retains operator edits; it never reconciles an existing resource.
-    $source = Api GET '/api/knowledgesources/nantes-alertes?scopeRef=/instance&namespace=default'
+    $source = Api GET '/api/projections/nantes-alertes?scopeRef=/instance&namespace=default'
     $source.definition.displayName = 'Operator edited this resource'
-    $null = Invoke-RestMethod -Uri ($authority + '/api/knowledgesources/nantes-alertes?scopeRef=/instance&namespace=default') -Method Put -WebSession $session -Headers @{
+    $null = Invoke-RestMethod -Uri ($authority + '/api/projections/nantes-alertes?scopeRef=/instance&namespace=default') -Method Put -WebSession $session -Headers @{
         'X-Agentstration-Context'='/instance'; 'If-Match'=$source.eTag
-    } -ContentType 'application/json' -Body (ConvertTo-Json @{properties=$source.definition} -Depth 100)
+    } -ContentType 'application/json' -Body (ConvertTo-Json $source.definition -Depth 100)
     Apply-Catalog
-    $retained = Api GET '/api/knowledgesources/nantes-alertes?scopeRef=/instance&namespace=default'
+    $retained = Api GET '/api/projections/nantes-alertes?scopeRef=/instance&namespace=default'
     if ($retained.definition.displayName -ne 'Operator edited this resource') { throw 'Catalogue application overwrote an operator edit.' }
     if ($BrowserSmokeScript) {
         $browser = Start-Process -FilePath (Get-Command node).Source -ArgumentList @($BrowserSmokeScript) -Environment @{

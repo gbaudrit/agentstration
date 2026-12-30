@@ -128,6 +128,20 @@ public sealed partial class AwpWorkerClientTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task RequiredContextSuspensionStopsTheWorkerBeforeItsTurnStarts()
+    {
+        using var credential = Credential();
+        using var client = new AwpClient(new Uri("https://authority.test"), credential,
+            new(Guid.NewGuid()), TimeProvider.System, 0, new ContextPreparationHandler());
+        var context = new AwpAssignmentCommandContext(client.WorkerId, client.SessionId,
+            new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new(Guid.NewGuid()),
+            new(Guid.NewGuid()), "ownership-token", 1);
+        await Assert.ThrowsExactlyAsync<AwpContextSuspendedException>(() => client.OpenTurnAsync(
+            new(context, "runtime-run", ParticipantId: "agent"), Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task GovernedOperationFailurePreservesAuthorityCodeAndMessage()
     {
         using var credential = Credential();
@@ -194,6 +208,26 @@ public sealed partial class AwpWorkerClientTests
         Assert.IsInstanceOfType<AwpModelStreamCompleted>(events[4]);
         CollectionAssert.AreEqual(new long[] { 0, 1, 2, 3, 4 },
             events.Select(streamEvent => streamEvent.SequenceNumber).ToArray());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow("length")]
+    [DataRow("stop")]
+    public async Task StreamedTurnRetainsFinishReasonForRunDiagnostics(string reason)
+    {
+        using var credential = Credential();
+        using var client = new AwpClient(new Uri("https://authority.test"), credential,
+            new(Guid.NewGuid()), TimeProvider.System, 0, new ModelStreamHandler(true, reason));
+        var now = DateTimeOffset.UtcNow;
+        var session = new AwpAssignmentSession(client, Assignment(now.AddMinutes(2)), now,
+            TimeProvider.System, TimeSpan.FromSeconds(5));
+        using var chat = new AwpModelChatClient(session, AwpAssignmentExecutorTests.AgentMaterial(),
+            new(new(Guid.NewGuid()), new(new(Guid.NewGuid()), 1)));
+
+        await foreach (var _ in chat.GetStreamingResponseAsync([], cancellationToken: CancellationToken.None)) { }
+
+        Assert.AreEqual(reason, chat.LastFinishReason);
     }
 
     [TestMethod]
@@ -279,6 +313,18 @@ public sealed partial class AwpWorkerClientTests
         }
     }
 
+    private sealed class ContextPreparationHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(AwpProtocol.OpenTurnPath, request.RequestUri?.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = JsonContent.Create(new { code = AwpProtocol.ExecutionSuspendedCode, title = "Required context is pending." })
+            });
+        }
+    }
+
     private sealed class GovernedOperationFailureHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
@@ -337,7 +383,7 @@ public sealed partial class AwpWorkerClientTests
         };
     }
 
-    private sealed class ModelStreamHandler(bool includeTerminal) : HttpMessageHandler
+    private sealed class ModelStreamHandler(bool includeTerminal, string finishReason = "stop") : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -356,7 +402,7 @@ public sealed partial class AwpWorkerClientTests
                 new AwpModelUsage(streamId, 3, now, 2, 1)
             };
             if (includeTerminal)
-                events.Add(new AwpModelStreamCompleted(streamId, 4, now, "model", "provider", "stop"));
+                events.Add(new AwpModelStreamCompleted(streamId, 4, now, "model", "provider", finishReason));
             var frames = string.Concat(events.Select(streamEvent =>
                 $"data: {JsonSerializer.Serialize(new AwpEnvelope<AwpModelStreamEvent>(
                     AwpProtocol.Version, envelope!.MessageId, now, streamEvent), AwpProtocol.JsonOptions)}\n\n"));

@@ -63,6 +63,7 @@ internal sealed class AwpModelChatClient(
         await session.EnsureCanStartMutationAsync(cancellationToken);
         var request = new AwpInvokeModelRequest(session.Context, agent.ParticipantId, turn.TurnId,
             turn.Attempt.TurnAttemptId, messages.Select(ToContract).ToArray(), ToContract(options));
+        LastFinishReason = null;
         var calls = new Dictionary<string, ToolCallBuffer>(StringComparer.Ordinal);
         await foreach (var streamEvent in session.Client.StreamModelAsync(request, cancellationToken))
         {
@@ -109,6 +110,7 @@ internal sealed class AwpModelChatClient(
                         throw InvalidStream("The AWP model stream ended with incomplete Tool calls.");
                     responseModelId = completed.ModelId;
                     responseProviderType = completed.ProviderType;
+                    LastFinishReason = completed.FinishReason;
                     yield return new ChatResponseUpdate(ChatRole.Assistant, [])
                     {
                         ResponseId = completed.StreamId.ToString("D"),

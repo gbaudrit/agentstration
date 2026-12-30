@@ -223,6 +223,10 @@ public sealed record ToolDefinitionInvocationContext(
     long? AgentGeneration = null,
     bool HasSensitiveArguments = false)
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    [JsonIgnore] public Agentstration.Runtime.Abstractions.RuntimeQueryDispatch? QueryDispatch { get; init; }
+    [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ResourceScopeRef? ExecutionScopeRef { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
@@ -247,7 +251,7 @@ public sealed record ToolDefinitionInvocation(
 }
 
 public sealed record ToolDefinitionKnowledgeReceipt(
-    string KnowledgeSourceId,
+    string ProjectionId,
     Guid KnowledgeSourceUid,
     long KnowledgeSourceGeneration,
     string SnapshotName,
@@ -311,8 +315,14 @@ public sealed record InternalMcpToolInvocation(
     string? RunId = null,
     string? FlowStepId = null)
 {
+    public string? CallerDisplayName { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool Simulation { get; init; }
+    [JsonIgnore] public Agentstration.Runtime.Abstractions.RuntimeQueryDispatch? QueryDispatch { get; init; }
+    [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    [JsonIgnore] public string? ExecutionInvocationId { get; init; }
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public interface IInternalMcpToolDefinitionProvider

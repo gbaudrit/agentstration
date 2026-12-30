@@ -572,6 +572,26 @@ public sealed class DataSourceManagementService(
         return readiness with { CanAcquire = canAcquire };
     }
 
+    public async Task<string?> KnowledgeAcquisitionDigestAsync(DataSourceResource source, CancellationToken cancellationToken)
+    {
+        var readiness = await ResolveReadinessAsync(source, cancellationToken);
+        // A unit does not supply discovery targets. Never let the model choose one.
+        if (!readiness.Ready || readiness.Discovery is not null) return null;
+        return readiness.Dataset is { } dataset ? DataSourceDatasetAcquisitionService.RequestDigest(source, dataset)
+            : readiness.Profile is { } profile ? AcquisitionProfileDigest(source, profile) : null;
+    }
+
+    internal static string AcquisitionProfileDigest(DataSourceResource source, ResolvedDataSourceProfile profile) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            source.Uid,
+            source.Generation,
+            source.ProfileUid,
+            profile.Version,
+            profile.DefinitionHash,
+            profile.DependencyHash
+        })));
+
     public async Task<StoredResource<DataSourceResource>> ResolveForUseAsync(ResourceNamespace ns, string name,
         ResourceScopeRef? sourceScope, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {

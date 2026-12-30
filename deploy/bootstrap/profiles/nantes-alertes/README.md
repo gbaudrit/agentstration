@@ -48,7 +48,7 @@ and accepts one second through thirty minutes.
 Ten ordered declarations publish the original Alertes Schema, configure JSONB
 Storage against the selected connection, configure local content Storage, configure Nantes OpenAPI and Google News HTTP services, discover and
 activate the two explicitly selected operations, create their Data Sources, then
-create the aggregating Knowledge Source. No model or transformation Flow is added.
+create the aggregating Data Projection. No model or transformation Flow is added.
 
 The supplied published Schema retains its `$defs`, `$ref` and nullable `anyOf`.
 The explicit acquisition Schema represents nullable geolocation with the equivalent
@@ -56,9 +56,11 @@ The explicit acquisition Schema represents nullable geolocation with the equival
 Content is unchanged: Nantes retains `{total_count, results}`; RSS retains the
 builtin `{mediaType, content}` envelope and original XML.
 
-Nantes responses, RSS and Knowledge output use local Storage with a 10 MiB
-bound. The JSONB Storage is available as infrastructure for a DataSpace.
-Structured ingestion requires a DataSpace with an adopted model and a mapping
+Nantes responses and RSS use local Storage with a 10 MiB bound. The Projection
+publishes a retained Snapshot to `nantes-alertes-content` for the retrieval Flow.
+The JSONB Storage is available
+as infrastructure for a Store.
+Structured ingestion requires a Store with an adopted model and a mapping
 confirmed in the Data Source. The HTTP/Data Source
 limits delivered in #1218 are reused. No truncation, splitting or RSS parsing is
 performed. If a real response exceeds an existing limit, the normal acquisition
@@ -81,14 +83,14 @@ repository root:
 ```
 
 The smoke starts an isolated authority, extensions and Worker, applies the
-**catalogue** twice, checks the two live acquisitions and the combined Knowledge
-projection, then stops its own processes. It supplies a disposable password for
+**catalogue** twice, checks the two live acquisitions and the combined
+Projection, then stops its own processes. It supplies a disposable password for
 the configured PostgreSQL connection unless given a secure string explicitly.
 
 The structured ingestion change in [PR #1511](https://github.com/gbaudrit/agentstration/pull/1511)
 superseded direct JSONB storage of raw Nantes responses. Both acquisitions
 publish to local content Storage. This smoke cannot establish a PostgreSQL
-write. Testing structured publication through a DataSpace requires a separate
+write. Testing structured publication through a Store requires a separate
 scenario with an adopted model and a confirmed mapping.
 
 ## Composition migration

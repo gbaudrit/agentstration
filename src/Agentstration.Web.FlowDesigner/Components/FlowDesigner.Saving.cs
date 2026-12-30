@@ -31,6 +31,10 @@ public partial class FlowDesigner
             if (action is not null) await action(target, token);
         }
         catch (OperationCanceledException) when (queued.IsCancellationRequested) { }
+        catch (FlowDesignerDraftInvalidException)
+        {
+            if (!token.IsCancellationRequested) error = T("Validation.PublishRefused");
+        }
         catch (FlowDesignerVersionAlreadyPublishedException exception)
         {
             if (!token.IsCancellationRequested) error = T("PublishVersionExists", exception.Version);

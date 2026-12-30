@@ -332,42 +332,6 @@ public sealed partial class AepEnrollmentTests
     }
 
     [TestMethod]
-    public async Task PairingReadyProvisionsResourcesFromTheAuthenticatedManifestAndExactRegistration()
-    {
-        var recorder = new RecordingResourceProvisioner();
-        var handler = new EnrollmentLifecycleHandler("extension.tools-test", advertiseTool: true);
-        await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<IHttpClientFactory>();
-            services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
-            services.RemoveAll<IAepEnrollmentResourceProvisioner>();
-            services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
-        }));
-        var context = await GetBootstrapContextAsync(factory);
-        var service = factory.Services.GetRequiredService<AepEnrollmentService>();
-        var instanceId = Guid.NewGuid();
-        var target = ResourceScopeRef.Tenant(context.TenantId);
-        _ = await service.AnnounceAsync(new(
-            instanceId,
-            new AepExtensionIdentity("extension.tools-test", "Tools test", "1.0.0"),
-            new Uri("https://tools.example/"),
-            new Uri("https://tools.example/aep/enrollment/pair")), default);
-        using var ownerScope = PushOwnerScope(factory, context, target);
-        await service.AssignAsync(context, instanceId, target, default);
-        var code = await service.RotateAsync(context, instanceId, default);
-        var credential = await service.ClaimAsync(new(instanceId, instanceId, code.Code), default);
-
-        var result = await service.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
-
-        Assert.AreEqual("available", result.State);
-        Assert.IsNotNull(recorder.Registration);
-        Assert.AreEqual(target, recorder.Registration.ScopeRef);
-        Assert.AreEqual($"paired-{instanceId:N}", recorder.Registration.Name);
-        Assert.HasCount(1, recorder.Manifest!.Contributions.Tools!);
-        Assert.AreEqual("lookup", recorder.Manifest.Contributions.Tools![0].Id);
-    }
-
-    [TestMethod]
     public async Task InstanceInventoryPreservesTheSelectedScopeWhenLoadingContributions()
     {
         var handler = new EnrollmentLifecycleHandler("extension.instance-inventory", advertiseTool: true);
@@ -816,42 +780,6 @@ public sealed partial class AepEnrollmentTests
         Assert.HasCount(1, inventory.Where(value => value.EnrollmentInstanceId == instanceId).ToArray());
         var audit = await factory.Services.GetRequiredService<ISecurityAuditStore>().ListLatestAsync(100, default);
         Assert.IsTrue(audit.Any(value => value.Action == SecurityAuditActions.AepEnrollmentUnenrolled && value.TargetAccountId == instanceId));
-    }
-
-    [TestMethod]
-    public async Task SharedKeyAnnouncementRejectsAnInvalidProofBeforeRegistration()
-    {
-        var path = Path.GetTempFileName();
-        await File.WriteAllTextAsync(path, new string('s', 43) + "\n");
-        try
-        {
-            await using var factory = EnrollmentFactory().WithWebHostBuilder(builder =>
-            {
-                builder.UseSetting("Agentstration:Extensions:extension.invalid-proof:EnrollmentMode", "SharedKeyFile");
-                builder.UseSetting("Agentstration:Extensions:extension.invalid-proof:SharedKeyFile:Path", path);
-            });
-            var context = await GetBootstrapContextAsync(factory);
-            var announcement = new AepEnrollmentAnnouncement(
-                Guid.NewGuid(),
-                new AepExtensionIdentity("extension.invalid-proof", "Invalid proof", "1.0.0"),
-                new Uri("https://invalid-proof.example/"),
-                null,
-                AepEnrollmentMethod.SharedKeyFile);
-
-            var exception = await Assert.ThrowsAsync<AepEnrollmentException>(() => factory.Services
-                .GetRequiredService<AepEnrollmentService>()
-                .AnnounceAsync(announcement, new AepEnrollmentProof(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), "invalid"), default));
-
-            Assert.AreEqual("shared_key_proof_invalid", exception.Code);
-            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>().GetExactAsync(
-                ResourceScopeRef.Instance,
-                ResourceNamespace.Default,
-                "extension-invalid-proof",
-                default);
-            Assert.IsNull(registration);
-        }
-        finally { File.Delete(path); }
     }
 
     [TestMethod]

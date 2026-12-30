@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Reconciliation.Contracts;
 using Agentstration.ResourcePlanning.Contracts;
 using Agentstration.ResourcePlanning.Storage.Abstractions;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,7 @@ public sealed class ResourcePlanningDbContext(DbContextOptions<ResourcePlanningD
     internal DbSet<ResourceChangeSetDocument> ChangeSets => Set<ResourceChangeSetDocument>();
     internal DbSet<ResourceChangeSetValidationDocument> Validations => Set<ResourceChangeSetValidationDocument>();
     internal DbSet<ResourceChangeSetApplicationDocument> Applications => Set<ResourceChangeSetApplicationDocument>();
+    internal DbSet<ReconciliationExecutionDocument> ReconciliationExecutions => Set<ReconciliationExecutionDocument>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,6 +63,12 @@ public sealed class ResourcePlanningDbContext(DbContextOptions<ResourcePlanningD
         application.HasKey(value => new { value.WorkspaceId, value.ChangeSetId });
         application.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         application.Property(value => value.Payload).IsRequired();
+
+        var execution = modelBuilder.Entity<ReconciliationExecutionDocument>();
+        execution.ToTable("ReconciliationExecutionOperations");
+        execution.HasKey(value => new { value.ActorId, value.Scope, value.OperationId });
+        execution.Property(value => value.Scope).HasMaxLength(128);
+        execution.Property(value => value.Version).IsConcurrencyToken();
     }
 }
 
@@ -151,6 +159,13 @@ public sealed class SqliteResourcePlanRepository(
                 TenantId TEXT NOT NULL, WorkspaceId TEXT NOT NULL, ChangeSetId TEXT NOT NULL,
                 Payload TEXT NOT NULL, ETag TEXT NOT NULL,
                 CONSTRAINT PK_ResourceChangeSetApplications PRIMARY KEY (WorkspaceId, ChangeSetId)
+            )
+            """, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS ReconciliationExecutionOperations (
+                ActorId TEXT NOT NULL, Scope TEXT NOT NULL, OperationId TEXT NOT NULL,
+                Version INTEGER NOT NULL, PlanJson TEXT NOT NULL, StateJson TEXT NOT NULL,
+                CONSTRAINT PK_ReconciliationExecutionOperations PRIMARY KEY (ActorId, Scope, OperationId)
             )
             """, cancellationToken);
     }
@@ -410,6 +425,7 @@ public static class SqliteResourcePlanningServiceCollectionExtensions
         services.AddSingleton<IResourcePlanRepository, SqliteResourcePlanRepository>();
         services.AddSingleton<IResourceChangeSetRepository>(provider => provider.GetRequiredService<IResourcePlanRepository>() as SqliteResourcePlanRepository
             ?? throw new InvalidOperationException("The SQLite Resource Planning repository registration is invalid."));
+        services.AddSingleton<IReconciliationExecutionStore, SqliteReconciliationExecutionStore>();
         return services;
     }
 }

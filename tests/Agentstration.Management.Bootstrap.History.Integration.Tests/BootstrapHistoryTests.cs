@@ -48,7 +48,7 @@ public sealed partial class DeclarativeBootstrapTests
     [DataRow(BootstrapApplicationSource.Startup, true)]
     public async Task ScopedOutcomesSurviveHostRestart(BootstrapApplicationSource source, bool partial)
     {
-        using var catalog = new ApplicationCatalog();
+        using var catalog = new PlanCatalog();
         await catalog.ProfileAsync("history", "tenant", """
             apiVersion: agentstration.io/v1
             kind: Parameter
@@ -177,7 +177,7 @@ public sealed partial class DeclarativeBootstrapTests
     [DataRow(BootstrapProfileScope.Workspace)]
     public async Task NestedFlowHistoryPreservesPinnedContentAndOriginalTarget(BootstrapProfileScope level)
     {
-        using var catalog = new ApplicationCatalog();
+        using var catalog = new PlanCatalog();
         var yaml = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles",
             "bootstrap-workspace-example", "10-flow.yaml"));
         await catalog.ProfileAsync("bootstrap", level.ToString(), yaml, version: "2.3.4");

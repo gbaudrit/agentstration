@@ -6,7 +6,7 @@ This focused implementation view opens the **API transport** component without t
 
 <LikeC4View viewId="apiComposition" />
 
-The modules own HTTP, MCP, or SignalR translation for their family. They delegate business behavior to the application responsibilities shown in the [server component view](server-components.md); neither the host nor the aggregator owns family business logic.
+The modules translate family requests over HTTP, AWP, MCP or SignalR. They delegate business behavior to the application responsibilities shown in the [server component view](server-components.md).
 
 ## Resource API modules
 
@@ -22,13 +22,16 @@ The modules own HTTP, MCP, or SignalR translation for their family. They delegat
 
 | Application responsibility | Family API modules |
 | --- | --- |
-| Identity and authorization | `Identity.Api` |
-| Resource-family services | `Agents.Api`, `Artifacts.Api`, `DataSources.Api`, `Extensions.Api`, `Knowledge.Api`, `Models.Api`, `Parameters.Api`, `Schemas.Api`, `Resources.Api`, `Secrets.Api` |
+| Identity and authorization | `Identity.Api`, including Worker enrollment and session activation |
+| Resource-family services | `Agents.Api`, `Artifacts.Api`, `ConnectedServices.Api`, `DataSources.Api`, `Extensions.Api`, `Functions.Api`, `Models.Api`, `Parameters.Api`, `Resources.Api`, `Schemas.Api`, `Secrets.Api`, `Storage.Api` |
+| Stores and Knowledge | `Stores.Api` for Store profiles, allocations, collections and producers. `Knowledge.Api` for releases, bindings, instances, Context Providers, Projections and Snapshots. |
 | Distribution and bootstrap | `Bootstrap.Api`, `Packs.Api`, `ResourcePlanning.Api`, `Sources.Api` |
-| Scheduling and background processing | `Triggers.Api` for Trigger administration, schedule preview, run-now, and occurrence history; background firing remains an internal worker entry |
+| Scheduling and background processing | `Triggers.Api` for Trigger administration, schedule preview, run-now and occurrence history. Background firing stays internal. |
 | Work and Workplace application | `Work.Api`, `Workplace.Api` |
 | Flow engine | `Flows.Api` |
-| Runtime execution | `Runtime.Api` |
+| Runtime execution | `Runtime.Api`, including AWP assignment operations and Tool approval inputs for direct Agent and root Flow Runs |
 | Tool execution pipeline | `Tools.Api` |
+
+`DataSources.Api` exposes [named Queries and Snapshot discovery](../../guides/knowledge-snapshot-queries.md). The Knowledge release defines the approved contract, and the Projection owns the retained Snapshot.
 
 Global health and OpenAPI conventions remain in `Agentstration.Api`. Authentication and contextual authorization are applied through the shared server pipeline and family endpoint policies. See [ADR-0110](../../decisions/0110-api-transport-is-composed-from-family-modules.md).

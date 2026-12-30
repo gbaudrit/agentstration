@@ -33,27 +33,64 @@ public sealed partial class PackCompositionService(
     {
         var issues = new List<PackCompositionIssue>();
         var included = new Dictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)>();
-        var bindingUsages = new Dictionary<ResourceAddress, BindingUsage>();
+        var bindingUsages = new Dictionary<PackCompositionResourceKey, BindingUsage>();
         var visiting = new HashSet<ResourceAddress>();
-        var selected = command.Resources
-            .DistinctBy(resource => resource.Address)
+        var selected = command.Resources.Distinct()
+            .OrderBy(resource => resource.Kind switch
+            {
+                ProjectionKinds.Projection => 0,
+                EntryResourceKinds.Entry => 1,
+                FlowResourceKinds.Flow => 2,
+                AgentResourceKinds.Agent => 3,
+                _ => 4
+            })
+            .ThenBy(resource => resource.Kind, StringComparer.Ordinal)
+            .ThenBy(resource => resource.Name, StringComparer.Ordinal)
             .ToArray();
         var selectedAddresses = selected.Select(resource => resource.Address).ToHashSet();
+        var exactSelections = new Dictionary<ResourceAddress, PackCompositionResourceKey>();
+        var seenSelections = new HashSet<HashSet<PackCompositionResourceKey>>(HashSet<PackCompositionResourceKey>.CreateSetComparer());
+        var snapshots = new Dictionary<PackCompositionResourceKey, PackCompositionResourceSnapshot?>();
+
+        while (true)
+        {
+            seenSelections.Add(exactSelections.Values.ToHashSet());
+            included.Clear();
+            bindingUsages.Clear();
+            issues.Clear();
+            var requiredSelections = new Dictionary<ResourceAddress, PackCompositionResourceKey>();
+            foreach (var resource in selected)
+                await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
+
+            // Only requirements reached in this traversal can constrain the next one.
+            var required = requiredSelections.Values.ToHashSet();
+            if (required.SetEquals(exactSelections.Values)) break;
+            if (seenSelections.Contains(required))
+            {
+                issues.Add(new("pack_composition_flow_cycle", "Flow publication dependencies do not form a stable Pack composition.",
+                    PackCompositionIssueSeverity.Error));
+                break;
+            }
+            exactSelections = requiredSelections;
+        }
 
         if (selected.Length == 0)
             issues.Add(new("pack_composition_empty", "Select at least one resource for the Pack.", PackCompositionIssueSeverity.Error));
 
-        foreach (var resource in selected)
-            await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues, cancellationToken);
-
         var bindingNames = CreateBindingNames(bindingUsages);
+        var ranks = new Dictionary<ResourceAddress, int>();
+        var orderFlows = !issues.Any(issue => issue.Severity == PackCompositionIssueSeverity.Error)
+            && included.Values.Any(value => value.Snapshot.Resource.Resource.Kind == FlowResourceKinds.Flow
+                && value.Snapshot.Dependencies.Any(dependency => dependency.Target.Kind == FlowResourceKinds.Flow));
         var resources = included.Values
             .OrderBy(value => KindOrder(value.Snapshot.Resource.Resource.Kind))
             .ThenBy(value => value.Snapshot.Resource.Resource.Name, StringComparer.Ordinal)
             .Select(value => new PackCompositionPreviewResource(
                 value.Snapshot.Resource.Resource,
                 value.Snapshot.Resource.DisplayName,
-                ResourcePath(value.Snapshot.Resource.Resource),
+                ResourcePath(value.Snapshot.Resource.Resource, orderFlows && value.Snapshot.Resource.Resource.Kind == FlowResourceKinds.Flow
+                    ? FlowRank(value.Snapshot.Resource.Resource.Address) : null),
                 value.Explicit,
                 value.Snapshot.Dependencies))
             .ToArray();
@@ -68,6 +105,16 @@ public sealed partial class PackCompositionService(
                 pair.Value.Required))
             .ToArray();
         return new(resources, bindings, issues);
+
+        int FlowRank(ResourceAddress address)
+        {
+            if (ranks.TryGetValue(address, out var saved)) return saved;
+            var rank = included[address].Snapshot.Dependencies
+                .Where(dependency => dependency is { Mode: PackCompositionDependencyMode.Include, Target.Kind: FlowResourceKinds.Flow })
+                .Select(dependency => FlowRank(dependency.Target.Address) + 1).DefaultIfEmpty().Max();
+            ranks.Add(address, rank);
+            return rank;
+        }
     }
 
     public async Task<StoredResource<PackProjectResource>> CreateProjectAsync(
@@ -84,10 +131,14 @@ public sealed partial class PackCompositionService(
             && string.Equals(value.Value.Definition.PackName, command.Name, StringComparison.Ordinal));
         if (duplicate) throw new PackValidationException("pack_project_identity_conflict", $"Pack Project '{command.Publisher}/{command.Name}' already exists.");
 
-        var bindingMap = preview.Bindings.ToDictionary(binding => binding.WorkspaceResource.Address, binding => binding.Name);
         var manifests = new List<(string Path, JsonElement Manifest)>();
         foreach (var resource in preview.Resources)
-            manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, cancellationToken)));
+        {
+            // One consumer may use identically named resources in several scopes.
+            var bindingMap = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
+                .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
+            manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, resource.Dependencies, cancellationToken)));
+        }
 
         var manifest = new PackManifest
         {
@@ -163,11 +214,19 @@ public sealed partial class PackCompositionService(
         bool explicitlySelected,
         IReadOnlySet<ResourceAddress> explicitlySelectedResources,
         IDictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)> included,
-        IDictionary<ResourceAddress, BindingUsage> bindings,
+        IDictionary<PackCompositionResourceKey, BindingUsage> bindings,
         ISet<ResourceAddress> visiting,
         ICollection<PackCompositionIssue> issues,
+        IReadOnlyDictionary<ResourceAddress, PackCompositionResourceKey> exactSelections,
+        IDictionary<ResourceAddress, PackCompositionResourceKey> requiredSelections,
+        IDictionary<PackCompositionResourceKey, PackCompositionResourceSnapshot?> snapshots,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsExact(resource))
+            requiredSelections.TryAdd(resource.Address, resource);
+        else if (exactSelections.TryGetValue(resource.Address, out var exact))
+            resource = exact;
         if (!resource.NamespaceValue.IsDefault)
         {
             issues.Add(new("pack_composition_namespace_unsupported", "The first Pack Composer increment accepts resources from the default workspace namespace only.", PackCompositionIssueSeverity.Error, resource));
@@ -175,11 +234,24 @@ public sealed partial class PackCompositionService(
         }
         if (included.TryGetValue(resource.Address, out var existing))
         {
+            if (resource.Kind == FlowResourceKinds.Flow && visiting.Contains(resource.Address))
+            {
+                issues.Add(new("pack_composition_flow_cycle", "The Pack contains a cycle of Flow dependencies.",
+                    PackCompositionIssueSeverity.Error, resource));
+                return;
+            }
+            var admitted = existing.Snapshot.Resource.Resource;
+            if (IsExact(resource) && IsExact(admitted) && admitted != resource)
+                issues.Add(resource.Kind == FlowResourceKinds.Flow
+                    ? new("pack_composition_flow_version_conflict", "The Pack requires incompatible publications of the same Flow.",
+                        PackCompositionIssueSeverity.Error, resource)
+                    : new("pack_composition_agent_revision_conflict", "The Pack requires incompatible revisions of the same Agent.",
+                        PackCompositionIssueSeverity.Error, resource));
             if (explicitlySelected && !existing.Explicit) included[resource.Address] = (existing.Snapshot, true);
             return;
         }
         if (!visiting.Add(resource.Address)) return;
-        var snapshot = await catalog.GetAsync(resource, cancellationToken);
+        var snapshot = await ReadSnapshotAsync(resource);
         if (snapshot is null)
         {
             issues.Add(new("pack_composition_resource_missing", $"Resource '{resource.Kind}/{resource.Name}' was not found.", PackCompositionIssueSeverity.Error, resource));
@@ -198,42 +270,60 @@ public sealed partial class PackCompositionService(
         {
             if (dependency.Mode == PackCompositionDependencyMode.Include)
             {
-                await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, cancellationToken);
+                await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
                 continue;
             }
             if (dependency.Mode == PackCompositionDependencyMode.Binding && dependency.BindingTargetKind is { } targetKind)
             {
-                if (targetKind != PackBindingTargetKind.Parameter
+                if (targetKind is not (PackBindingTargetKind.Parameter or PackBindingTargetKind.Storage or PackBindingTargetKind.StoreProfile
+                    or PackBindingTargetKind.DataSource or PackBindingTargetKind.KnowledgeBinding)
                     && explicitlySelectedResources.Contains(dependency.Target.Address))
                 {
-                    await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, cancellationToken);
+                    await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
                     continue;
                 }
-                var target = await catalog.GetAsync(dependency.Target, cancellationToken);
+                var target = await ReadSnapshotAsync(dependency.Target);
                 if (target is null)
                 {
                     issues.Add(new("pack_composition_binding_target_missing", $"Required {BindingLabel(targetKind)} '{dependency.Target.Name}' was not found.", PackCompositionIssueSeverity.Error, resource));
                     continue;
                 }
-                if (!bindings.TryGetValue(dependency.Target.Address, out var usage))
+                if (!bindings.TryGetValue(dependency.Target, out var usage))
                 {
                     usage = new(dependency.Target, targetKind, target.Resource.DisplayName, dependency.Required);
-                    bindings[dependency.Target.Address] = usage;
+                    bindings[dependency.Target] = usage;
                 }
-                usage.UsedBy.Add(resource);
+                // A scoped dependency can also be explicitly included. Export indexes the consumer
+                // by its catalog identity, while the binding retains the target's exact scope.
+                usage.UsedBy.Add(snapshot.Resource.Resource);
                 usage.Required |= dependency.Required;
                 continue;
             }
             issues.Add(new("pack_composition_dependency_unsupported", $"Dependency '{dependency.Target.Kind}/{dependency.Target.Name}' used by '{resource.Kind}/{resource.Name}' cannot yet be packaged or bound.", PackCompositionIssueSeverity.Error, resource));
         }
         visiting.Remove(resource.Address);
+
+        async Task<PackCompositionResourceSnapshot?> ReadSnapshotAsync(PackCompositionResourceKey key)
+        {
+            if (!snapshots.TryGetValue(key, out var value))
+                snapshots[key] = value = await catalog.GetAsync(key, cancellationToken);
+            return value;
+        }
     }
 
-    private static IReadOnlyDictionary<ResourceAddress, string> CreateBindingNames(IReadOnlyDictionary<ResourceAddress, BindingUsage> bindings)
+    private static bool IsExact(PackCompositionResourceKey resource) =>
+        resource.PublishedFlowVersion is not null || resource.AgentRevision is not null;
+
+    private static IReadOnlyDictionary<PackCompositionResourceKey, string> CreateBindingNames(IReadOnlyDictionary<PackCompositionResourceKey, BindingUsage> bindings)
     {
-        var result = new Dictionary<ResourceAddress, string>();
+        var result = new Dictionary<PackCompositionResourceKey, string>();
         var used = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pair in bindings.OrderBy(value => value.Key.Kind, StringComparer.Ordinal).ThenBy(value => value.Key.Name, StringComparer.Ordinal))
+        foreach (var pair in bindings.OrderBy(value => value.Key.Kind, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.Name, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.Namespace, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.BindingScope?.Value, StringComparer.Ordinal))
         {
             var prefix = pair.Value.TargetKind switch
             {
@@ -242,6 +332,10 @@ public sealed partial class PackCompositionService(
                 PackBindingTargetKind.ModelProvider => "provider",
                 PackBindingTargetKind.RuntimeProfile => "runtime",
                 PackBindingTargetKind.ExtensionRegistration => "extension",
+                PackBindingTargetKind.Storage => "storage",
+                PackBindingTargetKind.StoreProfile => "store-profile",
+                PackBindingTargetKind.DataSource => "data-source",
+                PackBindingTargetKind.KnowledgeBinding => "knowledge-binding",
                 _ => "model"
             };
             var baseName = Slug($"{prefix}-{pair.Value.Resource.Name}");
@@ -273,13 +367,13 @@ public sealed partial class PackCompositionService(
         stream.Write(content);
     }
 
-    private static string ResourcePath(PackCompositionResourceKey resource)
+    private static string ResourcePath(PackCompositionResourceKey resource, int? flowRank)
     {
         var directory = resource.Kind switch
         {
             AgentResourceKinds.Agent => "agents",
             FlowResourceKinds.Flow => "flows",
-            KnowledgeResourceKinds.KnowledgeSource => "knowledge-sources",
+            KnowledgeResourceKinds.Projection => "data-projections",
             EntryResourceKinds.Entry => "entries",
             ModelResourceKinds.ModelProfile => "model-profiles",
             ModelResourceKinds.ModelProvider => "model-providers",
@@ -287,9 +381,11 @@ public sealed partial class PackCompositionService(
             RuntimeProfileResourceKinds.RuntimeProfile => "runtime-profiles",
             _ => $"{resource.Kind.ToLowerInvariant()}s"
         };
-        return $"{directory}/{resource.Name}.json";
+        // Pack installation orders manifests of the same kind by path.
+        return flowRank is { } rank ? FormattableString.Invariant($"{directory}/{rank:D8}/{resource.Name}.json")
+            : $"{directory}/{resource.Name}.json";
     }
-    private static int KindOrder(string kind) => kind switch { ParameterResourceKinds.Parameter => 5, ModelResourceKinds.ModelProvider => 10, RuntimeProfileResourceKinds.RuntimeProfile => 20, ModelResourceKinds.ModelProfile => 30, AgentResourceKinds.Agent => 40, FlowResourceKinds.Flow => 50, KnowledgeResourceKinds.KnowledgeSource => 55, EntryResourceKinds.Entry => 60, _ => 100 };
+    private static int KindOrder(string kind) => kind switch { ParameterResourceKinds.Parameter => 5, ModelResourceKinds.ModelProvider => 10, RuntimeProfileResourceKinds.RuntimeProfile => 20, ModelResourceKinds.ModelProfile => 30, AgentResourceKinds.Agent => 40, FlowResourceKinds.Flow => 50, KnowledgeResourceKinds.Projection => 55, EntryResourceKinds.Entry => 60, _ => 100 };
     private static string BindingLabel(PackBindingTargetKind kind) => kind switch
     {
         PackBindingTargetKind.Secret => "Secret",
@@ -297,6 +393,10 @@ public sealed partial class PackCompositionService(
         PackBindingTargetKind.ModelProvider => "Model Provider",
         PackBindingTargetKind.RuntimeProfile => "Runtime Profile",
         PackBindingTargetKind.ExtensionRegistration => "Extension registration",
+        PackBindingTargetKind.Storage => "Storage",
+        PackBindingTargetKind.StoreProfile => "Store profile",
+        PackBindingTargetKind.KnowledgeBinding => "Knowledge binding",
+        PackBindingTargetKind.DataSource => "Data Source",
         _ => "Model Profile"
     };
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

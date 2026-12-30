@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: StoreProducerBinding
+metadata: { name: nantes-alerts-producer }
+definition:
+  store: { name: nantes-metropole-alertes }
+  producer: { kind: DataSource, name: nantes-metropole-alertes }
+  modelVersion: 1.0.0
+  entitySet: NantesAlerts
+  freshness: { maximumAge: '01:00:00', refreshOnDemand: true }

@@ -68,7 +68,7 @@ public sealed partial class ConnectedServiceApiTests
         var requests = new ConcurrentQueue<Uri>();
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
-            AwpTestWorker.Configure(builder);
+            AwpTestHostConfiguration.Configure(builder);
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHttpContentFetcher>();

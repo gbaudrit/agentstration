@@ -98,7 +98,26 @@ public sealed record ModelChatClientMetadata(
     IReadOnlyDictionary<string, VersionedExtensionOptions>? ProviderOptions = null,
     AgentRuntimeCapabilities? ProviderCapabilities = null,
     AgentRuntimeCapabilities? ModelCapabilities = null,
-    AgentRuntimeCapabilities? AdapterCapabilities = null);
+    AgentRuntimeCapabilities? AdapterCapabilities = null)
+{
+    public void ApplyOutputOptions(ChatOptions options)
+    {
+        options.ResponseFormat = Output?.Format switch
+        {
+            null => null,
+            ModelOutputFormat.Text => ChatResponseFormat.Text,
+            ModelOutputFormat.JsonObject => ChatResponseFormat.Json,
+            ModelOutputFormat.JsonSchema when Output.JsonSchema is { } schema => ChatResponseFormat.ForJsonSchema(schema, "agentstration_output"),
+            ModelOutputFormat.JsonSchema => throw new InvalidOperationException("A JSON schema is required for JsonSchema output."),
+            _ => throw new InvalidOperationException($"Unsupported model output format '{Output.Format}'.")
+        };
+        if (Output is { Format: ModelOutputFormat.JsonSchema, Strict: true })
+        {
+            options.AdditionalProperties ??= [];
+            options.AdditionalProperties.TryAdd("json_schema_strict", true);
+        }
+    }
+}
 
 public sealed record ResolvedModelProviderCapabilities(
     AgentRuntimeCapabilities Provider,

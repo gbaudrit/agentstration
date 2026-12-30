@@ -28,6 +28,7 @@ internal sealed class RuntimeWorkerAssignmentDocument
     public Guid? ActiveWorkerSessionId { get; set; }
     public string? OwnershipTokenDigest { get; set; }
     public required string Payload { get; set; }
+    public required string MetricsPayload { get; set; }
     public required string ETag { get; set; }
     public long CreatedAt { get; set; }
     public long UpdatedAt { get; set; }
@@ -65,7 +66,7 @@ internal static class RuntimeWorkerAssignmentModel
 public sealed class SqliteRuntimeWorkerAssignmentStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null, TimeProvider? timeProvider = null) : IRuntimeWorkerAssignmentStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -78,7 +79,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 RuntimeCapabilityVersion TEXT NOT NULL, ExecutionMaterialVersion TEXT NOT NULL,
                 State TEXT NOT NULL, FencingGeneration INTEGER NOT NULL, LeaseExpiresAt INTEGER NULL,
                 ActiveWorkerId TEXT NULL, ActiveWorkerSessionId TEXT NULL,
-                OwnershipTokenDigest TEXT NULL, Payload TEXT NOT NULL, ETag TEXT NOT NULL,
+                OwnershipTokenDigest TEXT NULL, Payload TEXT NOT NULL, MetricsPayload TEXT NOT NULL, ETag TEXT NOT NULL,
                 CreatedAt INTEGER NOT NULL, UpdatedAt INTEGER NOT NULL, DeferredDispatchAt INTEGER NULL, RunDeadline INTEGER NULL,
                 OwnerScopeRef TEXT NULL, OwnerAssignmentId TEXT NULL,
                 CONSTRAINT PK_RuntimeWorkerAssignments PRIMARY KEY (ScopeRef, AssignmentId));
@@ -136,6 +137,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var etag = NewETag();
         context.WorkerAssignments.Add(ToDocument(assignment, etag, null));
         try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.Sqlite.SqliteException
+        { SqliteExtendedErrorCode: 2067 })
+        {
+            throw new RuntimeAssignmentTargetConflictException();
+        }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeWorkerAssignment(assignment, etag);
     }
@@ -155,6 +161,18 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         WorkspaceId workspaceId, RuntimeAssignmentTargetKind targetKind, string targetRunId,
         CancellationToken cancellationToken) =>
         await GetByTargetExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), targetKind, targetRunId, cancellationToken);
+
+    public async Task<RuntimeAssignmentMetrics?> ReadAssignmentMetricsExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentTargetKind targetKind, string targetRunId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var kind = targetKind.ToString();
+        var payload = await context.WorkerAssignments.AsNoTracking().Where(value =>
+            value.ScopeRef == scopeRef.Value && value.TargetKind == kind && value.TargetRunId == targetRunId)
+            .Select(value => value.MetricsPayload).SingleOrDefaultAsync(cancellationToken);
+        return payload is null ? null : JsonSerializer.Deserialize<RuntimeAssignmentMetrics>(payload, JsonOptions)
+            ?? throw new InvalidOperationException("Missing assignment metrics.");
+    }
 
     public async Task<StoredRuntimeWorkerAssignment?> GetByTargetExactAsync(
         ResourceScopeRef scopeRef, RuntimeAssignmentTargetKind targetKind, string targetRunId,
@@ -201,7 +219,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var documents = await context.WorkerAssignments.AsNoTracking()
-            .Where(value => value.State == nameof(RuntimeAssignmentState.WaitingForTool) && value.DeferredDispatchAt <= now.UtcTicks)
+            .Where(value => value.State == nameof(RuntimeAssignmentState.WaitingForTool) && value.DeferredDispatchAt <= now.UtcTicks
+                && (value.RunDeadline == null || value.RunDeadline > now.UtcTicks))
             .OrderBy(value => value.DeferredDispatchAt).ThenBy(value => value.CreatedAt).ThenBy(value => value.AssignmentId)
             .Take(take).ToArrayAsync(cancellationToken);
         return documents.Select(Deserialize).ToArray();
@@ -473,14 +492,13 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             || assignment.Checkpoints.Count >= 100 || assignment.Checkpoints.Any(item => item.CheckpointId == checkpoint.CheckpointId))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot suspend for this Tool.");
         var attempt = assignment.CurrentAttempt! with { State = RuntimeAssignmentAttemptState.Suspended, CompletedAt = observedAt };
-        Apply(document, assignment with
+        Apply(document, assignment.WithDeferredToolBatch(batch, observedAt) with
         {
             State = RuntimeAssignmentState.WaitingForTool,
             UpdatedAt = observedAt,
             Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(attempt).ToArray(),
             Checkpoints = assignment.Checkpoints
-                .Where(item => item.CheckpointId != assignment.DeferredBatch?.CheckpointId).Append(checkpoint).ToArray(),
-            DeferredBatch = batch
+                .Where(item => item.CheckpointId != assignment.DeferredBatch?.CheckpointId).Append(checkpoint).ToArray()
         }, null, null);
         if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
@@ -508,22 +526,29 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 || assignment.DeferredBatch is not { Next: { } current } batch || batch.Id != batchId || current.Id != work.Id
                 || !current.CanUpdate(work, nextState, publishingResult ? now : observedAt)
                 || (!publishingResult && !current.IsEligibleForAttempt(now))
-                || assignment.CancellationRequestedAt is not null || assignment.RunDeadline <= now)
+                || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
             var updated = batch.Replace(work);
-            Apply(document, assignment with
+            Apply(document, assignment.WithDeferredToolBatch(updated, now) with
             {
                 State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
-                DeferredBatch = updated,
                 UpdatedAt = now
             }, null, null);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && nextState == RuntimeAssignmentState.Pending)
             {
                 var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
                 await AppendRunStateEventAsync(context, assignment, work.Id, null, now, null, cancellationToken,
-                    new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode));
+                    new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode)
+                    {
+                        ExecutionId = work.ExecutionId,
+                        ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(work.CallId)
+                    });
             }
             try { await SaveAsync(context, cancellationToken); }
+            // The public event writer can win the journal sequence between staging and
+            // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
+            catch (DbUpdateException exception) when (publishingResult && SqliteRuntimeRunStore.IsEventCollision(exception))
+            { continue; }
             catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }
             return true;
@@ -538,15 +563,14 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
         var assignment = Deserialize(document).Value;
         if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
-            || assignment.CancellationRequestedAt is not null || assignment.RunDeadline <= decision.DecidedAt
+            || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(decision.DecidedAt) <= decision.DecidedAt
             || assignment.DeferredBatch is not { } batch
             || batch.Calls.SingleOrDefault(value => value.Id == workId) is not { ProtectedResult: null, Approval: { } approval } work
             || !approval.CanAnswer(decision.DecidedAt))
             return false;
 
-        Apply(document, assignment with
+        Apply(document, assignment.WithDeferredToolBatch(batch.Replace(work.ResolveApproval(decision)), decision.DecidedAt) with
         {
-            DeferredBatch = batch.Replace(work.ResolveApproval(decision)),
             UpdatedAt = decision.DecidedAt
         }, null, null);
         try { await SaveAsync(context, cancellationToken); }
@@ -615,7 +639,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var assignment = Deserialize(document).Value;
         var eligible = interruptedFlow
             ? assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-                && assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
+                && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(assignment.ExecutionMaterialVersion)
                 && assignment.State == RuntimeAssignmentState.Failed
                 && assignment.CurrentAttempt?.State is RuntimeAssignmentAttemptState.Interrupted or RuntimeAssignmentAttemptState.Failed
             : assignment.State == RuntimeAssignmentState.Succeeded
@@ -721,7 +745,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             var assignment = Deserialize(document).Value;
             var cancelled = assignment.CancellationRequestedAt is not null
                 || await OwnerCancelledAsync(context, assignment, observedAt, cancellationToken);
-            var timedOut = !cancelled && assignment.RunDeadline <= observedAt;
+            var timedOut = !cancelled && assignment.GetRunDeadline(observedAt) <= observedAt;
             var runState = cancelled ? RuntimeRunState.Cancelled : timedOut ? RuntimeRunState.TimedOut : RuntimeRunState.Failed;
             var errorCode = cancelled ? null : timedOut
                 ? assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun ? "runtime_run_timed_out" : "flow_run_timed_out"
@@ -807,8 +831,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var document = await context.WorkerAssignments.SingleOrDefaultAsync(value =>
             value.ScopeRef == owner.AssignmentScope.Value && value.AssignmentId == owner.AssignmentId, cancellationToken);
         var parent = document is null ? null : Deserialize(document).Value;
-        if (assignment.RunDeadline <= observedAt)
-            return parent?.CancellationRequestedAt is { } cancelledAt && cancelledAt < assignment.RunDeadline;
+        if (assignment.GetRunDeadline(observedAt) <= observedAt)
+            return parent?.CancellationRequestedAt is { } cancelledAt && cancelledAt < assignment.GetRunDeadline(observedAt);
         return !owner.Authorizes(parent, observedAt);
     }
 
@@ -827,7 +851,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned, "The assignment is not owned by this Worker session and attempt.");
         if (attempt.FencingGeneration != proof.FencingGeneration || assignment.FencingGeneration != proof.FencingGeneration)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.FencingRejected, "The assignment fencing generation is no longer current.");
-        if (assignment.RunDeadline <= observedAt)
+        if (assignment.GetRunDeadline(observedAt) <= observedAt)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.RunDeadlineExpired, "The Run deadline has expired.");
         if (attempt.LeaseExpiresAt <= observedAt)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LeaseExpired, "The assignment lease has expired.");
@@ -935,7 +959,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             ?? throw new InvalidOperationException($"Stored runtime run '{document.RunId}' is invalid.");
         if (run.Status.State.IsTerminal() && run.Status.State != RuntimeRunState.Cancelled) return;
         var usage = assignment.DeferredBatch is not null || state.IsTerminal() || state == RuntimeRunState.WaitingForTool
-            ? assignment.GetRuntimeRunUsage() : null;
+            ? assignment.GetRuntimeRunUsage(await ReadModelCallsAsync(context, assignment, cancellationToken)) : null;
         var status = run.Status with
         {
             State = state,
@@ -956,6 +980,15 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         document.Payload = JsonSerializer.Serialize(run with { Status = status, ETag = etag }, JsonOptions);
     }
 
+    private static async Task<RuntimeModelCall[]> ReadModelCallsAsync(RuntimeRunDbContext context,
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        var projection = await SqliteRuntimeRunStore.ReadMetricsAsync(context, assignment.ExecutionScopeRef,
+            assignment.TargetRunId, cancellationToken);
+        return projection.Observations.Where(entry => entry.Kind == RuntimeRunEventKind.ModelCallCompleted)
+            .Select(entry => entry.ModelCall).OfType<RuntimeModelCall>().ToArray();
+    }
+
     private static async Task AppendRunStateEventAsync(
         RuntimeRunDbContext context,
         RuntimeWorkerAssignment assignment,
@@ -966,12 +999,9 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         CancellationToken cancellationToken,
         RuntimeDeferredToolObservation? deferredTool = null)
     {
-        var sequence = (await context.Events.Where(value => value.ScopeRef == assignment.ExecutionScopeRef.Value
-            && value.RunId == assignment.TargetRunId).MaxAsync(value => (long?)value.Sequence, cancellationToken) ?? 0) + 1;
         var runEvent = new RuntimeRunEvent
         {
             ScopeRef = assignment.ExecutionScopeRef,
-            Sequence = sequence,
             EventId = eventId,
             RunId = assignment.TargetRunId,
             Kind = state is { } current && current.IsTerminal() ? RuntimeRunEventKind.RunCompleted : RuntimeRunEventKind.StatusChanged,
@@ -980,15 +1010,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             Message = message,
             State = state
         };
-        context.Events.Add(new RuntimeRunEventDocument
-        {
-            ScopeRef = assignment.ExecutionScopeRef.Value,
-            WorkspaceId = assignment.WorkspaceId.Value,
-            RunId = assignment.TargetRunId,
-            Sequence = sequence,
-            Payload = JsonSerializer.Serialize(runEvent, JsonOptions),
-            Timestamp = timestamp
-        });
+        await SqliteRuntimeRunStore.StageEventAsync(context, runEvent, cancellationToken);
     }
 
     private RuntimeWorkerAssignment Apply(RuntimeWorkerAssignmentDocument document, RuntimeWorkerAssignment assignment, string? digest,
@@ -1003,11 +1025,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         document.ActiveWorkerId = activeAttempt?.WorkerId.Value;
         document.ActiveWorkerSessionId = activeAttempt?.WorkerSessionId.Value;
         document.OwnershipTokenDigest = digest;
+        document.MetricsPayload = JsonSerializer.Serialize(RuntimeAssignmentMetrics.From(assignment), JsonOptions);
         document.Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = assignment.UpdatedAt.UtcTicks;
         document.DeferredDispatchAt = DeferredDispatchTicks(assignment);
-        document.RunDeadline = assignment.RunDeadline?.UtcTicks;
+        document.RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue)?.UtcTicks;
         return assignment;
     }
 
@@ -1027,11 +1050,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         ActiveWorkerId = assignment.State == RuntimeAssignmentState.Assigned ? assignment.CurrentAttempt?.WorkerId.Value : null,
         ActiveWorkerSessionId = assignment.State == RuntimeAssignmentState.Assigned ? assignment.CurrentAttempt?.WorkerSessionId.Value : null,
         OwnershipTokenDigest = digest,
+        MetricsPayload = JsonSerializer.Serialize(RuntimeAssignmentMetrics.From(assignment), JsonOptions),
         Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions),
         ETag = etag,
         CreatedAt = assignment.CreatedAt.UtcTicks,
         DeferredDispatchAt = DeferredDispatchTicks(assignment),
-        RunDeadline = assignment.RunDeadline?.UtcTicks,
+        RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue)?.UtcTicks,
         OwnerScopeRef = assignment.InvocationOwner?.AssignmentScope.Value,
         OwnerAssignmentId = assignment.InvocationOwner?.AssignmentId,
         UpdatedAt = assignment.UpdatedAt.UtcTicks

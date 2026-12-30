@@ -50,10 +50,10 @@ internal static class RssTransformationTestData
         }
     }
 
-    private static IReadOnlyList<BootstrapResourceDocument> Read(string profile)
+    public static IReadOnlyList<BootstrapResourceDocument> Read(string profile)
     {
         return Directory.GetFiles(Path.Combine(ProfilesPath, profile), "*.yaml")
             .Where(path => Path.GetFileName(path) != "profile.yaml").Order(StringComparer.Ordinal)
-            .Select(path => ResourceManifestSerializer.FromYaml<BootstrapResourceDocument>(File.ReadAllText(path))).ToArray();
+            .SelectMany(path => ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path))).ToArray();
     }
 }

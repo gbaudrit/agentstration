@@ -178,6 +178,33 @@ public sealed class OllamaReasoningPropagationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task WorkerJsonObjectProfileReachesTheNativeOllamaRequest(bool streaming)
+    {
+        using var capture = new NativeRequestHandler();
+        await using var extension = new OllamaExtensionFactory(capture);
+        using var http = extension.CreateClient();
+        var resolver = CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Disabled },
+            output: new ModelOutputOptions { Format = ModelOutputFormat.JsonObject });
+        var gateway = CreateGateway(resolver);
+        if (streaming)
+        {
+            await foreach (var _ in gateway.StreamModelAsync(WorkerRequest(), default)) { }
+        }
+        else
+        {
+            await gateway.InvokeModelAsync(WorkerRequest(), default);
+        }
+        Assert.AreEqual("json", capture.LastRequest.GetProperty("format").GetString());
+        Assert.IsFalse(capture.LastRequest.GetProperty("think").GetBoolean());
+
+        using var client = await resolver.ResolveAsync("profile");
+        await InvokeAsync(client, new ChatOptions { ResponseFormat = ChatResponseFormat.Text }, streaming);
+        Assert.IsFalse(capture.LastRequest.TryGetProperty("format", out var format) && format.ValueKind != JsonValueKind.Null);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task CallerReasoningAndGenerationOverrideProfileDefaultsWithoutMutatingOptions(bool streaming)
     {
         using var capture = new NativeRequestHandler();
@@ -220,7 +247,7 @@ public sealed class OllamaReasoningPropagationTests
     }
 
     private static ChatClientResolver CreateResolver(HttpClient http, ModelReasoningOptions reasoning, string? nativeThink = null,
-        bool includeNativeOptions = true)
+        bool includeNativeOptions = true, ModelOutputOptions? output = null, string model = "qwen3.5:4b")
     {
         var values = new Dictionary<string, object> { ["contextSize"] = 16384 };
         if (nativeThink is not null) values["think"] = JsonSerializer.Deserialize<JsonElement>(nativeThink);
@@ -232,7 +259,7 @@ public sealed class OllamaReasoningPropagationTests
             Values = JsonSerializer.SerializeToElement(values)
         };
         return new ChatClientResolver(
-            new ProfileStore(reasoning), new DeploymentStore(includeNativeOptions ? nativeOptions : null), new ProviderStore(http.BaseAddress!),
+            new ProfileStore(reasoning, output), new DeploymentStore(includeNativeOptions ? nativeOptions : null, model), new ProviderStore(http.BaseAddress!),
             new ModelProviderResolver([new AepModelProvider(new FixedHttpClientFactory(http))]),
             new GenAiObservabilityOptions { Enabled = false }, NullLoggerFactory.Instance, NullLogger<ChatClientResolver>.Instance);
     }
@@ -286,6 +313,79 @@ public sealed class OllamaReasoningPropagationTests
         Assert.AreEqual(instructions, request.Agent.Instructions);
     }
 
+    [TestMethod]
+    [DynamicData(nameof(NantesCases))]
+    public async Task NantesToolSelectionSurvivesNativeOllamaRoundTrip(string model, bool streaming, string variant)
+    {
+        const string name = "nantes_actualites_query";
+        string[] names = ["nantes_alertes_query", name, "nantes_memoire_recall", "nantes_memoire_retain"];
+        var schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{}}""");
+        const string instructions = "Pour les actualités, consulte nantes_actualites_query et cite les liens disponibles.";
+        const string question = "User: Quelles sont les actualités de Nantes ?";
+        var request = WorkerRequest();
+        request = request with
+        {
+            Agent = request.Agent with
+            {
+                Instructions = instructions,
+                Tools = names.Select(alias => new RuntimeExecutionToolMaterial(alias, default, alias,
+                    "Nantes", schema, null, false, "agentstration", null, alias)).ToArray()
+            },
+            Messages = [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(question)])]
+        };
+
+        const string thought = """{"model":"qwen3.5:9b","message":{"role":"assistant","thinking":"…","content":""},"done":false}""";
+        const string call = """{"model":"qwen3.5:9b","message":{"role":"assistant","content":"","tool_calls":[{"function":{"index":0,"name":"nantes_actualites_query","arguments":{}}}]},"done":false}""";
+        const string stop = """{"model":"qwen3.5:9b","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":125,"eval_count":17}""";
+        var response = variant switch
+        {
+            "text" => stop.Replace("\"content\":\"\"", "\"content\":\"Je vais consulter nantes_actualites_query.\"", StringComparison.Ordinal),
+            "final" => call.Replace("\"done\":false", "\"done\":true,\"done_reason\":\"stop\"", StringComparison.Ordinal),
+            "thinking" => thought + "\n" + call + "\n" + stop,
+            "mixed" => call.Replace("\"content\":\"\"", "\"content\":\"Je vérifie.\"", StringComparison.Ordinal) + "\n" + stop,
+            _ => call + "\n" + stop
+        };
+        using var capture = new NativeRequestHandler(reply: response.Replace("qwen3.5:9b", model, StringComparison.Ordinal) + "\n");
+        await using var extension = new OllamaExtensionFactory(capture);
+        using var http = extension.CreateClient();
+        using var gateway = CreateGateway(CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Automatic },
+            includeNativeOptions: false, model: model));
+        var contents = new List<RuntimeGovernedModelContent>();
+        if (streaming)
+        {
+            await foreach (var update in gateway.StreamModelAsync(request, default)) contents.AddRange(update.Contents);
+        }
+        else contents.AddRange((await gateway.InvokeModelAsync(request, default)).Contents);
+
+        Assert.AreEqual(1, capture.RequestCount);
+        Assert.AreEqual(model, capture.LastRequest.GetProperty("model").GetString());
+        CollectionAssert.AreEqual(names, capture.LastRequest.GetProperty("tools").EnumerateArray()
+            .Select(tool => tool.GetProperty("function").GetProperty("name").GetString()).ToArray());
+        var system = capture.LastRequest.GetProperty("messages")[0];
+        Assert.AreEqual("system", system.GetProperty("role").GetString());
+        StringAssert.Contains(system.GetProperty("content").GetString()!, instructions);
+        var user = capture.LastRequest.GetProperty("messages")[1];
+        Assert.AreEqual("user", user.GetProperty("role").GetString());
+        Assert.AreEqual(question, user.GetProperty("content").GetString());
+        var calls = contents.OfType<RuntimeGovernedModelToolCall>().ToArray();
+        if (variant == "text")
+        {
+            Assert.IsEmpty(calls);
+            StringAssert.Contains(string.Concat(contents.OfType<RuntimeGovernedModelText>().Select(item => item.Text)), name);
+            return;
+        }
+        Assert.HasCount(1, calls);
+        Assert.AreEqual(name, calls[0].Name);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(calls[0].CallId));
+        Assert.AreEqual("{}", calls[0].Arguments.GetRawText());
+    }
+
+    public static IEnumerable<(string Model, bool Streaming, string Variant)> NantesCases() =>
+        from model in new[] { "qwen3.5:4b", "qwen3.5:9b" }
+        from streaming in new[] { false, true }
+        from variant in new[] { "call", "thinking", "mixed", "final", "text" }
+        select (model, streaming, variant);
+
     private sealed class FixedReferenceTime(DateTimeOffset reference) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => reference;
@@ -297,7 +397,7 @@ public sealed class OllamaReasoningPropagationTests
         [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [], new RuntimeExecutionOptions(),
         Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
 
-    private sealed class ProfileStore(ModelReasoningOptions reasoning) : IModelProfileStore
+    private sealed class ProfileStore(ModelReasoningOptions reasoning, ModelOutputOptions? output) : IModelProfileStore
     {
         public ValueTask<ModelProfileConfiguration> GetRequiredAsync(string name, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(new ModelProfileConfiguration
@@ -305,18 +405,19 @@ public sealed class OllamaReasoningPropagationTests
                 Name = name,
                 DeploymentName = name,
                 Reasoning = reasoning,
+                Output = output ?? new(),
                 Generation = new() { Temperature = 0.1, MaxOutputTokens = 8192 }
             });
     }
 
-    private sealed class DeploymentStore(VersionedExtensionOptions? nativeOptions) : IModelDeploymentStore
+    private sealed class DeploymentStore(VersionedExtensionOptions? nativeOptions, string model) : IModelDeploymentStore
     {
         public ValueTask<ModelDeploymentConfiguration> GetRequiredAsync(string name, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(new ModelDeploymentConfiguration
             {
                 Name = name,
                 ProviderName = "ollama-local",
-                ModelName = "qwen3.5:4b",
+                ModelName = model,
                 ProviderOptions = nativeOptions is null ? new Dictionary<string, VersionedExtensionOptions>()
                     : new Dictionary<string, VersionedExtensionOptions> { ["ollama"] = nativeOptions }
             });
@@ -359,7 +460,7 @@ public sealed class OllamaReasoningPropagationTests
         });
     }
 
-    private sealed class NativeRequestHandler(bool reportUsage = false) : HttpMessageHandler
+    private sealed class NativeRequestHandler(bool reportUsage = false, string? reply = null) : HttpMessageHandler
     {
         public JsonElement LastRequest { get; private set; }
         public int RequestCount { get; private set; }
@@ -383,7 +484,7 @@ public sealed class OllamaReasoningPropagationTests
             // OllamaSharp aggregates streamed NDJSON for ordinary chat as well as streaming.
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(response, Encoding.UTF8, "application/x-ndjson")
+                Content = new StringContent(reply ?? response, Encoding.UTF8, "application/x-ndjson")
             };
         }
     }

@@ -1,9 +1,13 @@
 using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Tools;
+using Agentstration.Tools.Mcp;
 
 namespace Agentstration.Infrastructure.Flows;
 
@@ -11,8 +15,123 @@ public sealed class FlowAgentReferenceResolver(
     IResourceReferenceResolver references,
     IResourceAccessPolicyService accessPolicies,
     AgentManagementService agents,
-    IRequestContextScopeFactory requestScopes) : IFlowAgentReferenceResolver
+    IRequestContextScopeFactory requestScopes, IToolCatalog toolCatalog) : IFlowAgentReferenceResolver
 {
+    public async Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
+        Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken ct)
+    {
+        if (target.ScopeRef != owner || target.Namespace is not { } ns)
+            throw AdoptionReferenceUnavailable();
+        if (origin == FlowAgentAdoptionOrigin.ToolSet)
+            return await ResolveToolSetAdoptionAsync(owner, ns, target, sourceRevisionUid, stamps ?? throw AdoptionReferenceUnavailable(), ct);
+        if (origin != FlowAgentAdoptionOrigin.ModelProfile) throw AdoptionReferenceUnavailable();
+
+        var review = await agents.ReviewModelProfileAdoptionAsync(owner, ns, target.Id, ct);
+        if (review.Status != AgentModelProfileAdoptionStatus.Unchanged || review.Evidence is not { } evidence
+            || evidence.Agent.Uid != target.ResourceUid || evidence.SourceRevision.Uid != target.RevisionUid
+            || evidence.Agent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture) != target.Version
+            || evidence.SourceDefinitionHash != target.DefinitionHash)
+            throw AdoptionReferenceUnavailable();
+        var revision = await agents.GetRevisionAsync(ns, target.Id, evidence.SourceRevision.Name, owner, ct);
+        if (revision.Value.Uid != target.RevisionUid || revision.ETag != evidence.SourceRevision.ETag
+            || revision.Value.ModelProfileAdoptionSource != sourceRevisionUid)
+            throw AdoptionReferenceUnavailable();
+        return WithAdoptionSchemas(target, revision.Value);
+    }
+
+    private async Task<FlowTargetReference> ResolveToolSetAdoptionAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowTargetReference target, Guid sourceRevisionUid, FlowAgentAdoptionRevisionStamps stamps, CancellationToken ct)
+    {
+        if (await agents.GetAgentExactAsync(owner, ns, target.Id, ct) is not { } agent
+            || agent.Value.Uid != target.ResourceUid || agent.ETag != stamps.AgentETag || agent.Value.Governance.IsManaged
+            || agent.Value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture) != target.Version)
+            throw AdoptionReferenceUnavailable();
+        var name = AgentRevision.NameFor(target.Id, agent.Value.Generation);
+        var revision = await agents.GetRevisionAsync(ns, target.Id, name, owner, ct);
+        if (revision.Value.Uid != target.RevisionUid || revision.ETag != stamps.RevisionETag || revision.Value.Governance.IsManaged
+            || revision.Value.AgentUid != target.ResourceUid || revision.Value.AgentVersion != agent.Value.Generation || revision.Value.DefinitionHash != target.DefinitionHash
+            || revision.Value.ToolSetAdoptionSource != sourceRevisionUid || revision.Value.ModelProfileAdoptionSource is not null)
+            throw AdoptionReferenceUnavailable();
+        return WithAdoptionSchemas(target, revision.Value);
+    }
+
+    private static FlowTargetReference WithAdoptionSchemas(FlowTargetReference target, AgentRevision revision) => target with
+    {
+        InputSchema = revision.Definition.InputSchema,
+        OutputSchema = revision.Definition.OutputSchema,
+        OutputContract = revision.Definition.OutputContract
+    };
+
+    public async Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken ct)
+    {
+        if (target.ScopeRef != owner || target.Namespace is not { } ns
+            || await agents.GetAgentExactAsync(owner, ns, target.Id, ct) is not { } agent
+            || agent.Value.Uid != target.ResourceUid || agent.Value.Governance.IsManaged)
+            throw AdoptionReferenceUnavailable();
+    }
+
+    private static FlowValidationException AdoptionReferenceUnavailable() =>
+        new("flow_agent_adoption_stale", "The reviewed Agent adoption is unavailable.");
+
+    public async Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct)
+    {
+        if (authored.ResourceId.StartsWith("${", StringComparison.Ordinal)) return [];
+        var pinned = await ResolveAsync(owner, ns, new(FlowTargetKind.Agent, authored.ResourceId,
+            authored.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture), authored.Namespace, authored.ScopeRef), ct);
+        if (authored.RevisionUid is { } revision && revision != pinned.RevisionUid)
+            throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
+        return await ConstraintToolsAsync(authored with
+        {
+            Version = long.Parse(pinned.Version!, System.Globalization.CultureInfo.InvariantCulture),
+            Namespace = pinned.Namespace,
+            ScopeRef = pinned.ScopeRef,
+            RevisionUid = pinned.RevisionUid
+        }, ct);
+    }
+
+    public async Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
+        IReadOnlyList<FlowAgentConstraint> constraints, CancellationToken ct)
+    {
+        if (!constraints.Any(rule => rule is FlowToolCallsConstraint)) return constraints;
+        var exposures = await ConstraintToolsAsync(agent, ct);
+        return constraints.Select(constraint =>
+        {
+            if (constraint is not FlowToolCallsConstraint rule) return constraint;
+            if (rule.ResolveExposure(exposures) is not { } selected)
+                throw new FlowValidationException("agent_constraint_tool_unavailable",
+                    $"Constraint '{rule.Id}' requires one available synchronous Tool exposure of the pinned Agent.");
+            return rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation };
+        }).ToArray();
+    }
+
+    private async Task<IReadOnlyList<FlowAgentConstraintTool>> ConstraintToolsAsync(FlowResourceReference agent, CancellationToken ct)
+    {
+        if (agent.Version is not { } generation || agent.ScopeRef is not { } scope || agent.RevisionUid is null)
+            throw new FlowValidationException("agent_constraint_revision_required", "Agent constraints require an exact Agent revision.");
+        StoredResource<AgentRevision> revision;
+        using (requestScopes.PushSystem())
+            revision = await agents.EnsureExecutionRevisionAsync(agent.Namespace ?? default, agent.ResourceId, scope, generation, ct);
+        if (revision.Value.Uid != agent.RevisionUid)
+            throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
+        var definition = revision.Value.Definition;
+        IReadOnlyCollection<IAgentTool> exposures;
+        try
+        {
+            exposures = definition.ToolPins.Count > 0
+                ? await toolCatalog.ResolveAsync(definition.ToolPins.Select(pin => new RuntimeToolReference(
+                    ToolResourceIdentity.CatalogId(pin.Namespace, pin.Name), pin.Namespace, pin.ScopeRef, pin.Uid, pin.Generation)), ct)
+                : await toolCatalog.ResolveAsync(definition.EffectiveToolNames, ct);
+        }
+        catch (ToolResolutionException)
+        {
+            throw new FlowValidationException("agent_constraint_tool_unavailable",
+                "The pinned Agent revision has unavailable Tool exposures. Select a revision with available Tools.");
+        }
+        return exposures.Where(tool => tool.Uid.HasValue && tool.Generation.HasValue && !tool.RequiresApproval && tool.Execution?.Deferred != true)
+            .Select(tool => new FlowAgentConstraintTool(tool.Id, tool.Name, tool.Uid!.Value, tool.Generation!.Value)).ToArray();
+    }
+
     public async Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
         ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
     {

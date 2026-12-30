@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: DataSource
+metadata:
+  name: investigation-reference
+definition:
+  displayName: Offline investigation reference source
+  profile: { name: investigation-reference }

@@ -36,6 +36,9 @@ internal sealed class AgentstrationCompositionContext
         options.SourceRegistryTransport.Validate();
         options.RuntimeWorkerLease.Validate();
         options.RuntimeWorkerDispatch.Validate();
+        if (options.DeferredTools is { } deferredTools
+            && (deferredTools.ApprovalTimeout <= TimeSpan.Zero || deferredTools.InitialDispatchDelay < TimeSpan.Zero))
+            throw new ArgumentOutOfRangeException(nameof(options), "Deferred Tool approval timeout must be positive and dispatch delay cannot be negative.");
         if (options.SourceVerificationIndex.TimeoutSeconds is < 1 or > 60)
             throw new InvalidOperationException("Source verification index timeout must be between 1 and 60 seconds.");
         if (options.SourceVerificationIndex.MaximumBytes is < 1024 or > Agentstration.Sources.SourceVerificationIndexReader.MaximumIndexBytes)

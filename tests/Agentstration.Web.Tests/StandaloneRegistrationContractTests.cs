@@ -15,7 +15,9 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
+using Agentstration.Web.Console;
 using Agentstration.Web.Hosting;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
@@ -64,11 +66,18 @@ public sealed class StandaloneRegistrationContractTests
             testingDirectory = composition.TestingDataDirectory;
             var services = builder.Services;
 
-            AssertProductDescriptorCardinality(services);
+            string[] graphFamilies =
+            [
+                "agent-information", "agents", "authored-systems", "connected-services", "data-sources-and-queries",
+                "extensions", "flows", "functions", "knowledge", "models-and-runtime-profiles", "schemas",
+                "storage", "stores", "tools", "triggers"
+            ];
+            AssertProductDescriptorCardinality(services, graphFamilies.Length);
             AssertSingleDescriptor<IRuntimeRunExecutionScope>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IModelProfileReferenceValidator>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IChatClientResolver>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IFlowRunEventSink>(services, ServiceLifetime.Singleton);
+            AssertSingleDescriptor<ISystemGraphStreamClient>(services, ServiceLifetime.Scoped);
             AssertSingleDescriptor<TimeProvider>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<GenAiObservabilityOptions>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<GenAiHttpPayloadCaptureHandler>(services, ServiceLifetime.Transient);
@@ -83,6 +92,13 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            const string snapshotRelay = "datasource.queries.execute-snapshot";
+            var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
+                .Single(item => item.Definition.Name == snapshotRelay).Definition;
+            var handler = provider.GetServices<IInternalMcpToolHandler>()
+                .Single(item => item.Definition.Name == snapshotRelay);
+            Assert.AreEqual(definition, handler.Definition);
+            Assert.IsFalse(definition.ExposeThroughMcp);
             var hostedServices = provider.GetServices<IHostedService>().ToArray();
             var deferred = hostedServices.OfType<BootstrapDeferredHostedServices>().Single();
             Assert.HasCount(1, deferred.Workers.OfType<BootstrapApplicationWorker>());
@@ -95,7 +111,12 @@ public sealed class StandaloneRegistrationContractTests
             AssertStorageProvider<IWorkItemRepository>();
             AssertStorageProvider<IFlowRepository>();
             AssertStorageProvider<IRuntimeRunStore>();
+            var contributors = provider.GetServices<ISystemGraphContributor>().ToArray();
+            CollectionAssert.AreEquivalent(graphFamilies, contributors.Select(contributor => contributor.Family).ToArray());
+            foreach (var contributor in contributors)
+                Assert.AreEqual(contributor.Family, contributor.Coverage.Family);
             using var scope = provider.CreateScope();
+            Assert.AreSame<object>(scope.ServiceProvider.GetRequiredService<ISystemExplorerClient>(), scope.ServiceProvider.GetRequiredService<ISystemGraphStreamClient>());
             var identity = scope.ServiceProvider.GetRequiredService<LocalIdentityDbContext>();
             Assert.AreEqual(storageProvider == "PostgreSql" ? "Npgsql.EntityFrameworkCore.PostgreSQL" : "Microsoft.EntityFrameworkCore.Sqlite",
                 identity.Database.ProviderName);
@@ -119,25 +140,28 @@ public sealed class StandaloneRegistrationContractTests
         }
     }
 
-    private static void AssertProductDescriptorCardinality(IServiceCollection services)
+    private static void AssertProductDescriptorCardinality(IServiceCollection services, int graphFamilyCount)
     {
         var contributions = new Dictionary<Type, int>
         {
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 4,
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
+            [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = 1,
+            [typeof(ISystemGraphContributor)] = graphFamilyCount,
             [typeof(ISecretVaultProvider)] = 2,
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
-            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
+            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,
+            [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = 1,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
-            [typeof(IBootstrapResourceHandler)] = 35,
+            [typeof(IBootstrapResourceHandler)] = 39,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
-            [typeof(IPackResourceHandler)] = 12,
+            [typeof(IPackResourceHandler)] = 14,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
-            [typeof(IInternalMcpToolDefinitionProvider)] = 57,
-            [typeof(IInternalMcpToolHandler)] = 57,
+            [typeof(IInternalMcpToolDefinitionProvider)] = 63,
+            [typeof(IInternalMcpToolHandler)] = 63,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2
@@ -156,6 +180,10 @@ public sealed class StandaloneRegistrationContractTests
             .Select(group => $"{group.Key.FullName}: {group.Count()}")
             .ToArray();
         Assert.HasCount(0, duplicates, string.Join(Environment.NewLine, duplicates));
+        AssertSingleDescriptor<ISystemGraphQueryService>(services, ServiceLifetime.Singleton);
+        AssertSingleDescriptor<ISystemGraphImpactService>(services, ServiceLifetime.Singleton);
+        AssertSingleDescriptor<ISystemGraphAuthorization>(services, ServiceLifetime.Singleton);
+        AssertSingleDescriptor<ISystemGraphReadScope>(services, ServiceLifetime.Singleton);
     }
 
     private static void AssertSingleDescriptor<TService>(IServiceCollection services, ServiceLifetime lifetime)

@@ -19,22 +19,28 @@ public enum RuntimeRunOrigin { Console, Api, WorkItem, Flow }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeMessageRole>))]
 public enum RuntimeMessageRole { System, Developer, User, Assistant, Tool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunEventKind>))]
-public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted }
+public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted, ToolCallAcquisitionStarted, ExecutionDependencyObserved }
 
 public sealed record RuntimeAgentReference(string ResourceId, long Version)
 {
+    public RuntimeDeploymentReference? Deployment { get; init; }
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public Guid? ResourceUid { get; init; }
     public Guid? RevisionUid { get; init; }
     public string? DefinitionHash { get; init; }
+    [JsonIgnore]
+    public bool HasExactIdentity => ScopeRef is not null && ResourceUid is { } uid && uid != Guid.Empty
+        && RevisionUid is { } revision && revision != Guid.Empty && !string.IsNullOrWhiteSpace(DefinitionHash);
 }
+public sealed record RuntimeDeploymentReference(Guid Uid, Guid ConfigurationId, ResourceScopeRef ScopeRef, ResourceNamespace Namespace, string Name);
 public sealed record RuntimeRunMessage(RuntimeMessageRole Role, string Content);
 public sealed record RuntimeRunScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid TenantId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    [JsonIgnore] public ExecutionDelegationEvidence? Delegation { get; init; }
     public ResourceScopeRef? LogicalScopeRef { get; init; }
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
@@ -83,8 +89,9 @@ public sealed record RuntimeExecutionOptions
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
-public sealed record RuntimeRunProperties
+public sealed record RuntimeRunProperties : IExecutionOriginRecord
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
@@ -98,6 +105,7 @@ public sealed record RuntimeRunProperties
 public sealed record RuntimeToolCall
 {
     public required string Id { get; init; }
+    public Guid? ModelToolCallId { get; init; }
     public required string InvocationId { get; init; }
     public required string ToolId { get; init; }
     public required string Name { get; init; }
@@ -116,6 +124,8 @@ public sealed record RuntimeToolCall
     public string? Error { get; init; }
     public ToolExecutionFailureKind? FailureKind { get; init; }
     public string? ErrorCode { get; init; }
+    public string? AcquisitionId { get; init; }
+    public string? AcquisitionFlowRunId { get; init; }
     public string? CorrelationId { get; init; }
     public IReadOnlyList<ToolExecutionHookEvaluation> Governance { get; init; } = [];
 }
@@ -167,10 +177,15 @@ public sealed record RuntimeRun
 }
 
 public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
-    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null);
-
-public sealed record RuntimeRunEvent
+    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null)
 {
+    public Guid? ExecutionId { get; init; }
+    public Guid? ModelToolCallId { get; init; }
+}
+
+public sealed record RuntimeRunEvent : IExecutionCausalEvidenceRecord
+{
+    [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
     public required ResourceScopeRef ScopeRef { get; init; }
     [JsonIgnore]
     public WorkspaceId WorkspaceId => ScopeRef.Kind == ResourceScopeKind.Workspace
@@ -192,6 +207,13 @@ public sealed record RuntimeRunEvent
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);
 
+public sealed record RuntimeRunIdentityQuery(ResourceScopeRef ExecutionScope, ResourceScopeRef DefinitionOwner,
+    ResourceNamespace Namespace, Guid? AgentUid, Guid? RevisionUid, long? Generation, DateTimeOffset WindowStart, int Take = 100, ResourceScopeRef? InvocationScope = null, string? DefinitionHash = null)
+{
+    public Guid? DeploymentUid { get; init; }
+    public Guid? DeploymentConfigurationId { get; init; }
+}
+
 public interface IRuntimeRunStore
 {
     Task InitializeAsync(CancellationToken cancellationToken);
@@ -200,13 +222,18 @@ public interface IRuntimeRunStore
     Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeRunKey>> ListRecoverableAsync(int skip, int take, CancellationToken cancellationToken);
     Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken);
+    /// <summary>Commit the new Run status and its event together under the same version check.</summary>
+    Task UpdateWithEventAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken);
     Task DeleteAsync(WorkspaceId workspaceId, string runId, string expectedETag, CancellationToken cancellationToken);
+    Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken);
     Task<RuntimeRunEvent> AppendEventAsync(RuntimeRunEvent runEvent, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken);
     Task<StoredRuntimeRun?> GetExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
         GetAsync(RequiredWorkspace(scopeRef), runId, cancellationToken);
     Task<IReadOnlyList<StoredRuntimeRun>> ListExactAsync(ResourceScopeRef scopeRef, string? agentResourceId, int skip, int take, CancellationToken cancellationToken) =>
         ListAsync(RequiredWorkspace(scopeRef), agentResourceId, skip, take, cancellationToken);
+    Task<IReadOnlyList<StoredRuntimeRun>> ListByIdentityAsync(RuntimeRunIdentityQuery query, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact Runtime execution identity projection is unavailable.");
     Task DeleteExactAsync(ResourceScopeRef scopeRef, string runId, string expectedETag, CancellationToken cancellationToken) =>
         DeleteAsync(RequiredWorkspace(scopeRef), runId, expectedETag, cancellationToken);
     Task<IReadOnlyList<RuntimeRunEvent>> ListEventsExactAsync(ResourceScopeRef scopeRef, string runId, long afterSequence, CancellationToken cancellationToken) =>
@@ -246,6 +273,8 @@ public sealed record RuntimeExecutionState(
 public interface IRuntimeExecutionStateStore
 {
     Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken);
+    Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support immutable admission receipts.");
     Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeExecutionState>> ListAsync(WorkspaceId workspaceId, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken);
     Task DeleteAsync(WorkspaceId workspaceId, string runId, string? runtimeType, CancellationToken cancellationToken);
@@ -278,7 +307,9 @@ public interface IRuntimeRunExecutionScope
 }
 
 public sealed class RuntimeRunNotFoundException(string runId) : Exception($"Runtime run '{runId}' was not found.");
-public sealed class RuntimeRunConcurrencyException(string message) : Exception(message);
+public class RuntimeRunConcurrencyException(string message) : Exception(message);
+public sealed class RuntimeAssignmentTargetConflictException()
+    : RuntimeRunConcurrencyException("A Worker assignment already exists for this Run.");
 public sealed class RuntimeRunValidationException(string code, string message) : Exception(message) { public string Code { get; } = code; }
 public sealed class RuntimeRunNotTerminalException(string runId, RuntimeRunState state)
     : Exception($"Runtime run '{runId}' is '{state}' and cannot be deleted until it reaches a terminal state.");

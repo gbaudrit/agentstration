@@ -56,6 +56,37 @@ public sealed class FlowCompositionTests
     }
 
     [TestMethod]
+    public async Task CompositionPreservesExplicitProcessReturnPorts()
+    {
+        var compiler = CreateCompiler(Mock.Of<IFlowRepository>());
+        var graph = TemplateGraph();
+        var point = graph.Steps.OfType<FlowCompositionPointStepDefinition>().Single();
+        graph = graph with
+        {
+            Steps = [graph.Steps[0], new ForeachFlowStepDefinition { Name = "loop" }, point with { AllowEmpty = true }, graph.Steps[^1]],
+            Transitions =
+            [
+                new("start", "input", "completed", "loop") { TargetInput = "input" },
+                new("process", "loop", "process", "extensions") { TargetInput = "input" },
+                new("return", "extensions", "completed", "loop") { TargetInput = "result" },
+                new("done", "loop", "completed", "output")
+            ]
+        };
+        var template = Published(Owner, ParentId, graph);
+
+        var compiled = await compiler.ResolveAsync(template, new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), Owner, default);
+
+        var compiledGraph = compiled.Definition.Graph!;
+        var start = compiledGraph.Transitions.Single(edge => edge.Id == "process");
+        Assert.AreEqual("input", start.TargetInput);
+        Assert.AreEqual("result", compiledGraph.Transitions.Single(edge => edge.Id == "return").TargetInput);
+        var loop = compiledGraph.Steps.Single(step => step.Name == "loop");
+        var child = FlowProcessGraph.Extract(compiledGraph, loop);
+        Assert.AreEqual("process_result", child.Transitions.Single(edge => edge.Id == "return").ToStep);
+        Assert.AreEqual(FlowDefinitionHash.Compute(graph), template.DefinitionHash);
+    }
+
+    [TestMethod]
     public async Task SuppliedContractCannotOverrideAnIncompatibleDeclaredOperationOutput()
     {
         var repository = new Mock<IFlowRepository>(MockBehavior.Loose);

@@ -66,8 +66,8 @@ JSON storage accepts a collection of object records under one logical Artifact.
 By default the acquired root object is one record, with its root contract. Use
 `json.explode` and an exact item Schema to select `/results` into multiple records
 at Data Source transformations, on a Knowledge binding, or before publication.
-Document Storage writes one independently queryable row per record; built-in local
-Storage writes one physical JSON file per record. The whole Artifact remains a
+A structured Store writes one independently queryable row per record. Built-in
+local Storage writes one physical JSON file per record. The whole Artifact remains a
 single array with a derived collection contract. Its detail page shows membership
 and the row contract without reading the files, and explicitly reads a selected
 record on demand. `artifact.explode` instead creates independent Artifacts.
@@ -78,6 +78,16 @@ projection. Input and output Storages are independent. The output prefix narrows
 the selected Storage envelope; Knowledge does not configure the connection or
 manual export mapping. A disabled native preparation can still be saved before
 an output Storage is selected.
+
+A Projection binding that omits acquisition parameters uses the empty object.
+Selection, explicit acquisition references, and refresh check the same effective
+parameters. For native datasets the saved acquisition parameters remain authoritative.
+
+Structured Snapshot publication, selection, and retention share the same state
+for the caller, execution scope, and Store destination. On-demand producer
+refresh requires an exact published mapping. A freshness policy edit preserves
+the last publication receipt while the producer, destination partition, and
+mapping stay the same.
 
 The initial retained-publication implementation supports builtin local Storages.
 It stores sealed content separately from mutable ASC objects and never overwrites
@@ -204,9 +214,9 @@ The Console **Consultation** tab uses the same three operations. The editor's
 Data Source and Flow dependencies after confirmation. Ordinary saving preserves
 unchanged pins.
 
-An optional custom `knowledge.retrieval/v1` Flow can still serve the historical
-`/search`, `/query` and `/read` REST endpoints. Native endpoints under
-`/api/knowledgesources/{name}/content/` are `read`, `search-regex` and `status`
+An optional custom `knowledge.retrieval/v1` Flow can serve the Projection's
+`/search`, `/query` and `/read` operations. Native endpoints under
+`/api/projections/{name}/content/` are `read`, `search-regex` and `status`
 (all POST; preparation returns HTTP 202). Native access invokes no retrieval Flow
 and creates no synthetic Flow Run. See [ADR-0210](../decisions/0210-knowledge-exposes-native-snapshot-access-tools.md).
 
@@ -264,7 +274,7 @@ refresh failure leaves processing in progress and offers an explicit refresh.
 
 ## Querying structured acquisition content
 
-For a Data Source backed by structured document Storage, open **Content** and
+For a Data Source with a structured Store destination, open **Content** and
 choose a successful retained acquisition. Its query panel reads that acquisition's
 immutable publication. The acquired JSON preview remains available. Save the
 query under a display name and technical name to create an independent draft.
@@ -306,9 +316,11 @@ An OData payload such as `{"$select":"results"}` selects the envelope property;
 a matching item without filtering items inside the returned array. Per-item
 queries require an explicit transformation before publication.
 
-Storage administration configures collections and their contracts/capabilities;
-its query/Tool-publication block is no longer displayed. Underlying mutable
-document APIs remain available and do not address acquisition publications.
+Use Storage administration for the connection and provider limits. Manage
+document collections on the [Store](../reference/structured-documents.md#logical-collections).
+For structured ingestion, select a Store, an adopted model and a mapping to
+its EntitySet. Queries and Tools read the retained publication. The former
+Storage collection endpoints have been removed.
 
 See [ADR-0227](../decisions/0227-data-source-document-tools-select-latest-or-exact-acquisitions.md)
 and [ADR-0228](../decisions/0228-data-source-queries-evolve-independently-from-tool-exposures.md).

@@ -818,15 +818,48 @@ public sealed partial class AwpAssignmentExecutorTests
             ]), new Dictionary<string, string>(), TestNow, null, "sha256:routing");
         var sqlAgent = AgentMaterial() with
         {
-            ParticipantId = "Agent:sql-expert",
+            ParticipantId = "Agent:1",
             AgentName = "sql-expert",
             Generation = 3
         };
         var dotnetAgent = AgentMaterial() with
         {
-            ParticipantId = "Agent:dotnet-expert",
+            ParticipantId = "Agent:0",
             AgentName = "dotnet-expert"
         };
+
+        var handler = await ExecuteRoutingAsync(definition, "Review this SQL query", [dotnetAgent, sqlAgent]);
+        Assert.AreEqual("Agent:1", handler.ModelRequests.Single().ParticipantId);
+        var router = handler.Events.Single(value => value.Kind == AwpExecutionEventKind.StepCompleted
+            && value.Location.FlowStep?.StepDefinitionId == "Router");
+        Assert.AreEqual("sql-expert", router.Payload?.GetProperty("selectedTransition").GetString());
+    }
+
+    [TestMethod]
+    [DataRow("support request", "Agent:0", 1L)]
+    [DataRow("hello", "Agent:1", 2L)]
+    public async Task RoutingUsesTheExactParticipantForSameNamedRevisions(string input, string expectedParticipant, long generation)
+    {
+        var route = new FlowTargetReference(FlowTargetKind.Agent, "support", "1", ResourceNamespace.Default);
+        var definition = new FlowVersion(ResourceScopeRef.Workspace(Guid.NewGuid()),
+            new FlowId("routing", ResourceNamespace.Default), "1.0.0", null,
+            new RoutingFlowDefinition(FlowRoutingStrategy.Deterministic, [route], route with { Version = "2" }),
+            new Dictionary<string, string>(), TestNow, null, "sha256:routing");
+        FlowValidator.ValidateVersion(definition);
+        var first = AgentMaterial() with { AgentName = "support", ParticipantId = "Agent:0" };
+        var fallback = first with { ParticipantId = "Agent:1", MaterialId = "agent-2", Generation = 2, RevisionId = "revision-2" };
+
+        var handler = await ExecuteRoutingAsync(definition, input, [first, fallback]);
+
+        Assert.AreEqual(expectedParticipant, handler.TurnRequests.Single().ParticipantId);
+        var completed = handler.Events.Single(value => value.Kind == AwpExecutionEventKind.StepCompleted
+            && value.Location.FlowStep?.StepDefinitionId == "Agent");
+        Assert.AreEqual(generation, completed.Payload?.GetProperty("agentVersion").GetInt64());
+    }
+
+    private static async Task<GraphHandler> ExecuteRoutingAsync(FlowVersion definition, string input,
+        IReadOnlyList<AwpExecutionAgentMaterial> agents)
+    {
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(TestNow);
@@ -843,17 +876,14 @@ public sealed partial class AwpAssignmentExecutorTests
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
         var material = new AwpRootFlowExecutionMaterial("material-routing", "1.0", "sha256:material-routing",
-            "flowrun-routing", "routing", "default", "1.0", "sha256:routing",
-            JsonSerializer.SerializeToElement(new { prompt = "Review this SQL query" }),
-            JsonSerializer.SerializeToElement(definition, JsonOptions), [dotnetAgent, sqlAgent], Guid.NewGuid());
+            "flowrun-routing", "routing", "default", definition.Version, "sha256:routing",
+            JsonSerializer.SerializeToElement(new { prompt = input }),
+            JsonSerializer.SerializeToElement(definition, JsonOptions), agents, Guid.NewGuid());
 
         var result = await executor.ExecuteAsync(session, material, CancellationToken.None);
 
         Assert.AreEqual("agent-result", result.Output?.GetString());
-        Assert.AreEqual("Agent:sql-expert", handler.ModelRequests.Single().ParticipantId);
-        var router = handler.Events.Single(value => value.Kind == AwpExecutionEventKind.StepCompleted
-            && value.Location.FlowStep?.StepDefinitionId == "Router");
-        Assert.AreEqual("sql-expert", router.Payload?.GetProperty("selectedTransition").GetString());
+        return handler;
     }
 
     [TestMethod]

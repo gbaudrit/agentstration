@@ -1,7 +1,10 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
     <Compile Include="../FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" Link="FlowAuthoringGraphFixtures.cs" />
     <ProjectReference Include="../../awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Agents.Contracts/Agentstration.Agents.Contracts.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Agents/Agentstration.Agents.csproj" />
     <ProjectReference Include="../../src/Agentstration.Api/Agentstration.Api.csproj" />
     <ProjectReference Include="../../src/Agentstration.Flows/Agentstration.Flows.csproj" />
     <ProjectReference Include="../../src/Agentstration.Flows.Application/Agentstration.Flows.Application.csproj" />
@@ -12,11 +15,16 @@
     <ProjectReference Include="../../src/Agentstration.Identity.Contracts/Agentstration.Identity.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Agentstration.Knowledge.Contracts/Agentstration.Knowledge.Contracts.csproj" />
+    <ProjectReference Include="../../src/Agentstration.ModelProviders/Agentstration.ModelProviders.csproj" />
     <ProjectReference Include="../../src/Agentstration.ResourceManagement/Agentstration.ResourceManagement.csproj" />
     <ProjectReference Include="../../src/Agentstration.ResourceManagement.Contracts/Agentstration.ResourceManagement.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Resources/Agentstration.Resources.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Abstractions/Agentstration.Runtime.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Runtime.Core/Agentstration.Runtime.Core.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" Aliases="awpworker" />
     <ProjectReference Include="../../src/Agentstration.Schemas.Contracts/Agentstration.Schemas.Contracts.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Secrets.Abstractions/Agentstration.Secrets.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Tools.Mcp/Agentstration.Tools.Mcp.csproj" />
     <ProjectReference Include="../../src/Agentstration.Tools/Agentstration.Tools.csproj" />
     <ProjectReference Include="../../src/Agentstration.Web/Agentstration.Web.csproj" />
     <ProjectReference Include="../../src/Agentstration.Work/Agentstration.Work.csproj" />

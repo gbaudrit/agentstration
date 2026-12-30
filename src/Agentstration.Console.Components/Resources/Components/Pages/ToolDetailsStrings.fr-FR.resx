@@ -97,4 +97,10 @@
   <data name="RunStatus.empty"><value>Aucun résultat</value></data>
   <data name="RunStatus.failed"><value>Échec de la consultation</value></data>
   <data name="RunPreparingHelp"><value>Réessayez après le délai indiqué avec la même requête et le preparationId retourné.</value></data>
+  <data name="NotificationSeverity" xml:space="preserve"><value>Gravité</value></data>
+  <data name="NotificationSeverityHelp" xml:space="preserve"><value>Facultatif. Information par défaut.</value></data>
+  <data name="NotificationSeverity.info" xml:space="preserve"><value>Information</value></data>
+  <data name="NotificationSeverity.success" xml:space="preserve"><value>Succès</value></data>
+  <data name="NotificationSeverity.warning" xml:space="preserve"><value>Avertissement</value></data>
+  <data name="NotificationSeverity.error" xml:space="preserve"><value>Erreur</value></data>
 </root>

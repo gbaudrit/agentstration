@@ -87,7 +87,7 @@ public sealed class InternalDelegationAuthenticationHandler(
     private static string? AudienceForPath(PathString path)
     {
         if (!path.StartsWithSegments("/api") || path.StartsWithSegments("/api/internal")) return null;
-        if (path.StartsWithSegments("/api/runtime")
+        if (path.StartsWithSegments("/api/runtime") || path.StartsWithSegments("/api/execution-comparisons")
             || path.StartsWithSegments("/api/namespaces")
                 && path.Value?.Contains("/agents", StringComparison.OrdinalIgnoreCase) == true)
             return InternalDelegationAudiences.Runtime;

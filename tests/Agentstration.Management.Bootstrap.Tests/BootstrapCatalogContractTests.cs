@@ -44,8 +44,9 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual("postgresql.jsonb", storage.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
         Assert.AreEqual("local", Definition("Storage", "nantes-alertes-content").GetProperty("type").GetProperty("resourceRef").GetProperty("name").GetString());
 
-        var knowledge = Definition("KnowledgeSource", "nantes-alertes");
-        var sources = knowledge.GetProperty("dataSources").EnumerateArray().ToArray();
+        var projection = Definition("Projection", "nantes-alertes");
+        Assert.AreEqual("nantes-alertes-content", projection.GetProperty("output").GetProperty("storage").GetProperty("resourceRef").GetProperty("name").GetString());
+        var sources = projection.GetProperty("dataSources").EnumerateArray().ToArray();
         Assert.HasCount(2, sources);
         foreach (var (name, output, discovery) in new[]
         {

@@ -74,7 +74,7 @@ internal sealed class SafeHttpContentFetcher(HttpClient client) : IHttpContentFe
         }
     }
 
-    internal static HttpMessageHandler CreatePrimaryHandler() => new SocketsHttpHandler
+    internal static SocketsHttpHandler CreatePrimaryHandler() => new()
     {
         AllowAutoRedirect = false,
         ConnectTimeout = TimeSpan.FromSeconds(5),

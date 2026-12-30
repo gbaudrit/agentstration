@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Bounded XML parsing, local XSD checks and declarative XML to JSON projection.</Description>
+  </PropertyGroup>
+</Project>

@@ -16,11 +16,11 @@
   <data name="Command.DiscoverSources" xml:space="preserve"><value>Découvrir des Sources</value></data>
   <data name="Nav.Conversations" xml:space="preserve"><value>Conversations</value></data>
   <data name="Command.CreateToolCategory" xml:space="preserve"><value>Créer une catégorie d’outils</value></data>
-  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Sources de connaissances</value></data>
+  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Projections de données</value></data>
   <data name="Nav.Artifacts" xml:space="preserve"><value>Artefacts</value></data>
   <data name="Nav.DataSources" xml:space="preserve"><value>Sources de données</value></data>
-  <data name="Nav.DataSpaces" xml:space="preserve"><value>Espaces de données</value></data>
-  <data name="Command.CreateDataSpace" xml:space="preserve"><value>Créer un espace de données</value></data>
+  <data name="Nav.Stores" xml:space="preserve"><value>Espaces de stockage</value></data>
+  <data name="Command.CreateStore" xml:space="preserve"><value>Créer un espace de stockage</value></data>
   <data name="Nav.DataSourceProfiles" xml:space="preserve"><value>Profils de source de données</value></data>
   <data name="Nav.Schemas" xml:space="preserve"><value>Schémas</value></data>
   <data name="Command.CreateSchema" xml:space="preserve"><value>Créer un schéma</value></data>
@@ -60,4 +60,28 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Revenir au périmètre précédent</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Ressource indisponible dans ce périmètre</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>Cette ressource n’est pas accessible dans le périmètre sélectionné. Vous pouvez consulter les ressources disponibles ou revenir au périmètre précédent.</value></data>
+<data name="NotificationCategory" xml:space="preserve"><value>Catégorie</value></data>
+<data name="AllNotificationCategories" xml:space="preserve"><value>Toutes les catégories</value></data>
+<data name="NotificationCategory.storage" xml:space="preserve"><value>Stockage</value></data>
+<data name="NoNotificationsInCategory" xml:space="preserve"><value>Aucune notification dans cette catégorie.</value></data>
+<data name="NotificationSender" xml:space="preserve"><value>Émis par {0}</value></data>
+<data name="NotificationInitiator" xml:space="preserve"><value>Lancé par {0}</value></data>
+<data name="NotificationViewRun" xml:space="preserve"><value>Voir l’exécution</value></data>
+<data name="NotificationScheduledTrigger" xml:space="preserve"><value>Déclencheur planifié</value></data>
+  <data name="NotificationOpenLink" xml:space="preserve"><value>Ouvrir le lien</value></data>
+  <data name="NotificationExpand" xml:space="preserve"><value>Déplier les détails</value></data>
+  <data name="NotificationCollapse" xml:space="preserve"><value>Replier les détails</value></data>
+  <data name="NotificationDetails" xml:space="preserve"><value>Détails de la notification</value></data>
+  <data name="NotificationCloseReader" xml:space="preserve"><value>Fermer la fenêtre de lecture</value></data>
+  <data name="NotificationPosition" xml:space="preserve"><value>{0} sur {1}</value></data>
+  <data name="NotificationPrevious" xml:space="preserve"><value>Précédente</value></data>
+  <data name="NotificationNext" xml:space="preserve"><value>Suivante</value></data>
+  <data name="NotificationTodayAt" xml:space="preserve"><value>Aujourd’hui à {0}</value></data>
+  <data name="NotificationYesterdayAt" xml:space="preserve"><value>Hier à {0}</value></data>
+  <data name="NotificationDateAt" xml:space="preserve"><value>{0} à {1}</value></data>
+  <data name="NotificationCopy" xml:space="preserve"><value>Copier la notification</value></data>
+  <data name="NotificationMarkReadFailed" xml:space="preserve"><value>Impossible de marquer cette notification comme lue. Rouvrez-la pour réessayer.</value></data>
+  <data name="Nav.Knowledge" xml:space="preserve"><value>Connaissances</value></data>
+  <data name="Nav.ExecutionComparison"><value>Comparaison</value></data>
+  <data name="Nav.SystemExplorer" xml:space="preserve"><value>Explorateur de systèmes</value></data>
 </root>

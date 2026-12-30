@@ -145,6 +145,8 @@ public sealed partial class PackManagementService
                     managed = await pair.Value.InstallAsync(pair.Key, identity, @namespace, archive.Manifest.Metadata.Version, cancellationToken);
                 applied.Add((managed, pair.Value));
                 installed = await UpdateAsync(installed, installed.Value.Definition with { ManagedResources = applied.Select(value => value.Resource).ToArray() }, ProvisioningState.Creating, cancellationToken);
+                using (BeginManagedResourceReconciliation(identity, targetScopeRef, archive.Manifest.Metadata.Version))
+                    await pair.Value.PublishAsync(pair.Key, managed, cancellationToken);
             }
 
             installed = await UpdateAsync(installed, installed.Value.Definition with
@@ -250,6 +252,12 @@ public sealed partial class PackManagementService
         var unmanagedConflict = prepared.Preview.Resources.FirstOrDefault(value => value.AlreadyExists && !previous.ContainsKey((value.Kind, value.Name)));
         if (unmanagedConflict is not null) throw new PackResourceConflictException(unmanagedConflict.Kind, unmanagedConflict.Name);
 
+        var removals = previous.Values.Where(value => !incomingKeys.Contains((value.Kind, value.Name)))
+            .OrderByDescending(value => handlers[value.Kind].InstallOrder).ToArray();
+        foreach (var removed in removals)
+            if (existingTokens[(removed.Kind, removed.Name)] is not null)
+                await handlers[removed.Kind].ValidateRemovalAsync(removed, removalOptions, cancellationToken);
+
         installed = await UpdateAsync(installed, installed.Value.Definition with { State = InstalledPackState.Updating, ErrorCode = null, ErrorMessage = null }, ProvisioningState.Updating, cancellationToken);
         var managed = installed.Value.Definition.ManagedResources.ToList();
         try
@@ -268,9 +276,11 @@ public sealed partial class PackManagementService
                 managed.RemoveAll(value => value.Kind == key.Kind && value.Name == key.Name);
                 managed.Add(applied);
                 installed = await UpdateAsync(installed, installed.Value.Definition with { ManagedResources = managed.ToArray() }, ProvisioningState.Updating, cancellationToken);
+                using (BeginManagedResourceReconciliation(identity, installed.Value.ScopeRef, archive.Manifest.Metadata.Version))
+                    await pair.Value.PublishAsync(pair.Key, applied, cancellationToken);
             }
 
-            foreach (var removed in previous.Values.Where(value => !incomingKeys.Contains((value.Kind, value.Name))).OrderByDescending(value => handlers[value.Kind].InstallOrder))
+            foreach (var removed in removals)
             {
                 if (existingTokens[(removed.Kind, removed.Name)] is not null)
                 {

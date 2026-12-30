@@ -197,7 +197,7 @@ public sealed class AwpAssignmentProjection(
                     Status = FlowStepRunStatus.Running,
                     StartedAt = current.StartedAt ?? executionEvent.OccurredAt,
                     Attempt = Math.Max(1, current.Attempt)
-                }, FlowRunEventType.StepRunStarted, executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
+                }, FlowRunEventType.StepRunStarted, executionEvent.Payload, executionEvent.OccurredAt, step.Id, cancellationToken);
                 break;
             case "StepCompleted" when step is not null:
                 if (stored.Value.ProcessOrigin is not null && (stored.Value.Status.IsTerminal()
@@ -221,6 +221,7 @@ public sealed class AwpAssignmentProjection(
                 var childFlowRunIds = StringArrayProperty(executionEvent.Payload, "childFlowRunIds");
                 var artifactStorageFlowRunId = StringProperty(executionEvent.Payload, "artifactStorageFlowRunId");
                 var artifacts = ParseArtifacts(executionEvent.Payload);
+                var usage = FlowStepRunUsage.ReadFromStepPayload(executionEvent.Payload);
                 var failureOrigin = failed ? await ResolveFailureOriginAsync(stored.Value, step.StepDefinitionId,
                     executionEvent.Payload, cancellationToken) : null;
                 await MutateStepAsync(stored, step.StepDefinitionId, current => current with
@@ -244,14 +245,15 @@ public sealed class AwpAssignmentProjection(
                     ToolRoute = ParseToolRoute(executionEvent.Payload) ?? current.ToolRoute,
                     Tools = ParseToolIdentity(executionEvent.Payload) is { } tool ? [tool] : current.Tools,
                     Provider = ParseProviderIdentity(executionEvent.Payload) ?? current.Provider,
-                    Usage = ParseUsage(executionEvent.Payload) ?? current.Usage,
+                    Usage = usage ?? current.Usage,
+                    UsageStepExecutionId = usage is null ? current.UsageStepExecutionId : step.Id,
                     Artifacts = artifacts.Count > 0 ? artifacts : current.Artifacts,
                     ArtifactStorageFlowRunId = artifactStorageFlowRunId ?? current.ArtifactStorageFlowRunId,
                     Error = failed ? new FlowRunError(StringProperty(executionEvent.Payload, "errorCode") ?? "flow_step_failed",
                         StringProperty(executionEvent.Payload, "error") ?? "The Flow step failed.", StringProperty(executionEvent.Payload, "errorDetails"))
                     { Origin = failureOrigin } : null
                 }, failed ? FlowRunEventType.StepRunFailed : FlowRunEventType.StepRunCompleted,
-                    executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
+                    executionEvent.Payload, executionEvent.OccurredAt, step.Id, cancellationToken);
                 break;
             case "ResponseDelta":
                 await AppendFlowEventAsync(stored.Value, FlowRunEventType.StepOutputDelta, step?.StepDefinitionId,
@@ -409,17 +411,18 @@ public sealed class AwpAssignmentProjection(
 
     private async Task MutateStepAsync(StoredFlowRun stored, string stepName,
         Func<FlowStepRun, FlowStepRun> mutate, FlowRunEventType eventType, JsonElement? payload,
-        DateTimeOffset occurredAt, CancellationToken cancellationToken)
+        DateTimeOffset occurredAt, Guid stepExecutionId, CancellationToken cancellationToken)
     {
         var updated = stored.Value with
         {
             Steps = stored.Value.Steps.Select(value => value.StepName == stepName ? mutate(value) : value).ToArray()
         };
-        await UpdateFlowAsync(stored, updated, eventType, stepName, payload, occurredAt, cancellationToken);
+        await UpdateFlowAsync(stored, updated, eventType, stepName, payload, occurredAt, cancellationToken, stepExecutionId);
     }
 
     private async Task UpdateFlowAsync(StoredFlowRun stored, FlowRun updated, FlowRunEventType eventType,
-        string? stepId, JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken)
+        string? stepId, JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken,
+        Guid? stepExecutionId = null)
     {
         if (updated.Status.IsTerminal())
             updated = updated with
@@ -427,14 +430,15 @@ public sealed class AwpAssignmentProjection(
                 TokenUsage = await tokenUsageConsolidator.FinalizeAsync(updated, cancellationToken)
             };
         await flowRuns.UpdateRunAsync(updated, stored.ETag, cancellationToken);
-        await AppendFlowEventAsync(updated, eventType, stepId, payload, occurredAt, cancellationToken);
+        await AppendFlowEventAsync(updated, eventType, stepId, payload, occurredAt, cancellationToken, stepExecutionId);
     }
 
     private async Task AppendFlowEventAsync(FlowRun run, FlowRunEventType type, string? stepId,
-        JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken)
+        JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken, Guid? stepExecutionId = null)
     {
         var appended = await flowRuns.AppendRunEventAsync(new FlowRunEvent(run.ExecutionScopeRef, run.Id, 0,
-            type, stepId, payload?.Clone(), occurredAt), cancellationToken);
+            type, stepId, payload?.Clone(), occurredAt)
+        { StepExecutionId = stepExecutionId }, cancellationToken);
         await flowEvents.PublishAsync(appended, cancellationToken);
     }
 
@@ -464,19 +468,6 @@ public sealed class AwpAssignmentProjection(
 
     private static long? LongProperty(JsonElement? payload, string name) =>
         Property(payload, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var number) ? number : null;
-
-    private static FlowStepRunUsage? ParseUsage(JsonElement? payload)
-    {
-        var usage = Property(payload, "usage");
-        if (usage is not { ValueKind: JsonValueKind.Object }) return null;
-        var input = LongProperty(usage, "inputTokens");
-        var output = LongProperty(usage, "outputTokens");
-        var total = LongProperty(usage, "totalTokens");
-        return input is null && output is null && total is null ? null : new(
-            input is null ? null : checked((int)input.Value),
-            output is null ? null : checked((int)output.Value),
-            total is null ? null : checked((int)total.Value));
-    }
 
     private static int? IntProperty(JsonElement? payload, string name) =>
         Property(payload, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out var number) ? number : null;

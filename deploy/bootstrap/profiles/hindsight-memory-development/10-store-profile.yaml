@@ -1,0 +1,15 @@
+apiVersion: agentstration.io/v1
+kind: StoreProfileDefinition
+metadata: { name: hindsight-memory }
+definition:
+  displayName: Hindsight read and write memory
+  storage: { name: hindsight-development }
+  storeType: hindsight-bank-memory
+  storeTypeVersion: 1.0.0
+  options: {}
+  operations:
+    - { operation: store.ensure, profile: asc.store/1, profileVersion: 1.0.0 }
+    - { operation: store.inspect, profile: asc.store/1, profileVersion: 1.0.0 }
+    - { operation: recall }
+    - { operation: retain }
+  publish: 1.0.0

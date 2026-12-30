@@ -4,7 +4,7 @@ namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeAccessService
 {
-    public async Task<KnowledgeAccessStatus> GetStatusAsync(KnowledgeSourceId id, KnowledgeStatusRequest request, CancellationToken ct)
+    public async Task<KnowledgeAccessStatus> GetStatusAsync(ProjectionId id, KnowledgeStatusRequest request, CancellationToken ct)
     {
         var source = await SourceAsync(id, false, ct);
         var views = await snapshots.ListAsync(Id(source), ct);

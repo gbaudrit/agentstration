@@ -5,6 +5,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 
@@ -28,7 +29,7 @@ public sealed class AwpRuntimeRunQueue(
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.RuntimeRun, item.RunId,
             MicrosoftAgentFramework, "1.0", deferred ? RuntimeDeferredToolProtocol.MaterialVersion : RuntimeExecutionMaterialVersions.V1,
-            $"runtime-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.Properties.Agent.Namespace}:{run.Value.Properties.Agent.ResourceId}:{run.Value.Properties.Agent.Version}"),
+            $"runtime-run:{item.RunId}", AwpRunIdentityProof.Runtime(run.Value),
             cancellationToken, run.Value.Status.CreatedAt.AddSeconds(run.Value.Properties.Execution.TimeoutSeconds));
     }
 
@@ -48,7 +49,6 @@ public sealed class AwpRuntimeRunQueue(
             await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
     }
 
-    private static string Digest(string value) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
 }
 
 public sealed class AwpFlowRunQueue(
@@ -78,23 +78,24 @@ public sealed class AwpFlowRunQueue(
                 await projection.ProjectTerminalAsync(new(existing.Value, outcome, true,
                     existing.Value.CurrentAttempt?.ErrorMessage), cancellationToken);
             else if ((run.Value.Status == FlowRunStatus.WaitingForInput
-                || run.Value.Status == FlowRunStatus.Pending && run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true")
+                || run.Value.Status == FlowRunStatus.Pending && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(existing.Value.ExecutionMaterialVersion))
                 && existing.Value.State == RuntimeAssignmentState.Succeeded)
                 await assignments.RequeueExactAsync(item.Scope.ScopeRef, existing.Value.Id, cancellationToken);
             else if (run.Value.Status == FlowRunStatus.Pending
-                && run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+                && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(existing.Value.ExecutionMaterialVersion)
                 && existing.Value.State == RuntimeAssignmentState.Failed)
                 await assignments.RequeueInterruptedFlowExactAsync(item.Scope.ScopeRef, existing.Value.Id, cancellationToken);
             return;
         }
 
-        var materialVersion = run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
-            ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
-            : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
-            ? RuntimeExecutionMaterialVersions.DurableGraph : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
-            || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
-                ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1;
-        var hash = run.Value.DefinitionHash ?? Digest(JsonSerializer.Serialize(run.Value.DefinitionSnapshot));
+        var materialVersion = await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
+            ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+                : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+                    ? RuntimeExecutionMaterialVersions.DurableGraph
+                    : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
+                        || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
+                        ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1);
         var deadline = run.Value.ToolExecutionDeadline;
         if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
         {
@@ -105,8 +106,53 @@ public sealed class AwpFlowRunQueue(
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.FlowRun, item.RunId,
             MicrosoftAgentFramework, "1.0", materialVersion,
-            $"flow-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.FlowId}:{run.Value.FlowVersion}:{hash}"),
+            $"flow-run:{item.RunId}", AwpRunIdentityProof.Flow(run.Value),
             cancellationToken, deadline, run.Value.ToolInvocationOwner);
+    }
+
+    private async Task<string?> ExtendedGraphMaterialAsync(FlowVersion root, CancellationToken ct)
+    {
+        if (root.Graph is null) return null;
+        var pending = new Queue<(FlowVersion Version, int Depth)>();
+        var inspected = new HashSet<(ResourceScopeRef Scope, FlowId Id, string Version)>();
+        pending.Enqueue((root, 0));
+        inspected.Add((root.ScopeRef, root.FlowId, root.Version));
+        var withCollections = false;
+        var withConstraints = false;
+        while (pending.TryDequeue(out var current))
+        {
+            var graph = current.Version.Graph;
+            if (graph is null) continue;
+            if (graph.HasOutputContractConstraint()) return RuntimeExecutionMaterialVersions.OutputContractConstraints;
+            withConstraints |= graph.HasAgentConstraints();
+            withCollections |= graph.HasCollectionSources();
+            if (current.Depth == executionOptions.Value.MaximumNestingDepth) continue;
+
+            foreach (var target in ChildFlows(graph))
+            {
+                var scope = target.ScopeRef ?? current.Version.ScopeRef;
+                var id = target.Resolve(current.Version.FlowId.Namespace);
+                var version = target.VersionStrategy == FlowCallVersionStrategy.Exact
+                    ? target.Version : (await runs.GetExactAsync(scope, id, ct))?.Value.ActiveVersion;
+                if (version is null || !inspected.Add((scope, id, version))) continue;
+                if (inspected.Count > executionOptions.Value.MaximumDescendantRuns)
+                    return RuntimeExecutionMaterialVersions.OutputContractConstraints;
+                if (await runs.GetVersionExactAsync(scope, id, version, ct) is { } stored)
+                    pending.Enqueue((stored.Value, current.Depth + 1));
+            }
+        }
+        if (withConstraints) return RuntimeExecutionMaterialVersions.AgentConstraints;
+        return withCollections ? RuntimeExecutionMaterialVersions.CollectionSources : null;
+    }
+
+    private static IEnumerable<FlowCallReference> ChildFlows(FlowGraphDefinition graph)
+    {
+        foreach (var step in graph.Steps)
+        {
+            if (step is FlowCallStepDefinition call) yield return call.Flow;
+            if (step is RepeatFlowStepDefinition repeat) yield return repeat.Flow;
+            if (step.ArtifactOutput?.StorageFlow is { } storage) yield return storage;
+        }
     }
 
     public async ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
@@ -120,5 +166,27 @@ public sealed class AwpFlowRunQueue(
             await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
     }
 
-    private static string Digest(string value) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
+}
+
+internal static class AwpRunIdentityProof
+{
+    public static string Runtime(RuntimeRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        run.Scope.ScopeRef,
+        run.Id,
+        run.Properties.Agent,
+        run.Properties.VerifiedOrigin
+    }));
+
+    public static string Flow(FlowRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        run.Scope.ScopeRef,
+        run.Id,
+        run.FlowId,
+        run.FlowVersion,
+        Definition = run.DefinitionHash ?? Digest(JsonSerializer.SerializeToUtf8Bytes(run.DefinitionSnapshot)),
+        run.VerifiedOrigin
+    }));
+
+    private static string Digest(byte[] bytes) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
 }

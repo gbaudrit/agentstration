@@ -90,6 +90,8 @@ export interface ExpectedText {
     realExecution: string;
     runTool: string;
     input: string;
+    severity: string;
+    severityOptions: readonly string[];
   };
   acquisitionFailure: { errorLegend: string; showErrorDetails: string };
   governedKnowledge: {
@@ -146,12 +148,12 @@ export const ExpectedTextByLocale = {
       profile: 'Profile',
       groups: [
         { heading: '', links: [{ label: 'Overview', url: '/' }] },
-        { heading: 'Design', links: [{ label: 'Agents', url: '/agents' }, { label: 'Flows', url: '/flows' }, { label: 'Schemas', url: '/schemas' }, { label: 'Transformation functions', url: '/transformation-functions' }, { label: 'Entries', url: '/entries' }, { label: 'Resource plans', url: '/resource-plans' }, { label: 'Model profiles', url: '/modelprofiles' }, { label: 'Data Source Profiles', url: '/data-source-profiles' }] },
+        { heading: 'Design', links: [{ label: 'Agents', url: '/agents' }, { label: 'Knowledge', url: '/knowledge' }, { label: 'Flows', url: '/flows' }, { label: 'Schemas', url: '/schemas' }, { label: 'Transformation functions', url: '/transformation-functions' }, { label: 'Entries', url: '/entries' }, { label: 'System Explorer', url: '/system-explorer' }, { label: 'Resource plans', url: '/resource-plans' }, { label: 'Model profiles', url: '/modelprofiles' }, { label: 'Data Source Profiles', url: '/data-source-profiles' }] },
         { heading: 'Automate', links: [{ label: 'Triggers', url: '/triggers' }] },
         { heading: 'Operate', links: [{ label: 'Conversations', url: '/conversations' }, { label: 'Tasks', url: '/tasks' }] },
-        { heading: 'Observe', links: [{ label: 'Agent instances', url: '/agent-instances' }, { label: 'Agent runs', url: '/agent-runs' }, { label: 'Flow runs', url: '/flow-runs' }, { label: 'Run events', url: '/run-events' }] },
+        { heading: 'Observe', links: [{ label: 'Agent instances', url: '/agent-instances' }, { label: 'Agent runs', url: '/agent-runs' }, { label: 'Flow runs', url: '/flow-runs' }, { label: 'Comparison', url: '/execution-comparison' }, { label: 'Run events', url: '/run-events' }] },
         { heading: 'Workplace', links: [{ label: 'Configuration', url: '/workspaces' }] },
-        { heading: 'Resources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Data Sources', url: '/data-sources' }, { label: 'Data Spaces', url: '/data-spaces' }, { label: 'Knowledge Sources', url: '/knowledge-sources' }, { label: 'Artifacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Source registries', url: '/settings/source-registries' }] },
+        { heading: 'Resources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Data Sources', url: '/data-sources' }, { label: 'Stores', url: '/stores' }, { label: 'Data Projections', url: '/data-projections' }, { label: 'Artifacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Source registries', url: '/settings/source-registries' }] },
         { heading: 'Integrations', links: [{ label: 'MCP & Tools', url: '/tools' }, { label: 'Extensions', url: '/extensions' }, { label: 'Connected Services', url: '/connected-services' }, { label: 'Storages', url: '/storages' }, { label: 'Storage types', url: '/storage-types' }, { label: 'Model providers', url: '/modelproviders' }, { label: 'Source providers', url: '/sourceproviders' }] },
         { heading: 'Configuration', links: [{ label: 'Runtime profiles', url: '/runtimeprofiles' }, { label: 'Secrets', url: '/secrets' }, { label: 'Resource scopes', url: '/settings/resource-scopes' }] },
         { heading: 'System', links: [{ label: 'Workers', url: '/settings/runtime-workers' }, { label: 'Organization', url: '/settings/organization' }, { label: 'Bootstrap', url: '/settings/bootstrap' }, { label: 'Cleanup', url: '/cleanup' }, { label: 'Settings', url: '/settings' }] },
@@ -188,6 +190,8 @@ export const ExpectedTextByLocale = {
       realExecution: 'Real execution',
       runTool: 'Run this tool',
       input: 'Input',
+      severity: 'Severity',
+      severityOptions: ['Information', 'Success', 'Warning', 'Error'],
     },
     acquisitionFailure: { errorLegend: 'Error', showErrorDetails: 'Show error details' },
     governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', publishedTools: 'Published Tools (6)', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
@@ -232,12 +236,12 @@ export const ExpectedTextByLocale = {
       profile: 'Profil',
       groups: [
         { heading: '', links: [{ label: 'Vue d’ensemble', url: '/' }] },
-        { heading: 'Concevoir', links: [{ label: 'Agents', url: '/agents' }, { label: 'Flows', url: '/flows' }, { label: 'Schémas', url: '/schemas' }, { label: 'Fonctions de transformation', url: '/transformation-functions' }, { label: 'Entrées', url: '/entries' }, { label: 'Plans de ressources', url: '/resource-plans' }, { label: 'Profils de modèle', url: '/modelprofiles' }, { label: 'Profils de source de données', url: '/data-source-profiles' }] },
+        { heading: 'Concevoir', links: [{ label: 'Agents', url: '/agents' }, { label: 'Connaissances', url: '/knowledge' }, { label: 'Flows', url: '/flows' }, { label: 'Schémas', url: '/schemas' }, { label: 'Fonctions de transformation', url: '/transformation-functions' }, { label: 'Entrées', url: '/entries' }, { label: 'Explorateur de systèmes', url: '/system-explorer' }, { label: 'Plans de ressources', url: '/resource-plans' }, { label: 'Profils de modèle', url: '/modelprofiles' }, { label: 'Profils de source de données', url: '/data-source-profiles' }] },
         { heading: 'Automatiser', links: [{ label: 'Déclencheurs', url: '/triggers' }] },
         { heading: 'Exploiter', links: [{ label: 'Conversations', url: '/conversations' }, { label: 'Tâches', url: '/tasks' }] },
-        { heading: 'Observer', links: [{ label: 'Instances d’agent', url: '/agent-instances' }, { label: 'Exécutions d’agents', url: '/agent-runs' }, { label: 'Exécutions de Flows', url: '/flow-runs' }, { label: 'Événements d’exécution', url: '/run-events' }] },
+        { heading: 'Observer', links: [{ label: 'Instances d’agent', url: '/agent-instances' }, { label: 'Exécutions d’agents', url: '/agent-runs' }, { label: 'Exécutions de Flows', url: '/flow-runs' }, { label: 'Comparaison', url: '/execution-comparison' }, { label: 'Événements d’exécution', url: '/run-events' }] },
         { heading: 'Workplace', links: [{ label: 'Configuration', url: '/workspaces' }] },
-        { heading: 'Ressources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Sources de données', url: '/data-sources' }, { label: 'Espaces de données', url: '/data-spaces' }, { label: 'Sources de connaissances', url: '/knowledge-sources' }, { label: 'Artefacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Registres de Sources', url: '/settings/source-registries' }] },
+        { heading: 'Ressources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Sources de données', url: '/data-sources' }, { label: 'Espaces de stockage', url: '/stores' }, { label: 'Projections de données', url: '/data-projections' }, { label: 'Artefacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Registres de Sources', url: '/settings/source-registries' }] },
         { heading: 'Intégrations', links: [{ label: 'MCP & Outils', url: '/tools' }, { label: 'Extensions', url: '/extensions' }, { label: 'Services connectés', url: '/connected-services' }, { label: 'Stockages', url: '/storages' }, { label: 'Types de stockage', url: '/storage-types' }, { label: 'Fournisseurs de modèles', url: '/modelproviders' }, { label: 'Fournisseurs de Sources', url: '/sourceproviders' }] },
         { heading: 'Configuration', links: [{ label: 'Profils d’exécution', url: '/runtimeprofiles' }, { label: 'Secrets', url: '/secrets' }, { label: 'Périmètres', url: '/settings/resource-scopes' }] },
         { heading: 'Système', links: [{ label: 'Workers', url: '/settings/runtime-workers' }, { label: 'Organisation', url: '/settings/organization' }, { label: 'Bootstrap', url: '/settings/bootstrap' }, { label: 'Nettoyage', url: '/cleanup' }, { label: 'Paramètres', url: '/settings' }] },
@@ -274,6 +278,8 @@ export const ExpectedTextByLocale = {
       realExecution: 'Exécution réelle',
       runTool: 'Exécuter cet outil',
       input: 'Entrées',
+      severity: 'Gravité',
+      severityOptions: ['Information', 'Succès', 'Avertissement', 'Erreur'],
     },
     acquisitionFailure: { errorLegend: 'Erreur', showErrorDetails: 'Afficher les détails de l’erreur' },
     governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', publishedTools: 'Tools publiés (6)', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },
@@ -370,10 +376,10 @@ export const FlowCollectionTextByLocale = {
 
 /** Independent acceptance text for the #1116/#1118 lifecycle/composition delta. */
 export const SourcePolicyTextByLocale = {
-  'en-US': { wizardIdentityRequired: 'Enter a display name, technical name, valid namespace and owner scope.', wizardIncomplete: 'Incomplete', wizardComplete: 'Complete', datasetStorageRequired: 'Freshness and acquisition history require an input Storage.', wizardEditAcquisition: 'Edit acquisition', wizardStorageRequired: 'Configure a DataSpace or select a Content Storage. You can also explicitly allow direct acquisition.', createTransformation: 'Create a transformation Flow', createdTransformation: 'Draft created.', ttl: 'Freshness duration (hh:mm:ss)', history: 'Keep previous successful versions',
+  'en-US': { wizardIdentityRequired: 'Enter a display name, technical name, valid namespace and owner scope.', wizardIncomplete: 'Incomplete', wizardComplete: 'Complete', datasetStorageRequired: 'Freshness and acquisition history require an input Storage.', wizardEditAcquisition: 'Edit acquisition', wizardStorageRequired: 'Configure a Store or select a Content Storage. You can also explicitly allow direct acquisition.', createTransformation: 'Create a transformation Flow', createdTransformation: 'Draft created.', ttl: 'Freshness duration (hh:mm:ss)', history: 'Keep previous successful versions',
     direct: 'Direct result', composition: 'Flow composition', failed: 'Failed', retired: 'Retired',
     storageRequired: 'Freshness and history require an input Storage.', fallback: 'Allow an older acquisition after a failed refresh' },
-  'fr-FR': { wizardIdentityRequired: 'Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.', wizardIncomplete: 'À compléter', wizardComplete: 'Complète', datasetStorageRequired: 'La fraîcheur et l’historique des acquisitions nécessitent un Storage d’entrée.', wizardEditAcquisition: 'Modifier : acquisition', wizardStorageRequired: 'Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.', createTransformation: 'Créer un flow de transformation', createdTransformation: 'Brouillon créé.', ttl: 'Durée de fraîcheur (hh:mm:ss)', history: 'Conserver les versions précédentes réussies',
+  'fr-FR': { wizardIdentityRequired: 'Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.', wizardIncomplete: 'À compléter', wizardComplete: 'Complète', datasetStorageRequired: 'La fraîcheur et l’historique des acquisitions nécessitent un Storage d’entrée.', wizardEditAcquisition: 'Modifier : acquisition', wizardStorageRequired: 'Configurez un espace de stockage ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.', createTransformation: 'Créer un flow de transformation', createdTransformation: 'Brouillon créé.', ttl: 'Durée de fraîcheur (hh:mm:ss)', history: 'Conserver les versions précédentes réussies',
     direct: 'Résultat direct', composition: 'Composition des Flows', failed: 'Échec', retired: 'Retiré',
     storageRequired: 'La fraîcheur et la conservation nécessitent un Storage d’entrée.', fallback: 'Autoriser une ancienne acquisition après un échec de rafraîchissement' },
 } as const;
