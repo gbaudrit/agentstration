@@ -195,6 +195,15 @@ public sealed partial class RuntimeWorkerExecutionService(
             for (var index = 0; index < policy.MaximumRetries; index++)
             {
                 var stateId = $"{key}/{index + 1}";
+                var stored = index == 0 ? existing
+                    : await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, stateId, lease.Token);
+                if (stored?.Payload.Deserialize<RequiredToolCorrectionReceipt>() is { } reserved)
+                {
+                    if (reserved.ReviewId == reviewId) return reserved.Correction;
+                    policy = reserved.Policy;
+                    continue;
+                }
+
                 var now = (clock ?? TimeProvider.System).GetUtcNow();
                 var delay = policy.DelayForRetry(index + 1);
                 var deadline = assignment.GetRunDeadline(now) ?? DateTimeOffset.MaxValue;
@@ -204,7 +213,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 if (await executionStates.TryCreateAsync(new(material.ScopeRef, material.RunId, stateType, stateId,
                     JsonSerializer.SerializeToElement(receipt), now), lease.Token))
                     return correction;
-                var stored = await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, stateId, lease.Token);
+                stored = await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, stateId, lease.Token);
                 if (stored?.Payload.Deserialize<RequiredToolCorrectionReceipt>() is not { } replay) throw;
                 if (replay.ReviewId == reviewId) return replay.Correction;
                 policy = replay.Policy;
@@ -214,6 +223,27 @@ public sealed partial class RuntimeWorkerExecutionService(
     }
 
     private sealed record RequiredToolCorrectionReceipt(Guid ReviewId, RequiredToolCorrection Correction, RetryPolicy Policy);
+
+    public Task<RuntimeAssignmentTerminalResult> CompleteAsync(RuntimeAssignmentOwnershipProof proof,
+        RuntimeAssignmentTerminalCommand command, CancellationToken cancellationToken) =>
+        assignments.CompleteAsync(proof, command, ValidateSuccessfulCompletionAsync, cancellationToken);
+
+    private async Task ValidateSuccessfulCompletionAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
+            await ValidateRequiredToolEvidenceAsync(assignment, direct, direct.Agent, null, cancellationToken);
+            return;
+        }
+
+        foreach (var run in assignment.StepExecutions.Where(step => step.StepType == "agent").GroupBy(step => step.FlowRunId))
+        {
+            var flow = await materials.ResolveFlowRunAsync(assignment, run.Key, cancellationToken);
+            foreach (var occurrence in run.GroupBy(step => step.StepDefinitionId))
+                await ValidateFlowAgentToolsAsync(assignment, flow, occurrence.Last(), cancellationToken);
+        }
+    }
 
     private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
         RuntimeAssignmentExecutionEvent completion, CancellationToken cancellationToken)
@@ -231,12 +261,18 @@ public sealed partial class RuntimeWorkerExecutionService(
         if (completion.Kind != "StepCompleted" || completion.StepExecutionId is not { } stepId) return;
         var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId && value.FlowRunId == completion.RunId);
         if (step?.StepType != "agent") return;
-        var participantId = assignment.Turns.LastOrDefault(turn => turn.StepExecutionId == stepId && turn.RunId == step.FlowRunId)?.ParticipantId
-            ?? step.StepDefinitionId;
         var flow = await materials.ResolveFlowRunAsync(assignment, step.FlowRunId, cancellationToken);
+        await ValidateFlowAgentToolsAsync(assignment, flow, step, cancellationToken);
+    }
+
+    private async Task ValidateFlowAgentToolsAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
+        RuntimeAssignmentStepExecution step, CancellationToken cancellationToken)
+    {
+        var participantId = assignment.Turns.LastOrDefault(turn => turn.StepExecutionId == step.Id && turn.RunId == step.FlowRunId)?.ParticipantId
+            ?? step.StepDefinitionId;
         var agent = flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId);
         if (agent is not null)
-            await ValidateRequiredToolEvidenceAsync(assignment, flow, agent, stepId, cancellationToken);
+            await ValidateRequiredToolEvidenceAsync(assignment, flow, agent, step.Id, cancellationToken);
     }
 
     private async Task ValidateRequiredToolEvidenceAsync(RuntimeWorkerAssignment assignment, RuntimeExecutionMaterial material,

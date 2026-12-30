@@ -17,7 +17,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
     public async Task RequiredToolReviewReservesTwoCorrectionsAcrossTurnsAndRequiresGovernedSuccess()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
-        await fixture.CreateAssignmentAsync();
+        await fixture.CreateAssignmentAsync(runDeadline: fixture.Clock.GetUtcNow().AddSeconds(12));
         var claim = await fixture.ClaimRequiredAsync();
         var tool = new RuntimeExecutionToolMaterial("verification", ResourceNamespace.Default, "verification", null,
             JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
@@ -43,6 +43,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards, clock: fixture.Clock, executionStates: fixture.ExecutionStates,
             toolRetries: new() { ModelCorrection = new() { MaximumRetries = 1 } });
         var turn = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
+        var terminal = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid(), Response: "verified");
         var eventToAppend = new RuntimeAssignmentExecutionEvent
         {
             EventId = Guid.NewGuid(),
@@ -66,7 +67,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(missingCorrection, await ReviewAsync(turn, firstReviewId));
         Assert.AreEqual(fixture.Clock.GetUtcNow().AddSeconds(3), missingCorrection.AvailableAt);
 
-        Task RecordAsync(RuntimeRunState state, string? code) => fixture.Runs.AppendEventAsync(new RuntimeRunEvent
+        Task RecordAsync(RuntimeRunState state, string? code, string? invocation = null) => fixture.Runs.AppendEventAsync(new RuntimeRunEvent
         {
             EventId = Guid.NewGuid(),
             ScopeRef = runtimeRun.ExecutionScopeRef,
@@ -76,7 +77,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             ToolCall = new RuntimeToolCall
             {
                 Id = "actual-call",
-                InvocationId = $"awp-deferred:{Guid.NewGuid():D}",
+                InvocationId = invocation ?? $"awp-deferred:{Guid.NewGuid():D}",
                 AgentTurnAttemptId = turn.AttemptId,
                 ToolId = "verification",
                 Name = "verification",
@@ -85,6 +86,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
             }
         }, default);
 
+        await RecordAsync(RuntimeRunState.Succeeded, null, $"awp:{turn.AttemptId:D}:{Guid.NewGuid():D}:relay:{Guid.NewGuid():N}");
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            service.CompleteAsync(claim.Ownership, terminal, default));
+        Assert.AreEqual("required_tool_not_called", refused.Code);
+
         await RecordAsync(RuntimeRunState.Failed, "invalid_tool_arguments");
         var resumed = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
         var failedCorrection = await ReviewAsync(resumed, Guid.NewGuid());
@@ -92,6 +98,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         StringAssert.Contains(failedCorrection!.Prompt, "invalid_tool_arguments");
         var exhausted = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => ReviewAsync(resumed, Guid.NewGuid()));
         Assert.AreEqual("required_tool_call_failed", exhausted.Code);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(missingCorrection, await ReviewAsync(turn, firstReviewId));
 
         for (var index = 0; index < 1_000; index++)
             await fixture.Runs.AppendEventAsync(new RuntimeRunEvent
@@ -110,6 +119,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(1, accepted.AcceptedThroughSequence);
         var replay = await service.AppendEventsAsync(claim.Ownership, [eventToAppend], default);
         CollectionAssert.Contains(replay.DuplicateEventIds.ToArray(), eventToAppend.EventId);
+        Assert.AreEqual(RuntimeRunState.Succeeded, (await service.CompleteAsync(claim.Ownership, terminal, default)).RunState);
+        Assert.IsTrue((await service.CompleteAsync(claim.Ownership, terminal, default)).IdempotentReplay);
     }
 
     [TestMethod]
@@ -133,12 +144,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
             const string tool = "verification";
             var resumedExecution = Guid.NewGuid();
             var resumedTurn = Guid.NewGuid();
-            Task Append(ResourceScopeRef owner, string run, string node, string agent, FlowRunEventType outcome) =>
+            Task Append(ResourceScopeRef owner, string run, string node, string agent, FlowRunEventType outcome, string? invocation = null) =>
                 journal.AppendRunEventAsync(new(owner, run, 0, outcome, node, JsonSerializer.SerializeToElement(new
                 {
                     ToolId = tool,
                     AgentRevisionId = agent,
-                    InvocationId = $"awp:{Guid.NewGuid():D}:{Guid.NewGuid():D}",
+                    InvocationId = invocation ?? $"awp:{Guid.NewGuid():D}:{Guid.NewGuid():D}",
                     ErrorCode = outcome == FlowRunEventType.ToolCallFailed ? "tool_denied" : null
                 }), DateTimeOffset.UtcNow), default);
             Task Validate() => gateway.ValidateRequiredToolCallsAsync(scope, runId, resumedExecution, step,
@@ -148,6 +159,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             await Append(scope, "another-run", step, revision, FlowRunEventType.ToolCallCompleted);
             await Append(scope, runId, "another-step", revision, FlowRunEventType.ToolCallCompleted);
             await Append(scope, runId, step, "another-revision", FlowRunEventType.ToolCallCompleted);
+            await Append(scope, runId, step, revision, FlowRunEventType.ToolCallCompleted,
+                $"awp:{resumedTurn:D}:{Guid.NewGuid():D}:relay:{Guid.NewGuid():N}");
             var missing = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Validate);
             Assert.AreEqual("required_tool_not_called", missing.Code);
 

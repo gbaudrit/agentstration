@@ -362,6 +362,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         IReadOnlyList<string> toolIds, CancellationToken cancellationToken)
     {
         var prefixes = turnAttempts.Select(id => $"awp:{id:D}:").ToArray();
+        static bool IsAgentInvocation(string? id) => id is not null && !id.Contains(":relay:", StringComparison.Ordinal);
         bool IsTurnAttempt(string? invocationId) =>
             prefixes.Any(prefix => invocationId?.StartsWith(prefix, StringComparison.Ordinal) == true);
 
@@ -370,6 +371,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
             var events = await flowRunRepository.ListRunEventsExactAsync(scopeRef, runId, 0, cancellationToken);
             var calls = events.Where(value => value.Type is FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
                 && ToolEventProperty(value, "AgentRevisionId") == agentRevisionId
+                && IsAgentInvocation(ToolEventProperty(value, "InvocationId"))
+                && ToolEventProperty(value, "ContextPreparationId") is null
                 && (value.StepId == stepName
                     || value.StepId == stepId.ToString("D") && IsTurnAttempt(ToolEventProperty(value, "InvocationId")))).ToArray();
             foreach (var id in toolIds)
@@ -394,7 +397,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             foreach (var value in events)
             {
                 if (value.Kind is not (RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed)
-                    || value.ToolCall is not { } call || !pending.Contains(call.ToolId)
+                    || value.ToolCall is not { } call || !pending.Contains(call.ToolId) || !IsAgentInvocation(call.InvocationId)
                     || !(call.AgentTurnAttemptId is { } attempt
                         ? turnAttempts.Contains(attempt) : IsTurnAttempt(call.InvocationId)))
                     continue;
@@ -422,7 +425,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         return new("required_tool_call_failed", $"Required Tool '{id}' did not complete successfully{detail}.") { RequiredToolId = id };
     }
 
-    private async ValueTask<JsonElement?> ExecuteAgentToolWithRetriesAsync(RuntimeGovernedToolRequest request,
+    internal async ValueTask<JsonElement?> ExecuteAgentToolWithRetriesAsync(RuntimeGovernedToolRequest request,
         ToolExecutionContext execution, CancellationToken cancellationToken)
     {
         var policy = request.Tool.Execution?.TechnicalRetry ?? toolRetries?.TechnicalRetry;
@@ -434,33 +437,46 @@ public sealed partial class RuntimeWorkerOperationGateway(
         if (execution.RunDeadline is { } runDeadline && runDeadline < deadline)
             deadline = runDeadline;
         execution = execution with { RunDeadline = deadline };
-        for (var retry = 0; ; retry++)
+        if (execution.DispatchGate is { } gate)
         {
-            try
+            // Validate current access even if the gate returns a recorded result.
+            await toolExecution.ValidateAsync(execution, cancellationToken);
+            return (await gate.DispatchAsync(token =>
+                ExecuteAttemptsAsync(execution with { DispatchGate = null }, token), cancellationToken)).Output;
+        }
+
+        return (await ExecuteAttemptsAsync(execution, cancellationToken)).Output;
+
+        async ValueTask<ToolInvocationResult> ExecuteAttemptsAsync(ToolExecutionContext context, CancellationToken token)
+        {
+            for (var retry = 0; ; retry++)
             {
-                var attempt = retry == 0 ? execution : execution with { InvocationId = $"{execution.InvocationId}:retry:{retry}" };
-                return await toolExecution.ExecuteAsync(attempt, cancellationToken);
-            }
-            catch (Exception exception) when (retry < policy.MaximumRetries && !cancellationToken.IsCancellationRequested
-                && RuntimeToolExecutionPolicy.IsTransientToolFailure(exception switch
+                try
                 {
-                    ToolDefinitionInvocationException invocation => invocation.Code,
-                    RuntimeGovernedOperationException governed => governed.Code,
-                    _ => null
-                }))
-            {
-                if (execution.Arguments is not { } arguments
-                    || !await CanReplayToolAsync(request.Tool, arguments, cancellationToken))
-                    throw;
-                var delay = policy.DelayForRetry(retry + 1);
-                var now = timeProvider.GetUtcNow();
-                if (delay >= deadline - now) throw;
-                var stateId = $"{execution.InvocationId}/retry/{retry + 1}";
-                if (!await executionStates.TryCreateAsync(new(request.ExecutionScopeRef, request.RunId, "tool-invocation-retries",
-                    stateId, JsonSerializer.SerializeToElement(now + delay), now), cancellationToken))
-                    throw;
-                await Task.Delay(delay, timeProvider, cancellationToken);
-                if (timeProvider.GetUtcNow() >= deadline) throw;
+                    var attempt = retry == 0 ? context : context with { InvocationId = $"{context.InvocationId}:retry:{retry}" };
+                    return await toolExecution.ExecuteDetailedAsync(attempt, token);
+                }
+                catch (Exception exception) when (retry < policy.MaximumRetries && !token.IsCancellationRequested
+                    && RuntimeToolExecutionPolicy.IsTransientToolFailure(exception switch
+                    {
+                        ToolDefinitionInvocationException invocation => invocation.Code,
+                        RuntimeGovernedOperationException governed => governed.Code,
+                        _ => null
+                    }))
+                {
+                    if (context.Arguments is not { } arguments
+                        || !await CanReplayToolAsync(request.Tool, arguments, token))
+                        throw;
+                    var delay = policy.DelayForRetry(retry + 1);
+                    var now = timeProvider.GetUtcNow();
+                    if (delay >= deadline - now) throw;
+                    var stateId = $"{context.InvocationId}/retry/{retry + 1}";
+                    if (!await executionStates.TryCreateAsync(new(request.ExecutionScopeRef, request.RunId, "tool-invocation-retries",
+                        stateId, JsonSerializer.SerializeToElement(now + delay), now), token))
+                        throw;
+                    await Task.Delay(delay, timeProvider, token);
+                    if (timeProvider.GetUtcNow() >= deadline) throw;
+                }
             }
         }
     }

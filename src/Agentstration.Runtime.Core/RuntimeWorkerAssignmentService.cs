@@ -411,13 +411,36 @@ public sealed partial class RuntimeWorkerAssignmentService(
         return result;
     }
 
-    public async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
+    public Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
+        CancellationToken cancellationToken) => CompleteAsync(proof, command, null, cancellationToken);
+
+    internal async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
+        RuntimeAssignmentOwnershipProof proof,
+        RuntimeAssignmentTerminalCommand command,
+        Func<RuntimeWorkerAssignment, CancellationToken, Task>? validateSuccess,
         CancellationToken cancellationToken)
     {
         EnsureAdmitted(proof);
-        var result = await RetryAssignmentMutationAsync(() => assignments.CompleteAsync(proof, Digest(proof.OwnershipToken), command, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+        var digest = Digest(proof.OwnershipToken);
+        var result = await RetryAssignmentMutationAsync(async () =>
+        {
+            var validated = command;
+            if (command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded && validateSuccess is not null)
+            {
+                var snapshot = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+                if (snapshot?.Value.State == RuntimeAssignmentState.Assigned)
+                {
+                    var authorization = await AuthorizeAsync(proof, cancellationToken);
+                    if (!authorization.CancellationRequested)
+                        await validateSuccess(authorization.Assignment, cancellationToken);
+                    // The store verifies that the append-only coordinates do not change between validation and completion.
+                    validated = command with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
+                }
+            }
+            return await assignments.CompleteAsync(proof, digest, validated, timeProvider.GetUtcNow(), cancellationToken);
+        }, cancellationToken);
         leaseGuards.Revoke(proof.WorkspaceId, proof.AssignmentId);
         await projection.ProjectTerminalAsync(result, cancellationToken);
         return result;

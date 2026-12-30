@@ -320,7 +320,7 @@ public static class AwpRuntimeWorkerEndpoints
         AwpEnvelope<AwpCompleteAssignmentRequest> envelope,
         ClaimsPrincipal principal,
         RuntimeWorkerDispatchService dispatch,
-        RuntimeWorkerAssignmentService assignments,
+        RuntimeWorkerExecutionService execution,
         TimeProvider timeProvider,
         CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
     {
@@ -328,7 +328,7 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The completion request is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var result = await assignments.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
+        var result = await execution.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Succeeded, request.CommandId.Value,
             request.Output is { ValueKind: System.Text.Json.JsonValueKind.String } output
                 ? output.GetString() : request.Output?.GetRawText()), cancellationToken);

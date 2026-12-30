@@ -240,7 +240,16 @@ public sealed record RuntimeAssignmentTerminalCommand(
     string? Response = null,
     string? Error = null,
     string? ErrorCode = null,
-    string? ErrorDetails = null);
+    string? ErrorDetails = null)
+{
+    public RuntimeAssignmentExecutionFence? ValidatedExecution { get; init; }
+}
+
+public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns)
+{
+    public static RuntimeAssignmentExecutionFence From(RuntimeWorkerAssignment assignment) =>
+        new(assignment.StepExecutions.Count, assignment.Turns.Count, assignment.ChildFlowRunIds.Count);
+}
 
 public static class RuntimeAssignmentErrorCodes
 {

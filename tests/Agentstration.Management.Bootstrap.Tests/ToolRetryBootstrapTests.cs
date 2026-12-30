@@ -1,4 +1,6 @@
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.ResourceManagement;
 using Agentstration.Runtime.Abstractions;
@@ -82,5 +84,29 @@ public sealed partial class DeclarativeBootstrapTests
         var exported = ResourceManifestSerializer.FromYaml<ToolDefinitionResource>(
             ResourceManifestSerializer.ToYaml(draft.Value));
         Assert.AreEqual(draft.Value.Definition.Execution, exported.Definition.Execution);
+
+        var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
+        var address = ScopedResourceAddress.Create(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            ToolResourceKinds.Tool, "agentstration.retry-fixture.v1.0.0");
+        var projection = await store.GetExactAsync<ToolResource>(address, default);
+        Assert.IsNotNull(projection);
+        await store.DeleteExactAsync(address, projection.ETag, default);
+
+        var yaml = await File.ReadAllTextAsync(Path.Combine(directory.Path, "20-tool.yaml"));
+        var document = ResourceManifestSerializer.FromYaml<BootstrapResourceDocument>(yaml);
+        var operation = new BootstrapResourceOperationContext(Path.GetFileName(directory.Path), directory.Path, BootstrapProfileScope.Instance);
+        var handler = scope.ServiceProvider.GetServices<IBootstrapResourceHandler>().Single(item => item.Kind == ToolResourceKinds.ToolDefinition);
+        var changed = ResourceManifestSerializer.FromYaml<BootstrapResourceDocument>(
+            yaml.Replace("displayName: Retry fixture", "displayName: Changed fixture", StringComparison.Ordinal));
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(changed, operation, default));
+        Assert.IsNull(await store.GetExactAsync<ToolResource>(address, default));
+
+        var plan = await handler.PlanAsync(document, operation, new BootstrapPlanningContext(), default);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, plan.Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(document, operation, default));
+        var recovered = await store.GetExactAsync<ToolResource>(address, default);
+        Assert.IsNotNull(recovered);
+        Assert.AreEqual(expected, recovered.Value.Definition.Execution.TechnicalRetry);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(document, operation, default));
     }
 }
