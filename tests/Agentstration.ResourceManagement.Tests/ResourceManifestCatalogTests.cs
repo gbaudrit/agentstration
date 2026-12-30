@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Agentstration.ResourceManagement.Contracts;
@@ -20,7 +21,7 @@ public sealed class ResourceManifestCatalogTests
     [TestMethod]
     public async Task DiscoveryReadsOnlyIndexAndRetrievalVerifiesExactNativeContent()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(new ExampleDefinitionValidator());
         var index = await fixture.Catalog.BrowseAsync(TestContext.CancellationToken);
         CollectionAssert.AreEqual(new[] { IndexPath }, fixture.ReadPaths.ToArray());
         var entry = index.Entries.Single();
@@ -76,20 +77,50 @@ public sealed class ResourceManifestCatalogTests
     }
 
     [TestMethod]
-    public async Task PackOriginUsesTheSameExactReadContractWithoutGrantingAuthority()
+    public async Task ExactReadRequiresARegisteredNativeDefinitionValidator()
     {
         var fixture = new Fixture();
-        var local = await fixture.Catalog.BrowseAsync(TestContext.CancellationToken);
-        IResourceManifestCatalog packaged = fixture.Open("pack.publisher.example");
+        var index = await fixture.Catalog.BrowseAsync(TestContext.CancellationToken);
+        Assert.AreEqual(Example, index.Entries.Single().Identity);
+        CollectionAssert.AreEqual(new[] { IndexPath }, fixture.ReadPaths.ToArray());
+
+        var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(
+            () => fixture.Catalog.GetAsync(index.Pin, Example, TestContext.CancellationToken));
+        Assert.AreEqual("manifest_definition_schema_unavailable", error.Issues.Single().Code);
+    }
+
+    [TestMethod]
+    public async Task PackOriginUsesTheSameExactReadContractWithoutGrantingAuthority()
+    {
+        var indexBytes = Index(Entry(Manifest));
+        var archive = CreatePackArchive(indexBytes, Encoding.UTF8.GetBytes(Manifest));
+        var archiveDigest = ResourceManifestCatalogReader.Digest(archive);
+        var packaged = OpenPinnedPackArchive(archive, archiveDigest);
         var index = await packaged.BrowseAsync(TestContext.CancellationToken);
         Assert.AreEqual("pack.publisher.example", index.Pin.Identity.Provider);
-        Assert.AreEqual(local.Pin.IndexDigest, index.Pin.IndexDigest);
+        Assert.AreEqual(ResourceManifestCatalogReader.Digest(indexBytes), index.Pin.IndexDigest);
         var result = await packaged.GetAsync(index.Pin, Example, TestContext.CancellationToken);
         Assert.AreEqual(index.Pin, result.Catalog);
-        var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(
-            () => packaged.GetAsync(local.Pin, Example, TestContext.CancellationToken));
-        Assert.AreEqual("manifest_catalog_pin_mismatch", error.Issues.Single().Code);
+        foreach (var wrongPin in new[]
+        {
+            index.Pin with { Identity = index.Pin.Identity with { Provider = "local" } },
+            index.Pin with { IndexDigest = ResourceManifestCatalogReader.Digest("another index"u8) }
+        })
+        {
+            var mismatch = await Assert.ThrowsExactlyAsync<ResourceValidationException>(
+                () => packaged.GetAsync(wrongPin, Example, TestContext.CancellationToken));
+            Assert.AreEqual("manifest_catalog_pin_mismatch", mismatch.Issues.Single().Code);
+        }
         Assert.IsFalse(result.Manifest.TryGetProperty("governance", out _));
+
+        var changedManifest = Manifest.Replace("3.00", "4", StringComparison.Ordinal);
+        var changedArchive = CreatePackArchive(indexBytes, Encoding.UTF8.GetBytes(changedManifest));
+        Assert.ThrowsExactly<InvalidDataException>(() => OpenPinnedPackArchive(changedArchive, archiveDigest));
+
+        var independentlyPinnedArchive = OpenPinnedPackArchive(changedArchive, ResourceManifestCatalogReader.Digest(changedArchive));
+        var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(
+            () => independentlyPinnedArchive.GetAsync(index.Pin, Example, TestContext.CancellationToken));
+        Assert.AreEqual("manifest_content_mismatch", error.Issues.Single().Code);
     }
 
     [TestMethod]
@@ -177,13 +208,55 @@ public sealed class ResourceManifestCatalogTests
         definition = new { entries }
     }, JsonOptions);
 
+    private static byte[] CreatePackArchive(byte[] index, byte[] manifest)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write("pack.yaml", """
+                apiVersion: agentstration.io/v1
+                kind: Pack
+                metadata: { publisher: publisher, name: example, version: 1.0.0 }
+                definition:
+                  resources: [distributions/families/one.json]
+                """u8);
+            Write(IndexPath, index);
+            Write("distributions/" + ManifestPath, manifest);
+
+            void Write(string path, ReadOnlySpan<byte> content)
+            {
+                using var output = zip.CreateEntry(path).Open();
+                output.Write(content);
+            }
+        }
+        return buffer.ToArray();
+    }
+
+    private static IResourceManifestCatalog OpenPinnedPackArchive(byte[] archive, string expectedDigest)
+    {
+        if (ResourceManifestCatalogReader.Digest(archive) != expectedDigest)
+            throw new InvalidDataException("The Pack archive no longer matches its pin.");
+        return new ResourceManifestCatalog(new([new ExampleDefinitionValidator()]), "pack.publisher.example", IndexPath, ReadEntryAsync);
+
+        async Task<byte[]> ReadEntryAsync(string path, int maximumBytes, CancellationToken cancellationToken)
+        {
+            using var buffer = new MemoryStream(archive, writable: false);
+            using var zip = new ZipArchive(buffer, ZipArchiveMode.Read);
+            var entry = zip.GetEntry(path) ?? throw new InvalidDataException($"Missing archive entry '{path}'.");
+            if (entry.Length > maximumBytes) throw new InvalidDataException($"Archive entry '{path}' exceeds its byte limit.");
+            await using var input = entry.Open();
+            using var result = new MemoryStream();
+            await input.CopyToAsync(result, cancellationToken);
+            return result.ToArray();
+        }
+    }
+
     private sealed class Fixture(params IResourceManifestDefinitionValidator[] validators)
     {
         public byte[] Index { get; set; } = ResourceManifestCatalogTests.Index(Entry(Manifest));
         public byte[] Content { get; set; } = Encoding.UTF8.GetBytes(Manifest);
         public List<string> ReadPaths { get; } = [];
-        public IResourceManifestCatalog Catalog => Open("local");
-        public IResourceManifestCatalog Open(string provider) => new ResourceManifestCatalog(new(validators), provider, IndexPath, ReadBytes);
+        public IResourceManifestCatalog Catalog => new ResourceManifestCatalog(new(validators), "local", IndexPath, ReadBytes);
 
         private Task<byte[]> ReadBytes(string path, int maximumBytes, CancellationToken cancellationToken)
         {

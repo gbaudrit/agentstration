@@ -88,6 +88,8 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
         var resource = ValidateManifest(document, entry.Identity);
         if (!string.Equals(entry.CanonicalDigest, CanonicalDigest(document), StringComparison.Ordinal))
             throw Invalid("manifest_canonical_mismatch", "The canonical manifest differs from the catalog pin.");
+        if (!validators.Contains(resource.Kind))
+            throw Invalid("manifest_definition_schema_unavailable", $"No native manifest definition validator is available for kind '{resource.Kind}'.");
         var issues = validators[resource.Kind].SelectMany(validator => validator.Validate(resource.Definition))
             .Select(issue => new ResourceValidationIssue(issue.Code, issue.Message)).ToArray();
         if (issues.Length > 0) throw new ResourceValidationException(issues);

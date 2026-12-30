@@ -61,7 +61,8 @@ public interface IResourceManifestCatalog
 
 public sealed record ResourceManifestDefinitionIssue(string Code, string Message);
 
-/// <summary>Optional family-owned shape validation. Implementations must not resolve or create resources.</summary>
+/// <summary>Family-owned shape validation required for exact unit manifest reads and Source publication.</summary>
+/// <remarks>Implementations must not resolve or create resources.</remarks>
 public interface IResourceManifestDefinitionValidator
 {
     string Kind { get; }

@@ -13,6 +13,7 @@ using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
 using Agentstration.Packs;
+using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
@@ -216,6 +217,21 @@ public sealed class SourceTests
         Assert.AreEqual(published.Snapshot.Uid, pinned.Provenance.SnapshotUid);
         Assert.AreEqual(published.Snapshot.Definition.Artifact.Sha256, pinned.Provenance.SnapshotDigest);
 
+        foreach (var (kind, valueType, expectedCode) in new[]
+        {
+            ("UnregisteredFamily", "string", "manifest_definition_schema_unavailable"),
+            (ParameterResourceKinds.Parameter, "integer", "parameter_definition_invalid")
+        })
+        {
+            var (candidateIndex, candidateManifest) = UnitManifestPublication("initial", json, kind, valueType);
+            fixture.Materializer.Revision = expectedCode;
+            fixture.Materializer.Content = CatalogArchive(
+                (catalogPath, candidateIndex), ("catalogs/definitions/caption.json", candidateManifest));
+            var rejected = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Snapshots.RefreshExactAsync(
+                ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default));
+            Assert.AreEqual(expectedCode, rejected.Code);
+        }
+
         var (changedIndex, changedManifest) = UnitManifestPublication("changed", json);
         fixture.Materializer.Revision = "changed";
         fixture.Materializer.Content = CatalogArchive(
@@ -241,7 +257,7 @@ public sealed class SourceTests
             var (index, manifest) = UnitManifestPublication("initial");
             await File.WriteAllTextAsync(indexPath, index);
             await File.WriteAllTextAsync(manifestPath, manifest);
-            var catalog = new LocalResourceManifestCatalog(new(), directory.FullName, "catalog.yaml");
+            var catalog = new LocalResourceManifestCatalog(new([new ParameterManifestDefinitionValidator()]), directory.FullName, "catalog.yaml");
             var listing = await catalog.BrowseAsync(default);
             var entry = listing.Entries.Single();
             var verified = await catalog.GetAsync(listing.Pin, entry.Identity, default);
@@ -259,10 +275,11 @@ public sealed class SourceTests
         }
     }
 
-    private static (string Catalog, string Manifest) UnitManifestPublication(string value, bool json = false)
+    private static (string Catalog, string Manifest) UnitManifestPublication(string value, bool json = false,
+        string kind = ParameterResourceKinds.Parameter, string valueType = "string")
     {
         var manifest = $$$"""
-            {"apiVersion":"agentstration.io/v1","kind":"Parameter","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"string","value":"{{{value}}}"}}
+            {"apiVersion":"agentstration.io/v1","kind":"{{{kind}}}","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"{{{valueType}}}","value":"{{{value}}}"}}
             """;
         using var document = JsonDocument.Parse(manifest);
         var contentDigest = ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(manifest));
@@ -282,7 +299,7 @@ public sealed class SourceTests
                   "definition": {
                     "entries": [{
                       "identity": {
-                        "kind": "Parameter", "namespace": "default", "name": "caption", "version": "1.0.0", "locale": "fr-FR"
+                        "kind": "{{{kind}}}", "namespace": "default", "name": "caption", "version": "1.0.0", "locale": "fr-FR"
                       },
                       "path": "definitions/caption.json",
                       "contentDigest": "{{{contentDigest}}}",
@@ -303,7 +320,7 @@ public sealed class SourceTests
             definition:
               entries:
                 - identity:
-                    kind: Parameter
+                    kind: {{kind}}
                     namespace: default
                     name: caption
                     version: '1.0.0'
@@ -1645,7 +1662,7 @@ public sealed class SourceTests
             collection.AddSingleton<SourceRefreshScheduler>();
             collection.AddSingleton<ISourceCatalogContentResolver, SourceCatalogContentResolver>();
             collection.AddSingleton<ResourceManifestCatalogReader>();
-            collection.AddSingleton<IResourceManifestDefinitionValidator, Agentstration.Parameters.ParameterManifestDefinitionValidator>();
+            collection.AddSingleton<IResourceManifestDefinitionValidator, ParameterManifestDefinitionValidator>();
             collection.AddSingleton<SourceResourceManifestPublication>();
             collection.AddSingleton<SourceResourceManifestCatalog>();
             collection.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<SourceResourceManifestCatalog>());
