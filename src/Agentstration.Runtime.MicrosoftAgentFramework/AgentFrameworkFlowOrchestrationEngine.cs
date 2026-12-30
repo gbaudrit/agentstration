@@ -20,8 +20,6 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
     IToolExecutionPipeline? configuredToolExecution = null) : IFlowOrchestrationEngine
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private static readonly TimeSpan CheckpointAvailabilityPollInterval = TimeSpan.FromMilliseconds(10);
-    private const int CheckpointAvailabilityPollAttempts = 1000;
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
     private readonly IToolExecutionPipeline toolExecution = configuredToolExecution ?? UnavailableToolExecutionPipeline.Instance;
 

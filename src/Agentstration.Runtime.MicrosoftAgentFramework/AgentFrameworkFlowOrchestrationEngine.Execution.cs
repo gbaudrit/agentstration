@@ -62,6 +62,20 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         if (request.RuntimeState is null)
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
 
+        static FlowValidationException MissingCheckpoint() => new(
+            "flow_orchestration_interaction_not_durable",
+            "The orchestration requested external input before durable runtime state was available.");
+
+        FlowExternalInputRequested ExternalInput(RequestInfoEvent interaction, DurableRuntimeStateReference checkpoint)
+        {
+            var source = states.Values.Where(value => value.Active is not null)
+                .OrderByDescending(value => value.Active!.Turn).FirstOrDefault();
+            var description = DescribeInteraction(interaction.Request, source?.Active?.Content.ToString());
+            return new(interaction.Request.RequestId, description.Prompt, description.Type, [], source?.Participant.Id, checkpoint);
+        }
+
+        var restored = request.RuntimeState;
+        RequestInfoEvent? pending = null;
         await foreach (var workflowEvent in run.WatchStreamAsync(cancellationToken))
         {
             switch (workflowEvent)
@@ -71,37 +85,32 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                         "flow_orchestration_framework_failed",
                         error.Exception?.GetBaseException().Message ?? "Microsoft Agent Framework reported an orchestration failure.");
 
+                case SuperStepStartedEvent:
+                    restored = null;
+                    break;
+
                 case RequestInfoEvent interaction:
-                    if (request.AnsweredInput?.Response is not null
-                        && string.Equals(request.AnsweredInput.RuntimeRequestId, interaction.Request.RequestId, StringComparison.Ordinal))
+                    if (restored is not null)
                     {
+                        // Restored requests are replayed before the next superstep. Never answer a different request.
+                        if (request.AnsweredInput?.Response is null || request.AnsweredInput.RuntimeRequestId != interaction.Request.RequestId)
+                        {
+                            yield return ExternalInput(interaction, restored);
+                            yield break;
+                        }
+                        restored = null;
                         await run.SendResponseAsync(CreateResponse(interaction.Request, request.AnsweredInput));
                         break;
                     }
-                    var sourceState = states.Values
-                        .Where(value => value.Active is not null)
-                        .OrderByDescending(value => value.Active!.Turn)
-                        .FirstOrDefault();
-                    var prompt = sourceState is not null
-                        ? sourceState.Active?.Content.ToString()
-                        : null;
-                    for (var attempt = 0; checkpointManager is not null && run.LastCheckpoint is null && attempt < CheckpointAvailabilityPollAttempts; attempt++)
-                        await Task.Delay(CheckpointAvailabilityPollInterval, timeProvider, cancellationToken);
-                    if (checkpointManager is null || run.LastCheckpoint is null)
-                        throw new FlowValidationException(
-                            "flow_orchestration_interaction_not_durable",
-                            "The orchestration requested external input before durable runtime state was available.");
-                    var interactionDescription = DescribeInteraction(interaction.Request, prompt);
-                    yield return new FlowExternalInputRequested(
-                        interaction.Request.RequestId,
-                        interactionDescription.Prompt,
-                        interactionDescription.Type,
-                        [],
-                        sourceState?.Participant.Id,
-                        new DurableRuntimeStateReference(
-                            AgentFrameworkCheckpointStore.RuntimeType,
-                            run.LastCheckpoint.CheckpointId,
-                            timeProvider.GetUtcNow()));
+                    // LastCheckpoint can still refer to the previous superstep while this one is being persisted.
+                    pending ??= interaction;
+                    break;
+
+                case SuperStepCompletedEvent { CompletionInfo: { HasPendingRequests: true } completion } when pending is not null:
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (completion.Checkpoint is not { } checkpoint) throw MissingCheckpoint();
+                    yield return ExternalInput(pending, new(AgentFrameworkCheckpointStore.RuntimeType,
+                        checkpoint.CheckpointId, timeProvider.GetUtcNow()));
                     yield break;
 
                 case AgentResponseUpdateEvent update:
@@ -205,6 +214,10 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     break;
             }
         }
+
+        // WatchStreamAsync may end silently on cancellation. A partial turn is never final output.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pending is not null) throw MissingCheckpoint();
 
         foreach (var state in states.Values.Where(value => value.Active is not null).OrderBy(value => value.Active!.Turn))
         {

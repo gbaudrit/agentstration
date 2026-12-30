@@ -116,6 +116,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
     [TestMethod]
     public async Task ApprovalRequiredAiFunctionProducesARealMafExternalRequest()
     {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var directory = Path.Combine(Path.GetTempPath(), $"agentstration-maf-approval-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
@@ -152,7 +153,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                 new RecordingAgentResolver([ApprovalTool.ResourceId]),
                 new ApprovalToolCatalog(),
                 factory,
-                states,
+                new DelayedRuntimeExecutionStateStore(states, TimeSpan.FromMilliseconds(150)),
                 configuredToolExecution: pipeline);
             var events = new List<FlowExecutionEvent>();
 
@@ -163,21 +164,32 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                     [new FlowTargetReference(FlowTargetKind.Agent, "approval-agent")],
                     new SequentialOrchestrationPattern()),
                 JsonSerializer.SerializeToElement(new { payload = "durable approval" }),
-                "correlation-real-approval")))
+                "correlation-real-approval"), limit.Token))
             {
                 events.Add(item);
             }
 
             var requested = events.OfType<FlowExternalInputRequested>().Single();
             Assert.AreEqual(InputRequestType.Confirmation, requested.Type);
-            Assert.IsNotNull(await states.GetAsync(
-                TestWorkspaceId,
-                "run-real-approval",
-                requested.RuntimeState.RuntimeType,
-                requested.RuntimeState.StateId,
-                default));
+            var suspended = await states.GetAsync(TestWorkspaceId, "run-real-approval", requested.RuntimeState.RuntimeType,
+                requested.RuntimeState.StateId, limit.Token);
+            Assert.IsNotNull(suspended);
+            StringAssert.Contains(suspended.Payload.GetRawText(), requested.RuntimeRequestId);
 
             var bindings = events.OfType<FlowRuntimeBindingsResolved>().Single().Bindings;
+            var replay = new List<FlowExecutionEvent>();
+            await foreach (var item in engine.ExecuteAsync(new FlowOrchestrationExecutionRequest(
+                TestWorkspaceId, "run-real-approval",
+                new OrchestrationFlowDefinition([new FlowTargetReference(FlowTargetKind.Agent, "approval-agent")],
+                    new SequentialOrchestrationPattern()),
+                JsonSerializer.SerializeToElement(new { payload = "durable approval" }), "correlation-real-approval",
+                bindings, requested.RuntimeState), limit.Token))
+                replay.Add(item);
+            var repeated = replay.OfType<FlowExternalInputRequested>().Single();
+            Assert.AreEqual(requested.RuntimeRequestId, repeated.RuntimeRequestId);
+            Assert.AreEqual(requested.RuntimeState, repeated.RuntimeState);
+            Assert.IsEmpty(pipeline.Contexts);
+
             var answer = new InputRequest
             {
                 ScopeRef = ResourceScopeRef.Workspace(TestWorkspaceId.Value),
@@ -207,7 +219,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                 bindings,
                 requested.RuntimeState,
                 answer,
-                scope)))
+                scope), limit.Token))
                 resumed.Add(item);
 
             var invocation = pipeline.Contexts.Single();
