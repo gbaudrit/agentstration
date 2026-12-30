@@ -20,6 +20,8 @@ A cleared Schema format remains selectable, with an inline required-field error.
 
 ## Collections
 
+Workplace task cards keep the identifier, copy action and manual copy guidance together. Align the status and update time opposite the actions menu. The light theme uses the same solid surface at every width. Only dark mode uses the mobile gradient at 620 px and below. Keep the identifier and copy feedback at a contrast ratio of at least 4.5 to 1, including when the identifier has focus.
+
 `CollectionPager` uses one-based page numbers. The caller supplies HasMore and may supply an authorized exact Total. Omit Total when only continuation or a bounded window is known; do not substitute the number of loaded rows. Disable paging while an authoritative request is pending. For a loaded collection with an exact total, refresh clamps the current page to the remaining range; continuation-only consumers retain a usable previous/reset route. Query changes reset the page; the caller cancels or ignores obsolete responses. A pager does not make an unbounded endpoint bounded.
 
 Reuse ResourceToolbar/SearchBox/FilterBar and DataGrid or the existing mobile card presentation. Family adapters own eligibility, scope, authorization and query transport; the shared UI never invents a generic resource query service.
