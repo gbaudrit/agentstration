@@ -24,6 +24,8 @@ A cleared Schema format remains selectable, with an inline required-field error.
 
 Reuse ResourceToolbar/SearchBox/FilterBar and DataGrid or the existing mobile card presentation. Family adapters own eligibility, scope, authorization and query transport; the shared UI never invents a generic resource query service.
 
+In Workplace conversations, inline tasks fit the thread width. Wrap the title, complete identifier and copy feedback. Keep the task kind, update time and actions visible. A wide task must not push messages outside the thread or require horizontal scrolling.
+
 Static account actions use native `details` and `summary`. The PAT revocation form keeps its antiforgery-protected POST and remains reachable without JavaScript. The actions module adds popover positioning and keyboard navigation when the browser supports them.
 
 ## Light and dark themes
