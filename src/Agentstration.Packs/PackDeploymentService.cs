@@ -193,8 +193,14 @@ public sealed class PackDeploymentService(
         var profiles = attempt.Profiles.Select(profile =>
         {
             var effects = attempt.Effects.Where(effect => effect.ProfileDeploymentUid == profile.Uid)
-                .GroupBy(effect => new { Disposition = effect.Kind, effect.Resource.Native.ScopeRef, effect.Resource.Native.Namespace,
-                    effect.Resource.Native.Kind, effect.Resource.Native.Name })
+                .GroupBy(effect => new
+                {
+                    Disposition = effect.Kind,
+                    effect.Resource.Native.ScopeRef,
+                    effect.Resource.Native.Namespace,
+                    effect.Resource.Native.Kind,
+                    effect.Resource.Native.Name
+                })
                 .Select(group => group.Last()).ToArray();
             return new PackProfileDeploymentInventory(profile,
                 effects.Where(effect => effect.Kind == PackDeploymentEffectKind.Managed).Select(effect => effect.Resource).ToArray(),

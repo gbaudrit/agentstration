@@ -144,36 +144,36 @@ public sealed class PackProfileIndexReaderTests
 
     private static Dictionary<string, string> FixtureFiles(string packVersion = "1.0.0", string alphaVersion = "2.0.0",
         string[]? alphaResources = null) => new()
-    {
-        ["pack.json"] = JsonSerializer.Serialize(new
         {
-            apiVersion = ResourceApiVersions.CoreV1,
-            kind = PackKinds.Pack,
-            metadata = new { name = "profile-pack", publisher = "fixture", version = packVersion },
-            definition = new
+            ["pack.json"] = JsonSerializer.Serialize(new
             {
-                resources = new[] { "legacy.yaml" },
-                profiles = new[]
+                apiVersion = ResourceApiVersions.CoreV1,
+                kind = PackKinds.Pack,
+                metadata = new { name = "profile-pack", publisher = "fixture", version = packVersion },
+                definition = new
+                {
+                    resources = new[] { "legacy.yaml" },
+                    profiles = new[]
                 {
                     new { name = "alpha", @namespace = "fixture.profiles", version = alphaVersion, path = AlphaDescriptor, resources = alphaResources ?? [ZetaResource, AlphaResource] },
                     new { name = "beta", @namespace = "fixture.profiles", version = "1.1.0", path = BetaDescriptor, resources = new[] { AlphaResource } }
                 }
-            }
-        }),
-        [AlphaDescriptor] = $$"""
+                }
+            }),
+            [AlphaDescriptor] = $$"""
             apiVersion: agentstration.io/v1
             kind: BootstrapProfile
             metadata: { name: alpha, namespace: fixture.profiles }
             definition: { version: '{{alphaVersion}}', targetScope: workspace }
             """,
-        [BetaDescriptor] = """
+            [BetaDescriptor] = """
             {"apiVersion":"agentstration.io/v1","kind":"BootstrapProfile","metadata":{"name":"beta","namespace":"fixture.profiles"},"definition":{"version":"1.1.0","targetScope":"workspace"}}
             """,
-        ["legacy.yaml"] = Resource("Parameter", "legacy"),
-        [ZetaResource] = Resource("Parameter", "zeta"),
-        [AlphaResource] = Resource("Parameter", "alpha"),
-        [Attachment] = "This file is intentionally not a manifest"
-    };
+            ["legacy.yaml"] = Resource("Parameter", "legacy"),
+            [ZetaResource] = Resource("Parameter", "zeta"),
+            [AlphaResource] = Resource("Parameter", "alpha"),
+            [Attachment] = "This file is intentionally not a manifest"
+        };
 
     private static string Digest(string text) => ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(text));
 }
