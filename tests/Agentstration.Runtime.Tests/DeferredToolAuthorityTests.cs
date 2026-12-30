@@ -76,13 +76,14 @@ public sealed class DeferredToolAuthorityTests
     [DataRow("denied", "deferred_tool_approval_denied")]
     [DataRow("expired", "deferred_tool_approval_expired")]
     [DataRow("revoked", "deferred_tool_approval_unauthorized")]
-    public async Task ApprovalGatesTheEffectAndKeepsTheOriginalDecisionBudget(string scenario, string? outcome)
+    public async Task ApprovalGatesTheEffectAndStartsTheToolBudgetAtDispatch(string scenario, string? outcome)
     {
         using var fixture = new Fixture(approval: true);
         await fixture.SuspendAsync();
         await fixture.Executor.DrainAsync(default);
         Assert.IsEmpty(fixture.Invocations);
         var input = (await fixture.Service.ListToolInputsAsync(fixture.Assignment.ExecutionScopeRef, fixture.Assignment.TargetRunId, default)).Single();
+        Assert.AreEqual(fixture.Clock.GetUtcNow().AddSeconds(10), input.ExpiresAt);
         var approver = Guid.NewGuid();
         var approved = scenario != "denied";
         fixture.Clock.Advance(TimeSpan.FromSeconds(5));
@@ -107,7 +108,7 @@ public sealed class DeferredToolAuthorityTests
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => DecideAsync(approver, !approved));
             Assert.AreEqual(1, fixture.DecisionWrites);
             if (approved)
-                Assert.AreEqual(decidedAt.AddSeconds(12), fixture.Assignment.DeferredBatch!.Next!.DeadlineAt);
+                Assert.IsNull(fixture.Assignment.DeferredBatch!.Next!.DeadlineAt);
         }
         if (scenario == "revoked")
             fixture.RevokedPrincipal = approver;
@@ -117,7 +118,11 @@ public sealed class DeferredToolAuthorityTests
         Assert.AreEqual(outcome, fixture.Assignment.DeferredBatch!.Calls.Single().OutcomeCode);
         if (outcome is null)
         {
-            Assert.AreEqual(decidedAt.AddSeconds(12), fixture.Invocations.Single().InvocationOwner!.ExpiresAt);
+            var dispatchedAt = decidedAt.AddSeconds(2);
+            var settled = fixture.Assignment.DeferredBatch!.Calls.Single();
+            Assert.AreEqual(dispatchedAt.AddSeconds(30), settled.DeadlineAt);
+            Assert.AreEqual(TimeSpan.FromSeconds(5), fixture.Assignment.ApprovalWaitDuration);
+            Assert.AreEqual(decidedAt.AddSeconds(17), fixture.Invocations.Single().InvocationOwner!.ExpiresAt);
         }
         else
         {
@@ -150,11 +155,93 @@ public sealed class DeferredToolAuthorityTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public async Task ReconciliationRequiresCurrentReplayEvidenceAndKeepsTheLogicalInvocation(
-        bool qualifiedAtAdmission, bool qualifiedAtReplay)
+    public async Task OverlappingApprovalsPauseTheRunOnlyWhileEachCallIsAtTheHead()
+    {
+        using var fixture = new Fixture(approval: true, mixed: true, siblingApproval: true);
+        await fixture.SuspendAsync();
+        var scope = fixture.Assignment.ExecutionScopeRef;
+        var runId = fixture.Assignment.TargetRunId;
+        var inputs = await fixture.Service.ListToolInputsAsync(scope, runId, default);
+        Assert.HasCount(2, inputs);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Service.RespondToToolInputAsync(scope, runId, inputs[0].Id, Guid.NewGuid(), true, default);
+        Assert.AreEqual(TimeSpan.FromSeconds(3), fixture.Assignment.ApprovalWaitDuration);
+        Assert.IsNull(fixture.Assignment.ApprovalWaitStartedAt);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await fixture.Executor.DrainAsync(default);
+        Assert.AreEqual(fixture.Call.ToolId, fixture.Invocations.Single().Tool.Id);
+        Assert.AreEqual(fixture.Clock.GetUtcNow(), fixture.Assignment.ApprovalWaitStartedAt);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(2));
+        await fixture.Service.RespondToToolInputAsync(scope, runId, inputs[1].Id, Guid.NewGuid(), true, default);
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.AreEqual(TimeSpan.FromSeconds(5), fixture.Assignment.ApprovalWaitDuration);
+        Assert.AreEqual(RuntimeAssignmentState.Pending, fixture.Assignment.State);
+        CollectionAssert.AreEqual(new[] { fixture.Call.ToolId, fixture.Sibling!.ToolId },
+            fixture.Invocations.Select(invocation => invocation.Tool.Id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task AnOrdinaryDeferredToolKeepsItsWholeBudgetUntilTheFirstDispatch()
+    {
+        using var fixture = new Fixture();
+        fixture.Revise(fixture.Assignment with { RunDeadline = fixture.Clock.GetUtcNow().AddMinutes(5) });
+        await fixture.SuspendAsync();
+        Assert.IsNull(fixture.Assignment.DeferredBatch!.Next!.DeadlineAt);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        var dispatchedAt = fixture.Clock.GetUtcNow();
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.AreEqual(dispatchedAt.AddSeconds(15), fixture.Invocations.Single().InvocationOwner!.ExpiresAt);
+        Assert.AreEqual(dispatchedAt.AddSeconds(30), fixture.Assignment.DeferredBatch!.Calls.Single().DeadlineAt);
+        Assert.AreEqual(TimeSpan.Zero, fixture.Assignment.ApprovalWaitDuration);
+    }
+
+    [TestMethod]
+    public async Task ResolvingMaterialPastTheAttemptDeadlinePreventsTheProviderEffect()
+    {
+        using var fixture = new Fixture { ReplaySafe = true };
+        await fixture.SuspendAsync();
+        var budget = fixture.Assignment.DeferredBatch!.Next!.AttemptTimeout;
+        fixture.OnMaterialResolution = () => fixture.Clock.Advance(budget);
+
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.IsEmpty(fixture.Invocations);
+        Assert.AreEqual("deferred_tool_timed_out", fixture.Assignment.DeferredBatch!.Calls.Single().OutcomeCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LostOrLateProviderResponseAfterAnUnqualifiedEffectIsNeverAutomaticallyRepeated(bool late)
+    {
+        using var fixture = new Fixture();
+        fixture.OnEffect = request =>
+        {
+            if (!late) throw new OperationCanceledException("Provider response lost after the effect.");
+            // Reach the deadline before the timer callback fires.
+            fixture.Clock.Advance(request.InvocationOwner!.ExpiresAt - fixture.Clock.GetUtcNow());
+        };
+        await fixture.SuspendAsync();
+        var call = fixture.Assignment.DeferredBatch!.Next!;
+
+        await fixture.Executor.DrainAsync(default);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.AreEqual(call.Id, fixture.Invocations.Single().ToolCallId);
+        Assert.AreEqual(RuntimeAssignmentState.Pending, fixture.Assignment.State);
+        var settled = fixture.Assignment.DeferredBatch!.Calls.Single();
+        Assert.AreEqual("deferred_tool_outcome_uncertain", settled.OutcomeCode);
+        Assert.IsNotNull(settled.ProtectedResult);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReconciliationNeverRepeatsAnExpiredAttempt(bool qualifiedAtAdmission)
     {
         using var fixture = new Fixture { ReplaySafe = qualifiedAtAdmission };
         await fixture.SuspendAsync();
@@ -168,25 +255,16 @@ public sealed class DeferredToolAuthorityTests
         };
         fixture.Revise(fixture.Assignment with { DeferredBatch = batch with { Calls = [expired] } });
         fixture.Clock.Advance(TimeSpan.FromSeconds(3));
-        fixture.ReplaySafe = qualifiedAtReplay;
 
         // Reconciliation queries persisted eligibility without waiting for a notification.
         await fixture.Executor.DrainAsync(default);
         await fixture.Executor.DrainAsync(default);
 
         var result = fixture.Assignment.DeferredBatch!.Calls.Single();
-        if (qualifiedAtReplay)
-        {
-            var invocation = fixture.Invocations.Single();
-            Assert.AreEqual(expired.Id, invocation.ToolCallId);
-            Assert.AreNotEqual(firstId, invocation.DeferredInvocationId);
-            Assert.IsNull(result.OutcomeCode);
-        }
-        else
-        {
-            Assert.IsEmpty(fixture.Invocations);
-            Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
-        }
+        Assert.IsEmpty(fixture.Invocations);
+        Assert.AreEqual(firstId, result.ExecutionId);
+        Assert.AreEqual(1, result.AttemptNumber);
+        Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
     }
 
     private sealed class Fixture : IDisposable
@@ -209,17 +287,30 @@ public sealed class DeferredToolAuthorityTests
         public int ValidationCalls { get; private set; }
         public int DecisionWrites { get; private set; }
         public bool ReplaySafe { get; set; }
+        public Action? OnMaterialResolution { get; set; }
+        public Action<RuntimeGovernedToolRequest>? OnEffect { get; set; }
         public Guid? RevokedPrincipal { get; set; }
 
-        public Fixture(bool approval = false, bool mixed = false)
+        public Fixture(bool approval = false, bool mixed = false, bool siblingApproval = false)
         {
             var now = Clock.GetUtcNow();
             var workspace = new WorkspaceId(Guid.NewGuid());
+            var attempt = new RuntimeAssignmentAttempt
+            {
+                Id = new(Guid.NewGuid()),
+                WorkerId = new(Guid.NewGuid()),
+                WorkerSessionId = new(Guid.NewGuid()),
+                FencingGeneration = 1,
+                AcquiredAt = now,
+                LeaseExpiresAt = now.AddSeconds(45),
+                LastHeartbeatAt = now,
+                State = RuntimeAssignmentAttemptState.Active
+            };
             var turn = new RuntimeAssignmentTurn
             {
                 Id = Guid.NewGuid(),
                 CommandId = Guid.NewGuid(),
-                AttemptId = Guid.NewGuid(),
+                AttemptId = attempt.Id.Value,
                 RunId = "fixture-run",
                 ParticipantId = "agent",
                 OpenedAt = now
@@ -236,9 +327,11 @@ public sealed class DeferredToolAuthorityTests
                 ExecutionMaterialVersion = RuntimeDeferredToolProtocol.MaterialVersion,
                 ExecutionMaterialDigest = "fixture-digest",
                 State = RuntimeAssignmentState.Assigned,
+                FencingGeneration = attempt.FencingGeneration,
                 CreatedAt = now,
                 UpdatedAt = now,
                 RunDeadline = now.AddSeconds(17),
+                Attempts = [attempt],
                 Turns = [turn]
             };
             stored = new(assignment, "initial");
@@ -246,10 +339,10 @@ public sealed class DeferredToolAuthorityTests
             {
                 WorkspaceId = workspace,
                 AssignmentId = assignment.Id,
-                AttemptId = new(Guid.NewGuid()),
-                WorkerId = new(Guid.NewGuid()),
-                WorkerSessionId = new(Guid.NewGuid()),
-                FencingGeneration = 1,
+                AttemptId = attempt.Id,
+                WorkerId = attempt.WorkerId,
+                WorkerSessionId = attempt.WorkerSessionId,
+                FencingGeneration = attempt.FencingGeneration,
                 OwnershipToken = "fixture"
             };
             var arguments = JsonSerializer.SerializeToElement(new { });
@@ -265,7 +358,7 @@ public sealed class DeferredToolAuthorityTests
                 "prompt-agent", "Agent", "", "", "deterministic", default, [tool]);
             if (mixed)
             {
-                var deferred = tool with { Id = "deferred-sibling", RequiresApproval = false, Execution = tool.Execution! with { Deferred = true } };
+                var deferred = tool with { Id = "deferred-sibling", RequiresApproval = siblingApproval, Execution = tool.Execution! with { Deferred = true } };
                 agent = agent with { Tools = [tool, deferred] };
                 Sibling = Call with { ToolId = deferred.Id, CallId = "deferred-provider-call" };
             }
@@ -280,7 +373,11 @@ public sealed class DeferredToolAuthorityTests
             var store = CreateStore();
             var materials = new Mock<IRuntimeExecutionMaterialResolver>(MockBehavior.Strict);
             materials.Setup(port => port.ResolveAsync(It.IsAny<RuntimeWorkerAssignment>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => Material);
+                .ReturnsAsync(() =>
+                {
+                    OnMaterialResolution?.Invoke();
+                    return Material;
+                });
             var operations = new Mock<IRuntimeWorkerOperationGateway>(MockBehavior.Strict);
             operations.Setup(port => port.ValidateDeferredToolArguments(It.IsAny<RuntimeExecutionToolMaterial>(), arguments, false))
                 .Callback(() => ValidationCalls++);
@@ -290,6 +387,7 @@ public sealed class DeferredToolAuthorityTests
                 .Returns((RuntimeGovernedToolRequest request, CancellationToken _) =>
                 {
                     Invocations.Add(request);
+                    OnEffect?.Invoke(request);
                     return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { ok = true }));
                 });
             var scopes = new Mock<IRuntimeRunExecutionScope>(MockBehavior.Strict);
@@ -328,8 +426,8 @@ public sealed class DeferredToolAuthorityTests
             store.Setup(port => port.SuspendForToolAsync(Proof, It.IsAny<byte[]>(), It.IsAny<RuntimeAssignmentCheckpoint>(),
                 It.IsAny<RuntimeDeferredToolBatch>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
                 .Callback((RuntimeAssignmentOwnershipProof _, byte[] _, RuntimeAssignmentCheckpoint checkpoint,
-                    RuntimeDeferredToolBatch batch, DateTimeOffset _, CancellationToken _) =>
-                    Revise(Assignment with { State = RuntimeAssignmentState.WaitingForTool, DeferredBatch = batch, Checkpoints = [checkpoint] }))
+                    RuntimeDeferredToolBatch batch, DateTimeOffset now, CancellationToken _) =>
+                    Revise(Assignment.WithDeferredToolBatch(batch, now) with { State = RuntimeAssignmentState.WaitingForTool, Checkpoints = [checkpoint] }))
                 .Returns(Task.CompletedTask);
             store.Setup(port => port.ListDueDeferredToolsAsync(It.IsAny<DateTimeOffset>(), 50, It.IsAny<CancellationToken>()))
                 .ReturnsAsync((DateTimeOffset now, int _, CancellationToken _) =>
@@ -343,7 +441,7 @@ public sealed class DeferredToolAuthorityTests
                     var batch = Assignment.DeferredBatch!;
                     var call = batch.Calls.Single(candidate => candidate.Id == callId);
                     DecisionWrites++;
-                    Revise(Assignment with { DeferredBatch = batch.Replace(call.ResolveApproval(decision)) });
+                    Revise(Assignment.WithDeferredToolBatch(batch.Replace(call.ResolveApproval(decision)), decision.DecidedAt));
                     return true;
                 });
             store.Setup(port => port.TryUpdateDeferredToolAsync(It.IsAny<StoredRuntimeWorkerAssignment>(),
@@ -355,10 +453,9 @@ public sealed class DeferredToolAuthorityTests
                     var batch = Assignment.DeferredBatch!;
                     Assert.IsTrue(batch.Next!.CanUpdate(call, state, now));
                     var updated = batch.Replace(call);
-                    Revise(Assignment with
+                    Revise(Assignment.WithDeferredToolBatch(updated, now) with
                     {
-                        State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
-                        DeferredBatch = updated
+                        State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool
                     });
                     return true;
                 });

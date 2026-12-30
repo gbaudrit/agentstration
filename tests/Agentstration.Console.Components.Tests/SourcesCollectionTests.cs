@@ -106,6 +106,7 @@ public sealed class SourcesCollectionTests
     private static BunitContext Context(Handler handler, Provider? provider = null)
     {
         var context = new BunitContext().WithCollectionPresentation();
+        PackCatalogHandler.Register(context);
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IConsoleContextProvider>(provider ?? new Provider());

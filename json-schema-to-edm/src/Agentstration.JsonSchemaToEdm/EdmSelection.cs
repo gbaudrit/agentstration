@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,13 +14,13 @@ public static partial class JsonSchemaConverter
     {
         private readonly EdmCoreModel primitives = EdmCoreModel.Instance;
 
-        private IReadOnlyList<PropertyMapping> BuildProperties(
+        private ReadOnlyCollection<PropertyMapping> BuildProperties(
             EdmStructuredType target, SchemaNode schema, IReadOnlyList<PropertySelection>? selections, string targetPath, int depth)
         {
             if (depth > MaximumDepth || selections is null || selections.Count == 0)
             {
                 Error("invalid_property_selection", schema.Pointer, "Provide a bounded, nonempty selection for each object.");
-                return [];
+                return ReadOnlyCollection<PropertyMapping>.Empty;
             }
 
             var sourceNames = new HashSet<string>(StringComparer.Ordinal);
@@ -207,7 +208,7 @@ public static partial class JsonSchemaConverter
                     && DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) => value.GetString(),
                 EdmPrimitiveTypeKind.DateTimeOffset when value.ValueKind == JsonValueKind.String
                     && value.GetString() is { } time && DateTimePattern().IsMatch(time)
-                    && DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.None, out _) => time,
+                    && DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.None, out _) => time.ToUpperInvariant(),
                 EdmPrimitiveTypeKind.Boolean when value.ValueKind is JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
                 EdmPrimitiveTypeKind.Int64 when ExactNumber.TryParse(value, out var integer)
                     && integer.TryGetInt64(out var number) => number.ToString(CultureInfo.InvariantCulture),

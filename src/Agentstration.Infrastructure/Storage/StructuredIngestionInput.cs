@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Storage;
 
@@ -55,8 +55,8 @@ internal static class StructuredIngestionInput
         return logical;
     }
 
-    internal static DataSpaceException InputLimit(int maximumBytes) =>
+    internal static StoreException InputLimit(int maximumBytes) =>
         Error("input_limit", FormattableString.Invariant($"The original input exceeds the structured ingestion limit of {maximumBytes} bytes."));
 
-    private static DataSpaceException Error(string code, string message) => new("structured_ingestion_" + code, message);
+    private static StoreException Error(string code, string message) => new("structured_ingestion_" + code, message);
 }

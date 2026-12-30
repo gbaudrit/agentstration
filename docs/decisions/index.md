@@ -255,7 +255,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 221. [ADR-0221 — Structured queries start with a bounded OData profile](0221-bounded-standard-odata-query-profile.md)
 
-222. [ADR-0222 — Logical document collections remain governed Storage configuration](0222-logical-document-collections-remain-storage-configuration.md)
+222. [ADR-0222 — Logical document collections remain governed Storage configuration (superseded)](0222-logical-document-collections-remain-storage-configuration.md)
 
 223. [ADR-0223 — PostgreSQL JSONB uses an autonomous provider-owned layout](0223-postgresql-jsonb-is-an-autonomous-asp-provider.md)
 
@@ -376,13 +376,21 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
 
-290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+286. [ADR-0286 — CSDL conversion declares entity shape and key supply](0286-csdl-conversion-declares-entity-shape-and-key-supply.md)
+
+287. [ADR-0287 — DataSpaces replace Storage-owned document collections (partially superseded)](0287-dataspaces-replace-storage-owned-document-collections.md)
+
+288. [ADR-0288 — Compatible model reads pin historical defaults](0288-compatible-model-reads-pin-historical-defaults.md)
+
+289. [ADR-0289 — Structured ingestion adapts native input through pinned profiles](0289-structured-ingestion-adapts-native-input-through-pinned-profiles.md)
+
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence (proposed)](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
 
 291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
 
-292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+292. [ADR-0292 — DataSpace writes seal an exact head (proposed)](0292-dataspace-writes-seal-an-exact-head.md)
 
-293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+293. [ADR-0293 — Materializations freeze reviewed schema mappings (proposed)](0293-materializations-freeze-reviewed-schema-mappings.md)
 
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
 
@@ -392,9 +400,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
 
-298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract (proposed)](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
 
-299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases (proposed)](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
 
 300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
 
@@ -417,3 +425,85 @@ Use **Proposed** when implementation or repository evidence does not establish a
 309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
 
 310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)
+
+311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
+
+312. [ADR-0312 — Agents bind Tool exposures at admission](0312-agents-bind-tool-exposures-at-admission.md)
+
+313. [ADR-0313 — Store producers govern context freshness](0313-store-producers-govern-context-freshness.md)
+
+314. [ADR-0314 — Core preserves instance identity and delegation](0314-core-preserves-instance-identity-and-delegation.md)
+
+315. [ADR-0315 — Governed Store reads and Projection output retirement](0315-governed-store-reads-and-projection-output-retirement.md)
+
+316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)
+
+317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
+
+318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)
+
+319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
+
+320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
+
+321. [ADR-0321 — Projections own publication and govern Run payloads](0321-projections-own-publication-and-govern-run-payloads.md)
+
+322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
+
+323. [ADR-0323 — Knowledge versions govern Snapshot Queries and Tools](0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
+
+324. [ADR-0324 — Snapshot discovery and Current reads](0324-snapshot-discovery-and-current-reads.md)
+
+325. [ADR-0325 — Sequential Flows use durable Tool approvals](0325-sequential-flows-use-durable-tool-approvals.md)
+
+326. [ADR-0326 — Project direct execution metrics from durable evidence](0326-project-direct-execution-metrics-from-durable-evidence.md)
+
+327. [ADR-0327 — Attribute inclusive execution usage through durable links](0327-attribute-inclusive-execution-usage-through-durable-links.md)
+
+328. [ADR-0328 — Tool call constraints on Flow Agent steps](0328-flow-agent-tool-call-constraints.md)
+
+329. [ADR-0329 — Flow transitions name the target input](0329-flow-transitions-name-the-target-input.md)
+
+330. [ADR-0330 — ForEach admits collection pages before processing](0330-foreach-admits-collection-pages-before-processing.md)
+
+331. [ADR-0331 — Knowledge collection reads retain the exact acquisition](0331-knowledge-collection-reads-retain-the-exact-acquisition.md)
+
+332. [ADR-0332 — System Explorer streams provisional authorized observations](0332-system-explorer-streams-provisional-authorized-observations.md)
+
+333. [ADR-0333 — Agent deployments record exact durable assignments](0333-agent-deployments-record-exact-durable-assignments.md)
+
+334. [ADR-0334 — Tool access summaries preserve authorized provenance](0334-tool-access-summaries-preserve-authorized-provenance.md)
+
+335. [ADR-0335 — System Explorer projects declared external service origins](0335-system-explorer-projects-declared-external-service-origins.md)
+
+347. [ADR-0347 — The ASC SDK negotiates native structured input](0347-asc-sdk-negotiates-native-structured-input.md)
+
+348. [ADR-0348 — DataSpaces and Storage collections during the Store transition](0348-dataspaces-and-storage-collections-during-transition.md)
+
+349. [ADR-0349 — Adopted read models determine default values](0349-adopted-read-models-own-default-values.md)
+
+350. [ADR-0350 — Structured Tools declare operations and selectors](0350-structured-tools-declare-operations-and-selectors.md)
+
+351. [ADR-0351 — SystemGraph is an authorized rebuildable semantic projection](0351-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+352. [ADR-0352 — SystemGraph impact uses authorized family evidence](0352-system-graph-impact-uses-authorized-family-evidence.md)
+
+353. [ADR-0353 — Authored systems and replaceable Explorer rendering](0353-authored-systems-and-replaceable-explorer-rendering.md)
+
+354. [ADR-0354 — Reconciliation preview reviews selected authorized evidence](0354-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+355. [ADR-0355 — System operations is a separate authorized volatile overlay](0355-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+356. [ADR-0356 — Agent Model Profile adoption publishes a new generation](0356-agent-model-profile-adoption-publishes-a-new-generation.md)
+
+357. [ADR-0357 — Reconciliation executes selected family publications](0357-reconciliation-executes-selected-family-publications.md)
+
+358. [ADR-0358 — Reconciliation publishes ToolSets with reviewed relays](0358-reconciliation-publishes-toolsets-with-reviewed-relays.md)
+
+359. [ADR-0359 — Reconciliation publishes reviewed Tool relay versions](0359-reconciliation-publishes-reviewed-tool-relay-versions.md)
+
+360. [ADR-0360 — Reconciliation publishes prepared Agent ToolSet adoptions](0360-reconciliation-publishes-prepared-agent-toolset-adoptions.md)
+
+361. [ADR-0361 — Runtime references and selective streaming](0361-runtime-references-and-selective-streaming.md)
+
+362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)

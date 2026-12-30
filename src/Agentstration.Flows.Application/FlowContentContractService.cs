@@ -49,9 +49,8 @@ public sealed class FlowContentContractService(FlowService flows, ISchemaBinding
                 else
                 {
                     var incoming = new List<SchemaBindingSnapshot?>();
-                    foreach (var edge in graph.Transitions.Where(edge => edge.ToStep == name))
+                    foreach (var edge in FlowProcessGraph.ActivationInputs(graph, node))
                     {
-                        // Error and processing-return ports are not interchangeable with successful content.
                         incoming.Add(edge.Event is "error" or "failed" or "timedOut" ? null : await ResolveAsync(edge.FromStep, depth + 1));
                     }
                     var previous = incoming.Count > 0 && incoming.All(item => item is not null)

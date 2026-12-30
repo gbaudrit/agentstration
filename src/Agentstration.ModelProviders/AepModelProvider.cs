@@ -20,7 +20,8 @@ public sealed class AepModelProvider(
     IParameterResolver? parameters = null,
     IConfiguration? configuration = null,
     AepInferenceOptions? inferenceOptions = null,
-    IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
+    IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
 {
     public const string AdapterType = "aep";
     public string ProviderType => AdapterType;
@@ -380,7 +381,7 @@ public sealed class AepModelProvider(
                 provider.ExtensionScopeRef,
                 provider.Extension.Name,
                 secrets, requestScopes),
-            expectedExtensionId: provider.ExpectedExtensionId);
+            expectedExtensionId: provider.ExpectedExtensionId, descriptorDiscovery: descriptorDiscovery);
     }
 
     private static void RequireEnabled(ModelProviderConfiguration provider)
@@ -393,7 +394,7 @@ public sealed class AepModelProvider(
     {
         var client = httpClients.CreateClient("agentstration-aep");
         if (client.BaseAddress != endpoint) client.BaseAddress = endpoint;
-        return new AepClient(client);
+        return new AepClient(client, descriptorDiscovery: descriptorDiscovery);
     }
 
     private AepClient CreateClient(ExtensionRegistrationResource registration)
@@ -410,7 +411,7 @@ public sealed class AepModelProvider(
                 registration.ScopeRef,
                 registration.Name,
                 secrets, requestScopes),
-            expectedExtensionId: definition.ExpectedExtensionId);
+            expectedExtensionId: definition.ExpectedExtensionId, descriptorDiscovery: descriptorDiscovery);
     }
 
     private static void ValidateNativeOptions(

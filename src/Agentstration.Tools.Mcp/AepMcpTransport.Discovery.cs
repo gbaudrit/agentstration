@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.Client;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
@@ -27,7 +28,7 @@ public sealed partial class AepMcpTransport
         CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(15);
+        var effectiveTimeout = toolDiscovery?.ResolveTimeout(timeout) ?? timeout ?? AepDiscoveryOptions.DefaultTimeout;
         var operation = discoveryOperation.Value;
         if (operation is null || operation.IsDisposed)
             return DiscoverCoreAsync(extension, expectedExtensionId, effectiveTimeout, cancellationToken);

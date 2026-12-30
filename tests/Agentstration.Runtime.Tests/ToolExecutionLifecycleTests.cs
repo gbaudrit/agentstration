@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Moq;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -112,6 +113,99 @@ public sealed partial class ToolExecutionLifecycleTests
         Assert.IsInstanceOfType<ToolExecutionGovernanceEvaluated>(events.Events[1]);
         var failed = Assert.IsInstanceOfType<ToolExecutionFailed>(events.Events[2]);
         Assert.IsTrue(failed.Cancelled);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    public async Task AuthorityAttemptCannotPublishSuccessAfterExpiryOrCancellation(bool expiredBeforeInvocation, bool cancelDuringInvocation)
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var deadline = now.AddSeconds(5);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(value => value.GetUtcNow()).Returns(() => now);
+        using var cancellation = new CancellationTokenSource();
+        var context = Context() with
+        {
+            UsesAuthorityAttemptBudget = true,
+            InvocationOwner = new ToolInvocationOwner(ResourceScopeRef.Workspace(Workspace.Value),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline),
+            PersistResponse = true
+        };
+        var events = new RecordingSink();
+        var store = new ProjectionRuntimeRunStore(Run());
+        var calls = new List<string>();
+        var invocations = 0;
+        var pipeline = new ToolExecutionPipeline(
+            new DelegateInvoker((_, _) =>
+            {
+                invocations++;
+                if (cancelDuringInvocation) cancellation.Cancel();
+                else now = deadline;
+                return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { answer = "late" }));
+            }),
+            [SequenceHook("policy", 0, calls)],
+            [events, new RuntimeToolExecutionEventSink(new RuntimeRunStateManager(store, clock.Object))],
+            clock.Object);
+
+        if (expiredBeforeInvocation) now = deadline;
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => pipeline.ExecuteAsync(context, cancellation.Token).AsTask());
+
+        Assert.AreEqual(expiredBeforeInvocation ? 0 : 1, invocations);
+        CollectionAssert.AreEqual(new[] { "before:policy", "after:policy:cancelled" }, calls);
+        Assert.IsTrue(events.Events.OfType<ToolExecutionFailed>().Single().Cancelled);
+        Assert.IsEmpty(events.Events.OfType<ToolExecutionCompleted>());
+        var projected = store.Current.Value.Status.ToolCalls.Single();
+        Assert.AreEqual(RuntimeRunState.Cancelled, projected.State);
+        Assert.IsFalse(projected.HasResponse);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task AuthorityAttemptExpiryPreventsDispatchGateFromRecordingSuccess(bool expiresInGate)
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var deadline = now.AddSeconds(5);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(value => value.GetUtcNow()).Returns(() => now);
+        var gate = new Mock<IToolDispatchGate>();
+        var recordedSuccess = false;
+        gate.Setup(value => value.DispatchAsync(
+                It.IsAny<Func<CancellationToken, ValueTask<ToolInvocationResult>>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch, CancellationToken token) =>
+            {
+                if (expiresInGate) now = deadline;
+                var result = await dispatch(token);
+                recordedSuccess = true;
+                return result;
+            });
+
+        var invocations = 0;
+        var events = new RecordingSink();
+        var pipeline = new ToolExecutionPipeline(new DelegateInvoker((_, _) =>
+        {
+            invocations++;
+            now = deadline;
+            return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { answer = "late" }));
+        }), [], [events], clock.Object);
+        var context = Context() with
+        {
+            DispatchGate = gate.Object,
+            UsesAuthorityAttemptBudget = true,
+            InvocationOwner = new ToolInvocationOwner(ResourceScopeRef.Workspace(Workspace.Value),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline)
+        };
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => pipeline.ExecuteAsync(context).AsTask());
+
+        Assert.AreEqual(expiresInGate ? 0 : 1, invocations);
+        Assert.IsFalse(recordedSuccess);
+        Assert.IsEmpty(events.Events.OfType<ToolExecutionCompleted>());
     }
 
     [TestMethod]
@@ -646,12 +740,20 @@ public sealed partial class ToolExecutionLifecycleTests
             Current = new StoredRuntimeRun(value, (++etag).ToString(System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.UtcNow);
             return Task.FromResult(Current);
         }
+        public async Task UpdateWithEventAsync(RuntimeRun value, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken)
+        {
+            await UpdateAsync(value, expectedETag, cancellationToken);
+            await AppendEventAsync(runEvent, cancellationToken);
+        }
         public Task<RuntimeRunEvent> AppendEventAsync(RuntimeRunEvent runEvent, CancellationToken cancellationToken)
         {
             var stored = runEvent with { Sequence = Events.Count + 1 };
             Events.Add(stored);
             return Task.FromResult(stored);
         }
+        public Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new ExecutionMetricProjection<RuntimeRunEvent>(Events.ToArray(), true));
         public Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RuntimeRunEvent>>(Events.Where(runEvent => runEvent.Sequence > afterSequence).ToArray());
     }

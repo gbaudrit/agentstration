@@ -27,7 +27,7 @@ public sealed class KnowledgeSourceResourcePreviewTests
         using var context = await ContextAsync(handler);
         var cut = Render(context, Target("knowledge-source-a"));
         Assert.AreEqual(1, handler.Reads);
-        Assert.AreEqual($"/api/knowledgesources/knowledge-source-a?scopeRef={Uri.EscapeDataString(Scope.Value)}", handler.LastPath);
+        Assert.AreEqual($"/api/projections/knowledge-source-a?scopeRef={Uri.EscapeDataString(Scope.Value)}", handler.LastPath);
         Assert.HasCount(1, cut.FindComponents<KnowledgeSourceResourceSummary>());
         Assert.HasCount(1, cut.FindComponents<ResourceIdentitySummary>());
         Assert.AreEqual(identity, cut.Find("[data-testid=knowledge-source-identity-summary] h2").TextContent);
@@ -164,17 +164,44 @@ public sealed class KnowledgeSourceResourcePreviewTests
         Assert.IsEmpty(cut.FindComponents<KnowledgeSourceResourceSummary>());
     }
 
-    private static ScopedResourceAddress Target(string name) => ScopedResourceAddress.Create(Scope, ResourceNamespace.Default, KnowledgeResourceKinds.KnowledgeSource, name);
-    private static KnowledgeSourceResource Resource(string name) => new()
+    [TestMethod]
+    [DataRow("match")]
+    [DataRow("uid")]
+    [DataRow("generation")]
+    [DataRow("etag")]
+    [DataRow("actor")]
+    public async Task PreviewHonorsTheConsumersSavedIdentityAndActor(string change)
+    {
+        var saved = Resource("observed-resource");
+        using var handler = new Handler((_, _) => Task.FromResult(Response(saved)));
+        using var context = await ContextAsync(handler);
+        var cut = context.Render<ConsoleResourcePreview>(p => p.Add(c => c.Address, Target("observed-resource"))
+            .Add(c => c.Expectation, new ResourcePreviewExpectation(change == "actor" ? ResourceScopeRef.Workspace(Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001")) : Scope,
+                change == "uid" ? Guid.NewGuid() : saved.Uid,
+                change == "generation" ? saved.Generation + 1 : saved.Generation,
+                change == "etag" ? "stale" : "\"preview\""))
+            .Add(c => c.OverviewHref, "/overview").Add(c => c.DefinitionHref, "/definition"));
+        Assert.AreEqual(change == "actor" ? 0 : 1, handler.Reads);
+        if (change == "match") Assert.HasCount(1, cut.FindComponents<KnowledgeSourceResourceSummary>());
+        else
+        {
+            Assert.IsEmpty(cut.FindComponents<KnowledgeSourceResourceSummary>());
+            Assert.AreEqual(change == "actor" ? ResourceLoadStatus.Forbidden : ResourceLoadStatus.NotFound,
+                cut.FindComponent<ResourceLoadFeedback>().Instance.State.Status);
+        }
+    }
+
+    private static ScopedResourceAddress Target(string name) => ScopedResourceAddress.Create(Scope, ResourceNamespace.Default, KnowledgeResourceKinds.Projection, name);
+    private static ProjectionResource Resource(string name) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
-        Kind = KnowledgeResourceKinds.KnowledgeSource,
+        Kind = KnowledgeResourceKinds.Projection,
         Metadata = new() { Name = name },
         ScopeRef = Scope,
         Uid = Guid.NewGuid(),
         Definition = new() { DisplayName = "Saved " + name, ProjectionFlow = new() { Name = "saved-projection", ScopeRef = Scope } }
     };
-    private static HttpResponseMessage Response(KnowledgeSourceResource resource)
+    private static HttpResponseMessage Response(ProjectionResource resource)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(resource) };
         response.Headers.ETag = new("\"preview\"");
@@ -209,7 +236,7 @@ public sealed class KnowledgeSourceResourcePreviewTests
             LastPath = request.RequestUri!.PathAndQuery;
             LastToken = cancellationToken;
             Assert.AreEqual(HttpMethod.Get, request.Method);
-            Assert.Contains("/api/knowledgesources/", LastPath);
+            Assert.Contains("/api/projections/", LastPath);
             return respond(request, cancellationToken);
         }
     }

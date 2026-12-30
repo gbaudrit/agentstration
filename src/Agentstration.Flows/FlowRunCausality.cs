@@ -79,4 +79,6 @@ public sealed record FlowRunToolAttempt(
 {
     public int? EstimatedResultTokens { get; init; }
     public bool HasResponse { get; init; }
+    public string? AcquisitionId { get; init; }
+    public string? AcquisitionFlowRunId { get; init; }
 }

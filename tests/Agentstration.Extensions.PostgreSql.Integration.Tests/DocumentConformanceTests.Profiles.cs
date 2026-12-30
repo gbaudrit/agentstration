@@ -55,6 +55,41 @@ public sealed partial class DocumentConformanceTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BooleanExtremaAndNullTiesArePortableAcrossPages(bool postgres)
+    {
+        await using var host = await Host.StartAsync(postgres, schema: Json("""
+            {"type":"object","properties":{"ready":{"type":["boolean","null"]},"score":{"type":["number","null"]}}}
+            """));
+        await host.Client.PutAsync(host.Put("a", """{"ready":true,"score":1.5}"""));
+        await host.Client.PutAsync(host.Put("b", """{"ready":false,"score":2.5}"""));
+        await host.Client.PutAsync(host.Put("c", "{}"));
+        await host.Client.PutAsync(host.Put("d", """{"ready":null,"score":null}"""));
+        await host.Client.PutAsync(host.Put("e", """{"ready":true,"score":2.5}"""));
+        foreach (var (order, expected) in new[]
+        {
+            ("ready", "cdbae"), ("ready desc", "aebcd"),
+            ("score", "cdabe"), ("score desc", "beacd"), ("score desc,ready desc", "ebacd")
+        })
+        {
+            var query = host.Query(JsonSerializer.Serialize(new Dictionary<string, string> { ["$orderby"] = order }), 1);
+            foreach (var id in expected)
+            {
+                var page = await host.Client.QueryAsync(query);
+                Assert.AreEqual(id.ToString(), page.Documents.Single().Id, order);
+                query = query with { Cursor = page.Cursor };
+            }
+            Assert.IsNull(query.Cursor);
+        }
+        var extrema = await host.Client.QueryAsync(host.Query("""
+            {"$apply":"aggregate(ready with min as Minimum,ready with max as Maximum)"}
+            """));
+        Assert.IsFalse(extrema.Groups.Single().GetProperty("Minimum").GetBoolean());
+        Assert.IsTrue(extrema.Groups.Single().GetProperty("Maximum").GetBoolean());
+    }
+
+    [TestMethod]
     public async Task PostgreSqlMutationReceiptsAndRevisionsSurviveProviderReconstruction()
     {
         var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");

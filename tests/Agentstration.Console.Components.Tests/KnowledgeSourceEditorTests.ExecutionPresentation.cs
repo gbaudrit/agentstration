@@ -82,7 +82,7 @@ public sealed partial class KnowledgeSourceEditorTests
         client.Projections.Clear();
         client.ProjectionStarter = (_, _) => { client.Projections.Add(failed); return Task.FromResult(new ResourceSnapshot<KnowledgeProjectionResource>(failed, "failed")); };
         await using var context = CreateContext(client);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         await rendered.Find("[data-testid='knowledge-start-projection']").ClickAsync(new MouseEventArgs());
         rendered.WaitForAssertion(() => Assert.Contains(explanation, rendered.Markup));
@@ -137,7 +137,7 @@ public sealed partial class KnowledgeSourceEditorTests
             AuthorityCoordinated = true
         };
         await using var context = CreateContext(client, flows: flows);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         await rendered.WaitForElement("[data-testid='knowledge-projection-row'] button.text-button").ClickAsync(new MouseEventArgs());
         rendered.WaitForAssertion(() => Assert.AreEqual(title, rendered.Find(".contract-failure-title").TextContent));
@@ -165,7 +165,7 @@ public sealed partial class KnowledgeSourceEditorTests
             PublicationWarning = new(120, 119, 119)
         };
         await using var context = CreateContext(client);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         var row = rendered.WaitForElement("[data-testid='knowledge-projection-row']");
         Assert.Contains(label, row.TextContent);

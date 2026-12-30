@@ -28,12 +28,12 @@ public partial class MainLayout
     private static readonly NavigationGroup[] NavigationGroups =
     [
         new("", "overview", [new("Nav.Overview", "/", "home")]),
-        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "function", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
+        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Knowledge", "/knowledge", "brain", "tool", ["resources/read"]), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "function", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.SystemExplorer", "/system-explorer", "layers", "work", ["resources/read"]), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
         new("Group.Automate", "automate", [new("Nav.Triggers", "/triggers", "clock", "work")]),
         new("Group.Operate", "operate", [new("Nav.Conversations", "/conversations", "message-circle", "work", ["runs/read"]), new("Nav.Tasks", "/tasks", "tasks", "work")]),
-        new("Group.Observe", "observe", [new("Nav.AgentInstances", "/agent-instances", "server", "runtime"), new("Nav.AgentRuns", "/agent-runs", "play-circle", "execution"), new("Nav.FlowRuns", "/flow-runs", "flow-run", "flow"), new("Nav.RunEvents", "/run-events", "activity")]),
+        new("Group.Observe", "observe", [new("Nav.AgentInstances", "/agent-instances", "server", "runtime"), new("Nav.AgentRuns", "/agent-runs", "play-circle", "execution"), new("Nav.FlowRuns", "/flow-runs", "flow-run", "flow"), new("Nav.ExecutionComparison", "/execution-comparison", "layers", RequiredPermissions: ["runs/read"]), new("Nav.RunEvents", "/run-events", "activity")]),
         new("Group.Workplace", "workplace", [new("Nav.WorkplaceSetup", "/workspaces", "layout-grid", "work")]),
-        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.DataSpaces", "/data-spaces", "database-share", "storage", ["resources/read"]), new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
+        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.Stores", "/stores", "database-share", "storage", ["resources/read"]), new("Nav.KnowledgeSources", "/data-projections", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
         new("Group.Integrations", "integrations", [new("Nav.Tools", "/tools", "wrench", "tool"), new("Nav.Extensions", "/extensions", "puzzle"), new("Nav.ConnectedServices", "/connected-services", "plug-connected", "source", ["resources/read"]), new("Nav.Storages", "/storages", "database", "storage", ["resources/read"]), new("Nav.StorageTypes", "/storage-types", "database", "storage-type", ["resources/read"]), new("Nav.ModelProviders", "/modelproviders", "cpu", "model"), new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "source")]),
         new("Group.Configuration", "configuration", [new("Nav.RuntimeProfiles", "/runtimeprofiles", "cube", "runtime"), new("Nav.Secrets", "/secrets", "key"), new("Nav.ResourceScopes", "/settings/resource-scopes", "binary-tree", RequiredPermissions: ["resources/read"])]),
         new("Group.System", "system", [new("Nav.RuntimeWorkers", "/settings/runtime-workers", "server"), new("Nav.Organization", "/settings/organization", "building"), new("Nav.Bootstrap", "/settings/bootstrap", "cloud-upload"), new("Nav.Cleanup", "/cleanup", "trash", RequiredPermissions: ["resources/delete", "runs/delete"]), new("Nav.Settings", "/settings", "settings")])
@@ -55,6 +55,7 @@ public partial class MainLayout
         new("Nav.AgentInstances", "/agent-instances", "server", "Group.Observe", "agent runtime instances workers exécution"),
         new("Nav.AgentRuns", "/agent-runs", "play-circle", "Group.Observe", "agent execution history exécution historique"),
         new("Nav.FlowRuns", "/flow-runs", "flow-run", "Group.Observe", "workflow executions flux exécutions"),
+        new("Nav.ExecutionComparison", "/execution-comparison", "layers", "Group.Observe", "comparison compare tokens comparaison exécutions", ["runs/read"]),
         new("Nav.Tasks", "/tasks", "tasks", "Group.Operate", "work tasks supervision tâches"),
         new("Nav.Conversations", "/conversations", "message-circle", "Group.Operate", "conversation interaction history resume reprendre historique", ["runs/read"]),
         new("Nav.Triggers", "/triggers", "clock", "Group.Automate", "schedule automation planification automatisation"),
@@ -68,10 +69,11 @@ public partial class MainLayout
         new("Nav.Schemas", "/schemas", "document", "Group.Design", "schema schemas contract contracts schéma schémas contrat contrats", ["resources/read"]),
         new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "Group.Design", "functions transformations fonctions", ["resources/read"]),
         new("Command.CreateSchema", "/schemas/new", "plus", "Command", "new nouveau schema schéma", ["resources/write"]),
-        new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "Group.Resources", "knowledge source retrieval ingestion connaissances", ["resources/read"]),
+        new("Nav.Knowledge", "/knowledge", "brain", "Group.Design", "knowledge definitions units connaissances", ["resources/read"]),
+        new("Nav.KnowledgeSources", "/data-projections", "brain", "Group.Resources", "knowledge source retrieval ingestion connaissances", ["resources/read"]),
         new("Nav.DataSources", "/data-sources", "database", "Group.Resources", "data sources acquisition origins sources données", ["resources/read"]),
-        new("Nav.DataSpaces", "/data-spaces", "database-share", "Group.Resources", "dataspace data space espace de données", ["resources/read"]),
-        new("Command.CreateDataSpace", "/data-spaces/new", "plus", "Command", "new nouveau dataspace espace de données", ["resources/write"]),
+        new("Nav.Stores", "/stores", "database-share", "Group.Resources", "store data space espace de données", ["resources/read"]),
+        new("Command.CreateStore", "/stores/new", "plus", "Command", "new nouveau store espace de données", ["resources/write"]),
         new("Nav.Artifacts", "/artifacts", "file", "Group.Resources", "staged durable artifacts retention purge artefacts stockage", ["resources/read"]),
         new("Command.CreateModelProvider", "/modelproviders/new", "plus", "Command", "new nouveau provider fournisseur"),
         new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "Group.Integrations", "source providers fournisseurs Git AEP"),
@@ -118,6 +120,7 @@ public partial class MainLayout
     private bool focusCommandInput;
     private bool searchingResources;
     private bool themeReady;
+    private bool platformStatusEnabled;
     private bool contextSelectorOpen;
     private bool switchingContext;
     private (string Source, string Target, string Fallback, ConsoleResourceLocation? Resource, bool ResourceUnavailable)? pendingContextSwitch;
@@ -236,6 +239,8 @@ public partial class MainLayout
                 commandRegistration = await commandModule.InvokeAsync<IJSObjectReference>("registerCommandPalette", selfReference);
             navigationTooltipRegistration = await navigationTooltipModule.InvokeAsync<IJSObjectReference>("registerCollapsedNavigationTooltips", shellElement);
             if (CultureNavigation.NavigateToPreferredCulture(NavigationManager, Preferences.Language)) return;
+            platformStatusEnabled = true;
+            RefreshPlatformStatus();
         }
 
         if (focusCommandInput && commandRegistration is not null)
@@ -462,10 +467,17 @@ public partial class MainLayout
     private void OnContextChanged()
     {
         NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
-        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
-            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+        RefreshPlatformStatus();
         _ = InvokeAsync(StateHasChanged);
     }
+
+    private void RefreshPlatformStatus()
+    {
+        if (platformStatusEnabled && StatusContent is null && ContextState.Current is not null &&
+            !ContextState.IsLoading && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+    }
+
     private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 

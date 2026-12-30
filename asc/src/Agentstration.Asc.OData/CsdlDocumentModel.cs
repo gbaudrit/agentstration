@@ -20,6 +20,7 @@ public sealed class CsdlDocumentModel
     public ODataDocumentProfile Query { get; }
 
     private readonly AscStructuredIngestionLimits limits;
+    private readonly JsonElement historicalDefaults;
 
     public CsdlDocumentModel(AscModelBinding binding, AscStructuredIngestionLimits? ingestionLimits = null)
     {
@@ -43,7 +44,7 @@ public sealed class CsdlDocumentModel
         AscValidation.Require(navigations.Length <= 1, "unsupported_relation", "This profile permits one required outbound navigation per entity set.");
         foreach (var navigation in navigations)
             _ = RequiredReference(navigation.Name);
-        CheckType(EntitySet.EntityType, 0);
+        historicalDefaults = JsonSerializer.SerializeToElement(CheckType(EntitySet.EntityType, 0));
         Query = new(binding.Model.Content, model, EntitySet, limits);
     }
 
@@ -55,7 +56,9 @@ public sealed class CsdlDocumentModel
     {
         var before = previous.EntitySet.EntityType;
         var after = EntitySet.EntityType;
-        AscValidation.Require(before.Key().Single().Name == after.Key().Single().Name,
+        var oldKey = before.Key().Single();
+        var newKey = after.Key().Single();
+        AscValidation.Require(oldKey.Name == newKey.Name && HaveSameDefault(oldKey, newKey),
             "incompatible_model", "An adopted entity key cannot change.");
         EnsureProperties(before, after);
         var beforeNavigation = before.NavigationProperties().SingleOrDefault();
@@ -72,8 +75,10 @@ public sealed class CsdlDocumentModel
             AscValidation.Require(next.FindProperty(oldProperty.Name) is IEdmStructuralProperty,
                 "incompatible_model", "An adopted property cannot be removed.");
             var newProperty = (IEdmStructuralProperty)next.FindProperty(oldProperty.Name);
-            AscValidation.Require(oldProperty.DefaultValueString == newProperty.DefaultValueString,
-                "incompatible_model", "An adopted property default cannot change.");
+            // The read revision owns its validated default. Retain the strategy for
+            // missing values so an earlier valid record cannot become unreadable.
+            AscValidation.Require((oldProperty.DefaultValueString is null) == (newProperty.DefaultValueString is null),
+                "incompatible_model", "An existing property must retain its default strategy.");
             EnsureType(oldProperty.Type, newProperty.Type);
         }
         foreach (var newProperty in next.StructuralProperties().Where(property => previous.FindProperty(property.Name) is null))
@@ -96,53 +101,92 @@ public sealed class CsdlDocumentModel
     }
 
     /// <summary>Bounded shape used by the provider to apply effective values without modifying retained data.</summary>
-    public JsonElement HistoricalDefaults() => JsonSerializer.SerializeToElement(DefaultShape(EntitySet.EntityType));
+    public JsonElement HistoricalDefaults() => historicalDefaults;
 
-    private static Dictionary<string, object> DefaultShape(IEdmStructuredType type)
+    private static Dictionary<string, object> CheckType(IEdmStructuredType type, int depth)
     {
+        AscValidation.Require(depth <= 8 && type.BaseType is null && !type.IsOpen
+            && (depth == 0 || !type.NavigationProperties().Any()) && type.StructuralProperties().Take(65).Count() <= 64,
+            "unsupported_model", "The selected model contains unsupported shape or navigation.");
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var property in type.StructuralProperties())
         {
             var reference = property.Type.IsCollection() ? property.Type.AsCollection().ElementType() : property.Type;
+            AscValidation.Require(property.DefaultValueString is null || property.Type.IsPrimitive(),
+                "unsupported_model", "Only scalar properties support defaults.");
             if (reference.IsComplex())
             {
                 result.Add(property.Name, new
                 {
-                    fields = DefaultShape(reference.AsComplex().ComplexDefinition()),
+                    fields = CheckType(reference.AsComplex().ComplexDefinition(), depth + 1),
                     array = property.Type.IsCollection(),
                     missing = property.Type.IsNullable
                 });
+                continue;
             }
-            else if (property.DefaultValueString is { } literal)
-            {
-                var value = reference.PrimitiveKind() switch
-                {
-                    EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean
-                        => JsonSerializer.Deserialize<JsonElement>(literal),
-                    _ => JsonSerializer.SerializeToElement(literal)
-                };
-                result.Add(property.Name, new { value = Value(value, property.Type, [], 0), missing = true });
-            }
+
+            AscValidation.Require(reference.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Boolean
+                or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Guid
+                or EdmPrimitiveTypeKind.Date or EdmPrimitiveTypeKind.DateTimeOffset, "unsupported_model", "The selected model contains an unsupported scalar.");
+            if (property.DefaultValueString is { } literal)
+                result.Add(property.Name, new { value = ReadDefault(literal, property.Type), missing = true });
             else if (property.Type.IsNullable)
                 result.Add(property.Name, new { missing = true });
         }
         return result;
     }
 
-    private static void CheckType(IEdmStructuredType type, int depth)
+    /// <summary>Compares effective defaults across native and legacy JSON representations.</summary>
+    public static bool HaveSameDefault(IEdmStructuralProperty previous, IEdmStructuralProperty next)
     {
-        AscValidation.Require(depth <= 8 && type.BaseType is null && !type.IsOpen
-            && (depth == 0 || !type.NavigationProperties().Any()) && type.StructuralProperties().Take(65).Count() <= 64,
-            "unsupported_model", "The selected model contains unsupported shape or navigation.");
-        foreach (var property in type.StructuralProperties())
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(next);
+        if (previous.DefaultValueString == next.DefaultValueString) return true;
+        return previous.DefaultValueString is { } before && next.DefaultValueString is { } after
+            && JsonElement.DeepEquals(ReadDefault(before, previous.Type), ReadDefault(after, next.Type));
+    }
+
+    private static JsonElement ReadDefault(string literal, IEdmTypeReference type)
+    {
+        try
         {
-            var value = property.Type.IsCollection() ? property.Type.AsCollection().ElementType() : property.Type;
-            if (value.IsComplex())
-                CheckType(value.AsComplex().ComplexDefinition(), depth + 1);
-            else AscValidation.Require(value.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Boolean
-                or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Guid
-                or EdmPrimitiveTypeKind.Date or EdmPrimitiveTypeKind.DateTimeOffset, "unsupported_model", "The selected model contains an unsupported scalar.");
+            // CsdlReader exposes the raw JSON token. Earlier CsdlWriter output also
+            // quoted Boolean and numeric defaults. Only these types need a second parse.
+            var value = JsonElement.Parse(literal);
+            if (value.ValueKind == JsonValueKind.String && type.PrimitiveKind() is EdmPrimitiveTypeKind.Boolean
+                or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal)
+                value = JsonElement.Parse(value.GetString()!);
+            // RFC 3339 permits lowercase time and UTC designators. Normalize only
+            // the effective date-time default for the strict System.Text.Json reader.
+            if (value.ValueKind == JsonValueKind.String && type.PrimitiveKind() == EdmPrimitiveTypeKind.DateTimeOffset)
+                value = JsonSerializer.SerializeToElement(value.GetString()!.ToUpperInvariant());
+            AscValidation.Require(value.ValueKind != JsonValueKind.Null, "unsupported_model", "Omit a null default on a nullable property.");
+            var result = Value(value, type, [], 0);
+            AscValidation.Require(FitsDefaultFacets(result, type), "unsupported_model", "A default exceeds a declared type facet.");
+            return result;
         }
+        catch (Exception error) when (error is JsonException or AscException { Code: "invalid_input" })
+        {
+            throw new AscException("unsupported_model", "A default cannot be represented exactly by the target type.");
+        }
+    }
+
+    private static bool FitsDefaultFacets(JsonElement value, IEdmTypeReference type)
+    {
+        if (type is IEdmStringTypeReference { MaxLength: { } limit })
+            return value.GetString()!.EnumerateRunes().Count() <= limit;
+        if (type is IEdmTemporalTypeReference { Precision: { } precision } && type.IsDateTimeOffset())
+            return precision >= 7 || value.GetDateTimeOffset().Ticks % (long)Math.Pow(10, 7 - precision) == 0;
+        if (type is not IEdmDecimalTypeReference number) return true;
+
+        // Value has already checked exact decimal conversion. A fixed scale reserves
+        // fractional places, including those omitted by a shorter literal.
+        var text = value.GetDecimal().ToString(CultureInfo.InvariantCulture).AsSpan().TrimStart('-');
+        var point = text.IndexOf('.');
+        var fraction = point < 0 ? 0 : text[(point + 1)..].TrimEnd('0').Length;
+        var whole = (point < 0 ? text : text[..point]).TrimStart('0').Length;
+        return (number.Scale is null || fraction <= number.Scale)
+            && (number.Precision is null || whole <= number.Precision - (number.Scale ?? fraction));
     }
 
     public (string ParentSet, string ForeignKey) RequiredReference(string name)
@@ -180,7 +224,7 @@ public sealed class CsdlDocumentModel
         var root = Select(input.LogicalData, definition.SourcePointer);
         var count = root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : 1;
         if (count > limits.MaximumRecordsPerPublication)
-            throw limits.PublicationCountExceeded(count, "DataSpace mapping");
+            throw limits.PublicationCountExceeded(count, "Store mapping");
         var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root];
         var result = new List<AscDocumentInput>(items.Length);
         foreach (var item in items)
@@ -192,7 +236,7 @@ public sealed class CsdlDocumentModel
                 var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     context.Store,
-                    context.Selection.Target!.DataSpaceId,
+                    context.Selection.Target!.StoreUid,
                     context.Selection.Target.EntitySetId,
                     input.PublicationId,
                     Ordinal = result.Count

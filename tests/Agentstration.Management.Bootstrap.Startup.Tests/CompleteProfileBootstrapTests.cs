@@ -162,8 +162,26 @@ public sealed partial class DeclarativeBootstrapTests
         {
             var storageService = scope.ServiceProvider.GetRequiredService<Agentstration.Storage.StorageManagementService>();
             var stored = (await storageService.GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content", default))!;
-            _ = await storageService.PutExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content",
+            var renamed = await storageService.PutExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content",
                 stored.Value.Definition with { DisplayName = "Operator changed this storage" }, stored.ETag, default);
+            Assert.AreNotEqual(stored.ETag, renamed.ETag);
+            Assert.AreEqual(stored.Value.Generation, renamed.Value.Generation);
+        }
+        var renamedPreview = await management.PreviewAsync(selection, context.PrincipalId, default);
+        Assert.IsTrue(renamedPreview.CanApply, string.Join('\n', renamedPreview.Resources.Select(item => item.Message)));
+        Assert.IsTrue(renamedPreview.Resources.All(item => item.Disposition == BootstrapResourceDisposition.Skip));
+        Assert.AreEqual(1, gateway.Starts);
+
+        // Simulate restoring a different technical generation. Management rejects an in-use binding change.
+        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
+            var current = (await store.GetExactAsync<StorageResource>(
+                new(ResourceScopeRef.Instance, ResourceNamespace.Default, "Storage", "fixture-content"), default))!;
+            _ = await store.PutExactAsync(ResourceScopeRef.Instance, current.Value with
+            {
+                Generation = checked(current.Value.Generation + 1)
+            }, current.ETag, false, default);
         }
         var changedDependencies = await management.PreviewAsync(selection, context.PrincipalId, default);
         Assert.IsFalse(changedDependencies.CanApply);
@@ -218,6 +236,20 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsFalse(preview.CanApply);
             Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "DataSource").Disposition);
         }
+        await File.WriteAllTextAsync(data, original);
+        var storage = Path.Combine(directory.Path, "complete/40-storage.yaml");
+        var valid = await File.ReadAllTextAsync(storage);
+        foreach (var declarations in new[] { "[]", "[{name: obsolete}]" })
+        {
+            await File.WriteAllTextAsync(storage, valid + $"\n  collections: {declarations}\n");
+            var preview = await management.PreviewAsync(new(["complete"]), context.PrincipalId, default);
+            Assert.IsFalse(preview.CanApply);
+            var rejected = preview.Resources.Single(item => item.Kind == "Storage");
+            Assert.AreEqual(BootstrapResourceDisposition.Invalid, rejected.Disposition);
+            Assert.AreEqual("bootstrap_storage_collections_require_store", rejected.Message);
+        }
+        await File.WriteAllTextAsync(storage, valid);
+        Assert.IsTrue((await management.PreviewAsync(new(["complete"]), context.PrincipalId, default)).CanApply);
         Assert.AreEqual(0, gateway.Starts);
     }
 

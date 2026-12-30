@@ -430,7 +430,8 @@ public sealed record AepContributions(
     IReadOnlyList<AepSchemaFormatContribution>? SchemaFormats = null,
     IReadOnlyList<AepConnectedServiceTypeContribution>? ConnectedServiceTypes = null,
     IReadOnlyList<AepConnectedServiceOperationTypeContribution>? ConnectedServiceOperationTypes = null,
-    IReadOnlyList<AepStorageTypeContribution>? StorageTypes = null);
+    IReadOnlyList<AepStorageTypeContribution>? StorageTypes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AepStoreTypeContribution>? StoreTypes = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter<AepConnectedServiceOperationInteraction>))]
 public enum AepConnectedServiceOperationInteraction
@@ -680,6 +681,7 @@ public static class AepDescriptorValidator
         ValidateConnectedServiceOperationTypes(descriptor, errors);
         ValidateConnectedServiceTypes(descriptor, errors);
         errors.AddRange(AepStorageDescriptorValidator.Validate(descriptor));
+        errors.AddRange(AepStoreTypeDescriptorValidator.Validate(descriptor));
         var sourceProviders = new HashSet<string>(StringComparer.Ordinal);
         foreach (var provider in descriptor.Contributions.SourceProviders ?? [])
         {

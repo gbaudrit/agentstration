@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
@@ -82,5 +83,56 @@ internal static class BootstrapApplicationTestFixture
             }
             return await inner.ApplyAsync(resource, operation, cancellationToken);
         }
+    }
+
+    internal static WebApplicationFactory<Program> PlanFactory(PlanCatalog catalog, LoadTestGate? gate = null) =>
+        LoadTestFactory(gate).WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Agentstration:Bootstrap:Path", catalog.Path);
+            builder.ConfigureServices(services => services.AddScoped<IBootstrapResourceHandler>(_ => new PlanProbeHandler(catalog)));
+        });
+
+    private sealed class PlanProbeHandler(PlanCatalog catalog) : IBootstrapResourceHandler
+    {
+        public string Kind => "PlanProbe";
+        public BootstrapProfileScope Scope => BootstrapProfileScope.Workspace;
+        public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken cancellationToken) => Task.FromResult(new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create));
+        public Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, CancellationToken cancellationToken)
+        {
+            Assert.IsTrue(operation.WaitForDependencies, "Manual plans must use the existing model dependency barrier.");
+            catalog.Reference = resource.Definition.GetProperty("reference").Clone();
+            return Task.FromResult(BootstrapResourceApplyResult.Created);
+        }
+    }
+
+    internal static BootstrapProfileApplication[] FuturePlan() =>
+    [
+        new("workspace", Bindings: [new("workspace", "origin", new("plan-origin"), TargetProfile: "tenant")], PlannedTarget: new("plan-tenant", "plan-workspace")),
+        new("tenant", PlannedTarget: new("plan-tenant")),
+        new("instance")
+    ];
+
+    internal sealed class PlanCatalog : IDisposable
+    {
+        public JsonElement? Reference { get; set; }
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentstration-plan-" + Guid.NewGuid().ToString("N"));
+        public async Task ProfileAsync(string name, string scope, string content, string bindings = "")
+        {
+            var directory = System.IO.Path.Combine(Path, name);
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: 1.0.0\n  targetScope: {scope}\n{bindings}");
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "10.yaml"), content);
+        }
+        public async Task WriteAsync()
+        {
+            await ProfileAsync("instance", "instance", "apiVersion: agentstration.io/v1\nkind: Tenant\nmetadata: { name: plan-tenant }\ndefinition: { displayName: Plan Tenant }\n");
+            await ProfileAsync("tenant", "tenant", "apiVersion: agentstration.io/v1\nkind: Workspace\nmetadata: { name: plan-workspace }\ndefinition: { displayName: Plan Workspace }\n---\napiVersion: agentstration.io/v1\nkind: Parameter\nmetadata: { name: plan-origin }\ndefinition: { displayName: Plan origin, valueType: integer, value: 42 }\n");
+            var root = System.IO.Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles", "bootstrap-workspace-example");
+            await ProfileAsync("workspace", "workspace", await File.ReadAllTextAsync(System.IO.Path.Combine(root, "10-flow.yaml")), "  bindings:\n    - { name: origin, targetKind: parameter, required: true }\n");
+            var directory = System.IO.Path.Combine(Path, "workspace");
+            File.Copy(System.IO.Path.Combine(root, "20-entry.yaml"), System.IO.Path.Combine(directory, "20-entry.yaml"));
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "30-parameter.yaml"), "apiVersion: agentstration.io/v1\nkind: PlanProbe\nmetadata: { name: plan-consumer }\ndefinition:\n  reference: { binding: origin }\n");
+        }
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 }

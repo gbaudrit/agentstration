@@ -14,7 +14,7 @@ internal static class ArtifactResourceLinks
     public static string? Producer(ScopedResourceAddress resource) => resource.Kind switch
     {
         "DataSource" => Link("data-sources", resource, "acquisitions"),
-        "KnowledgeSource" => Link("knowledge-sources", resource, "projections"),
+        "Projection" => Link("data-projections", resource, "projections"),
         _ => null
     };
 

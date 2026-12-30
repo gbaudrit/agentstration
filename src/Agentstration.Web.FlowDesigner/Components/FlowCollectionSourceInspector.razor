@@ -1,0 +1,235 @@
+@using System.Globalization
+@inject IStringLocalizer<FlowDesignerStrings> Localizer
+
+@if (!ReadOnly && (units.Length > 0 || Step.Source is not null))
+{
+    @if (Drop?.Resource is not null)
+    {
+        <FormField Label="@T("Foreach.SourceSearch")">
+            <ClearableText Value="@search" ValueChanged="value => search = value ?? string.Empty" data-testid="foreach-source-search" />
+        </FormField>
+    }
+    <FormField Label="@T("Foreach.SourceUnit")">
+        <ClearableSelect TValue="string" Value="@selectedUnit" ValueChanged="SelectUnitAsync" data-testid="foreach-source-unit">
+            <option value="">@T("Foreach.SourceMapping")</option>
+            @for (var index = 0; index < units.Length; index++)
+            {
+                var unit = units[index];
+                @if (Visible(unit))
+                {
+                    <option value="@index">@unit.Resource.Name / @unit.Name</option>
+                }
+            }
+        </ClearableSelect>
+    </FormField>
+    @if (UnitChoices.Length > 0)
+    {
+        <FormField Label="@T("Foreach.SourceOffer")">
+            <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedOffer" ValueChanged="SelectOfferAsync" data-testid="foreach-source-offer">
+                <option value="" disabled>@T("Foreach.SourceSelectOffer")</option>
+                @foreach (var offer in UnitChoices)
+                {
+                    <option value="@OfferKey(offer)">@offer.Label (@offer.Operation)</option>
+                }
+            </ClearableSelect>
+        </FormField>
+    }
+}
+else if (ReadOnly && Step.Source is { } source)
+{
+    <dl>
+        <dt>@T("Foreach.SourceUnit")</dt><dd>@source.Resource.Name / @source.Output</dd>
+        <dt>@T("Foreach.SourceOffer")</dt><dd>@(Selection?.Label ?? source.Operation)</dd>
+    </dl>
+}
+@if (Step.Source is { } binding)
+{
+    @if (Selection is null)
+    {
+        <p role="status">@T("Foreach.SourceUnavailable")</p>
+        @if (!ReadOnly && selectedUnit.Length == 0)
+        {
+            <button type="button" class="button button-secondary" @onclick="RemoveSourceAsync">@T("Foreach.RemoveSource")</button>
+        }
+    }
+    <FormField Label="@T("Foreach.SourceArguments")">
+        <ClearableText UpdateOnInput="false" Multiline="true" Disabled="@ReadOnly" Value="@(binding.Arguments?.GetRawText() ?? "{}")"
+                       ValueChanged="UpdateArgumentsAsync" data-testid="foreach-source-arguments" />
+    </FormField>
+    @if (invalidArguments) { <p class="validation-error" role="alert">@T("InvalidJson")</p> }
+    @if (Selection is { } selected)
+    {
+        <details>
+            <summary>@T("Foreach.SourceArgumentSchema")</summary>
+            <SchemaDocumentEditor Value="@selected.ArgumentSchema" ReadOnly="true" />
+        </details>
+    }
+    @if (Selection is not null && Arrays.Count == 0)
+    {
+        <p class="validation-error" role="alert">@T("Foreach.SourceNoArray")</p>
+    }
+    else if (ReadOnly || Selection is null || Arrays is [{ Path.Count: 0 }])
+    {
+        <dl><dt>@T("Foreach.SourceArray")</dt><dd>@PathName(binding.ArrayPath)</dd></dl>
+    }
+    else
+    {
+        <FormField Label="@T("Foreach.SourceArray")">
+            <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedArray" ValueChanged="SelectArrayAsync" data-testid="foreach-source-array">
+                <option value="" disabled>@T("Foreach.SourceSelectArray")</option>
+                @for (var index = 0; index < Arrays.Count; index++)
+                {
+                    <option value="@index">@PathName(Arrays[index].Path)</option>
+                }
+            </ClearableSelect>
+        </FormField>
+    }
+    @if (ItemSchema is { } item)
+    {
+        <h3>@T("Foreach.ItemSchema")</h3>
+        <SchemaDocumentEditor Value="item" ReadOnly="true" />
+    }
+    @if (!ReadOnly)
+    {
+        <FormField Label="@T("Foreach.SourceReadMode")">
+            <ClearableSelect TValue="FlowCollectionReadMode" AllowClear="false" Value="@binding.Mode" ValueChanged="SetModeAsync">
+                <option value="@FlowCollectionReadMode.SingleRead">@T("Foreach.SourceSingleRead")</option>
+                <option value="@FlowCollectionReadMode.Paged">@T("Foreach.SourcePaged")</option>
+            </ClearableSelect>
+        </FormField>
+        @if (binding.Mode == FlowCollectionReadMode.Paged)
+        {
+            <FormField Label="@T("Foreach.SourceMaximumPages")">
+                <ClearableText UpdateOnInput="false" Type="number" min="1" max="@FlowCollectionSource.MaximumPageCount"
+                    Value="@binding.MaximumPages.ToString(CultureInfo.InvariantCulture)" ValueChanged="SetPageLimitAsync" />
+            </FormField>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ForeachFlowStepDefinition Step { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceScopeRef Owner { get; set; }
+    [Parameter] public ResourceNamespace Namespace { get; set; }
+    [Parameter] public IReadOnlyList<FlowCollectionSourceChoice> Choices { get; set; } = [];
+    [Parameter] public CollectionSourceDrop? Drop { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }
+
+    private string search = "";
+    private CollectionSourceDrop? lastDrop;
+    private (ResourceReference Resource, string Name)[] units = [];
+
+    private FlowCollectionSource? displayedSource;
+    private IReadOnlyList<FlowCollectionSourceChoice>? displayedChoices;
+    private string selectedUnit = "";
+    private bool invalidArguments;
+
+    private FlowCollectionSourceChoice? Selection => Step.Source is { } source
+        && Choices.Where(choice => choice.Matches(source, Owner, Namespace)).Take(2).ToArray() is [var choice] ? choice : null;
+    private FlowCollectionSourceChoice[] UnitChoices => int.TryParse(selectedUnit, out var index)
+        ? Choices.Where(choice => choice.Resource == units[index].Resource && choice.Unit == units[index].Name
+            && (choice.Active || choice == Selection)).ToArray()
+        : [];
+    private IReadOnlyList<FlowCollectionArray> Arrays => Selection is { } choice ? FlowCollectionSourceContract.Arrays(choice.ResultSchema) : [];
+    private JsonElement? ItemSchema => Selection is { } choice && Step.Source is { } source
+        ? FlowCollectionSourceContract.ItemSchema(choice.ResultSchema, source.ArrayPath) ?? Step.ItemSchema
+        : Step.ItemSchema;
+    private string SelectedOffer => Selection is { } choice && UnitChoices.Contains(choice) ? OfferKey(choice) : "";
+    private string SelectedArray
+    {
+        get
+        {
+            var index = Step.Source is { } source ? Array.FindIndex(Arrays.ToArray(), choice => choice.Path.SequenceEqual(source.ArrayPath)) : -1;
+            return index < 0 ? "" : index.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var newDrop = !ReferenceEquals(lastDrop, Drop);
+        if (newDrop) search = "";
+        lastDrop = Drop;
+        var choicesChanged = !ReferenceEquals(displayedChoices, Choices);
+        if (!newDrop && !choicesChanged && Equals(displayedSource, Step.Source)) return;
+        displayedChoices = Choices;
+        units = Choices.Where(choice => choice.Active || choice == Selection)
+            .Select(choice => (choice.Resource, choice.Unit)).Distinct().ToArray();
+        if (newDrop && Drop is { Resource: { } resource, Unit: { } unit })
+        {
+            var port = Array.IndexOf(units, (resource, unit));
+            if (port >= 0)
+                await SelectUnitAsync(port.ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+        displayedSource = Step.Source;
+        var index = Selection is { } selected && (Drop?.Resource is null || selected.Resource == Drop.Resource)
+            ? Array.IndexOf(units, (selected.Resource, selected.Unit)) : -1;
+        selectedUnit = index >= 0 ? index.ToString(CultureInfo.InvariantCulture) : "";
+        invalidArguments = false;
+    }
+
+    private bool Visible((ResourceReference Resource, string Name) unit) =>
+        (Drop?.Resource is null || Drop.Resource == unit.Resource) && (search.Length == 0
+            || unit.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+            || unit.Resource.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
+
+    private string T(string key) => Localizer[key];
+    private string PathName(IReadOnlyList<string> path) => path.Count == 0 ? T("Foreach.SourceRootArray") : string.Join(" / ", path);
+    private static string OfferKey(FlowCollectionSourceChoice choice) => $"{choice.Operation}/{choice.Revision}";
+
+    private async Task SelectUnitAsync(string? value)
+    {
+        if (ReadOnly) return;
+        selectedUnit = value ?? "";
+        if (selectedUnit.Length == 0) await RemoveSourceAsync();
+        else if (UnitChoices is [var first]) await ApplyOfferAsync(first);
+    }
+
+    private Task SelectOfferAsync(string? value) =>
+        !ReadOnly && UnitChoices.FirstOrDefault(choice => OfferKey(choice) == value) is { } selected
+            ? ApplyOfferAsync(selected) : Task.CompletedTask;
+
+    private Task ApplyOfferAsync(FlowCollectionSourceChoice choice)
+    {
+        if (Step.Source is { } source && choice.Matches(source, Owner, Namespace)) return Task.CompletedTask;
+        var path = FlowCollectionSourceContract.Arrays(choice.ResultSchema) is [var only] ? only.Path : [];
+        return Changed.InvokeAsync(Step with
+        {
+            ItemsMapping = null, Partition = null,
+            Source = new()
+            {
+                Kind = choice.Kind, Resource = choice.Resource, Output = choice.Unit, Operation = choice.Operation,
+                OutputRevision = choice.Revision, Mode = FlowCollectionReadMode.Paged, ArrayPath = path
+            }
+        });
+    }
+
+    private Task RemoveSourceAsync() => ReadOnly ? Task.CompletedTask : Changed.InvokeAsync(Step with
+    {
+        Source = null, ItemsMapping = JsonSerializer.SerializeToElement("${transition.output}")
+    });
+
+    private Task SelectArrayAsync(string? value) => !ReadOnly && Step.Source is { } binding
+        && int.TryParse(value, out var index) && index >= 0 && index < Arrays.Count
+        ? SetSourceAsync(binding with { ArrayPath = Arrays[index].Path }) : Task.CompletedTask;
+
+    private Task UpdateArgumentsAsync(string? value)
+    {
+        if (Step.Source is not { } binding || ReadOnly) return Task.CompletedTask;
+        try
+        {
+            var json = JsonSerializer.Deserialize<JsonElement>(string.IsNullOrWhiteSpace(value) ? "{}" : value);
+            invalidArguments = json.ValueKind != JsonValueKind.Object;
+            if (!invalidArguments) return SetSourceAsync(binding with { Arguments = json });
+        }
+        catch (JsonException) { invalidArguments = true; }
+        return Task.CompletedTask;
+    }
+
+    private Task SetModeAsync(FlowCollectionReadMode mode) => Step.Source is { } binding
+        ? SetSourceAsync(binding with { Mode = mode }) : Task.CompletedTask;
+    private Task SetPageLimitAsync(string? value) => Step.Source is { } binding && int.TryParse(value, out var pages)
+        && pages is >= 1 and <= FlowCollectionSource.MaximumPageCount ? SetSourceAsync(binding with { MaximumPages = pages }) : Task.CompletedTask;
+    private Task SetSourceAsync(FlowCollectionSource binding) => ReadOnly ? Task.CompletedTask : Changed.InvokeAsync(Step with { Source = binding });
+}

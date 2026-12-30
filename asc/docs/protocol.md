@@ -183,3 +183,77 @@ Common errors include `invalid_request`, `invalid_range`, `invalid_text`,
 `invalid_result`. Description/schema mismatches use `incompatible_version`,
 `incompatible_schema`, `incompatible_provider` or `unsupported_capability`.
 Product consumers localize presentation at their boundary.
+
+## Optional native structured ingestion
+
+An `asc.documents/1` host can enable four additional mappings. Existing logical
+document mappings keep their closed schemas. Every call repeats the exact Store
+and adopted entity set. The host resolves the authorized publication binding
+again, including subject, authorization revision, policy and effective
+definitions. This extension accepts a single immutable publication. Append,
+replace and upsert belong to separately negotiated Store writes.
+
+1. `describe_inputs` returns the admitted combinations of media type, encoding,
+   mode, conversion pin, logical source digest, structural mapping digest and
+   materializer profile. Select one complete profile. Replacing any pin or
+   choosing a mode that was never granted fails admission. The host registers
+   immutable adapters and retains accepted revisions while retries are valid.
+2. `ingest_native` supplies the exact profile, publication ID, request ID,
+   deadline, original byte length and lowercase SHA-256. Supply exactly the
+   matching source below. No published object or prepared document exists as
+   a consequence of a chunk acknowledgement alone.
+3. The server verifies all bytes before conversion. It validates logical input
+   through the existing materializer and prepares one immutable publication.
+   The receipt binds the input and conversion evidence to logical, source,
+   mapping, ingestion profile, model, publication and member fingerprints.
+   The effective receipt byte limit includes this wrapper. Authorize and call
+   `seal` against the exact returned ID and digest before reading any member.
+
+| Mode | Source and authority |
+| --- | --- |
+| `inline` | `contentBase64` is canonical base64 of the original bytes. Both the decoded limit and the wire budget including base64 overhead apply. |
+| `progressive` | `sessionRef` selects a completed private upload. The header, subject, Store, selection, grant and policy must match the upload. |
+| `retained` | `retained` contains an exact content Store, key, version and protected ASC object reference. The configured content host verifies its signature, authority and lease, opens the pinned read, checks key, version, ETag when present, total extent and digest, and resolves the current binding and authorization again before handing over the bytes. A URL cannot select a reader. Receipt identity covers Store, key and version without the bearer reference. |
+
+The initial adapters accept UTF-8 JSON or bounded XML validated against one
+standalone XSD and projected by a declared child/attribute mapping. DTDs,
+external resolution, schema imports, includes, redefinitions and patterns
+are prohibited. An XML profile digest covers the declaration, its ID and
+version, exact rules, XSD and engine revision. The provider receives logical
+JSON through the same admission path in every mode. Empty arrays are valid.
+
+### Upload lifetime and replay
+
+`stage_input` takes the immutable ingestion header in `input` without any source
+field. Supply a distinct chunk request ID, zero-based sequence, exact byte
+offset, `final` flag and nonempty canonical `contentBase64`. Start at sequence
+and offset zero. For each continuation include the returned `sessionRef` and
+use the previous cumulative `writtenBytes` as the next offset. Only the chunk
+ending exactly at the declared length can be final. Repeat the original
+header with the completed session reference in `ingest_native`.
+`abort_input` takes its own request ID, header and session reference, and
+releases an unfinished upload.
+
+The upload host owns a separate `AscTransfers` pool. The default 64 KiB
+chunk cap, 64 open sessions, 8,192 receipt/session entries and 30-second
+chunk replay window apply. `MaximumReplayBytes` bounds all reserved private
+input buffers together, including completed uploads, at 64 MiB by default.
+The first chunk reserves its acknowledgement and private buffer together.
+A saturated receipt budget refuses the new upload before allocating its
+buffer. A failed initial write returns the slot and bytes immediately.
+An explicit abort releases an unfinished upload. A periodic timer removes
+expired sessions even without another transfer. New transfers also collect
+expired sessions. Neither path removes prepared or sealed publications. Use the same host clock for uploads and
+documents. The original deadline is bounded by the document validity window
+and the five-minute content session maximum.
+
+Chunk retries reuse their session and sequence with identical arguments.
+A conflicting replay fails. The publication retry key is the effective
+document authority and ingestion request ID in the provider's preparation
+namespace. Retry with the same publication, profile and original bytes while
+valid. The stable preparation evidence excludes ephemeral session tokens and
+content leases. Reusing the request with different content conflicts.
+After a host restart, retransmit the bytes or obtain a new authorized
+reference to the same retained version. A persistent provider can recover
+the prepared receipt. Process-local staging and the sample memory provider
+offer no restart durability. Clients perform no automatic mutation retries.

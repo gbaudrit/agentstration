@@ -25,15 +25,33 @@ public interface IFlowVersionActivationGuard
             ? ValidateActivationAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), version, cancellationToken) : Task.CompletedTask;
 }
 
+public sealed record FlowAgentAdoptionRevisionStamps(string AgentETag, string RevisionETag);
+
 public interface IFlowAgentReferenceResolver
 {
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
+
+    Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
+        Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
+
+    Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption replay is unavailable.");
+
+    Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct) => Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
+
+    Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
+        IReadOnlyList<FlowAgentConstraint> constraints, CancellationToken ct) =>
+        throw new FlowValidationException("agent_constraint_tools_unavailable", "The Agent's Tool exposures could not be resolved.");
 }
 
 public interface IFlowToolContractResolver
 {
     Task<FlowToolReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowToolReference reference, CancellationToken cancellationToken);
+    Task<FlowToolGraphIdentity?> InspectDependencyAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
+        FlowToolReference reference, CancellationToken cancellationToken) => Task.FromResult<FlowToolGraphIdentity?>(null);
 }
 
 public interface IFlowDiscoveryPolicy
@@ -47,7 +65,7 @@ public interface IFlowUsePolicy
     Task ValidateAsync(FlowResource flow, string version, ResourceScopeRef consumer, CancellationToken cancellationToken);
 }
 
-public sealed class FlowService(
+public sealed partial class FlowService(
     IFlowRepository repository,
     TimeProvider timeProvider,
     IEnumerable<IFlowDeletionGuard> deletionGuards,
@@ -61,7 +79,8 @@ public sealed class FlowService(
     IFlowResourceReferenceResolver? resourceReferenceResolver = null,
     IFlowUsePolicy? usePolicy = null,
     IFlowToolContractResolver? toolContracts = null,
-    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null)
+    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null,
+    FlowCollectionSourceCatalog? collectionSources = null)
 {
     public async Task<Agentstration.Functions.Contracts.ResolvedTransformationFunction> ResolveFunctionAsync(
         Agentstration.Functions.Contracts.FunctionReference reference, ResourceScopeRef consumer, CancellationToken ct)
@@ -319,6 +338,8 @@ public sealed class FlowService(
         IReadOnlyDictionary<string, SchemaBindingSnapshot>? schemaBindings = null;
         if (graph is not null)
         {
+            if (collectionSources is not null)
+                await collectionSources.DemandValidAsync(graph, scopeRef, id.Namespace, cancellationToken);
             var prepared = await ResolveGraphContractsAsync(scopeRef, id, graph, cancellationToken);
             graph = prepared.Graph;
             schemaBindings = prepared.Bindings;
@@ -326,7 +347,8 @@ public sealed class FlowService(
         var published = new FlowVersion(stored.Value.ScopeRef, id, version, stored.Value.Description, definition, stored.Value.Metadata, timeProvider.GetUtcNow(), graph,
             graph is null ? FlowDefinitionHash.Compute(definition) : FlowDefinitionHash.Compute(graph), releaseNotes, schemaBindings)
         {
-            Governance = stored.Value.Governance
+            Governance = stored.Value.Governance,
+            ResourceUid = stored.Value.Uid
         };
         FlowValidator.ValidateVersion(published);
         if (activate)
@@ -447,7 +469,7 @@ public sealed class FlowService(
     private async Task<FlowGraphDefinition> PinAgentsAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowGraphDefinition graph, CancellationToken cancellationToken)
     {
-        if (agentReferences is null && toolContracts is null && resourceReferenceResolver is null) return graph;
+        if (agentReferences is null && toolContracts is null && resourceReferenceResolver is null && !graph.HasAgentConstraints()) return graph;
         async Task<FlowResourceReference> Resolve(FlowResourceReference reference)
         {
             var resolved = await agentReferences!.ResolveAsync(ownerScopeRef, ownerNamespace,
@@ -472,12 +494,33 @@ public sealed class FlowService(
             var resolved = await resourceReferenceResolver!.ResolveFlowAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken);
             return resolved is null ? reference : reference with { ScopeRef = resolved.ScopeRef, InputSchema = resolved.InputSchema, OutputSchema = resolved.OutputSchema, OutputMediaType = resolved.OutputMediaType };
         }
+        async Task<AgentFlowStepDefinition> PinAgent(AgentFlowStepDefinition step)
+        {
+            if (!step.AreValid())
+                throw new FlowValidationException("agent_constraint_invalid", "Agent constraints require unique IDs, supported rules and a bounded correction budget.");
+            if (step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
+            {
+                if (step.Constraints is { Count: > 0 })
+                    throw new FlowValidationException("agent_constraint_revision_required", "Agent constraints require an exact Agent revision.");
+                return step;
+            }
+
+            var pinned = agentReferences is null ? step.Agent : await Resolve(step.Agent);
+            return step with
+            {
+                Agent = pinned,
+                Constraints = step.Constraints is { Count: > 0 } constraints
+                    ? await (agentReferences ?? throw new FlowValidationException("agent_constraint_revision_required",
+                        "Agent constraints require an exact Agent revision.")).PinConstraintsAsync(pinned, constraints, cancellationToken)
+                    : step.Constraints
+            };
+        }
+
         var steps = await Task.WhenAll(graph.Steps.Select(async step => step switch
         {
             FlowCallStepDefinition call when resourceReferenceResolver is not null => call with { Flow = await ResolveCall(call.Flow) },
             ToolFlowStepDefinition tool when toolContracts is not null => tool with { Tool = await toolContracts.ResolveAsync(ownerScopeRef, ownerNamespace, tool.Tool, cancellationToken) },
-            AgentFlowStepDefinition agent when agentReferences is not null && !agent.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal) =>
-                agent with { Agent = await Resolve(agent.Agent) },
+            AgentFlowStepDefinition agent => await PinAgent(agent),
             RouterFlowStepDefinition router when agentReferences is not null => router with
             {
                 Candidates = await Task.WhenAll(router.Candidates.Select(async candidate =>

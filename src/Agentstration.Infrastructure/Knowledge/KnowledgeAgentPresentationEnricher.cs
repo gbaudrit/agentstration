@@ -55,7 +55,7 @@ public sealed class KnowledgeAgentPresentationEnricher(IResourceStore resources,
                 { } route when route.EndsWith(".describe", StringComparison.Ordinal) => contributions,
                 _ => null
             };
-            KnowledgeSourceResource? source = null;
+            ProjectionResource? source = null;
             if (canReadLiveMetadata)
             {
                 try { source = await metadata.ResolveSourceAsync(published, cancellationToken); }

@@ -2,9 +2,9 @@
 
 @if (IsOpen)
 {
-    <ModalFrame IsOpen="true" TitleId="@titleId" OnClose="CancelAsync" Role="alertdialog">
+    <ModalFrame IsOpen="true" TitleId="@titleId" DescriptionId="@descriptionId" OnClose="CancelAsync" Role="alertdialog">
         <div data-testid="@TestId">
-            <h2 id="@titleId">@(Title ?? Localizer["ConfirmTitle"])</h2><p>@(Message ?? Localizer["ConfirmMessage"])</p>
+            <h2 id="@titleId">@(Title ?? Localizer["ConfirmTitle"])</h2><p id="@descriptionId">@(Message ?? Localizer["ConfirmMessage"])</p>
             <FormActions Class="dialog-actions"><button type="button" class="button-secondary" @onclick="CancelAsync">@(CancelLabel ?? Localizer["Cancel"])</button><button type="button" class="button-danger" @onclick="ConfirmAsync" data-testid="@(TestId is null ? null : $"{TestId}-confirm")">@(ConfirmLabel ?? Localizer["Confirm"])</button></FormActions>
         </div>
     </ModalFrame>
@@ -20,6 +20,7 @@
     [Parameter] public EventCallback OnConfirm { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
     private readonly string titleId = $"confirmation-{Guid.NewGuid():N}";
+    private string descriptionId => $"{titleId}-description";
     private Task ConfirmAsync() => OnConfirm.InvokeAsync();
     private Task CancelAsync() => OnCancel.InvokeAsync();
 }

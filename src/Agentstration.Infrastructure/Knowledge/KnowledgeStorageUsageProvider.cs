@@ -11,7 +11,7 @@ public sealed class KnowledgeStorageUsageProvider(IResourceStore resources, IReq
     public async Task<IReadOnlyList<StorageUsage>> GetUsagesAsync(ScopedResourceAddress storage, CancellationToken cancellationToken)
     {
         using var system = scopes.PushSystem();
-        var sources = await resources.ListAllAsync<KnowledgeSourceResource>(KnowledgeResourceKinds.KnowledgeSource, cancellationToken);
+        var sources = await resources.ListAllAsync<ProjectionResource>(KnowledgeResourceKinds.Projection, cancellationToken);
         var snapshots = await resources.ListAllAsync<KnowledgeSnapshotResource>(KnowledgeResourceKinds.KnowledgeSnapshot, cancellationToken);
         return sources.Where(item => item.Value.Definition.Output?.Storage.Storage == storage)
             .Select(item => new StorageUsage(item.Value.Kind, item.Value.Name, item.Value.Definition.DisplayName,
@@ -24,5 +24,5 @@ public sealed class KnowledgeStorageUsageProvider(IResourceStore resources, IReq
     }
 
     private static string Link(string name, ResourceNamespace ns, ResourceScopeRef owner, ResourceScopeRef context) =>
-        $"/knowledge-sources/{Uri.EscapeDataString(name)}?namespace={Uri.EscapeDataString(ns.Value)}&scopeRef={Uri.EscapeDataString(owner.Value)}&context={Uri.EscapeDataString(context.Value)}";
+        $"/data-projections/{Uri.EscapeDataString(name)}?namespace={Uri.EscapeDataString(ns.Value)}&scopeRef={Uri.EscapeDataString(owner.Value)}&context={Uri.EscapeDataString(context.Value)}";
 }

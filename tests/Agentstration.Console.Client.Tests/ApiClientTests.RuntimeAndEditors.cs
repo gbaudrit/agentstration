@@ -180,6 +180,28 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
+    public async Task RuntimeClientKeepsReportedTokenTotalsAndExecutionScopesInExecutionList()
+    {
+        var measured = CreateRun("run-with-tokens");
+        var zero = CreateRun("run-with-zero");
+        var unmeasured = CreateRun("run-without-tokens");
+        var page = new RuntimeRunPageResponse([
+            measured with { Status = measured.Status with { TotalTokens = 1000 } },
+            zero with { Status = zero.Status with { TotalTokens = 0 } },
+            unmeasured
+        ]);
+        using var httpClient = new HttpClient(new StubHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(page) }))
+        { BaseAddress = new Uri("http://localhost/") };
+        var client = new RuntimeApiClient(httpClient);
+
+        var actual = await client.GetExecutionsPageAsync(ResourceScopeRef.Instance, 0, 20, default);
+
+        CollectionAssert.AreEqual(new long?[] { 1000, 0, null }, actual.Items.Select(run => run.TotalTokens).ToArray());
+        Assert.IsTrue(actual.Items.All(run => run.ExecutionScopeRef == measured.ExecutionScopeRef && run.Version == "1"));
+    }
+
+    [TestMethod]
     public async Task RuntimeClientReadsPersistedEventHistoryAfterTheRequestedSequence()
     {
         Uri? requested = null;
@@ -266,6 +288,26 @@ public sealed partial class ApiClientTests
             ResourceScopeRef.Instance.Value,
             ResourceScopeRef.Instance.Value
         }, contexts);
+    }
+
+    [TestMethod]
+    [DataRow(RuntimeRunEventKind.ToolCallCompleted, RuntimeRunState.Succeeded)]
+    [DataRow(RuntimeRunEventKind.ToolCallFailed, RuntimeRunState.Failed)]
+    public void ToolOutcomeDoesNotEndObservationBeforeTheNextModelCall(RuntimeRunEventKind kind, RuntimeRunState outcome)
+    {
+        var state = new AgentRunnerState();
+        state.Reset(CreateRun("run-test"));
+        state.Apply(RunEvent(1, RuntimeRunEventKind.StatusChanged, state: RuntimeRunState.Running));
+        state.Apply(RunEvent(2, kind, state: outcome) with
+        {
+            ToolCall = new() { Id = "call", InvocationId = "one", ToolId = "lookup", Name = "lookup", State = outcome }
+        });
+
+        Assert.AreEqual(outcome, state.ToolCalls.Single().State);
+        Assert.AreEqual(RuntimeRunState.Running, state.State);
+        Assert.AreEqual(2L, state.LastSequence);
+        state.Apply(RunEvent(3, RuntimeRunEventKind.RunCompleted, state: RuntimeRunState.Succeeded));
+        Assert.AreEqual(RuntimeRunState.Succeeded, state.State);
     }
 
     [TestMethod]

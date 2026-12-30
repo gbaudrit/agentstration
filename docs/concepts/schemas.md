@@ -60,7 +60,7 @@ This selects each result's schema, not the envelope or the result array. It crea
 
 Data Source dataset configuration offers separate adopted contracts for the raw operation response and the final projection output. A Flow projection can use the same binding controls. Declare the contract matching the actual output shape; selection alone neither splits arrays nor renames fields. Accepted acquisitions and durable Artifacts retain parent/version/path/hash evidence. Generic JSON acceptance is not structural validation.
 
-Structured Storage collections support inline or shared bindings. Create or explicitly reconcile the Storage to adopt a version. Both document validation and the chosen query profile must support the effective schema; unsupported constraints are rejected rather than removed. Existing documents are not migrated by a binding change, and historical publications retain their original contract evidence. See [ADR-0226](../decisions/0226-schema-bindings-select-versioned-subschemas.md).
+Store document collections support inline or shared bindings. Supply the binding when creating the Store or explicitly replacing its collection declarations with the current ETag. Both document validation and the chosen query profile must support the effective schema; unsupported constraints are rejected rather than removed. Existing documents are not migrated by a binding change, and historical publications retain their original contract evidence. See [ADR-0226](../decisions/0226-schema-bindings-select-versioned-subschemas.md).
 
 ## AEP format contributions
 

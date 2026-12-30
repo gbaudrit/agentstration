@@ -44,7 +44,7 @@ public sealed partial class FlowRunService
         var owner = await repository.GetRunExactAsync(scope, ownerRunId, token) ?? throw new FlowRunNotFoundException(ownerRunId);
         var definition = owner.Value.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(step => step.Name == stepName);
         var region = definition?.Region() ?? throw new FlowValidationException("process_not_declared", "The step does not expose a process region.");
-        await MutateProcessOwnerAsync(scope, ownerRunId, stepName, step => step with
+        await MutateProcessOwnerAsync(scope, ownerRunId, stepName, step => step.Process is { Closed: true } ? step : step with
         {
             Process = (step.Process ?? new(Math.Max(1, step.Attempt), region.Key, false, [])) with { Closed = true, TotalUnits = step.Process?.TotalUnits ?? step.Process?.Units.Count ?? 0 }
         }, token);

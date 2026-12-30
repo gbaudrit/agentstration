@@ -16,6 +16,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         var runtimeWorkerDispatchOptions = context.Options.RuntimeWorkerDispatch;
         services.AddSingleton<IRuntimeRunQueue, AwpRuntimeRunQueue>();
         services.AddSingleton<IRuntimeRunExecutionScope, WorkspaceRuntimeRunExecutionScope>();
+        services.AddSingleton<ExecutionDelegationPolicy>();
         services.AddSingleton<RuntimeRunStateManager>();
         services.AddSingleton<RuntimeRunService>();
         services.TryAddSingleton(runtimeWorkerLeaseOptions ?? new RuntimeWorkerLeaseOptions());
@@ -25,18 +26,24 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<FlowRunTokenUsageConsolidator>();
         services.AddSingleton<IRuntimeAssignmentProjection, AwpAssignmentProjection>();
         services.AddSingleton<RuntimeWorkerAssignmentService>();
-        services.TryAddSingleton(provider => new RuntimeDeferredToolOptions
+        services.TryAddSingleton(provider => context.Options.DeferredTools ?? new RuntimeDeferredToolOptions
         {
             ApprovalTimeout = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions>>().Value.InputRequestTimeout
         });
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
-        services.AddSingleton<IRuntimeExecutionMaterialResolver, RuntimeExecutionMaterialResolver>();
+        services.AddSingleton<RuntimeExecutionMaterialResolver>();
+        services.AddSingleton<IRuntimeExecutionMaterialResolver>(provider => provider.GetRequiredService<RuntimeExecutionMaterialResolver>());
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
+        services.AddSingleton<RuntimeFlowCollectionTraversal>();
         services.AddSingleton<IRuntimeWorkerOperationGateway, RuntimeWorkerOperationGateway>();
         services.AddSingleton<RuntimeWorkerDispatchService>();
         services.AddSingleton<IRuntimeObservabilityQueryService, Runtime.RuntimeObservabilityQueryService>();
+        services.AddSingleton<ExecutionMetricsQueryService>();
+        services.AddSingleton<IFlowRunModelEvidence>(provider => provider.GetRequiredService<ExecutionMetricsQueryService>());
+        services.AddSingleton<ExecutionComparisonService>();
+        services.AddSingleton<ExecutionCausalEvidenceRecorder>();
         return services;
     }
 }

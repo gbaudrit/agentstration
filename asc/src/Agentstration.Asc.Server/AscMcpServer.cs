@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 
 namespace Agentstration.Asc.Server;
 
-public sealed class AscMcpServer : IAsyncDisposable
+public sealed partial class AscMcpServer : IAsyncDisposable
 {
     private readonly Dictionary<AscStoreRef, AscStoreBinding> bindings;
     private readonly string toolPrefix;

@@ -1,5 +1,6 @@
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Microsoft.AspNetCore.SignalR;
@@ -13,7 +14,7 @@ public sealed class FlowRunHub(ICurrentRequestContext requestContext, FlowRunSer
         if (string.IsNullOrWhiteSpace(runId) || runId.Length > 160)
             throw new HubException("A valid Flow Run identifier is required.");
         var scope = CurrentScope(scopeRef);
-        await executionScopes.ValidateAsync(scope, Context.ConnectionAborted);
+        await executionScopes.ValidateReadAsync(scope, Context.ConnectionAborted);
         if (await runs.GetAsync(runId, scope, Context.ConnectionAborted) is null)
             throw new HubException("The Flow Run was not found in the requested execution scope.");
         await Groups.AddToGroupAsync(Context.ConnectionId, Group(scope.ScopeRef, runId), Context.ConnectionAborted);
@@ -39,8 +40,12 @@ public sealed class FlowRunHub(ICurrentRequestContext requestContext, FlowRunSer
     internal static string Group(WorkspaceId workspaceId, string runId) => Group(ResourceScopeRef.Workspace(workspaceId.Value), runId);
 }
 
-public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub) : IFlowRunEventSink
+public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub, IFlowRepository repository) : IFlowRunEventSink
 {
-    public Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken) =>
-        hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
+    public async Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken)
+    {
+        if (runEvent.Payload is not null && await FlowRunService.IsProtectedEventAsync(repository, runEvent, cancellationToken))
+            runEvent = runEvent with { Payload = null };
+        await hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
+    }
 }

@@ -1,5 +1,4 @@
 using Agentstration.Agents;
-using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -9,7 +8,9 @@ using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.ConnectedServices;
+using Agentstration.Infrastructure.DataSources;
 using Agentstration.Infrastructure.Flows;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
@@ -21,6 +22,8 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Stores;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Microsoft.Extensions.Configuration;
@@ -36,23 +39,50 @@ public sealed class RegistrationContractTests
     public void InfrastructureDescriptorsHaveExplicitCardinalityAndLifetimes()
     {
         var services = CreateServices("Deterministic", false);
+        Type[] graphContributors =
+        [
+            typeof(AgentSystemGraphContributor),
+            typeof(Agentstration.Infrastructure.SystemGraph.AgentInformationGraphContributor),
+            typeof(Agentstration.Systems.SystemModelGraphContributor),
+            typeof(Agentstration.ConnectedServices.ConnectedServiceSystemGraphContributor),
+            typeof(Agentstration.DataSources.DataSourceSystemGraphContributor),
+            typeof(Agentstration.Extensions.ExtensionSystemGraphContributor),
+            typeof(FlowSystemGraphContributor),
+            typeof(Agentstration.Functions.FunctionSystemGraphContributor),
+            typeof(Agentstration.Knowledge.KnowledgeSystemGraphContributor),
+            typeof(ModelSystemGraphContributor),
+            typeof(Agentstration.Schemas.SchemaSystemGraphContributor),
+            typeof(Agentstration.Storage.StorageSystemGraphContributor),
+            typeof(StoreSystemGraphContributor),
+            typeof(ToolSystemGraphContributor),
+            typeof(Agentstration.Triggers.TriggerSystemGraphContributor)
+        ];
+        CollectionAssert.AreEquivalent(graphContributors, services
+            .Where(descriptor => descriptor.ServiceType == typeof(ISystemGraphContributor))
+            .Select(descriptor => descriptor.ImplementationType).ToArray());
         var contributions = new Dictionary<Type, (int Count, ServiceLifetime Lifetime)>
         {
+            [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsService)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsAccess)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsEvidenceReader)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = (1, ServiceLifetime.Singleton),
+            [typeof(ISystemGraphContributor)] = (graphContributors.Length, ServiceLifetime.Singleton),
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (34, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (38, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
-            [typeof(IPackResourceHandler)] = (12, ServiceLifetime.Singleton),
+            [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (57, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (57, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (63, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (63, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -69,6 +99,11 @@ public sealed class RegistrationContractTests
                 $"Duplicate contribution for {contract.FullName}.");
         }
 
+        Assert.HasCount(1, services.Where(d => d.ServiceType == typeof(IInternalMcpToolDefinitionProvider)
+            && d.ImplementationType == typeof(SnapshotQueryToolDefinitionProvider)).ToArray());
+        Assert.HasCount(1, services.Where(d => d.ServiceType == typeof(IInternalMcpToolHandler)
+            && d.ImplementationType == typeof(SnapshotQueryMcpTool)).ToArray());
+
         var accidentalDuplicates = services
             .Where(descriptor => descriptor.ServiceType.Namespace?.StartsWith("Agentstration", StringComparison.Ordinal) == true)
             .GroupBy(descriptor => descriptor.ServiceType)
@@ -76,15 +111,26 @@ public sealed class RegistrationContractTests
             .Select(group => $"{group.Key.FullName}: {group.Count()}")
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
+        var bootstrapHandlers = services.Where(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)).ToArray();
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(ProjectionBootstrapResourceHandler)));
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreProducerBootstrapResourceHandler)));
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreToolActivationBootstrapHandler)));
+        Assert.AreEqual(ServiceLifetime.Scoped,
+            services.Single(descriptor => descriptor.ServiceType == typeof(AgentBootstrapInformationBindings)).Lifetime);
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
         AssertSingleton<DataMaterializationService>(services);
         AssertSingleton<DataMaterializationBindingService>(services);
+        AssertSingleton<KnowledgeAcquireTool>(services, typeof(KnowledgeAcquireTool));
         AssertSingleton<IDataMaterializationSamples>(services);
         AssertSingleton<ConnectedServiceBoundValues>(services);
         AssertSingleton<ICurrentRequestContext>(services);
         AssertSingleton<IRequestContextScopeFactory>(services);
         AssertSingleton<TimeProvider>(services);
+        AssertSingleton<ISystemGraphQueryService>(services);
+        AssertSingleton<ISystemGraphImpactService>(services);
+        AssertSingleton<ISystemGraphAuthorization>(services);
+        AssertSingleton<ISystemGraphReadScope>(services);
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));
         Assert.AreEqual("Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService", frameworkHost.ImplementationType?.FullName);
         Assert.AreEqual(ServiceLifetime.Singleton, frameworkHost.Lifetime);
@@ -161,6 +207,10 @@ public sealed class RegistrationContractTests
         services.AddSingleton<TimeProvider>(clock);
         services.AddAgentstration(Path.GetTempPath(), enableHostedServices: false);
         AssertSingleton<TimeProvider>(services);
+        AssertSingleton<ISystemGraphQueryService>(services);
+        AssertSingleton<ISystemGraphImpactService>(services);
+        AssertSingleton<ISystemGraphAuthorization>(services);
+        AssertSingleton<ISystemGraphReadScope>(services);
         Assert.AreSame(clock, services.Single(descriptor => descriptor.ServiceType == typeof(TimeProvider)).ImplementationInstance);
     }
 

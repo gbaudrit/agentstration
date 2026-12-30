@@ -7,7 +7,7 @@ public sealed record KnowledgePublishedOutput(IReadOnlyList<KnowledgeSnapshotArt
 
 public interface IKnowledgeOutputPublisher
 {
-    Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+    Task<KnowledgePublishedOutput> PublishAsync(ProjectionResource source,
         KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
         IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken);
 }

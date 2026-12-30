@@ -53,7 +53,7 @@ internal sealed class FlowDocument
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
+public sealed partial class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
 {
     private const string DefinitionKind = "definition";
     private const string VersionKind = "version";
@@ -62,13 +62,14 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     private const string RunEventKind = "runEvent";
     private const string InputRequestKind = "inputRequest";
     private const string ToolResponseKind = "toolResponse";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await context.Database.CanConnectAsync(cancellationToken)) throw new InvalidOperationException("The PostgreSQL Flow store is not accessible.");
         await MigrateLegacyDefinitionScopesAsync(context, cancellationToken);
+        await MinimizeLegacyAgentAdoptionReceiptsAsync(context, cancellationToken);
     }
 
     public async Task<StoredFlow> CreateAsync(FlowResource definition, CancellationToken cancellationToken)
@@ -149,11 +150,9 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
             ?? throw new FlowNotFoundException(id);
         if (expectedETag is not null && !string.Equals(definition.ETag, expectedETag, StringComparison.Ordinal))
             throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var removable = await context.Documents.Where(value =>
-            value.Key.StartsWith(flowPrefix)
-            && (value.Kind == DefinitionKind || value.Kind == VersionKind)).ToArrayAsync(cancellationToken);
-        context.Documents.RemoveRange(removable);
+        var versions = await VersionDocuments(context, scopeRef, id).ToArrayAsync(cancellationToken);
+        context.Documents.RemoveRange(versions);
+        context.Documents.Remove(definition);
         await SaveUpdateAsync(context, cancellationToken);
     }
 
@@ -177,11 +176,26 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     public async Task<IReadOnlyList<StoredFlowVersion>> ListVersionsExactAsync(ResourceScopeRef scopeRef, FlowId id, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var documents = await context.Documents.AsNoTracking().Where(value => value.Key.StartsWith(flowPrefix) && value.Kind == VersionKind)
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
             .OrderBy(value => value.Version).ToArrayAsync(cancellationToken);
         return documents.Select(ToVersion).ToArray();
     }
+
+    public async Task<FlowVersionPage> ListVersionsPageExactAsync(ResourceScopeRef scopeRef, FlowId id,
+        int skip, int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(skip);
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        take = Math.Min(take, 200);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
+            .OrderBy(value => value.Version).Skip(skip).Take(take + 1).ToArrayAsync(cancellationToken);
+        return new(documents.Take(take).Select(ToVersion).ToArray(), documents.Length > take);
+    }
+
+    private static IQueryable<FlowDocument> VersionDocuments(FlowDbContext context, ResourceScopeRef scopeRef, FlowId id) =>
+        context.Documents.Where(value => value.ScopeRef == scopeRef.Value && value.Namespace == id.Namespace.Value
+            && value.Kind == VersionKind && value.FlowId == id.Value);
 
     public async Task<StoredFlowRun> CreateRunAsync(FlowRun run, CancellationToken cancellationToken)
     {
@@ -192,6 +206,11 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         document.PrincipalId = run.Scope.PrincipalId;
         document.Status = run.Status;
         context.Documents.Add(document);
+        // An event may have arrived before its Run. Preserve its sequence and observations.
+        var headerKey = MetricKey(run.ExecutionScopeRef, run.Id, ExecutionMetricCursor.Header);
+        if (!await context.Documents.AnyAsync(value => value.Key == headerKey, cancellationToken))
+            context.Documents.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
+                new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
         await SaveCreateAsync(context, cancellationToken);
         return new StoredFlowRun(run, document.ETag, now);
     }
@@ -274,6 +293,63 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         }).ToArray();
     }
 
+    public async Task<FlowRunPage> ListRunsByAgentBindingAsync(FlowRunAgentBindingQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.AgentUid == Guid.Empty || query.Take is < 1 or > 100)
+            throw new ArgumentException("A bounded attested Agent identity is required.", nameof(query));
+        var scope = query.Invocation;
+        var uid = query.AgentUid.ToString("D");
+        var revision = query.RevisionUid?.ToString("D") ?? "";
+        var generation = query.Generation?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        var hash = query.DefinitionHash ?? "";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.Documents.FromSqlInterpolated($"""
+            SELECT * FROM "flow"."FlowResources"
+            WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "Kind" = 'run'
+              AND "TenantId" = {scope.TenantId} AND "PrincipalId" = {scope.PrincipalId}
+              AND COALESCE(jsonb_extract_path_text("Payload"::jsonb, 'scope', 'logicalScopeRef'), "ScopeRef") = {scope.AccessScopeRef.Value}
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof("Payload"::jsonb -> 'runtimeBindings') = 'array' THEN "Payload"::jsonb -> 'runtimeBindings' ELSE '[]'::jsonb END) AS binding(value)
+                WHERE jsonb_extract_path_text(binding.value::jsonb, 'agentUid') = {uid}
+                  AND jsonb_extract_path_text(binding.value::jsonb, 'agentScopeRef') = {query.AgentOwner.Value}
+                  AND COALESCE(jsonb_extract_path_text(binding.value::jsonb, 'agentNamespace'), 'default') = {query.AgentNamespace.Value}
+                  AND LENGTH(jsonb_extract_path_text(binding.value::jsonb, 'participantId')) BETWEEN 1 AND 160
+                  AND jsonb_extract_path_text(binding.value::jsonb, 'revisionUid') IS NOT NULL AND jsonb_extract_path_text(binding.value::jsonb, 'revisionUid') <> '00000000-0000-0000-0000-000000000000'
+                  AND ({revision} = '' OR jsonb_extract_path_text(binding.value::jsonb, 'revisionUid') = {revision})
+                  AND ({generation} = '' OR jsonb_extract_path_text(binding.value::jsonb, 'agentGeneration') = {generation})
+                  AND ({hash} = '' OR jsonb_extract_path_text(binding.value::jsonb, 'definitionHash') = {hash}))
+              AND ("UpdatedAt" >= {query.WindowStart} OR "Status" NOT IN ({(int)FlowRunStatus.Succeeded},{(int)FlowRunStatus.Failed},{(int)FlowRunStatus.Cancelled},{(int)FlowRunStatus.TimedOut}))
+            ORDER BY "UpdatedAt" DESC, "Key" DESC LIMIT {query.Take + 1}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return new(documents.Take(query.Take).Select(ToRun).ToArray(), documents.Length > query.Take);
+    }
+
+    public async Task<FlowRunPage> ListRunsByIdentityAsync(FlowRunIdentityQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ResourceUid == Guid.Empty || query.Take is < 1 or > 200)
+            throw new ArgumentException("A bounded exact Flow identity is required.", nameof(query));
+        var scope = query.Invocation;
+        var uid = query.ResourceUid.ToString("D");
+        var version = query.Version ?? "";
+        var hash = query.DefinitionHash ?? "";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.Documents.FromSqlInterpolated($"""
+            SELECT * FROM "flow"."FlowResources"
+            WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "Kind" = 'run'
+              AND "TenantId" = {scope.TenantId} AND "PrincipalId" = {scope.PrincipalId}
+              AND "Namespace" = {query.Namespace.Value}
+              AND jsonb_extract_path_text("Payload"::jsonb, 'definitionSnapshot', 'scopeRef') = {query.DefinitionOwner.Value}
+              AND jsonb_extract_path_text("Payload"::jsonb, 'definitionSnapshot', 'resourceUid') = {uid}
+              AND ({version} = '' OR "Version" = {version})
+              AND COALESCE(jsonb_extract_path_text("Payload"::jsonb, 'scope', 'logicalScopeRef'), "ScopeRef") = {scope.AccessScopeRef.Value}
+              AND ({hash} = '' OR jsonb_extract_path_text("Payload"::jsonb, 'definitionSnapshot', 'definitionHash') = {hash})
+              AND ("UpdatedAt" >= {query.WindowStart} OR "Status" NOT IN ({(int)FlowRunStatus.Succeeded},{(int)FlowRunStatus.Failed},{(int)FlowRunStatus.Cancelled},{(int)FlowRunStatus.TimedOut}))
+            ORDER BY "UpdatedAt" DESC, "Key" DESC LIMIT {query.Take + 1}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return new(documents.Take(query.Take).Select(ToRun).ToArray(), documents.Length > query.Take);
+    }
+
     public async Task<IReadOnlyList<FlowRunKey>> ListRunKeysAsync(int skip, int take, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
@@ -308,7 +384,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         var documents = await context.Documents.Where(value =>
             value.ScopeRef == executionScopeRef.Value
             && (value.Key == RunKey(executionScopeRef, runId)
-                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == InputRequestKind || value.Kind == ToolResponseKind))))
+                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == ExecutionMetricCursor.Kind || value.Kind == InputRequestKind || value.Kind == ToolResponseKind))))
             .ToArrayAsync(cancellationToken);
         var run = documents.SingleOrDefault(value => value.Kind == RunKind)
             ?? throw new FlowRunNotFoundException(runId);
@@ -404,11 +480,53 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         var owner = await GetRunExactAsync(runEvent.ScopeRef, runEvent.RunId, cancellationToken);
         runEvent = runEvent with { TransientPayloads = owner?.Value.TransientPayloads == true };
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var existing = await context.Documents.AsNoTracking().Where(value => value.ScopeRef == runEvent.ScopeRef.Value && value.Kind == RunEventKind && value.FlowId == runEvent.RunId).CountAsync(cancellationToken);
-        var sequenced = runEvent with { Sequence = existing + 1 };
+        var key = MetricKey(runEvent.ScopeRef, runEvent.RunId, ExecutionMetricCursor.Header);
+        var header = await context.Documents.SingleOrDefaultAsync(value => value.Key == key, cancellationToken);
+        // Some callers append standalone events before the owning Run exists.
+        if (header is null && owner is null)
+        {
+            header = MetricDocument(runEvent.ScopeRef, runEvent.RunId, runEvent.Timestamp,
+                new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize()));
+            context.Documents.Add(header);
+        }
+        if (header is null) throw new FlowConcurrencyException("Missing Flow metric cursor.");
+        var cursor = ExecutionMetricCursor.Parse(header.Payload);
+        var sequenced = runEvent with { Sequence = checked(++cursor.Sequence) };
+        if (FlowRunUsageMetrics.Record(cursor, sequenced) is { } row)
+            context.Documents.Add(MetricDocument(runEvent.ScopeRef, runEvent.RunId, runEvent.Timestamp, row));
+        header.Payload = cursor.Serialize();
+        header.ETag = NewETag();
         context.Documents.Add(Document(runEvent.ScopeRef, RunEventKey(runEvent.ScopeRef, runEvent.RunId, sequenced.Sequence), RunEventKind, new FlowId(runEvent.RunId), sequenced.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), sequenced, runEvent.Timestamp));
         await SaveCreateAsync(context, cancellationToken);
         return sequenced;
+    }
+
+    private static string MetricKey(ResourceScopeRef scope, string runId, string ordinal) =>
+        $"scope:{scope.Value}:metrics:{runId}:{ordinal}";
+
+    private static FlowDocument MetricDocument(ResourceScopeRef scope, string runId, DateTimeOffset timestamp,
+        ExecutionMetricRow row) => new()
+        {
+            WorkspaceId = scope.Kind == ResourceScopeKind.Workspace ? scope.TargetId!.Value : Guid.Empty,
+            ScopeRef = scope.Value,
+            FlowId = runId,
+            Key = MetricKey(scope, runId, row.Key),
+            Kind = ExecutionMetricCursor.Kind,
+            Version = row.Key,
+            Payload = row.Payload,
+            ETag = NewETag(),
+            UpdatedAt = timestamp
+        };
+
+    public async Task<ExecutionMetricProjection<FlowRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef,
+        string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = context.Documents.AsNoTracking().Where(value => value.ScopeRef == scopeRef.Value
+            && value.Namespace == ResourceNamespace.DefaultValue && value.Kind == ExecutionMetricCursor.Kind && value.FlowId == runId)
+            .OrderBy(value => value.Version).Select(value => new ExecutionMetricRow(value.Version!, value.Payload));
+        return await ExecutionMetricCursor.ReadAsync<FlowRunEvent>(rows.AsAsyncEnumerable(),
+            entry => entry.ScopeRef == scopeRef && entry.RunId == runId ? entry.Sequence : 0, cancellationToken);
     }
 
     public async Task<IReadOnlyList<FlowRunEvent>> ListRunEventsExactAsync(ResourceScopeRef executionScopeRef, string runId, long afterSequence, CancellationToken cancellationToken)
@@ -416,6 +534,21 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var documents = await context.Documents.AsNoTracking().Where(value => value.ScopeRef == executionScopeRef.Value && value.Kind == RunEventKind && value.FlowId == runId).OrderBy(value => value.Key).ToArrayAsync(cancellationToken);
         return documents.Select(document => Deserialize<FlowRunEvent>(document)).Where(runEvent => runEvent.Sequence > afterSequence).ToArray();
+    }
+
+    public async Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,
+        long afterSequence, int take, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var limit = Math.Clamp(take, 1, 1000);
+        // Event versions store the sequence, including rows with legacy key prefixes.
+        var documents = await context.Documents.FromSql($"""
+            SELECT * FROM flow."FlowResources"
+            WHERE "ScopeRef" = {executionScopeRef.Value} AND "Kind" = {RunEventKind} AND "FlowId" = {runId}
+                AND CASE WHEN "Kind" = {RunEventKind} THEN CAST("Version" AS bigint) END > {afterSequence}
+            ORDER BY CAST("Version" AS bigint) LIMIT {limit}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize<FlowRunEvent>).ToArray();
     }
 
     public async Task<StoredInputRequest> CreateInputRequestAsync(InputRequest request, CancellationToken cancellationToken)

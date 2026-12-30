@@ -10,6 +10,36 @@ namespace Agentstration.Web.Tests;
 public sealed class StructuredSelectionPickerTests
 {
     [TestMethod]
+    public void OffersBothCollectionsAndTheirEnclosingObjectWithoutGuessing()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","required":["chapters","appendices"],"properties":{
+                "chapters":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}}}},
+                "appendices":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}
+            }}
+            """);
+        var choices = JsonSchemaConverter.Recommend(schema, new(JsonSchemaConverter.Draft202012));
+        Assert.IsNull(choices.Recommended);
+        StructuralSelection? selection = null;
+        var rendered = context.Render<StructuredSelectionPicker>(parameters => parameters
+            .Add(view => view.Schema, schema)
+            .Add(view => view.Candidates, choices.Candidates)
+            .Add(view => view.ValueChanged, value => selection = value));
+        var picker = rendered.Find("[data-testid='structured-materialization-node']");
+        CollectionAssert.AreEquivalent(new[] { "", "/chapters", "/appendices" },
+            picker.QuerySelectorAll("option:not([disabled])").Select(option => option.GetAttribute("value")!).ToArray());
+        foreach (var path in new[] { "/chapters", "/appendices", "" })
+        {
+            picker.Change(path);
+            Assert.AreEqual(choices.Candidates.Single(item => item.Selection.SourcePointer == path).Selection, selection);
+            rendered.Render(parameters => parameters.Add(view => view.Value, selection));
+        }
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Root object")]
     [DataRow("fr-FR", "Objet racine")]
     public void SelectsNestedFieldsFromACollectionAndDropsUnselectedSiblings(string culture, string rootLabel)

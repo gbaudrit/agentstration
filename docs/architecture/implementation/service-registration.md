@@ -13,7 +13,7 @@ Each row assigns the **complete registration body** of its methods, including al
 | `Foundation` | `AddAgentstrationFoundation` | Clock, bootstrap fallback, shared request/trigger context and aliases, resource reference/scope services, GenAI fallback options/handler, Management events. |
 | `Ai` | `AddAgentstrationAi` | AI options and mutually exclusive deterministic or OpenAI-compatible fallback client; Managed mode delegates resolution to Model Providers. |
 | `Storage` | `AddAgentstrationStorage` | Storage selection/options, initialization coordinator, Workspace provisioning aliases, initializer and one provider's control, Resource Planning, Runtime, Work and Flow stores. |
-| `StorageResources` | `AddStorageResources` (called by `AddAgentstrationStorage`) | Storage type/resource services, neutral resolver/content gateway, pure local definition validation, AEP type provisioning, protected invocation, local backend and idempotent defaults. Artifact composition registers the exact-receipt usage provider and durable adapter alias. |
+| `StorageResources` | `AddStorageResources` (called by `AddAgentstrationStorage`) | Storage type/resource services, neutral resolver/content gateway, pure local definition validation, AEP type provisioning, protected invocation, local backend and idempotent defaults. Store profile resolution, allocation, producer refresh, retirement, execution leases and bound Tool invocation use this group. Artifact composition registers the exact-receipt usage provider and durable adapter alias. |
 | `Security` | `AddAgentstrationSecurity` | Master key/Vault providers, resource identity/access policies, Parameters, Secrets/capabilities, Principal/topology provisioning, authorization, administrator/external-identity lifecycle, auditing, membership/preferences/PAT services. |
 | `Bootstrap` | `AddAgentstrationBootstrapHandlers` | Scoped declarative resource handlers, including StorageType and Storage; local-account/administrator handling stays in Identity. |
 | `ResourcePlanning` | `AddAgentstrationResourcePlanning` | Plan validation/materialization/options/state reader, Plan/ChangeSet services and canonical validation/application adapters. |
@@ -27,7 +27,7 @@ Each row assigns the **complete registration body** of its methods, including al
 | `Artifacts` | `AddAgentstrationArtifacts` | Artifact filesystems, staging executor, management/materialization, built-in provisioners, cleanup options and optional worker. |
 | `WorkPlane` | `AddAgentstrationWorkPlane` | Execution gateway/queue aliases, Work/Workplace lifecycle/projections/discovery/operations, Task deletion, Entries/Dashboards, concrete Entry deletion guard and its resource-guard alias, and Flow input projection/response. |
 | `InternalTools` | `AddAgentstrationInternalTools` | Notification Tool, documentation catalog, all explicit diagnostics/time/planning/artifact/acquisition/retrieval Tool contributions, projection and lazy collection. `AddInternalTool<TTool>` owns each concrete Tool and its definition/handler aliases. |
-| `DataAndKnowledge` | `AddAgentstrationDataAndKnowledge` | Data Source profiles/discovery/targets/acquisition, HTTP fetcher, Knowledge management/projection/retrieval/Snapshots/exposure, Flow/artifact adapters, AEP bundle installer and optional recovery worker. |
+| `DataAndKnowledge` | `AddAgentstrationDataAndKnowledge` | Data Source profiles/discovery/targets/acquisition, HTTP fetcher, Knowledge release and binding services, Runtime Knowledge admission, Projection and retrieval, Snapshot Query service and publication gateway, Flow/artifact adapters, AEP bundle installer and optional recovery worker. |
 | `FlowPlane` | `AddAgentstrationFlowPlane` | Scope/discovery/Agent/Tool resolution, guards/retention, Run queue/cancellation/scope/accessor, root submission, default sink, expression parser aliases, validation/artifact capture/drafts/Runs. |
 
 `AgentstrationCompositionOptions` groups the data directory, AI/storage choices, optional per-plane SQLite connection strings, hosting toggle, Source verification/transport limits and Worker lease/dispatch options. The compatibility overload maps its existing arguments to this object. `AgentstrationCompositionContext` validates and selects storage before mutation; registration performs no initialization, bootstrap or discovery.
@@ -148,3 +148,54 @@ Descriptor tests inspect service type, lifetime, selection and cardinality befor
 ## Additional startup configuration
 
 The authoritative host loads and validates the frozen additional-settings selection before diagnostics/options/service composition. Core and selected GUID Bootstrap applications then reuse the existing fenced phases and catalogue validation with independent directory references. See [ADR-0274](../../decisions/0274-additional-settings-compose-independent-startup-bootstrap.md).
+
+## SystemGraph metadata projection
+
+`Infrastructure/Composition/SystemGraphServiceCollectionExtensions.cs` registers
+one singleton `ISystemGraphContributor` for each of the fifteen
+[contributor families](../data/system-graph.md#family-coverage). The
+`agent-information` adapter in Infrastructure adds configured Knowledge and
+private Store bindings to the Agent nodes supplied by `agents`. The same
+composition method registers the metadata read scope and the adapter for
+current RBAC, Discover and Use checks. Inventory and impact
+interfaces share one singleton query service and its validated observations.
+The same singleton implements `ISystemGraphStreamService` for finite provisional
+NDJSON exploration; strict observation/cursor contracts remain separate.
+`SystemGraph.Contracts` owns neutral projection/contributor contracts;
+`SystemGraph` owns rebuilding, bounded authorized pagination, reverse paths and comparisons;
+`SystemGraph.Api` maps read-only inventory/stream/impact/changes/coverage endpoints through the aggregator.
+`Systems` owns logical grouping commands and its contributor, composed as a singleton
+with the resource store, scope operations and current authorization. `Systems.Api`
+maps its scoped command surface. Console hosts register `SystemExplorerApiClient`;
+the optional `Web.SystemExplorer` island has no application authority. Both hosts
+also expose the scoped `ISystemGraphStreamClient` alias of that same client for
+`ResourceRelations`; actor context and authenticated HTTP delegation are retained.
+There is no graph database or hosted collector.
+See [Semantic SystemGraph](../data/system-graph.md) and ADR-0351, ADR-0352 and ADR-0353.
+
+`AddAgentstrationSystemGraph` registers the singleton `ReconciliationPreviewService`
+and exposes the same instance as `IReconciliationPreviewService`. Preview reads
+authorized graph and family evidence. The separate `IReconciliationExecutionService`
+coordinates confirmed actions through the Infrastructure adapter
+`IReconciliationExecutionFamilies`. The selected SQLite or PostgreSQL planning
+store supplies `IReconciliationExecutionStore` for durable operation checkpoints.
+Families own publication and action receipts. `Reconciliation.Api` maps review,
+execution and recovery routes. Both Console hosts register `ReconciliationApiClient`.
+See [Selected reconciliation review](../data/system-graph.md#selected-reconciliation-review).
+
+SystemOperations adds singleton read-model, current-authorization and family-evidence
+ports in the same composition entry point. Its core depends only on neutral
+SystemGraph/operational contracts; Infrastructure owns Runtime/Flow/Work/resource
+adapters. SystemOperations.Api owns its HTTP endpoint, bounded private SignalR hub
+and subscription quotas. Both Console hosts register SystemOperationsClient using
+their existing authenticated realtime configurator. The standalone host registers
+the optional bounded-dimension meter/activity source. No collector, operational
+database or new hosted worker is introduced. See ADR-0355.
+
+
+SystemFlowBindingReader is a singleton Infrastructure adapter composed with the
+existing FlowRunService and IRuntimeWorkerAssignmentStore. It reads exact attested
+Agent bindings after family-owned actor/scope filters and projects only native
+turn/step/attempt/session coordinates. It never calls the execution-material
+resolver or the general materializing Agent-instance observer. The neutral core
+keeps these associations separate from direct-run aggregation.

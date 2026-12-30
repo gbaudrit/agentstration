@@ -36,11 +36,11 @@ public sealed partial class DataSourceDatasetTests
                 artifacts = new[] { new { artifactId = "unicode-document", kind = "inline",
                 disposition = "publishable", mediaType = "text/plain", contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) } }
             }));
-        var management = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var management = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var source = await management.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "native-access" },
             ScopeRef = Owner,
             Definition = new()
@@ -54,7 +54,7 @@ public sealed partial class DataSourceDatasetTests
             }
         }, default);
         Assert.IsNull(source.Value.Composition!.RetrievalFlow);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
@@ -180,9 +180,9 @@ public sealed partial class DataSourceDatasetTests
 
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        using var inspected = await client.PostAsJsonAsync($"/api/knowledgesources/{id.Value}/content/status?scopeRef=/instance", new KnowledgeStatusRequest(first));
+        using var inspected = await client.PostAsJsonAsync($"/api/projections/{id.Value}/content/status?scopeRef=/instance", new KnowledgeStatusRequest(first));
         Assert.AreEqual(HttpStatusCode.OK, inspected.StatusCode, await inspected.Content.ReadAsStringAsync());
-        using var exposed = await client.PostAsJsonAsync($"/api/knowledgesources/{id.Value}/tool-exposure?scopeRef=/instance", new PublishKnowledgeSourceToolExposureRequest());
+        using var exposed = await client.PostAsJsonAsync($"/api/projections/{id.Value}/tool-exposure?scopeRef=/instance", new PublishKnowledgeSourceToolExposureRequest());
         Assert.AreEqual(HttpStatusCode.Created, exposed.StatusCode, await exposed.Content.ReadAsStringAsync());
         var exposure = (await exposed.Content.ReadFromJsonAsync<KnowledgeSourceToolExposureResource>())!;
         Assert.HasCount(5, exposure.Operations);

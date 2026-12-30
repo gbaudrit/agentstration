@@ -108,7 +108,8 @@
   <data name="Diagnostic.bootstrap_reference_invalid" xml:space="preserve"><value>Check the typed resource reference and required name/version/output.</value></data>
   <data name="Diagnostic.bootstrap_reference_kind_invalid" xml:space="preserve"><value>The referenced resource kind is incompatible with this field.</value></data>
   <data name="Diagnostic.bootstrap_reference_not_available" xml:space="preserve"><value>This exact dependency is unavailable or was not declared earlier.</value></data>
-  <data name="Diagnostic.bootstrap_collection_not_unique" xml:space="preserve"><value>Select exactly one declared collection in the chosen Storage.</value></data>
+  <data name="Diagnostic.bootstrap_storage_collections_require_store" xml:space="preserve"><value>Remove collections from the Storage definition. Declare document collections on the Store.</value></data>
+  <data name="Diagnostic.bootstrap_dataset_collection_retired" xml:space="preserve"><value>Remove the obsolete collection selector. For structured output, select a Store, an adopted model and a mapping.</value></data>
   <data name="Diagnostic.bootstrap_collection_invalid" xml:space="preserve"><value>A collection name is required.</value></data>
   <data name="Diagnostic.bootstrap_dataset_invalid" xml:space="preserve"><value>The dataset requires a Storage, operation and structured acquisition parameters.</value></data>
   <data name="Diagnostic.bootstrap_storage_invalid" xml:space="preserve"><value>Storage configuration and envelope must be objects.</value></data>

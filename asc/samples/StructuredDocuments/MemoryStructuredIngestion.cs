@@ -61,7 +61,7 @@ public sealed partial class MemoryDocumentProvider
             var identity = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
             {
                 context.Store,
-                context.Selection.Target!.DataSpaceId,
+                context.Selection.Target!.StoreUid,
                 context.Selection.Target.EntitySetId,
                 input.PublicationId,
                 Ordinal = documents.Count

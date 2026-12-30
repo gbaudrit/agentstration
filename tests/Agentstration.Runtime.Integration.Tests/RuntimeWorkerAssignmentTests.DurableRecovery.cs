@@ -6,6 +6,42 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CompetingFlowEnqueuesJoinOnlyTheSameAdmissionWithoutReplacingTheClaim(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var scope = ResourceScopeRef.Workspace(Workspace.Value);
+        var tenant = Guid.NewGuid();
+        var deadline = fixture.Clock.GetUtcNow().AddMinutes(5);
+        Task<StoredRuntimeWorkerAssignment> EnqueueAsync(Guid tenantId, string digest = "sha256:flow",
+            ToolInvocationOwner? owner = null) =>
+            fixture.Service.CreateExactAsync(scope, tenantId, RuntimeAssignmentTargetKind.FlowRun, fixture.RunId,
+                "microsoft-agent-framework", "1.0", RuntimeExecutionMaterialVersions.V1, "flow-material", digest,
+                default, deadline, owner);
+
+        // Model two enqueues after the same miss. Recovery wins the insert and a Worker claims it
+        // before the original enqueue reaches the same unique target.
+        var recovery = await EnqueueAsync(tenant);
+        var claim = await fixture.ClaimRequiredAsync();
+        var claimed = await fixture.Assignments.GetExactAsync(scope, recovery.Value.Id, default);
+        Assert.IsNotNull(claimed);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        var joined = await EnqueueAsync(tenant);
+        Assert.AreEqual(recovery.Value.Id, joined.Value.Id);
+        Assert.AreEqual(claim.Ownership.AttemptId, joined.Value.CurrentAttempt?.Id);
+        Assert.AreEqual(claimed.ETag, joined.ETag);
+
+        await Assert.ThrowsAsync<RuntimeRunConcurrencyException>(() => EnqueueAsync(tenant, "sha256:different"));
+        await Assert.ThrowsAsync<RuntimeRunConcurrencyException>(() => EnqueueAsync(Guid.NewGuid()));
+        var owner = new ToolInvocationOwner(scope, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline);
+        await Assert.ThrowsAsync<RuntimeRunConcurrencyException>(() => EnqueueAsync(tenant, owner: owner));
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+        await fixture.Service.AuthorizeAsync(claim.Ownership, default);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task ExplicitDurableFlowRecoveryRetainsAssignmentAndFencesTheFailedOwner(bool leaseLost)

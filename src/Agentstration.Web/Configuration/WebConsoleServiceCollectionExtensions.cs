@@ -42,6 +42,7 @@ public static class WebConsoleServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
         services.Replace(ServiceDescriptor.Scoped<ICommandPaletteFallbackProvider, ConsoleEntryCommandFallbackProvider>());
         services.AddAgentstrationFlowDesigner();
+        services.AddScoped<PackInformationTargets>();
         services.AddScoped<PlatformDashboardService>();
         services.Replace(ServiceDescriptor.Scoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>()));
         services.AddScoped<IFlowDesignerBackend, FlowDesignerBackend>();
@@ -55,6 +56,7 @@ public static class WebConsoleServiceCollectionExtensions
         AgentstrationWebOptions configured)
     {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi);
+        AddClient<ExecutionComparisonApiClient, IExecutionComparisonApiClient>(services, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi);
         AddClient(services, CleanupApiClient.ManagementClient, configured.ManagementApi);
@@ -85,7 +87,12 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<ResourcePlansApiClient, IResourcePlansApiClient>(services, configured.ManagementApi);
         AddClient<ToolsApiClient, IToolsClient>(services, configured.ManagementApi);
         AddClient<ToolSetsApiClient, IToolSetsClient>(services, configured.ManagementApi);
+        AddClient<SystemExplorerApiClient, ISystemExplorerClient>(services, configured.ManagementApi);
+        services.Replace(ServiceDescriptor.Scoped<ISystemGraphStreamClient>(provider => (ISystemGraphStreamClient)provider.GetRequiredService<ISystemExplorerClient>()));
+        AddClient<SystemOperationsClient, ISystemOperationsClient>(services, configured.ManagementApi);
+        AddClient<ReconciliationApiClient, IReconciliationClient>(services, configured.ManagementApi);
         AddClient<KnowledgeSourcesApiClient, IKnowledgeSourcesClient>(services, configured.ManagementApi);
+        AddClient<KnowledgeDefinitionsApiClient, KnowledgeDefinitionsApiClient>(services, configured.ManagementApi);
         AddClient<DataSourcesApiClient, IDataSourcesClient>(services, configured.ManagementApi);
         AddClient<DataSourceProfilesApiClient, IDataSourceProfilesClient>(services, configured.ManagementApi);
         AddClient<ArtifactsApiClient, IArtifactsClient>(services, configured.ManagementApi);
@@ -96,13 +103,14 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<ConnectedServicesApiClient, IConnectedServicesClient>(services, configured.ManagementApi);
         AddClient<ConnectedServiceOperationsApiClient, IConnectedServiceOperationsClient>(services, configured.ManagementApi);
         services.AddScoped<SourceSampleSelectionState>();
+        services.AddScoped<ExecutionComparisonSelection>();
         AddClient<SourceAuthoringApiClient, ISourceAuthoringClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStoragesClient>(services, configured.ManagementApi);
         AddClient<TransformationFunctionsApiClient, ITransformationFunctionsClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi);
         AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi);
-        AddClient<DataSpacesApiClient, IDataSpacesClient>(services, configured.ManagementApi);
+        AddSensitiveClient<StoresApiClient, IStoresClient>(services, configured.ManagementApi);
         AddClient<DataMaterializationsApiClient, IDataMaterializationsClient>(services, configured.ManagementApi);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);

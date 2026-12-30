@@ -50,7 +50,22 @@ public sealed class ResourceRuntimeAgentResolver(
             || reference.DefinitionHash is { } definitionHash
                 && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
             throw new RuntimeAgentResolutionException("agent_reference_stale", "The Agent revision no longer matches the exact pinned identity.");
-        await ValidatePinnedDependenciesAsync(revision.Value.Definition, cancellationToken);
+        await ValidatePinnedDependenciesAsync(revision.Value.Definition, agent.Value.ScopeRef, cancellationToken);
+        RuntimeDeploymentReference? deployment = null;
+        if (reference.Deployment is { } requested)
+        {
+            var dataScope = requestContext.IsInitialized && requestContext.Current.WorkspaceId != Guid.Empty
+                ? ResourceScopeRef.Workspace(requestContext.Current.WorkspaceId) : CurrentConsumerScopeRef();
+            if (requestContext.AccessMode != ControlPlaneAccessMode.System && dataScope != requested.ScopeRef)
+                throw new RuntimeAgentResolutionException("agent_deployment_unavailable", "The deployment assignment is unavailable.");
+            var stored = await store.GetExactAsync<AgentDeployment>(new(requested.ScopeRef, requested.Namespace, AgentResourceKinds.AgentDeployment, requested.Name), cancellationToken);
+            var config = stored?.Value.Uid == requested.Uid ? stored.Value.Configurations.SingleOrDefault(value => value.Id == requested.ConfigurationId) : null;
+            if (config is null || config.AgentUid != agent.Value.Uid || config.RevisionUid != revision.Value.Uid
+                || config.RevisionOwner != revision.Value.ScopeRef || config.RevisionNamespace != revision.Value.Namespace
+                || config.RevisionName != revision.Value.Name || config.DefinitionHash != revision.Value.DefinitionHash)
+                throw new RuntimeAgentResolutionException("agent_deployment_unavailable", "The deployment assignment is unavailable.");
+            deployment = requested with { Name = stored!.Value.Name, ScopeRef = stored.Value.ScopeRef!.Value };
+        }
         var modelProfileNamespace = revision.Value.Definition.ModelProfileNamespace
             ?? (agent.Value.Generation == reference.Version
                 ? agent.Value.Definition.ModelProfile.Resolve(agent.Value.Namespace, ModelResourceKinds.ModelProfile).Namespace
@@ -71,13 +86,16 @@ public sealed class ResourceRuntimeAgentResolver(
             AgentNamespace = reference.Namespace,
             AgentScopeRef = agent.Value.ScopeRef,
             RevisionUid = revision.Value.Uid,
+            Deployment = deployment,
+            DefinitionHash = revision.Value.DefinitionHash,
             RuntimeProfileNamespace = revision.Value.Definition.RuntimeProfileNamespace,
             ModelProfileNamespace = modelProfileNamespace,
             ModelProfileScopeRef = revision.Value.Definition.ModelProfilePin?.ScopeRef
         };
     }
 
-    private async Task ValidatePinnedDependenciesAsync(ResolvedAgentDefinition definition, CancellationToken cancellationToken)
+    private async Task ValidatePinnedDependenciesAsync(ResolvedAgentDefinition definition,
+        ResourceScopeRef? agentScope, CancellationToken cancellationToken)
     {
         if (definition.ModelProfilePin is { } model)
         {
@@ -97,6 +115,9 @@ public sealed class ResourceRuntimeAgentResolver(
             await ValidatePinAsync<RuntimeProfileResource>(runtime, cancellationToken);
         foreach (var tool in definition.ToolPins)
             await ValidatePinAsync<ToolResource>(tool, cancellationToken);
+        // Direct references use grants to the Agent owner. Published ToolSet members
+        // are selected through the set, so account for each exact membership once.
+        var inherited = definition.ToolPins.Where(pin => pin.ScopeRef != agentScope).ToList();
         foreach (var assignment in definition.ToolSetAssignments)
         {
             var current = (await store.ListAllAsync<ToolSetVersionResource>(ToolResourceKinds.ToolSetVersion, cancellationToken))
@@ -107,6 +128,23 @@ public sealed class ResourceRuntimeAgentResolver(
                 || !string.Equals(current.Value.DefinitionHash, assignment.DefinitionHash, StringComparison.Ordinal))
                 throw new RuntimeAgentResolutionException("agent_dependency_stale",
                     $"Pinned ToolSet '{assignment.ToolSetNamespace}/{assignment.ToolSetName}:{assignment.Version}' is stale.");
+
+            if (inherited.Count == 0) continue;
+            foreach (var member in current.Value.Members)
+            {
+                if (assignment.Members.Contains(ToolResourceIdentity.CatalogId(member.ToolNamespace, member.ToolName),
+                    StringComparer.Ordinal))
+                    inherited.Remove(new(member.ToolUid, member.ToolScopeRef, member.ToolNamespace,
+                        ToolResourceKinds.Tool, member.ToolName, member.ToolGeneration));
+            }
+        }
+        foreach (var tool in inherited)
+        {
+            if (agentScope is not { } owner || !(await accessPolicies.EvaluateAsync(
+                new(tool.Uid, tool.ScopeRef, tool.Namespace, ToolResourceKinds.Tool, tool.Generation),
+                owner, ResourceAccessAction.Use, cancellationToken)).Allowed)
+                throw new RuntimeAgentResolutionException("agent_access_denied",
+                    "A pinned Tool is unavailable to the Agent.");
         }
     }
 
@@ -158,6 +196,8 @@ public static class RuntimeAgentDefinitionMapper
             value.Uid, value.Generation)).ToArray(),
         MiddlewareIds = definition.MiddlewareIds,
         ContextProviderIds = definition.ContextProviderIds,
+        KnowledgeRequirements = definition.Knowledge,
+        HasPrivateStores = definition.PrivateStores.Count > 0,
         Capabilities = definition.Capabilities,
         Handler = definition.Handler,
         DefinitionHash = definition.DefinitionHash

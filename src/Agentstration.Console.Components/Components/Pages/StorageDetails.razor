@@ -213,6 +213,6 @@
         @if (!usagesKnown) { <p>@T("Type.UsagesUnknown")</p> }
         else if (usages.Count == 0) { <p>@T("NoDependents")</p> }
         else { <ul class="resource-links">@foreach (var usage in usages) { var usageIdentity = StorageLinks.UsageIdentity(usage); <li><CollectionIdentity DisplayName="@usage.DisplayName" Namespace="@usageIdentity.Namespace" Name="@usage.Name" Href="@UsageUrl(usage)" IconName="layers"><IconBadges>@if (usageIdentity.ScopeRef is { } usageScope) { <ResourceScopeBadge ScopeRef="usageScope" IconOnly /> }</IconBadges><Badges><span>@usage.Kind</span></Badges></CollectionIdentity></li> }</ul> }
-        <nav class="management-links" aria-label="@T("RelatedJourneys")"><a href="@ResourceOwnershipContext.PreserveNavigation("/data-sources", Services)">@T("DataSources")</a><a href="@ResourceOwnershipContext.PreserveNavigation("/knowledge-sources", Services)">@T("KnowledgeSources")</a></nav>
+        <nav class="management-links" aria-label="@T("RelatedJourneys")"><a href="@ResourceOwnershipContext.PreserveNavigation("/data-sources", Services)">@T("DataSources")</a><a href="@ResourceOwnershipContext.PreserveNavigation("/data-projections", Services)">@T("KnowledgeSources")</a></nav>
     </FormSection>;
 }

@@ -220,10 +220,9 @@ export class FlowDesignerPage {
   }
 
   public async selectStep(displayName: string): Promise<void> {
-    await expect(async () => {
-      await this.node(displayName).locator('.flow-node-settings').click();
-      await expect(this.page.getByTestId(TestIds.flowObservability.stepDisplayName)).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
+    // A native dialog can already cover the trigger while Blazor finishes rendering the field.
+    await this.node(displayName).locator('.flow-node-settings').click();
+    await expect(this.page.getByTestId(TestIds.flowObservability.stepDisplayName)).toBeVisible({ timeout: 20_000 });
   }
 
   public async expectTextSelectionKeepsStepSettingsOpen(): Promise<void> {
@@ -241,9 +240,11 @@ export class FlowDesignerPage {
 
   public async useFlowCallVersion(strategy: 'Active' | 'Exact', version?: string): Promise<void> {
     if (!await this.page.locator('.step-settings-dialog').isVisible()) {
-      await this.page.getByTestId('configure-selected-step').click();
+      // Closing gear-triggered settings restores canvas focus and dismisses the compact drawer.
+      await this.ensureInspectorVisible();
+      await this.page.getByTestId(TestIds.sourcePolicies.configureStep).click();
     }
-    await this.page.getByTestId('step-settings-tab-configuration').click();
+    await this.page.getByTestId(TestIds.flowObservability.stepSettingsConfigurationTab).click();
     await this.page.getByTestId(TestIds.flowObservability.flowCallVersionStrategy).selectOption(strategy);
     if (strategy === 'Exact') {
       const versionSelect = this.page.getByTestId(TestIds.flowObservability.flowCallExactVersion);
@@ -265,11 +266,11 @@ export class FlowDesignerPage {
     // request overlap the first field change can reapply the initial "Output" projection.
     await this.save();
     await this.expectAutosaved();
-    await this.page.getByTestId('configure-selected-step').click();
+    await this.page.getByTestId(TestIds.sourcePolicies.configureStep).click();
     await expect(this.page.getByTestId(TestIds.flowObservability.stepDisplayName)).toHaveValue('Output');
     await this.changeField(TestIds.flowObservability.stepDisplayName, output.displayName);
     await this.changeField(TestIds.flowObservability.stepName, output.name);
-    await this.page.getByTestId('step-settings-tab-configuration').click();
+    await this.page.getByTestId(TestIds.flowObservability.stepSettingsConfigurationTab).click();
     await this.page.getByTestId(TestIds.flowObservability.outputOutcome).selectOption(output.outcome);
     if (output.outcome === 'Error') {
       if (output.code) await this.changeField(TestIds.flowObservability.outputErrorCode, output.code);
@@ -353,6 +354,7 @@ export class FlowDesignerPage {
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionFrom)).toHaveValue(from);
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionEvent)).toHaveValue(event);
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionTo)).toHaveValue(to);
+    await expect(this.page.getByTestId(TestIds.flowObservability.transitionTargetInput)).toHaveValue('input');
     await expect(this.page.locator('.transition-editor input[readonly]').first()).toHaveValue(id);
   }
 
