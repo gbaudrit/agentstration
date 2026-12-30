@@ -1,13 +1,22 @@
 using System.IO.Compression;
 using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
+using Agentstration.Web.Hosting;
+using Agentstration.Work.Storage.Abstractions;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Moq;
 using static Agentstration.TestFixtures.PackArchiveFixtures;
 
@@ -16,6 +25,90 @@ namespace Agentstration.Infrastructure.Tests;
 [TestClass]
 public sealed class PackProfileCatalogTests
 {
+    [TestMethod]
+    public async Task BootstrapResolvesAnAuthorizedExactBuildAndThePublishedSourceWithoutChangingResources()
+    {
+        using var pack = ExplicitPack();
+        var fixture = new Fixture(pack.ToArray());
+        var view = await fixture.Catalog.BrowseSourceAsync(fixture.Selection, default);
+        var french = view.Index.Profiles.Single(value => value.Identity.Locale == "fr-FR");
+        var archive = ArchivePin(view);
+        var target = new BootstrapApplicationTarget(TenantId: Guid.Parse("ccad0170-c1c5-434c-88a7-6e904c99bfed"),
+            WorkspaceId: Guid.Parse("cb375413-44ce-4314-9a65-26bea708b4eb"));
+        var owner = ResourceScopeRef.Workspace(target.WorkspaceId!.Value);
+        var origin = new BootstrapPackBuildOrigin(owner, Guid.Parse("a6bc30bb-5f5f-4f4d-bca2-03b31d147213"),
+            Guid.Parse("79856994-ce81-4a2e-8dcc-355311bb8e58"));
+        var artifact = new PackArtifactReference("fixture", archive.ArchiveDigest["sha256:".Length..], pack.Length, "fixture.zip");
+        var resources = SetUpExactBuild(origin, archive, artifact);
+        var artifacts = new Mock<IPackArtifactStore>(MockBehavior.Strict);
+        artifacts.Setup(store => store.OpenReadAsync(artifact, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(pack.ToArray(), writable: false));
+        var operations = new Mock<IResourceScopeOperations>(MockBehavior.Strict);
+        operations.Setup(scopes => scopes.WriteAsync(PackAuthoringKinds.PackProject, owner, AuthorizationPermissions.ResourcesRead,
+                It.IsAny<Func<CancellationToken, Task<ResolvedPackProfile>>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, ResourceScopeRef _, string _, Func<CancellationToken, Task<ResolvedPackProfile>> read, CancellationToken token) => read(token));
+        var scopes = new Mock<IResourceScopeResolver>(MockBehavior.Strict);
+        var instance = new ResourceScope(1, ResourceScopeRef.Instance, ResourceScopeKind.Instance, "instance", null);
+        scopes.Setup(resolver => resolver.ResolveAsync(ResourceScopeRef.Instance, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResolvedResourceScope(instance, []));
+        scopes.Setup(resolver => resolver.ResolveAsync(owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResolvedResourceScope(new(2, owner, ResourceScopeKind.Workspace, owner.ToString(), 1), [instance]));
+        var authoring = new PackAuthoringService(resources.Object, artifacts.Object, new ZipPackArchiveReader(), null!, TimeProvider.System);
+        var reader = new BootstrapPackCompositionReader(fixture.Catalog, authoring, operations.Object, new(scopes.Object));
+        var catalog = new BootstrapProfileCatalog(new ConfigurationBuilder().Build(), Mock.Of<IHostEnvironment>());
+        var loader = new BootstrapCompositionLoader(catalog,
+            (_, _, _) => throw new AssertFailedException("The raw Source profile reader must remain unused."),
+            (_, _, _) => throw new AssertFailedException("This fixture has no catalogue roots."), new(new ResourceManifestCatalogReader()), reader.ReadAsync);
+        var local = new BootstrapPackProfilePin(new(archive, french.Identity, french.Descriptor.Path), origin);
+        var source = new BootstrapPackProfilePin(local.Selection with { Source = view.Source });
+        var digest = PackProfileCatalog.ProfileDigest(french);
+
+        BootstrapVersionedComposition Composition(BootstrapPackProfilePin pin, string? localName = null) => new(
+            BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace,
+            [new(french.Identity.Version, digest, LocalProfile: localName) { Pack = pin }], []);
+
+        await using var exactBuild = await loader.LoadAsync(Composition(local), target, default);
+        await using var exactSource = await loader.LoadAsync(Composition(source), target, default);
+        Assert.AreEqual(local, exactBuild.Composition!.Profiles.Single().Pack);
+        Assert.AreEqual(source, exactSource.Composition!.Profiles.Single().Pack);
+        Assert.AreEqual(BootstrapPackDistributionIntent.PackDeployment, exactBuild.Composition.Profiles.Single().PackIntent);
+        Assert.AreEqual(BootstrapPackDistributionIntent.PackDeployment, exactSource.Composition.Profiles.Single().PackIntent);
+        Assert.AreNotEqual(exactBuild.Composition.Digest, exactSource.Composition.Digest);
+        Assert.AreEqual(digest, exactBuild.Composition.Profiles.Single().ContentDigest);
+        Assert.AreEqual(digest, exactSource.Composition.Profiles.Single().ContentDigest);
+        foreach (var loaded in new[] { exactBuild, exactSource })
+        {
+            Assert.AreEqual("Service français", loaded.Profiles.Single().Summary.DisplayName);
+            CollectionAssert.AreEqual(new[] { "zeta", "french" }, loaded.Composition!.Roots.Select(root => root.Target.Name).ToArray());
+        }
+
+        await using var registerBuild = await loader.LoadAsync(Composition(local), target, default, prepareResources: false);
+        await using var registerSource = await loader.LoadAsync(Composition(source), target, default, prepareResources: false);
+        var context = new CurrentRequestContext();
+        var history = new BootstrapVersionHistory(new MemoryResourceStore(context), context, catalog,
+            new EphemeralDataProtectionProvider(), TimeProvider.System, new(), scopes.Object, Mock.Of<IResourceIdentityCatalog>(),
+            Mock.Of<IWorkplaceRepository>());
+        var buildVersion = (await history.RegisterAsync(registerBuild.Profiles, null, default)).Single();
+        var sourceVersion = (await history.RegisterAsync(registerSource.Profiles, null, default)).Single();
+        Assert.AreNotEqual(buildVersion.ProfileId, sourceVersion.ProfileId);
+        Assert.AreEqual(local, (await history.ListVersionsAsync(buildVersion.ProfileId, default)).Single().Composition?.Pack);
+        Assert.AreEqual(source, (await history.ListVersionsAsync(sourceVersion.ProfileId, default)).Single().Composition?.Pack);
+        Assert.AreEqual(buildVersion, (await history.RegisterAsync(registerBuild.Profiles, null, default)).Single());
+
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(local, "another"), target, default));
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(source with { Build = origin }), target, default));
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(local),
+            target with { WorkspaceId = Guid.Parse("4154d0de-650f-4a5d-b7a1-2be2aba3fd07") }, default));
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(local with
+        {
+            Selection = local.Selection with { Archive = archive with { ArchiveDigest = ResourceManifestCatalogReader.Digest("other ZIP"u8) } }
+        }), target, default));
+        fixture.VerifyReadOnly();
+        artifacts.Verify(store => store.OpenReadAsync(artifact, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        artifacts.VerifyNoOtherCalls();
+        resources.VerifyAll();
+    }
+
     [TestMethod]
     public async Task PackAndSourceReturnIdenticalProfileContentAtTheExactLocaleAndPath()
     {
@@ -107,6 +200,32 @@ public sealed class PackProfileCatalogTests
     }
 
     private static PackArchivePin ArchivePin(PackProfileCatalogView view) => new(view.Index.Identity, view.Index.Version, view.Index.ArchiveDigest);
+
+    private static Mock<IResourceStore> SetUpExactBuild(BootstrapPackBuildOrigin origin, PackArchivePin archive, PackArtifactReference artifact)
+    {
+        var project = new PackProjectResource
+        {
+            Uid = origin.ProjectUid, ScopeRef = origin.Owner, ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackAuthoringKinds.PackProject, Metadata = new() { Name = origin.ProjectUid.ToString("N") },
+            Definition = new() { Publisher = archive.Identity.Publisher, PackName = archive.Identity.Name,
+                Version = archive.Version, SourceArtifact = artifact }
+        };
+        var build = new PackProjectBuildResource
+        {
+            Uid = origin.BuildUid, ScopeRef = origin.Owner, ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackAuthoringKinds.PackProjectBuild, Metadata = new() { Name = origin.BuildUid.ToString("N") },
+            Definition = new() { ProjectId = origin.ProjectUid, ProjectRevision = 1, Publisher = archive.Identity.Publisher,
+                PackName = archive.Identity.Name, Version = archive.Version, Artifact = artifact, CreatedAt = DateTimeOffset.UnixEpoch }
+        };
+        var resources = new Mock<IResourceStore>(MockBehavior.Strict);
+        resources.Setup(store => store.GetExactAsync<PackProjectResource>(new(origin.Owner, ResourceNamespace.Default,
+                PackAuthoringKinds.PackProject, project.Name), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredResource<PackProjectResource>(project, "project", DateTimeOffset.UnixEpoch));
+        resources.Setup(store => store.GetExactAsync<PackProjectBuildResource>(new(origin.Owner, ResourceNamespace.Default,
+                PackAuthoringKinds.PackProjectBuild, build.Name), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredResource<PackProjectBuildResource>(build, "build", DateTimeOffset.UnixEpoch));
+        return resources;
+    }
 
     private static MemoryStream ExplicitPack() => CreateZip(new Dictionary<string, string>
     {

@@ -53,6 +53,7 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
 
         var documents = new List<PackResourceDocument>(manifest.Definition.Resources.Count);
         var legacyResourceFiles = new List<PackProfileFilePin>(manifest.Definition.Resources.Count);
+        var legacyProfileByteCount = manifestBytes.LongLength;
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var declaredPath in manifest.Definition.Resources)
         {
@@ -66,6 +67,7 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
             var json = Parse<JsonElement>(entry, text);
             documents.Add(ReadDocument(path, json));
             legacyResourceFiles.Add(new(path, ResourceManifestCatalogReader.Digest(bytes)));
+            legacyProfileByteCount += bytes.LongLength;
         }
 
         var safeSource = string.IsNullOrWhiteSpace(source) ? "local-archive" : Path.GetFileName(source.Trim());
@@ -75,7 +77,8 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
             ProfileIndex = profileIndex,
             ProfileContents = profileContents,
             ManifestPin = new(NormalizePath(manifestEntry.FullName), ResourceManifestCatalogReader.Digest(manifestBytes)),
-            LegacyResourceFiles = legacyResourceFiles.AsReadOnly()
+            LegacyResourceFiles = legacyResourceFiles.AsReadOnly(),
+            LegacyProfileByteCount = legacyProfileByteCount
         };
     }
 

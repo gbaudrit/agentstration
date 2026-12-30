@@ -12,6 +12,10 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
 {
     private readonly PackSourceArchiveReader sourceArchives = new(sourceCatalogs, packCatalogs, archiveReader);
 
+    /// <summary>Content digest for a Bootstrap profile revision, independent of the selected archive origin.</summary>
+    public static string ProfileDigest(PackProfilePin pin) =>
+        ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(pin, JsonSerializerOptions.Web))["sha256:".Length..];
+
     public async Task<PackProfileCatalogView> BrowseAsync(Stream archive, CancellationToken cancellationToken)
     {
         var parsed = await archiveReader.ReadAsync(archive, "local-pack", cancellationToken);
@@ -100,7 +104,7 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
         catch (ArgumentException) { throw Invalid("pack_profile_legacy_invalid", "The legacy Pack identity does not define a portable namespace."); }
         var identity = new PackProfileIdentity(profileNamespace, pack.Name, manifest.Metadata.Version);
         var pin = new PackProfilePin(identity, descriptor, files.AsReadOnly());
-        var profile = new PackProfileContent(pin, null, archive.Resources);
+        var profile = new PackProfileContent(pin, null, archive.Resources) { ByteCount = archive.LegacyProfileByteCount };
         return (new(pack, manifest.Metadata.Version, ArchiveDigest(archive), Array.AsReadOnly(new[] { pin })),
             Array.AsReadOnly(new[] { profile }));
     }

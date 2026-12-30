@@ -66,6 +66,7 @@ internal static class PackProfileIndexReader
             var resources = new HashSet<ResourceAddress>();
             var pins = new List<PackProfileResourcePin>(entry.Resources.Count);
             var documents = new List<PackResourceDocument>(entry.Resources.Count);
+            var byteCount = descriptor.Bytes.LongLength;
             foreach (var path in entry.Resources)
             {
                 if (!paths.Add(path))
@@ -79,10 +80,11 @@ internal static class PackProfileIndexReader
                     throw Invalid("pack_profile_claim_duplicate", "A Pack profile cannot claim the same native resource identity more than once.");
                 pins.Add(new(address, member.Pin));
                 documents.Add(new(path, resource.ApiVersion, resource.Kind, resource.Metadata.Name, member.Manifest));
+                byteCount += member.Bytes.LongLength;
             }
             var pin = new PackProfilePin(identity, descriptor.Pin, pins.AsReadOnly());
             profiles.Add(pin);
-            contents.Add(new(pin, descriptor.Manifest, documents.AsReadOnly()));
+            contents.Add(new(pin, descriptor.Manifest, documents.AsReadOnly()) { ByteCount = byteCount });
         }
 
         var index = new PackProfileIndex(new(manifest.Metadata.Publisher, manifest.Metadata.Name), manifest.Metadata.Version,

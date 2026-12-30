@@ -26,7 +26,7 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         {
             var origin = profile.CompositionRevision?.Source ?? source;
             var existing = await store.GetExactAsync<VersionMetadata>(
-                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile.Summary, origin), profile.Summary.Version)), token);
+                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile, origin), profile.Summary.Version)), token);
             if (existing is not null)
                 RequireSameContent(existing.Value.Definition, profile);
         }
@@ -41,13 +41,14 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         {
             var summary = profile.Summary;
             var origin = profile.CompositionRevision?.Source ?? source;
-            var profileId = ProfileId(summary, origin);
+            var profileId = ProfileId(profile, origin);
             var versionId = Id(profileId, summary.Version);
             var address = Address(ResourceScopeRef.Instance, VersionKind, versionId);
             var existing = await store.GetExactAsync<VersionRecord>(address, cancellationToken);
             if (existing is null)
             {
-                var archive = origin is null ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
+                var archive = origin is null && profile.CompositionRevision?.Pack is null
+                    ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
                 var value = new VersionRecord
                 {
                     ApiVersion = ResourceApiVersions.CoreV1,
@@ -262,14 +263,29 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
     {
         if (!string.Equals(version.Digest, profile.Summary.Digest, StringComparison.Ordinal)
             || profile.CompositionRevision is { } revision
-            && (version.Composition is { } prior ? prior.CompositionDigest != revision.CompositionDigest : version.Source != revision.Source))
+            && (version.Composition is { } prior ? prior.CompositionDigest != revision.CompositionDigest
+                : revision.Pack is not null || version.Source != revision.Source))
             throw new DeclarativeBootstrapException(
                 $"Bootstrap profile '{profile.Summary.Name}' version '{profile.Summary.Version}' already has different content or pinned origin.");
     }
 
-    private static string ProfileId(BootstrapProfileSummary profile, BootstrapSourceProvenance? source) => source is null
-        ? Id("local", profile.Name)
-        : Id("source", source.ScopeRef.Value, source.SourceUid.ToString("N"), source.CatalogName, source.EntryName, source.Locale);
+    private static string ProfileId(LoadedBootstrapProfile profile, BootstrapSourceProvenance? source)
+    {
+        if (profile.CompositionRevision?.Pack is { } pack)
+        {
+            var identity = pack.Selection.Identity;
+            var archive = pack.Selection.Archive.Identity;
+            var variant = Id(archive.Publisher, archive.Name, identity.Namespace.Value, identity.Name, identity.Locale);
+            if (pack.Build is { } build)
+                return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), variant);
+            var distribution = pack.Selection.Source!;
+            return Id("pack-source", distribution.Selection.ScopeRef.Value, distribution.SourceUid.ToString("N"),
+                distribution.Selection.CatalogName, distribution.Selection.EntryName, variant);
+        }
+        return source is null
+            ? Id("local", profile.Summary.Name)
+            : Id("source", source.ScopeRef.Value, source.SourceUid.ToString("N"), source.CatalogName, source.EntryName, source.Locale);
+    }
 
     private static string Id(params string[] parts) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts))).ToLowerInvariant();
 

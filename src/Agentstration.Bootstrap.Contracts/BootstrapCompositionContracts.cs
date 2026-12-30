@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
@@ -10,7 +12,21 @@ public static class BootstrapCompositionContract
 }
 
 public sealed record BootstrapPinnedProfile(string Version, string Digest,
-    string? LocalProfile = null, BootstrapSourceProfileSelection? Source = null);
+    string? LocalProfile = null, BootstrapSourceProfileSelection? Source = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackProfilePin? Pack { get; init; }
+}
+
+public sealed record BootstrapPackBuildOrigin(ResourceScopeRef Owner, Guid ProjectUid, Guid BuildUid);
+
+public sealed record BootstrapPackProfilePin(PackProfileSelection Selection, BootstrapPackBuildOrigin? Build = null);
+
+[JsonConverter(typeof(JsonStringEnumConverter<BootstrapPackDistributionIntent>))]
+public enum BootstrapPackDistributionIntent
+{
+    [JsonStringEnumMemberName("packDeployment")] PackDeployment
+}
 
 public sealed record BootstrapSourceUnitPin(SourceCatalogContentSelection Selection, Guid SourceUid, string SnapshotDigest);
 
@@ -27,7 +43,13 @@ public sealed record BootstrapVersionedComposition(
     IReadOnlyList<BootstrapCatalogUnitPin> UnitRoots, IReadOnlyList<BootstrapUnitBindingSelections>? Selections = null);
 
 public sealed record BootstrapProfileRevisionEvidence(string Profile, string Version, string ContentDigest,
-    string CompositionDigest, BootstrapSourceProvenance? Source, IReadOnlyList<BootstrapProfileUnitRoot> UnitRoots);
+    string CompositionDigest, BootstrapSourceProvenance? Source, IReadOnlyList<BootstrapProfileUnitRoot> UnitRoots)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackProfilePin? Pack { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackDistributionIntent? PackIntent { get; init; }
+}
 
 public sealed record BootstrapCompositionRootEvidence(ScopedResourceAddress Target, string ContentDigest,
     BootstrapCatalogUnitPin? Catalog = null, SourceCatalogProvenance? Source = null, string? ManifestPath = null,

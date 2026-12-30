@@ -18,16 +18,19 @@ public sealed class BootstrapCompositionLoader
     private readonly Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource;
     private readonly Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit;
     private readonly ResourceManifestBindingPreparer bindings;
+    private readonly Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack;
 
     internal BootstrapCompositionLoader(BootstrapProfileCatalog catalog,
         Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource,
         Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit,
-        ResourceManifestBindingPreparer bindings)
+        ResourceManifestBindingPreparer bindings,
+        Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack = null)
     {
         this.catalog = catalog;
         this.loadSource = loadSource;
         this.loadUnit = loadUnit;
         this.bindings = bindings;
+        this.loadPack = loadPack;
     }
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
@@ -77,9 +80,11 @@ public sealed class BootstrapCompositionLoader
         foreach (var pin in composition.Profiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (pin is null || (pin.LocalProfile is null) == (pin.Source is null)
-                || string.IsNullOrEmpty(pin.Version) || !BootstrapProfileCatalog.IsVersion(pin.Version) || !ProfileDigest(pin.Digest))
-                throw Invalid("Each profile requires one exact Local or Source selection, a version and a content digest.");
+            if (pin is null || (pin.Pack is null ? (pin.LocalProfile is null) == (pin.Source is null)
+                    : pin.LocalProfile is not null || pin.Source is not null)
+                || string.IsNullOrEmpty(pin.Version) || !ProfileDigest(pin.Digest)
+                || !(pin.Pack is null ? BootstrapProfileCatalog.IsVersion(pin.Version) : SourceSemanticVersion.TryParse(pin.Version, out _)))
+                throw Invalid("Each profile requires one exact Local, Source or Pack selection, a version and a content digest.");
             LoadedBootstrapProfile profile;
             BootstrapSourceProvenance? origin = null;
             if (pin.Source is { } source)
@@ -89,6 +94,9 @@ public sealed class BootstrapCompositionLoader
                 profile = loaded.Profiles.Single();
                 origin = loaded.SourceProvenance ?? throw Invalid("The selected Source profile has no verified provenance.");
             }
+            else if (pin.Pack is { } pack)
+                profile = await (loadPack ?? throw Invalid("Pack profile selection is unavailable."))(
+                    pack, target, MaximumExpandedBytes - length, cancellationToken);
             else
                 profile = await catalog.LoadPinnedAsync(pin.LocalProfile!, MaximumExpandedBytes - length, cancellationToken);
             if (pin.Version != profile.Summary.Version || pin.Digest != profile.Summary.Digest)
@@ -99,15 +107,12 @@ public sealed class BootstrapCompositionLoader
             declared += profile.Resources.Count + unitRoots.Count;
             length += profile.ByteCount;
             CheckBudget(declared, length);
-            var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest, Digest(new
-            {
-                composition.Format,
-                profile.Summary.Scope,
-                profile.Summary.Name,
-                pin.Version,
-                pin.Digest,
-                Source = origin
-            }), origin, unitRoots);
+            var packIntent = pin.Pack is null ? (BootstrapPackDistributionIntent?)null : BootstrapPackDistributionIntent.PackDeployment;
+            var revisionDigest = pin.Pack is null
+                ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Source = origin })
+                : Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Pack = pin.Pack, PackIntent = packIntent });
+            var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest,
+                revisionDigest, origin, unitRoots) { Pack = pin.Pack, PackIntent = packIntent };
             profiles.Add(profile with { CompositionRevision = revision });
         }
 

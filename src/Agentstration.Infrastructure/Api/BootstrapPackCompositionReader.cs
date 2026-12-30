@@ -1,0 +1,114 @@
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.Packs;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+
+namespace Agentstration.Web.Hosting;
+
+internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, PackAuthoringService authoring,
+    IResourceScopeOperations scopes, DescendantResourceUseAuthorizer scopeAccess)
+{
+    internal async Task<LoadedBootstrapProfile> ReadAsync(BootstrapPackProfilePin pin, ResourceScopeRef target,
+        long remainingBytes, CancellationToken cancellationToken)
+    {
+        if (pin.Selection is not { Archive: not null, Identity: not null, Path.Length: > 0 } selection
+            || (selection.Source is null) == (pin.Build is null))
+            throw Invalid("A Pack profile requires one exact PackProject build or verified Source Pack catalogue selection.");
+
+        ResolvedPackProfile selected;
+        try
+        {
+            if (selection.Source is { } source)
+            {
+                if (source.Selection is null)
+                    throw Invalid("A Source Pack profile requires an exact Source Pack catalogue selection.");
+                if (!await scopeAccess.IsSameOrDescendantAsync(source.Selection.ScopeRef, target, cancellationToken))
+                    throw Invalid("The selected Source Pack must belong to the Bootstrap target or one of its ancestors.");
+                selected = await packs.GetSourceAsync(selection, cancellationToken);
+            }
+            else
+            {
+                var build = pin.Build!;
+                if (build.Owner != target || target.Kind != ResourceScopeKind.Workspace)
+                    throw Invalid("The selected PackProject build must belong to the exact Bootstrap Workspace target.");
+                selected = await scopes.WriteAsync(PackAuthoringKinds.PackProject, build.Owner, AuthorizationPermissions.ResourcesRead,
+                    async token =>
+                    {
+                        await using var archive = await authoring.OpenExactBuildAsync(build.Owner, build.ProjectUid,
+                            build.BuildUid, selection.Archive, token)
+                            ?? throw Invalid("The exact authorized PackProject build or selected archive is unavailable.");
+                        return await packs.GetAsync(archive, selection, token);
+                    }, cancellationToken);
+            }
+        }
+        catch (PackValidationException exception)
+        {
+            throw new DeclarativeBootstrapException($"A Pack profile pin failed validation ({exception.Code}).", exception);
+        }
+        catch (FileNotFoundException exception)
+        {
+            throw new DeclarativeBootstrapException("The selected Pack archive is unavailable.", exception);
+        }
+
+        var content = selected.Content;
+        if (content.ByteCount > remainingBytes)
+            throw Invalid("The selected Pack profile exceeds the remaining Bootstrap expanded-content budget.");
+        var digest = PackProfileCatalog.ProfileDigest(content.Pin);
+        var summary = content.Descriptor is { } descriptor
+            ? ReadDescriptor(descriptor, content.Pin.Identity.Name, digest, cancellationToken)
+            : FixedProfile(content.Pin.Identity, digest, selected.LegacyDefinition
+                ?? throw Invalid("A legacy Pack profile requires its fixed resource selection."));
+        var documents = new List<BootstrapResourceSource>(content.Resources.Count);
+        foreach (var resource in content.Resources)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var location = $"pack/{content.Pin.Identity.Name}/{resource.Path}";
+            var document = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(resource.Manifest.GetRawText());
+            BootstrapProfileCatalog.ValidateEnvelope(document, location);
+            documents.Add(new(document, location));
+        }
+
+        return new(summary with
+        {
+            FileCount = content.Resources.Count,
+            ResourceCount = documents.Count,
+            Topology = documents.Where(item => item.Resource.Kind is "Tenant" or "Workspace")
+                .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
+                    item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.ValueKind == JsonValueKind.Object
+                    && tenant.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null)).ToArray()
+        }, string.Empty, documents.AsReadOnly()) { ByteCount = content.ByteCount };
+    }
+
+    private static BootstrapProfileSummary ReadDescriptor(JsonElement descriptor, string name, string digest,
+        CancellationToken cancellationToken)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(descriptor);
+        return BootstrapProfileCatalog.ReadProfiles([new(name, string.Empty, digest,
+            new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength)], cancellationToken).Single().Summary;
+    }
+
+    private static BootstrapProfileSummary FixedProfile(PackProfileIdentity identity, string digest, PackDefinition definition)
+    {
+        var scope = definition.TargetScope switch
+        {
+            ResourceScopeKind.Instance => BootstrapProfileScope.Instance,
+            ResourceScopeKind.Tenant => BootstrapProfileScope.Tenant,
+            ResourceScopeKind.Workspace => BootstrapProfileScope.Workspace,
+            _ => throw Invalid("The fixed Pack profile has an unsupported target scope.")
+        };
+        var bindings = new List<BootstrapProfileBinding>(definition.Bindings.Count);
+        foreach (var binding in definition.Bindings)
+        {
+            if (!Enum.IsDefined(binding.TargetKind)
+                || !Enum.TryParse<BootstrapBindingTargetKind>(binding.TargetKind.ToString(), out var kind))
+                throw Invalid("The fixed Pack profile declares a binding kind this Bootstrap reader cannot resolve.");
+            bindings.Add(new(binding.Name, kind, binding.DisplayName ?? binding.Name, binding.Description, binding.Required));
+        }
+        return new(identity.Name, identity.Name, null, scope, 0, 0, digest, bindings.AsReadOnly()) { Version = identity.Version };
+    }
+
+    private static DeclarativeBootstrapException Invalid(string message) => new(message);
+}

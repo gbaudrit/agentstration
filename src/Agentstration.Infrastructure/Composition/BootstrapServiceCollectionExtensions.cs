@@ -3,6 +3,7 @@ using Agentstration.Identity;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Provisioning;
+using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,11 +42,16 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped(provider =>
         {
             var sourceProfiles = provider.GetRequiredService<SourceBootstrapProfileLoader>();
+            var packProfiles = provider.GetService<PackProfileCatalog>();
+            var packReader = packProfiles is null ? null : new BootstrapPackCompositionReader(packProfiles,
+                provider.GetRequiredService<PackAuthoringService>(), provider.GetRequiredService<IResourceScopeOperations>(),
+                provider.GetRequiredService<DescendantResourceUseAuthorizer>());
             return new BootstrapCompositionLoader(provider.GetRequiredService<BootstrapProfileCatalog>(),
                 (pin, limit, token) => sourceProfiles.LoadAsync(pin, token, limit),
                 provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadAsync,
                 new(provider.GetRequiredService<ResourceManifestCatalogReader>(),
-                    provider.GetService<IResourceManifestBindingReferenceResolver>()));
+                    provider.GetService<IResourceManifestBindingReferenceResolver>()),
+                packReader is null ? null : packReader.ReadAsync);
         });
         services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();

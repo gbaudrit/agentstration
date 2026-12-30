@@ -229,6 +229,24 @@ public sealed partial class PackAuthoringService(
         return await artifacts.OpenReadAsync(build.Value.Definition.Artifact, cancellationToken);
     }
 
+    public async Task<Stream?> OpenExactBuildAsync(ResourceScopeRef owner, Guid projectUid, Guid buildUid,
+        PackArchivePin pin, CancellationToken cancellationToken)
+    {
+        if (owner == default || owner.Kind != ResourceScopeKind.Workspace || projectUid == Guid.Empty || buildUid == Guid.Empty)
+            return null;
+        var project = await GetProjectExactAsync(owner, ResourceNamespace.Default, projectUid.ToString("N"), cancellationToken);
+        if (project?.Value is not { } exactProject || exactProject.Uid != projectUid || exactProject.ScopeRef != owner)
+            return null;
+        var build = await store.GetExactAsync<PackProjectBuildResource>(new(owner, ResourceNamespace.Default,
+            PackAuthoringKinds.PackProjectBuild, buildUid.ToString("N")), cancellationToken);
+        if (build?.Value is not { } exact || exact.ScopeRef != owner || exact.Uid != buildUid
+            || exact.Definition.ProjectId != projectUid || exact.Definition.State != PackBuildState.Succeeded
+            || exact.Definition.Publisher != pin.Identity.Publisher || exact.Definition.PackName != pin.Identity.Name
+            || exact.Definition.Version != pin.Version || $"sha256:{exact.Definition.Artifact.Sha256}" != pin.ArchiveDigest)
+            return null;
+        return await artifacts.OpenReadAsync(exact.Definition.Artifact, cancellationToken);
+    }
+
     public async Task<PackInstallationPreview> PreviewBuildAsync(Guid projectId, Guid buildId, CancellationToken cancellationToken)
     {
         var archive = await ReadBuildArchiveAsync(projectId, buildId, cancellationToken);

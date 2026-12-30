@@ -86,7 +86,10 @@ public sealed record PackProfilePin(PackProfileIdentity Identity, PackProfileFil
     IReadOnlyList<PackProfileResourcePin> Resources);
 
 public sealed record PackProfileContent(PackProfilePin Pin, JsonElement? Descriptor,
-    IReadOnlyList<PackResourceDocument> Resources);
+    IReadOnlyList<PackResourceDocument> Resources)
+{
+    public long ByteCount { get; init; }
+}
 
 public sealed record PackArchivePin(PackIdentity Identity, string Version, string ArchiveDigest);
 
@@ -297,6 +300,7 @@ public sealed record PackArchive(
     public IReadOnlyList<PackProfileContent> ProfileContents { get; init; } = [];
     public PackProfileFilePin? ManifestPin { get; init; }
     public IReadOnlyList<PackProfileFilePin> LegacyResourceFiles { get; init; } = [];
+    public long LegacyProfileByteCount { get; init; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackResourceChange>))]
