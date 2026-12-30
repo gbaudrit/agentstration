@@ -54,11 +54,15 @@ public sealed class PackProfileCatalogTests
         scopes.Setup(resolver => resolver.ResolveAsync(owner, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ResolvedResourceScope(new(2, owner, ResourceScopeKind.Workspace, owner.ToString(), 1), [instance]));
         var authoring = new PackAuthoringService(resources.Object, artifacts.Object, new ZipPackArchiveReader(), null!, TimeProvider.System);
-        var reader = new BootstrapPackCompositionReader(fixture.Catalog, authoring, operations.Object, new(scopes.Object));
         var catalog = new BootstrapProfileCatalog(new ConfigurationBuilder().Build(), Mock.Of<IHostEnvironment>());
-        var loader = new BootstrapCompositionLoader(catalog,
-            (_, _, _) => throw new AssertFailedException("The raw Source profile reader must remain unused."),
-            (_, _, _) => throw new AssertFailedException("This fixture has no catalogue roots."), new(new ResourceManifestCatalogReader()), reader.ReadAsync);
+        BootstrapCompositionLoader Loader(PackProfileCatalog packs)
+        {
+            var reader = new BootstrapPackCompositionReader(packs, authoring, operations.Object, new(scopes.Object));
+            return new(catalog, (_, _, _) => throw new AssertFailedException("The raw Source profile reader must remain unused."),
+                (_, _, _) => throw new AssertFailedException("This fixture has no catalogue roots."),
+                new(new ResourceManifestCatalogReader()), reader.ReadAsync);
+        }
+        var loader = Loader(fixture.Catalog);
         var local = new BootstrapPackProfilePin(new(archive, french.Identity, french.Descriptor.Path), origin);
         var source = new BootstrapPackProfilePin(local.Selection with { Source = view.Source });
         var digest = PackProfileCatalog.ProfileDigest(french);
@@ -91,9 +95,23 @@ public sealed class PackProfileCatalogTests
         var buildVersion = (await history.RegisterAsync(registerBuild.Profiles, null, default)).Single();
         var sourceVersion = (await history.RegisterAsync(registerSource.Profiles, null, default)).Single();
         Assert.AreNotEqual(buildVersion.ProfileId, sourceVersion.ProfileId);
+
+        var successor = new Fixture(pack.ToArray(), snapshotUid: Guid.Parse("e8e87bf5-6dca-49ab-a8bb-4126e629253a"),
+            attachment: "new snapshot attachment");
+        var newer = await successor.Catalog.BrowseSourceAsync(successor.Selection, default);
+        var successorPin = new BootstrapPackProfilePin(source.Selection with { Source = newer.Source });
+        Assert.AreNotEqual(fixture.SnapshotDigest, successor.SnapshotDigest);
+        await using var registerSuccessor = await Loader(successor.Catalog).LoadAsync(Composition(successorPin), target, default, prepareResources: false);
+        await history.ValidateAsync(registerSuccessor.Profiles, null, default);
+        var successorVersion = (await history.RegisterAsync(registerSuccessor.Profiles, null, default)).Single();
+        Assert.AreNotEqual(sourceVersion.ProfileId, successorVersion.ProfileId);
+        Assert.AreEqual(sourceVersion.Version, successorVersion.Version);
+        Assert.AreEqual(sourceVersion.Digest, successorVersion.Digest);
+        Assert.AreEqual(successorPin, (await history.ListVersionsAsync(successorVersion.ProfileId, default)).Single().Composition?.Pack);
         Assert.AreEqual(local, (await history.ListVersionsAsync(buildVersion.ProfileId, default)).Single().Composition?.Pack);
         Assert.AreEqual(source, (await history.ListVersionsAsync(sourceVersion.ProfileId, default)).Single().Composition?.Pack);
         Assert.AreEqual(buildVersion, (await history.RegisterAsync(registerBuild.Profiles, null, default)).Single());
+        successor.VerifyReadOnly();
 
         await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(local, "another"), target, default));
         await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => loader.LoadAsync(Composition(source with { Build = origin }), target, default));
@@ -268,7 +286,8 @@ public sealed class PackProfileCatalogTests
         internal string SnapshotDigest => snapshot.Definition.Artifact.Sha256;
         internal byte[] SnapshotBytes { get; set; }
 
-        internal Fixture(byte[] pack, string publisher = "fixture", string packName = "fixture", bool rawSource = false)
+        internal Fixture(byte[] pack, string publisher = "fixture", string packName = "fixture", bool rawSource = false,
+            Guid? snapshotUid = null, string attachment = "original outside Pack")
         {
             this.pack = pack;
             this.rawSource = rawSource;
@@ -305,11 +324,11 @@ public sealed class PackProfileCatalogTests
                 metadata = new { name = "published" },
                 definition = new { displayName = "Fixture Packs", entries = new[] { new { name = packName, path = "packs/fixture.zip" } } }
             });
-            SnapshotBytes = BuildSnapshot("original outside Pack");
+            SnapshotBytes = BuildSnapshot(attachment);
             var digest = ResourceManifestCatalogReader.Digest(SnapshotBytes)["sha256:".Length..];
             snapshot = new()
             {
-                Uid = Guid.Parse("60f08569-5de0-4553-a34f-26b8c5a197f4"),
+                Uid = snapshotUid ?? Guid.Parse("60f08569-5de0-4553-a34f-26b8c5a197f4"),
                 ApiVersion = ResourceApiVersions.CoreV1,
                 ScopeRef = scope,
                 Definition = new()
@@ -330,7 +349,8 @@ public sealed class PackProfileCatalogTests
                         Generation = 1,
                         ContributionId = "fixture"
                     },
-                    Artifact = new("fixture", "application/zip", digest, SnapshotBytes.Length, catalog.Length + pack.Length + 21, 3),
+                    Artifact = new("fixture", "application/zip", digest, SnapshotBytes.Length,
+                        catalog.Length + pack.Length + System.Text.Encoding.UTF8.GetByteCount(attachment), 3),
                     MaterializedAt = DateTimeOffset.UnixEpoch
                 }
             };

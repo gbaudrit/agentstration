@@ -277,10 +277,10 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
             var archive = pack.Selection.Archive.Identity;
             var variant = Id(archive.Publisher, archive.Name, identity.Namespace.Value, identity.Name, identity.Locale);
             if (pack.Build is { } build)
-                return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), variant);
+                return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), build.BuildUid.ToString("N"), variant);
             var distribution = pack.Selection.Source!;
             return Id("pack-source", distribution.Selection.ScopeRef.Value, distribution.SourceUid.ToString("N"),
-                distribution.Selection.CatalogName, distribution.Selection.EntryName, variant);
+                distribution.Selection.SnapshotUid.ToString("N"), distribution.Selection.CatalogName, distribution.Selection.EntryName, variant);
         }
         return source is null
             ? Id("local", profile.Summary.Name)
