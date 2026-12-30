@@ -73,6 +73,22 @@ public sealed class BootstrapInfrastructureVariantTests
     }
 
     [TestMethod]
+    public async Task DescriptorOnlyParsingChecksVariantFilesAgainstTheVerifiedIndex()
+    {
+        var catalog = DeployedCatalog();
+        var profile = (await catalog.LoadAsync(["nantes-infrastructure"], CancellationToken.None)).Single();
+        var descriptor = await File.ReadAllBytesAsync(Path.Combine(profile.DirectoryPath, "profile.yaml"));
+        var snapshot = new BootstrapProfileFilesSnapshot(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Digest,
+            new Dictionary<string, byte[]> { ["profile.yaml"] = descriptor }, descriptor.LongLength);
+
+        var parsed = BootstrapProfileCatalog.ReadProfile(snapshot, CancellationToken.None, ["10-ollama.yaml", "20-foundry.yaml"]);
+
+        Assert.IsNotNull(parsed.Summary.Infrastructure);
+        Assert.IsEmpty(parsed.Resources);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapProfileCatalog.ReadProfile(snapshot, CancellationToken.None, ["10-ollama.yaml"]));
+    }
+
+    [TestMethod]
     [DataRow(ModelResourceKinds.ModelProvider)]
     [DataRow(RuntimeProfileResourceKinds.RuntimeProfile)]
     public async Task TheInstanceInfrastructureGrantCoversOnlyItsChosenWorkspace(string kind)

@@ -133,6 +133,28 @@ public sealed class BootstrapVersionedCompositionTests
     }
 
     [TestMethod]
+    public async Task MutuallyExclusiveFilesCanSupplyOneNativeAddressButCommonOverlapIsRejected()
+    {
+        using var fixture = new Fixture();
+        var path = fixture.WriteVariantProfile("choice", fixture.AddUnit("1.0.0"), fixture.AddUnit("2.0.0"));
+        File.WriteAllText(Path.Combine(path, "20.yaml"), Fixture.Inline("stable-model-role"));
+        File.WriteAllText(Path.Combine(path, "30.yaml"), Fixture.Inline("stable-model-role"));
+        var pin = await fixture.PinAsync("choice");
+
+        var ollama = await fixture.Service.PreviewAsync(Selection([pin], []) with { Variant = "ollama" }, default);
+        var foundry = await fixture.Service.PreviewAsync(Selection([pin], []) with { Variant = "foundry" }, default);
+        Assert.HasCount(1, ollama.Resources.Where(resource => resource.Name == "stable-model-role"));
+        Assert.HasCount(1, foundry.Resources.Where(resource => resource.Name == "stable-model-role"));
+
+        File.WriteAllText(Path.Combine(path, "10.yaml"), Fixture.Inline("stable-model-role"));
+        var overlap = Selection([await fixture.PinAsync("choice")], []) with { Variant = "ollama" };
+        var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => fixture.Service.PreviewAsync(overlap, default));
+
+        Assert.Contains("incompatible declarations", failure.Message, StringComparison.Ordinal);
+        Assert.AreEqual(2, fixture.Reads);
+    }
+
+    [TestMethod]
     public async Task TheSameNativeAddressCannotSelectIncompatibleCatalogVersions()
     {
         using var fixture = new Fixture();
@@ -266,7 +288,7 @@ public sealed class BootstrapVersionedCompositionTests
             return directory.FullName;
         }
 
-        public void WriteVariantProfile(string name, BootstrapCatalogUnitPin ollama, BootstrapCatalogUnitPin foundry)
+        public string WriteVariantProfile(string name, BootstrapCatalogUnitPin ollama, BootstrapCatalogUnitPin foundry)
         {
             var directory = WriteProfile(name, [], ["fixed"]);
             File.WriteAllText(Path.Combine(directory, "profile.yaml"), ResourceManifestSerializer.ToYaml(new
@@ -284,6 +306,7 @@ public sealed class BootstrapVersionedCompositionTests
             }));
             File.WriteAllText(Path.Combine(directory, "20.yaml"), Inline("ollama"));
             File.WriteAllText(Path.Combine(directory, "30.yaml"), Inline("foundry"));
+            return directory;
         }
 
         public static string Inline(string name) => ResourceManifestSerializer.ToYaml(new

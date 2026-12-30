@@ -291,7 +291,8 @@ public sealed class BootstrapProfileCatalog(
         return new(profile, profilePath, Convert.ToHexStringLower(digest.GetHashAndReset()), manifests, totalBytes);
     }
 
-    private static LoadedBootstrapProfile ReadProfile(BootstrapProfileFilesSnapshot snapshot, CancellationToken cancellationToken)
+    internal static LoadedBootstrapProfile ReadProfile(BootstrapProfileFilesSnapshot snapshot, CancellationToken cancellationToken,
+        IReadOnlyList<string>? externallyVerifiedResourceFiles = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var (profile, profilePath, digest, manifests, byteCount) = snapshot;
@@ -367,7 +368,7 @@ public sealed class BootstrapProfileCatalog(
             }
         }
 
-        BootstrapVariantSelection.ValidateDescriptor(profile, infrastructure, resourceFiles);
+        BootstrapVariantSelection.ValidateDescriptor(profile, infrastructure, externallyVerifiedResourceFiles ?? resourceFiles);
         return new LoadedBootstrapProfile(
             new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, digest, bindings)
             {
