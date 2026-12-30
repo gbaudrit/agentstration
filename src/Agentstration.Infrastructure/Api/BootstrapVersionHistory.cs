@@ -24,10 +24,11 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         using var system = scopes.PushSystem();
         foreach (var profile in profiles)
         {
+            var origin = profile.CompositionRevision?.Source ?? source;
             var existing = await store.GetExactAsync<VersionMetadata>(
-                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile.Summary, source), profile.Summary.Version)), token);
+                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile.Summary, origin), profile.Summary.Version)), token);
             if (existing is not null)
-                RequireSameContent(existing.Value.Definition, profile.Summary);
+                RequireSameContent(existing.Value.Definition, profile);
         }
     }
 
@@ -39,20 +40,22 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         foreach (var profile in profiles)
         {
             var summary = profile.Summary;
-            var profileId = ProfileId(summary, source);
+            var origin = profile.CompositionRevision?.Source ?? source;
+            var profileId = ProfileId(summary, origin);
             var versionId = Id(profileId, summary.Version);
             var address = Address(ResourceScopeRef.Instance, VersionKind, versionId);
             var existing = await store.GetExactAsync<VersionRecord>(address, cancellationToken);
             if (existing is null)
             {
-                var archive = source is null ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
+                var archive = origin is null ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
                 var value = new VersionRecord
                 {
                     ApiVersion = ResourceApiVersions.CoreV1,
                     Kind = VersionKind,
                     Metadata = new() { Name = versionId },
                     ScopeRef = ResourceScopeRef.Instance,
-                    Definition = new(profileId, summary.Version, summary.Scope, summary.Digest, time.GetUtcNow(), source),
+                    Definition = new(profileId, summary.Version, summary.Scope, summary.Digest, time.GetUtcNow(), origin)
+                    { Composition = profile.CompositionRevision },
                     ProtectedArchive = archive
                 };
                 try { existing = await store.CreateImmutableAsync(value, cancellationToken); }
@@ -62,7 +65,7 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
                     if (existing is null) throw;
                 }
             }
-            RequireSameContent(existing.Value.Definition, summary);
+            RequireSameContent(existing.Value.Definition, profile);
 
             var profileAddress = Address(ResourceScopeRef.Instance, ProfileKind, profileId);
             if (await store.GetExactAsync<ProfileRecord>(profileAddress, cancellationToken) is null)
@@ -83,7 +86,7 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
                     if (await store.GetExactAsync<ProfileRecord>(profileAddress, cancellationToken) is null) throw;
                 }
             }
-            versions.Add(existing.Value.Definition with { Source = source });
+            versions.Add(existing.Value.Definition with { Source = origin });
         }
         return versions;
     }
@@ -255,10 +258,13 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
     private static ScopedResourceAddress Address(ResourceScopeRef scope, string kind, string name) =>
         ScopedResourceAddress.Create(scope, ResourceNamespace.Default, kind, name);
 
-    private static void RequireSameContent(AppliedBootstrapVersion version, BootstrapProfileSummary profile)
+    private static void RequireSameContent(AppliedBootstrapVersion version, LoadedBootstrapProfile profile)
     {
-        if (!string.Equals(version.Digest, profile.Digest, StringComparison.Ordinal))
-            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile.Name}' version '{profile.Version}' already has different content.");
+        if (!string.Equals(version.Digest, profile.Summary.Digest, StringComparison.Ordinal)
+            || profile.CompositionRevision is { } revision
+            && (version.Composition is { } prior ? prior.CompositionDigest != revision.CompositionDigest : version.Source != revision.Source))
+            throw new DeclarativeBootstrapException(
+                $"Bootstrap profile '{profile.Summary.Name}' version '{profile.Summary.Version}' already has different content or pinned origin.");
     }
 
     private static string ProfileId(BootstrapProfileSummary profile, BootstrapSourceProvenance? source) => source is null

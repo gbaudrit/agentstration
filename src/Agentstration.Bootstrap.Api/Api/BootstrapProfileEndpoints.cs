@@ -142,7 +142,8 @@ public static class BootstrapProfileEndpoints
         ICurrentRequestContext requestContext,
         CancellationToken cancellationToken) =>
         await ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(
-            new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs),
+            new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
+            { Composition = request.Composition },
             requestContext.Current.PrincipalId,
             cancellationToken)));
 

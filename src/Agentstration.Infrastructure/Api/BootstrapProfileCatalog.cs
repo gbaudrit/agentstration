@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -16,13 +17,19 @@ internal sealed record BootstrapResourceSource(
 internal sealed record LoadedBootstrapProfile(
     BootstrapProfileSummary Summary,
     string DirectoryPath,
-    IReadOnlyList<BootstrapResourceSource> Resources);
+    IReadOnlyList<BootstrapResourceSource> Resources)
+{
+    public long ByteCount { get; init; }
+    public bool UnitOnly { get; init; }
+    public BootstrapProfileRevisionEvidence? CompositionRevision { get; init; }
+}
 
 internal sealed record BootstrapProfileFilesSnapshot(
     string Name,
     string DirectoryPath,
     string Digest,
-    IReadOnlyDictionary<string, byte[]> Manifests);
+    IReadOnlyDictionary<string, byte[]> Manifests,
+    long ByteCount);
 
 internal sealed record BootstrapProfileBindingDefinition
 {
@@ -49,6 +56,10 @@ public sealed class BootstrapProfileCatalog(
     IHostEnvironment environment)
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions UnitRootSerializerOptions = new(SerializerOptions)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
     private const string ConfigurationSection = "Agentstration:Bootstrap";
     private const string DescriptorFileName = "profile.yaml";
     private const int MaximumCatalogProfiles = 128;
@@ -140,6 +151,10 @@ public sealed class BootstrapProfileCatalog(
         return loaded;
     }
 
+    internal async Task<LoadedBootstrapProfile> LoadPinnedAsync(string profile, long remainingBytes, CancellationToken cancellationToken) =>
+        ReadProfile(await InspectProfileAsync(ResolveRootPath(required: true)!, profile, includeManifests: true,
+            cancellationToken, Math.Min(remainingBytes, MaximumProfileBytes)), cancellationToken);
+
     internal string ResolveStartupDirectory(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -190,7 +205,8 @@ public sealed class BootstrapProfileCatalog(
         ReadProfile(await InspectProfileAsync(rootPath, profile, includeManifests: true, cancellationToken), cancellationToken);
 
     private static async Task<BootstrapProfileFilesSnapshot> InspectProfileAsync(
-        string rootPath, string profile, bool includeManifests, CancellationToken cancellationToken)
+        string rootPath, string profile, bool includeManifests, CancellationToken cancellationToken,
+        long maximumBytes = MaximumProfileBytes)
     {
         ValidateProfileName(profile);
         if (!Directory.Exists(rootPath))
@@ -219,8 +235,8 @@ public sealed class BootstrapProfileCatalog(
             RejectReparsePoint(info, $"Bootstrap profile file '{relativePath}'");
             var length = info.Length;
             totalBytes += length;
-            if (totalBytes > MaximumProfileBytes)
-                throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' exceeds {MaximumProfileBytes} bytes.");
+            if (totalBytes > maximumBytes)
+                throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' exceeds {maximumBytes} bytes.");
             var isManifest = IsManifest(relativePath);
             if (isManifest && length > MaximumManifestBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap file '{profile}/{relativePath}' exceeds {MaximumManifestBytes} bytes.");
@@ -243,18 +259,19 @@ public sealed class BootstrapProfileCatalog(
                 throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' changed while it was being read.");
             if (manifest is not null) manifests.Add(relativePath, manifest);
         }
-        return new(profile, profilePath, Convert.ToHexStringLower(digest.GetHashAndReset()), manifests);
+        return new(profile, profilePath, Convert.ToHexStringLower(digest.GetHashAndReset()), manifests, totalBytes);
     }
 
     private static LoadedBootstrapProfile ReadProfile(BootstrapProfileFilesSnapshot snapshot, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var (profile, profilePath, digest, manifests) = snapshot;
+        var (profile, profilePath, digest, manifests, byteCount) = snapshot;
         var displayName = profile;
         string? description = null;
         var version = "1.0.0";
         var scope = BootstrapProfileScope.Workspace;
         IReadOnlyList<BootstrapProfileBinding> bindings = [];
+        IReadOnlyList<BootstrapProfileUnitRoot>? unitRoots = null;
         if (manifests.TryGetValue(DescriptorFileName, out var descriptorBytes))
         {
             var descriptor = ReadDocuments(descriptorBytes, DescriptorFileName, profile);
@@ -271,8 +288,14 @@ public sealed class BootstrapProfileCatalog(
             {
                 definition = document.Definition.Deserialize<BootstrapProfileDefinition>(SerializerOptions)
                     ?? throw new DeclarativeBootstrapException($"Bootstrap profile descriptor '{profile}/{DescriptorFileName}' requires a definition.");
+                var declarations = document.Definition.EnumerateObject()
+                    .Where(property => property.Name.Equals("unitRoots", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (declarations.Length > 1)
+                    throw new JsonException("A Bootstrap profile may declare unitRoots once.");
+                if (declarations is [var roots])
+                    unitRoots = roots.Value.Deserialize<IReadOnlyList<BootstrapProfileUnitRoot>>(UnitRootSerializerOptions);
             }
-            catch (JsonException exception)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException)
             {
                 throw new DeclarativeBootstrapException($"Bootstrap profile descriptor '{profile}/{DescriptorFileName}' has an invalid definition.", exception);
             }
@@ -308,16 +331,17 @@ public sealed class BootstrapProfileCatalog(
             }
         }
 
-        return new(
+        return new LoadedBootstrapProfile(
             new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, digest, bindings)
             {
                 Version = version,
+                UnitRoots = unitRoots,
                 Topology = resources.Where(item => item.Resource.Kind is "Tenant" or "Workspace")
                     .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
                         item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.TryGetProperty("name", out var name) ? name.GetString() : null)).ToArray()
             },
             profilePath,
-            resources);
+            resources) { ByteCount = byteCount };
     }
 
     internal static bool IsVersion(string value)

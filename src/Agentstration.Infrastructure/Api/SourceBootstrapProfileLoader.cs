@@ -6,12 +6,15 @@ namespace Agentstration.Web.Hosting;
 internal sealed class LoadedBootstrapSelection(
     IReadOnlyList<LoadedBootstrapProfile> profiles,
     BootstrapSourceProvenance? sourceProvenance = null,
-    string? temporaryRoot = null) : IAsyncDisposable
+    string? temporaryRoot = null,
+    IReadOnlyList<LoadedBootstrapSelection>? retainedSources = null) : IAsyncDisposable
 {
     public IReadOnlyList<LoadedBootstrapProfile> Profiles { get; } = profiles;
     public BootstrapSourceProvenance? SourceProvenance { get; } = sourceProvenance;
+    public BootstrapProfileScope? CompositionScope { get; init; }
+    public BootstrapCompositionEvidence? Composition { get; init; }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (temporaryRoot is not null)
         {
@@ -20,7 +23,8 @@ internal sealed class LoadedBootstrapSelection(
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        return ValueTask.CompletedTask;
+        if (retainedSources is not null)
+            foreach (var source in retainedSources) await source.DisposeAsync();
     }
 }
 
@@ -35,7 +39,7 @@ public sealed class SourceBootstrapProfileLoader(
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
         BootstrapSourceProfileSelection selection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long maximumBytes = MaximumProfileBytes)
     {
         ArgumentNullException.ThrowIfNull(selection);
         ValidatePin(selection);
@@ -94,7 +98,7 @@ public sealed class SourceBootstrapProfileLoader(
                 entry.ResolvedPath,
                 version.Definition.Origin?.Registry);
 
-            return await MaterializeAsync(snapshot.Definition.Artifact, entry, provenance, cancellationToken);
+            return await MaterializeAsync(snapshot.Definition.Artifact, entry, provenance, Math.Min(maximumBytes, MaximumProfileBytes), cancellationToken);
         }
         catch (ResourceNotFoundException exception)
         {
@@ -112,6 +116,7 @@ public sealed class SourceBootstrapProfileLoader(
         SourceSnapshotArtifactReference artifact,
         SourceBootstrapEntryView entry,
         BootstrapSourceProvenance provenance,
+        long maximumBytes,
         CancellationToken cancellationToken)
     {
         BootstrapProfileCatalog.ValidateProfileName(entry.Name);
@@ -134,9 +139,9 @@ public sealed class SourceBootstrapProfileLoader(
             {
                 var relativePath = path[prefix.Length..];
                 _ = SourceDescendantPath.Normalize(relativePath, $"Bootstrap variant file '{path}'");
-                var remaining = MaximumProfileBytes - totalBytes;
+                var remaining = maximumBytes - totalBytes;
                 if (remaining <= 0)
-                    throw Invalid($"Pinned Bootstrap variant '{entry.ResolvedPath}' exceeds {MaximumProfileBytes} bytes.");
+                    throw Invalid($"Pinned Bootstrap variant '{entry.ResolvedPath}' exceeds {maximumBytes} bytes.");
                 var bytes = await content.ReadBytesAsync(path, checked((int)remaining), cancellationToken);
                 totalBytes = checked(totalBytes + bytes.Length);
                 var destination = Path.GetFullPath(Path.Combine(profileRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));

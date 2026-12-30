@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
@@ -18,6 +19,8 @@ public sealed record BootstrapProfileSummary(
 {
     public string Version { get; init; } = "1.0.0";
     public IReadOnlyList<BootstrapTopologyResource> Topology { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapProfileUnitRoot>? UnitRoots { get; init; }
 }
 
 public sealed record BootstrapProfileBinding(
@@ -42,7 +45,11 @@ public sealed record BootstrapProfileSelection(
     IReadOnlyList<BootstrapBindingSelection>? Bindings = null,
     BootstrapSourceProfileSelection? Source = null,
     IReadOnlyList<BootstrapProfileApplication>? Applications = null,
-    IReadOnlyList<BootstrapInputSelection>? Inputs = null);
+    IReadOnlyList<BootstrapInputSelection>? Inputs = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapVersionedComposition? Composition { get; init; }
+}
 
 public sealed record BootstrapResourcePreview(
     string Profile,
@@ -68,6 +75,8 @@ public sealed record BootstrapCompositionPreview(
 {
     public IReadOnlyList<BootstrapConfigurationInput> Inputs { get; init; } = [];
     public IReadOnlyList<BootstrapProfileApplicationPreview> Applications { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapCompositionEvidence? Composition { get; init; }
     public bool CanApply => Inputs.All(input => input.Configured) && Resources.All(resource => resource.Disposition != BootstrapResourceDisposition.Invalid);
 }
 
@@ -113,7 +122,11 @@ public sealed record BootstrapProfilePreviewRequest(
     IReadOnlyList<BootstrapBindingSelection>? Bindings = null,
     BootstrapSourceProfileSelection? Source = null,
     IReadOnlyList<BootstrapProfileApplication>? Applications = null,
-    IReadOnlyList<BootstrapInputSelection>? Inputs = null);
+    IReadOnlyList<BootstrapInputSelection>? Inputs = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapVersionedComposition? Composition { get; init; }
+}
 
 public sealed record ApplyBootstrapProfilesRequest(
     IReadOnlyList<string> Profiles,
@@ -123,7 +136,11 @@ public sealed record ApplyBootstrapProfilesRequest(
     BootstrapSourceProfileSelection? Source = null,
     Guid? RequestId = null,
     IReadOnlyList<BootstrapProfileApplication>? Applications = null,
-    IReadOnlyList<BootstrapInputSelection>? Inputs = null);
+    IReadOnlyList<BootstrapInputSelection>? Inputs = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapVersionedComposition? Composition { get; init; }
+}
 
 public sealed record BootstrapExecutionProgress(
     BootstrapCompositionPreview Preview,

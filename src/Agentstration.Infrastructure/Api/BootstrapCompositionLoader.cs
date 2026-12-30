@@ -1,0 +1,271 @@
+using System.Text;
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Sources.Contracts;
+
+namespace Agentstration.Web.Hosting;
+
+public sealed class BootstrapCompositionLoader
+{
+    private const int MaximumDeclarations = 512;
+    private const long MaximumExpandedBytes = 32 * 1024 * 1024;
+    private const string DirectRootLabel = "unit/roots";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly BootstrapProfileCatalog catalog;
+    private readonly Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource;
+    private readonly Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit;
+    private readonly ResourceManifestBindingPreparer bindings;
+
+    internal BootstrapCompositionLoader(BootstrapProfileCatalog catalog,
+        Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource,
+        Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit,
+        ResourceManifestBindingPreparer bindings)
+    {
+        this.catalog = catalog;
+        this.loadSource = loadSource;
+        this.loadUnit = loadUnit;
+        this.bindings = bindings;
+    }
+
+    internal async Task<LoadedBootstrapSelection> LoadAsync(
+        BootstrapVersionedComposition composition, BootstrapApplicationTarget? target, CancellationToken cancellationToken,
+        bool prepareResources = true)
+    {
+        if (composition.Format != BootstrapCompositionContract.Format || !Enum.IsDefined(composition.Scope)
+            || composition.Profiles is null || composition.UnitRoots is null
+            || composition.Profiles.Count > catalog.MaximumSelectedProfiles || composition.UnitRoots.Count > MaximumDeclarations
+            || composition.Profiles.Count == 0 && composition.UnitRoots.Count == 0)
+            throw Invalid("Choose a supported composition format and a bounded ordered set of profile revisions or unit roots.");
+        var targetScope = composition.Scope switch
+        {
+            BootstrapProfileScope.Instance when target is null => ResourceScopeRef.Instance,
+            BootstrapProfileScope.Tenant when target is { TenantId: { } tenant, WorkspaceId: null } && tenant != Guid.Empty
+                => ResourceScopeRef.Tenant(tenant),
+            BootstrapProfileScope.Workspace when target is { TenantId: { } owner, WorkspaceId: { } workspace }
+                && owner != Guid.Empty && workspace != Guid.Empty => ResourceScopeRef.Workspace(workspace),
+            _ => throw Invalid("The composition requires a concrete target matching its scope.")
+        };
+        var retained = new List<LoadedBootstrapSelection>();
+        try
+        {
+            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            foreach (var source in retained) await source.DisposeAsync();
+            if (exception is ResourceValidationException resource)
+                throw new DeclarativeBootstrapException($"A composition unit failed validation ({string.Join(", ", resource.Issues.Select(issue => issue.Code).Distinct())}).", resource);
+            if (exception is SourceValidationException sourceError)
+                throw new DeclarativeBootstrapException($"A composition Source pin failed validation ({sourceError.Code}).", sourceError);
+            if (exception is ResourceNotFoundException)
+                throw new DeclarativeBootstrapException("An exact resource or Source pin in the composition is unavailable.", exception);
+            throw;
+        }
+    }
+
+    private async Task<LoadedBootstrapSelection> LoadCoreAsync(
+        BootstrapVersionedComposition composition, ResourceScopeRef target,
+        List<LoadedBootstrapSelection> retained, bool prepareResources, CancellationToken cancellationToken)
+    {
+        var profiles = new List<LoadedBootstrapProfile>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var declared = composition.UnitRoots.Count;
+        long length = 0;
+        foreach (var pin in composition.Profiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (pin is null || (pin.LocalProfile is null) == (pin.Source is null)
+                || string.IsNullOrEmpty(pin.Version) || !BootstrapProfileCatalog.IsVersion(pin.Version) || !ProfileDigest(pin.Digest))
+                throw Invalid("Each profile requires one exact Local or Source selection, a version and a content digest.");
+            LoadedBootstrapProfile profile;
+            BootstrapSourceProvenance? origin = null;
+            if (pin.Source is { } source)
+            {
+                var loaded = await loadSource(source, MaximumExpandedBytes - length, cancellationToken);
+                retained.Add(loaded);
+                profile = loaded.Profiles.Single();
+                origin = loaded.SourceProvenance ?? throw Invalid("The selected Source profile has no verified provenance.");
+            }
+            else
+                profile = await catalog.LoadPinnedAsync(pin.LocalProfile!, MaximumExpandedBytes - length, cancellationToken);
+            if (pin.Version != profile.Summary.Version || pin.Digest != profile.Summary.Digest)
+                throw Invalid($"Bootstrap profile '{profile.Summary.Name}' does not match the selected immutable version and digest.");
+            if (profile.Summary.Scope != composition.Scope || !names.Add(profile.Summary.Name))
+                throw Invalid($"Bootstrap profile '{profile.Summary.Name}' has an incompatible scope or an ambiguous composition name.");
+            var unitRoots = profile.Summary.UnitRoots ?? [];
+            declared += profile.Resources.Count + unitRoots.Count;
+            length += profile.ByteCount;
+            CheckBudget(declared, length);
+            var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest, Digest(new
+            {
+                composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Source = origin
+            }), origin, unitRoots);
+            profiles.Add(profile with { CompositionRevision = revision });
+        }
+
+        var profileUnits = profiles.SelectMany(profile => profile.CompositionRevision!.UnitRoots).ToArray();
+        foreach (var root in profileUnits)
+            if (root is null) throw Invalid("A profile unit root requires an exact catalogue pin.");
+        var allPins = profileUnits.Select(root => root.Pin).Concat(composition.UnitRoots).ToArray();
+        foreach (var pin in allPins) ValidatePin(pin);
+        var selected = ReadSelections(composition.Selections, allPins.ToHashSet());
+        var overrides = MergeOverrides(profileUnits);
+        if (!prepareResources)
+        {
+            foreach (var pin in allPins)
+            {
+                var loaded = await ReadPinnedUnitAsync(pin, target, cancellationToken);
+                length += Encoding.UTF8.GetByteCount(loaded.Manifest.Manifest.GetRawText());
+                CheckBudget(declared, length);
+            }
+            return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly());
+        }
+        var loadedUnits = new Dictionary<BootstrapCatalogUnitPin, (BootstrapResourceDocument Resource, BootstrapCompositionRootEvidence Evidence, int Length)>();
+        var merged = new Dictionary<ScopedResourceAddress, BootstrapCompositionRootEvidence>();
+        var roots = new List<BootstrapCompositionRootEvidence>();
+
+        async Task<BootstrapResourceSource?> AddUnitAsync(BootstrapCatalogUnitPin pin, string label)
+        {
+            if (!loadedUnits.TryGetValue(pin, out var unit))
+            {
+                var loaded = await ReadPinnedUnitAsync(pin, target, cancellationToken);
+                var manifest = loaded.Manifest;
+                var prepared = await bindings.PrepareAsync(manifest, target, overrides.GetValueOrDefault(pin),
+                    selected.GetValueOrDefault(pin), cancellationToken);
+                var evidence = new BootstrapCompositionRootEvidence(prepared.Target, pin.ContentDigest, pin, loaded.Source,
+                    loaded.Source is null ? null : manifest.Entry.Path, manifest.Entry.ManagementIntent, prepared.EvidenceDigest);
+                unit = (prepared.Document, evidence, Math.Max(Encoding.UTF8.GetByteCount(manifest.Manifest.GetRawText()),
+                    Encoding.UTF8.GetByteCount(prepared.Document.Definition.GetRawText())));
+                loadedUnits.Add(pin, unit);
+            }
+            length += unit.Length;
+            CheckBudget(declared, length);
+            if (merged.TryGetValue(unit.Evidence.Target, out var prior))
+                return prior == unit.Evidence ? null : throw Conflict(unit.Evidence.Target);
+            merged.Add(unit.Evidence.Target, unit.Evidence);
+            roots.Add(unit.Evidence);
+            return new(unit.Resource, $"{label}/{unit.Resource.Kind}/{unit.Resource.Metadata.Name}");
+        }
+
+        for (var index = 0; index < profiles.Count; index++)
+        {
+            var profile = profiles[index];
+            var resources = profile.Resources.ToList();
+            foreach (var inline in profile.Resources)
+            {
+                var address = new ScopedResourceAddress(target, inline.Resource.Metadata.Namespace, inline.Resource.Kind, inline.Resource.Metadata.Name);
+                var evidence = new BootstrapCompositionRootEvidence(address, Digest(inline.Resource));
+                if (!merged.TryAdd(address, evidence)) throw Conflict(address);
+                roots.Add(evidence);
+            }
+            foreach (var root in profile.CompositionRevision!.UnitRoots)
+                if (await AddUnitAsync(root.Pin, profile.Summary.Name) is { } resource)
+                    resources.Add(resource);
+            profiles[index] = profile with { Resources = resources.AsReadOnly() };
+        }
+
+        var direct = new List<BootstrapResourceSource>();
+        foreach (var pin in composition.UnitRoots)
+            if (await AddUnitAsync(pin, DirectRootLabel) is { } resource)
+                direct.Add(resource);
+        var revisions = profiles.Select(profile => profile.CompositionRevision!).ToArray();
+        var digest = Digest(new { composition.Format, Target = target, Profiles = revisions, Roots = roots });
+        if (direct.Count > 0)
+            profiles.Add(new(new(DirectRootLabel, "Unit roots", null, composition.Scope, 0, direct.Count, digest, []),
+                string.Empty, direct.AsReadOnly()) { UnitOnly = true });
+        return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())
+        {
+            CompositionScope = composition.Scope,
+            Composition = new(composition.Format, digest, revisions, roots.AsReadOnly())
+        };
+    }
+
+    private async Task<BootstrapLoadedUnit> ReadPinnedUnitAsync(
+        BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken)
+    {
+        var loaded = await loadUnit(pin, target, cancellationToken);
+        var manifest = loaded.Manifest;
+        if (manifest.Catalog != new ResourceManifestCatalogPin(pin.Reference.Catalog, pin.IndexDigest)
+            || manifest.Entry.Identity != pin.Reference.Manifest || manifest.Entry.ContentDigest != pin.ContentDigest
+            || manifest.Entry.CanonicalDigest != pin.CanonicalDigest)
+            throw Invalid("A unit does not match its selected catalogue identity or digest.");
+        return loaded;
+    }
+
+    private static Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>> MergeOverrides(
+        IReadOnlyList<BootstrapProfileUnitRoot> roots)
+    {
+        var result = new Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>>();
+        foreach (var unit in roots.GroupBy(root => root.Pin))
+        {
+            var bindings = new Dictionary<string, ResourceManifestBindingSelection>(StringComparer.Ordinal);
+            var digests = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var profileRoot in unit)
+            {
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var choice in profileRoot.Bindings ?? [])
+                {
+                    if (choice?.Name is null || choice.Value is null || !names.Add(choice.Name)
+                        || choice.Value.Reference is { } reference && reference.ScopeRef == default)
+                        throw Invalid("A profile unit root requires unique named binding overrides.");
+                    var digest = Digest(choice.Value);
+                    if (digests.TryGetValue(choice.Name, out var prior) && prior != digest)
+                        throw Invalid($"Selected profiles disagree on a unit binding '{choice.Name}'.");
+                    digests[choice.Name] = digest;
+                    bindings[choice.Name] = choice;
+                }
+            }
+            result.Add(unit.Key, bindings.Values.OrderBy(binding => binding.Name, StringComparer.Ordinal).ToArray());
+        }
+        return result;
+    }
+
+    private static Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>> ReadSelections(
+        IReadOnlyList<BootstrapUnitBindingSelections>? selections, IReadOnlySet<BootstrapCatalogUnitPin> pins)
+    {
+        var result = new Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>>();
+        if (selections is null) return result;
+        if (selections.Count > MaximumDeclarations)
+            throw Invalid("The composition exceeds its limit of selected unit bindings.");
+        foreach (var selection in selections)
+            if (selection?.Pin is null || selection.Bindings is null || !pins.Contains(selection.Pin)
+                || !result.TryAdd(selection.Pin, selection.Bindings))
+                throw Invalid("Unit binding selections must refer to one declared catalogue pin without peer conflicts.");
+        return result;
+    }
+
+    private static void ValidatePin(BootstrapCatalogUnitPin? pin)
+    {
+        if (pin?.Reference is not { Catalog: not null, Manifest: not null }
+            || (pin.LocalInstallationUid is null) == (pin.Source is null) || pin.LocalInstallationUid == Guid.Empty
+            || !CatalogDigest(pin.IndexDigest) || !CatalogDigest(pin.ContentDigest) || !CatalogDigest(pin.CanonicalDigest))
+            throw Invalid("Each unit root requires a fully qualified reference, digest pins and one concrete origin.");
+        if (pin.Source is { } source && (source.Selection is not { } selection || source.SourceUid == Guid.Empty
+            || selection.ScopeRef == default || selection.SourceVersionUid == Guid.Empty || selection.SnapshotUid == Guid.Empty
+            || selection.CatalogKind != SourceCatalogKinds.ResourceManifest || selection.CatalogName != pin.Reference.Catalog.Name
+            || !ProfileDigest(source.SnapshotDigest)))
+            throw Invalid("A Source unit requires an exact Source Version, Channel Snapshot and catalogue pin.");
+    }
+
+    private static void CheckBudget(int declarations, long length)
+    {
+        if (declarations > MaximumDeclarations || length > MaximumExpandedBytes)
+            throw Invalid("The composition exceeds 512 resource declarations or 32 MiB of expanded content.");
+    }
+
+    private static bool CatalogDigest(string? digest) =>
+        digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal) && ProfileDigest(digest[7..]);
+
+    private static bool ProfileDigest(string? digest) =>
+        digest is { Length: 64 } && digest.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static string Digest<T>(T value) => ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(value, Json));
+
+    private static DeclarativeBootstrapException Invalid(string message) => new(message);
+
+    private static DeclarativeBootstrapException Conflict(ScopedResourceAddress address) =>
+        new($"Bootstrap composition contains incompatible declarations for '{address}'.");
+}

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
@@ -16,7 +17,11 @@ public interface IBootstrapVersionHistory
 public sealed record AppliedBootstrapProfile(string Id, string Name, string DisplayName, BootstrapProfileScope Scope);
 
 public sealed record AppliedBootstrapVersion(string ProfileId, string Version, BootstrapProfileScope Scope, string Digest,
-    DateTimeOffset RegisteredAt, BootstrapSourceProvenance? Source);
+    DateTimeOffset RegisteredAt, BootstrapSourceProvenance? Source)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapProfileRevisionEvidence? Composition { get; init; }
+}
 
 public sealed record ScopedBootstrapApplication(
     Guid Id, Guid CorrelationId, ResourceScopeRef Scope, BootstrapApplicationSource Source,

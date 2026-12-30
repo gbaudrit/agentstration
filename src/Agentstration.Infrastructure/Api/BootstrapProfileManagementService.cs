@@ -93,10 +93,20 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (selection.Applications is { Count: > 0 }) return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
+        if (selection.Composition is null && selection.Applications is { Count: > 0 })
+            return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
         return await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId);
+    }
+
+    public async Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(
+        BootstrapProfileSelection selection, Guid actorPrincipalId, CancellationToken cancellationToken)
+    {
+        await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        var target = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
+        using var operationScope = PushTargetScope(target);
+        return await bootstrap.RegisterCompositionAsync(selection, cancellationToken);
     }
 
     public async Task<BootstrapProfileSummary> GetSourceProfileAsync(
@@ -238,6 +248,8 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (request.Composition is not null)
+            throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
         if (string.IsNullOrWhiteSpace(request.ExpectedDigest) || request.RequestId == Guid.Empty)
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
         var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs);
@@ -342,6 +354,8 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (selection.Composition is not null)
+            throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
         if (string.IsNullOrWhiteSpace(expectedDigest))
             throw new DeclarativeBootstrapException("The digest returned by preview is required.");
         await applicationLock.Execution.WaitAsync(cancellationToken);
