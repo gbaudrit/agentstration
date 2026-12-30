@@ -73,6 +73,19 @@ public sealed class AwpAssignmentProjection(
         var output = assignmentSucceeded ? Property(terminalPayload, "output") : null;
         var errorCode = assignment.TerminationErrorCode ?? assignment.CurrentAttempt?.ErrorCode ?? (cancelled ? "flow_run_cancelled" : "worker_execution_failed");
         if (functionalFailure) errorCode = StringProperty(terminalPayload, "errorCode") ?? "FLOW_FAILED";
+        var diagnostic = errorCode switch
+        {
+            "deferred_flow_execution_unsupported" or "deferred_flow_step_unsupported" => "The graph cannot resume this Tool invocation.",
+            "deferred_tool_outcome_uncertain" => "The Tool outcome could not be confirmed.",
+            "flow_checkpoint_invalid" => "The recorded graph continuation is invalid.",
+            _ => null
+        };
+        var graphFailure = diagnostic is null ? null : assignment.GraphAdmission?.UnsupportedStep
+            ?? stored.Value.Steps.LastOrDefault(step => step.Status == FlowStepRunStatus.Running)?.StepName;
+        var unknown = assignment.DeferredBatch?.Calls.FirstOrDefault(call =>
+            call.GraphToolStep is not null && call.OutcomeCode == "deferred_tool_outcome_uncertain");
+        if (unknown is not null && errorCode == "deferred_tool_outcome_uncertain")
+            graphFailure = unknown.GraphToolStep;
         var timedOut = string.Equals(errorCode, "flow_run_timed_out", StringComparison.Ordinal);
         var status = succeeded ? FlowRunStatus.Succeeded : cancelled ? FlowRunStatus.Cancelled
             : timedOut ? FlowRunStatus.TimedOut : FlowRunStatus.Failed;
@@ -84,11 +97,17 @@ public sealed class AwpAssignmentProjection(
             OutputOutcome = ParseOutcome(terminalPayload),
             Error = succeeded ? null : new FlowRunError(errorCode,
                 cancelled ? "The Flow Run was cancelled."
+                : diagnostic is not null ? diagnostic
                 : functionalFailure ? StringProperty(terminalPayload, "error") ?? "Flow execution failed."
                 : SafeAssignmentFailureMessage(errorCode, result.ErrorMessage),
-                functionalFailure ? StringProperty(terminalPayload, "errorDetails")
+                diagnostic is not null ? null : functionalFailure ? StringProperty(terminalPayload, "errorDetails")
                     : stored.Value.Steps.LastOrDefault(value => value.Error?.Details is not null)?.Error?.Details ?? assignment.CurrentAttempt?.ErrorDetails)
-            { Origin = stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin },
+            {
+                Origin = graphFailure is null ? stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin
+                    : new FlowFailureOrigin(runId, graphFailure),
+                InvocationId = unknown?.Id,
+                AttemptId = unknown?.ExecutionId
+            },
             CompletedAt = now,
             ExecutionLeaseId = null,
             ExecutionLeaseExpiresAt = null,

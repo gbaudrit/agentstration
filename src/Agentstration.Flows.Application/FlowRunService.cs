@@ -19,6 +19,8 @@ public sealed record FlowToolExecutionRequest(
     JsonElement Arguments,
     ResolvedFlowToolRoute? Route = null)
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public (Guid ToolUid, long ToolGeneration, Guid ProviderUid, long ProviderGeneration)? Publication { get; init; }
     public bool TransientPayloads { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }

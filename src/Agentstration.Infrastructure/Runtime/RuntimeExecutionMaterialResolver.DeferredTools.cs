@@ -41,11 +41,18 @@ public sealed partial class RuntimeExecutionMaterialResolver
         if (assignment.TransientPayloads || deferredPayloads is null || pins.Count == 0)
             throw InvalidSelection();
 
+        var deferredIds = ResolvePinnedToolIds(material.Agent, pins);
+        return material with { DeferredToolIds = deferredIds, DeferredResume = ReadDeferredToolResume(assignment) };
+    }
+
+    private static IReadOnlyList<string> ResolvePinnedToolIds(RuntimeExecutionAgentMaterial agent,
+        IReadOnlyList<RuntimeToolReference> pins)
+    {
         var deferredIds = new List<string>(pins.Count);
         foreach (var pin in pins)
         {
             var knowledgeTool = pin.Id.StartsWith(RuntimeKnowledgeAdmission.DeferredReferencePrefix, StringComparison.Ordinal);
-            var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
+            var tool = agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
                 && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
                 && value.Namespace == pin.Namespace
                 && (knowledgeTool
@@ -56,10 +63,10 @@ public sealed partial class RuntimeExecutionMaterialResolver
             deferredIds.Add(tool.Id);
         }
 
-        if (material.Agent.Tools.Any(tool => tool.RequiresBoundApproval && !deferredIds.Contains(tool.Id, StringComparer.Ordinal)))
+        if (agent.Tools.Any(tool => tool.RequiresBoundApproval && !deferredIds.Contains(tool.Id, StringComparer.Ordinal)))
             throw InvalidSelection();
 
-        return material with { DeferredToolIds = deferredIds, DeferredResume = ReadDeferredToolResume(assignment) };
+        return deferredIds;
     }
 
     private RuntimeDeferredToolResume? ReadDeferredToolResume(RuntimeWorkerAssignment assignment)
@@ -68,7 +75,8 @@ public sealed partial class RuntimeExecutionMaterialResolver
         {
             var results = batch.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId,
                 deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
-                    batch.CheckpointId + "/" + call.Id.ToString("N") + "/result", call.ProtectedResult!))).ToArray();
+                    batch.CheckpointId + "/" + call.Id.ToString("N") + "/result", call.ProtectedResult!))
+            { OutcomeCode = call.OutcomeCode }).ToArray();
             return new(batch.CheckpointId, results);
         }
 

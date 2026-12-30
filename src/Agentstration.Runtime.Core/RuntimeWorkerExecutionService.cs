@@ -292,7 +292,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
         if (tool.Execution?.Deferred == true || tool.RequiresBoundApproval
             || (tool.RequiresApproval && (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 }
-                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow })))
+                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow or RuntimeExecutionMaterialVersions.DeferredGraph })))
             throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var capture = RuntimeToolCapturePolicy.Resolve(material, authorization.Assignment.TransientPayloads);
@@ -357,6 +357,8 @@ public sealed partial class RuntimeWorkerExecutionService(
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Tool does not reference an authorized StepExecution.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        if (authorization.Assignment.GraphAdmission is not null)
+            throw new RuntimeExecutionMaterialException("deferred_flow_step_unsupported", "This graph requires durable Tool dispatch.");
         return await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
             step.StepDefinitionId, arguments, lease.Token);
     }

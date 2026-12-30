@@ -757,6 +757,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 var ended = current with { State = RuntimeAssignmentAttemptState.Interrupted, CompletedAt = observedAt, ErrorCode = errorCode };
                 assignment = assignment with { Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(ended).ToArray() };
             }
+            if (!cancelled && !timedOut && assignment.CanRecoverGraphTool(observedAt))
+            {
+                Apply(document, assignment with { State = RuntimeAssignmentState.Pending, UpdatedAt = observedAt }, null, null);
+                continue;
+            }
             assignment = Apply(document, assignment with
             {
                 State = cancelled ? RuntimeAssignmentState.Cancelled : RuntimeAssignmentState.Failed,
@@ -807,6 +812,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 UpdatedAt = observedAt,
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(interrupted).ToArray()
             };
+            if (assignment.CanRecoverGraphTool(observedAt))
+            {
+                Apply(document, assignment with { State = RuntimeAssignmentState.Pending }, null, null);
+                continue;
+            }
             assignment = Apply(document, assignment, null, null);
             var runState = cancelled ? RuntimeRunState.Cancelled : RuntimeRunState.Failed;
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)

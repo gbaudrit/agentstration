@@ -171,7 +171,7 @@
         <ol class="flow-raw-events">
             @foreach (var runEvent in VisibleRawEvents)
             {
-                <li><time>@runEvent.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time><strong>@(runEvent.StepId is null ? EventTypeLabel(runEvent.Type) : $"{runEvent.StepId} · {EventTypeLabel(runEvent.Type)}")</strong><code>#@runEvent.Sequence</code><span>@Payload(runEvent.Payload)</span></li>
+                <li><time>@runEvent.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time><strong>@(runEvent.StepId is null ? EventTypeLabel(runEvent.Type) : $"{runEvent.StepId} · {EventTypeLabel(runEvent.Type)}")</strong><code>#@runEvent.Sequence</code><span>@EventPayload(runEvent)</span></li>
             }
         </ol>
         @if (VisibleRawEvents.Count < FilteredRawEvents.Count)
@@ -362,6 +362,16 @@
         return Payload(payload);
     }
 
+    private static string EventPayload(FlowRunEvent entry)
+    {
+        if (entry.Type is FlowRunEventType.FlowRunFailed or FlowRunEventType.StepRunFailed)
+        {
+            var code = PayloadString(entry.Payload, "Code") ?? PayloadString(entry.Payload, "code") ?? PayloadString(entry.Payload, "errorCode");
+            if (code is not null && DeferredFlowFailurePanel.SupportsCode(code)) return code;
+        }
+        return Payload(entry.Payload);
+    }
+
     private static string Payload(JsonElement? payload)
     {
         if (payload is null) return string.Empty;
@@ -394,7 +404,7 @@
         FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
             or FlowRunEventType.ToolCallGovernanceEvaluated => string.Join(" · ",
                 new[] { PayloadString(entry.Payload, "ToolName"), PayloadString(entry.Payload, "AgentName") }.OfType<string>()),
-        _ => Payload(entry.Payload)
+        _ => EventPayload(entry)
     };
 
     private static int? PayloadInt(JsonElement? payload, string propertyName) =>

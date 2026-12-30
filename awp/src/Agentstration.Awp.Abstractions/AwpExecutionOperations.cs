@@ -80,7 +80,10 @@ public sealed record AwpDirectAgentExecutionMaterial(
     public AwpDeferredToolResume? DeferredResume { get; init; }
 }
 
-public sealed record AwpDeferredToolResult(string CallId, JsonElement Result);
+public sealed record AwpDeferredToolResult(string CallId, JsonElement Result)
+{
+    public string? OutcomeCode { get; init; }
+}
 
 public sealed record AwpDeferredToolResume(string CheckpointId, IReadOnlyList<AwpDeferredToolResult> Results);
 
@@ -158,6 +161,7 @@ public sealed record AwpStoreCheckpointRequest(
     string CompatibilityKey,
     JsonElement Payload)
 {
+    public AwpStepExecutionId? GraphToolStep { get; init; }
     public IReadOnlyList<AwpDeferredToolCall> DeferredTools { get; init; } = [];
 }
 

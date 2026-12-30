@@ -404,4 +404,21 @@
   <data name="ToolInput.Maximum" xml:space="preserve"><value>The parameter {0} exceeds the maximum in the published schema.</value></data>
   <data name="ToolInput.Invalid" xml:space="preserve"><value>The parameter {0} does not satisfy the published schema.</value></data>
   <data name="ToolInput.InvalidRoot" xml:space="preserve"><value>The arguments do not satisfy the published schema.</value></data>
+  <data name="FailureAdvice" xml:space="preserve"><value>Recommended action</value></data>
+  <data name="Deferred.Invocation" xml:space="preserve"><value>Tool invocation</value></data>
+  <data name="Deferred.Unknown.Title" xml:space="preserve"><value>Tool outcome unknown</value></data>
+  <data name="Deferred.Unknown.Cause" xml:space="preserve"><value>The tool may have completed the action, but the Run stopped without confirmation. There will be no automatic retry.</value></data>
+  <data name="Deferred.Unknown.Action" xml:space="preserve"><value>Before resending manually, check the destination using the references in the error details to avoid a duplicate.</value></data>
+  <data name="Deferred.Checkpoint.Title" xml:space="preserve"><value>Cannot safely resume the Run</value></data>
+  <data name="Deferred.Checkpoint.Cause" xml:space="preserve"><value>The saved state is missing or does not match the recorded path through the Flow.</value></data>
+  <data name="Deferred.Checkpoint.Action" xml:space="preserve"><value>Review the completed steps and check their effects before starting another Run.</value></data>
+  <data name="Deferred.Tool.Title" xml:space="preserve"><value>Tool cannot run at this step</value></data>
+  <data name="Deferred.Tool.Cause" xml:space="preserve"><value>This tool requires deferred execution. The current step cannot suspend and resume the call.</value></data>
+  <data name="Deferred.Tool.Action" xml:space="preserve"><value>Use a fixed tool target in a resumable graph and check that the worker supports deferred calls.</value></data>
+  <data name="Deferred.Graph.Title" xml:space="preserve"><value>Flow incompatible with deferred execution</value></data>
+  <data name="Deferred.Graph.Cause" xml:space="preserve"><value>A tool requires deferred execution, but this Flow configuration cannot resume at the affected step.</value></data>
+  <data name="Deferred.Graph.Action" xml:space="preserve"><value>Check that the graph has one active path, fixed agent and tool targets, and a worker that supports resuming the graph.</value></data>
+  <data name="Deferred.Route.Title" xml:space="preserve"><value>Dynamic tool routing prevents resumption</value></data>
+  <data name="Deferred.Route.Cause" xml:space="preserve"><value>The graph requires deferred execution, but this step selects a tool at run time.</value></data>
+  <data name="Deferred.Route.Action" xml:space="preserve"><value>Replace the dynamic route with explicit tool steps. Use conditions to select a branch.</value></data>
 </root>

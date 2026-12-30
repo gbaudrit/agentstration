@@ -55,7 +55,8 @@ public sealed class AwpFlowRunQueue(
     IFlowRepository runs,
     RuntimeWorkerAssignmentService assignments,
     IRuntimeAssignmentProjection projection,
-    Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions> executionOptions) : IFlowRunQueue
+    Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions> executionOptions,
+    Lazy<RuntimeExecutionMaterialResolver> graphMaterials) : IFlowRunQueue
 {
     private const string MicrosoftAgentFramework = "microsoft-agent-framework";
     public async ValueTask EnqueueAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
@@ -88,7 +89,10 @@ public sealed class AwpFlowRunQueue(
             return;
         }
 
-        var materialVersion = await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
+        var admission = run.Value.DefinitionSnapshot.Graph is null ? null
+            : await graphMaterials.Value.PlanDeferredGraphAsync(run.Value, cancellationToken);
+        var materialVersion = admission is not null ? RuntimeExecutionMaterialVersions.DeferredGraph
+            : await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
             ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
                 ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
                 : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
@@ -97,7 +101,7 @@ public sealed class AwpFlowRunQueue(
                         || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
                         ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1);
         var deadline = run.Value.ToolExecutionDeadline;
-        if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+        if (materialVersion is RuntimeExecutionMaterialVersions.DeferredSequentialFlow or RuntimeExecutionMaterialVersions.DeferredGraph)
         {
             var orchestrationDeadline = run.Value.CreatedAt + executionOptions.Value.OrchestrationTimeout;
             if (deadline is null || orchestrationDeadline < deadline) deadline = orchestrationDeadline;
@@ -107,7 +111,7 @@ public sealed class AwpFlowRunQueue(
             RuntimeAssignmentTargetKind.FlowRun, item.RunId,
             MicrosoftAgentFramework, "1.0", materialVersion,
             $"flow-run:{item.RunId}", AwpRunIdentityProof.Flow(run.Value),
-            cancellationToken, deadline, run.Value.ToolInvocationOwner);
+            cancellationToken, deadline, run.Value.ToolInvocationOwner, admission);
     }
 
     private async Task<string?> ExtendedGraphMaterialAsync(FlowVersion root, CancellationToken ct)

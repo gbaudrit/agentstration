@@ -27,7 +27,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
     IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
-    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null) : IRuntimeExecutionMaterialResolver
+    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null,
+    IRequestContextScopeFactory? graphRequestScopes = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -101,6 +102,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         if (!string.Equals(run.FlowVersion, flowVersion, StringComparison.Ordinal)
             || !string.Equals(DefinitionHash(run), flowDefinitionHash, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The step does not reference the pinned Flow version and hash.");
+        if (assignment.GraphAdmission is not null && ActiveGraphStep(run) != stepDefinitionId)
+            throw new RuntimeExecutionMaterialException("flow_checkpoint_invalid", "The requested step is outside the selected Graph path.");
         var steps = ExecutionSteps(run.DefinitionSnapshot);
         var position = -1;
         for (var index = 0; index < steps.Count; index++)
@@ -271,6 +274,10 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 || run.TransientPayloads || run.SecretInputs.Count > 0))
             throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
                 "Agent constraints require compatible Worker material and durable invocation state.");
+        var deferredGraph = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+        if (deferredGraph && assignment.GraphAdmission?.UnsupportedStep is not null)
+            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
+                "The graph contains a step that cannot resume a deferred invocation.");
         var deferredWorkflow = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
         if (deferredWorkflow && (run.Id != assignment.TargetRunId || run.DefinitionSnapshot.Graph is not null
             || run.DefinitionSnapshot.Definition is not OrchestrationFlowDefinition { Pattern: SequentialOrchestrationPattern { IncludeFullHistory: false } }
@@ -331,7 +338,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval))))
             throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
                 "A deferred sequential workflow requires a deferred Tool or bound Tool approval and does not accept independent immediate Tool approvals.");
-        if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
+        if (deferredGraph) await ValidateGraphAsync(assignment, run, resolvedAgents, cancellationToken);
+        else if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
         else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
                 "The assigned Flow includes an Agent with a deferred Tool. Use a supported durable sequential orchestration.");
@@ -375,7 +383,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             CompletedGraphSteps = CompletedGraphSteps(assignment, run),
             ContextParticipants = ContextParticipants(run, resolvedAgents),
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
-            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
+            ActiveGraphStep = deferredGraph ? ActiveGraphStep(run) : null,
+            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment)
+                : deferredGraph ? GraphResume(assignment, run) : null,
             DeferredWorkflowDeadline = deferredWorkflow
                 ? assignment.GetRunDeadline(DateTimeOffset.MaxValue) ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
             RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue),

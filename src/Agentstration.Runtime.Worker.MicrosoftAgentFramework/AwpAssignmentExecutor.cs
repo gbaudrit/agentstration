@@ -329,6 +329,8 @@ internal sealed partial class AwpAssignmentExecutor(
         var outputs = graph.Steps.ToDictionary(step => step.Name, _ => (JsonElement?)null, StringComparer.Ordinal);
         var transitions = FlowProcessGraph.ExecutionTransitions(graph);
         var completedSteps = material.CompletedGraphSteps?.Deserialize<FlowStepRun[]>(JsonOptions) ?? [];
+        var durable = material.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+        var saved = durable ? await ReadGraphContinuationAsync(session, material, cancellationToken) : null;
         var completed = completedSteps.ToDictionary(step => step.StepName, StringComparer.Ordinal);
         var current = graph.EntryStep;
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -353,6 +355,9 @@ internal sealed partial class AwpAssignmentExecutor(
                     current = selected.ToStep;
                     continue;
                 }
+                if (saved is not null && saved.Step != current) throw InvalidGraphContinuation();
+                var continuation = saved;
+                saved = null;
                 var context = ExecutionContext(material, stepDefinition, outputs, transitionOutput);
                 var step = await OpenStepAsync(session, material, current, cancellationToken);
                 var location = new AwpExecutionLocation(material.RunId, FlowStep: step);
@@ -388,11 +393,14 @@ internal sealed partial class AwpAssignmentExecutor(
                             var agentInput = agentStep.InputMapping is null
                                 ? transitionOutput?.Clone() ?? material.Input.Clone()
                                 : await ResolveJsonAsync(agentStep.InputMapping.Value, context, cancellationToken);
+                            var deferred = durable ? GraphSession(material, executedAgent, continuation) : null;
                             try
                             {
                                 var expected = ExpectedAgentOutput(graph, agentStep, material, executedAgent);
                                 executedAgentResult = await ExecuteFlowAgentAsync(session, material, executedAgent, step,
-                                    agentInput, cancellationToken, expected, reviewConstraints: agentStep.Constraints is { Count: > 0 });
+                                    agentInput, cancellationToken, expected, deferred: deferred, reviewConstraints: agentStep.Constraints is { Count: > 0 });
+                                if (executedAgentResult.Suspension is not null)
+                                    return new(null) { SuspendedForTool = true };
                                 output = AgentResultValue(executedAgent, executedAgentResult.Output, expected, material.RunId, stepDefinition.Name);
                                 eventName = "success";
                             }
@@ -504,6 +512,34 @@ internal sealed partial class AwpAssignmentExecutor(
                             var arguments = mapping is null
                                 ? DefaultToolArguments(stepDefinition, transitionOutput ?? material.Input)
                                 : await ResolveJsonAsync(mapping.Value, context, cancellationToken);
+                            if (durable)
+                            {
+                                if (continuation is null)
+                                {
+                                    await SuspendGraphStepAsync(session, material, step, current, arguments, cancellationToken);
+                                    return new(null) { SuspendedForTool = true };
+                                }
+                                if (continuation.Arguments is not { } savedArguments || !JsonElement.DeepEquals(arguments, savedArguments)
+                                    || material.DeferredResume?.Results is not [var settled] || settled.CallId != current)
+                                    throw InvalidGraphContinuation();
+                                if (settled.OutcomeCode == "deferred_tool_outcome_uncertain")
+                                    throw new AwpExecutionNotSupportedException(settled.OutcomeCode, "The Tool outcome is unknown.");
+                                if (settled.OutcomeCode is { } failure)
+                                {
+                                    errorCode = failure;
+                                    errorMessage = "The governed Tool step failed.";
+                                    output = settled.Result;
+                                    eventName = "error";
+                                }
+                                else
+                                {
+                                    executedTool = settled.Result.Deserialize<AwpInvokeFlowToolResponse>(JsonOptions)
+                                        ?? throw InvalidGraphContinuation();
+                                    output = executedTool.Result?.Clone() ?? JsonSerializer.SerializeToElement<object?>(null);
+                                    eventName = "success";
+                                }
+                                break;
+                            }
                             try
                             {
                                 executedTool = await session.Client.InvokeFlowToolAsync(new(session.Context,
@@ -1070,13 +1106,17 @@ internal sealed partial class AwpAssignmentExecutor(
                 AgentGeneration = agent.Generation
             })
         { DeferredTool = deferred, ConstraintSession = constraintSession }, cancellationToken);
-        if (result.Suspension is { } suspension && workflowCheckpoint is not null)
+        if (result.Suspension is { } suspension && deferred is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
             var checkpointId = Guid.NewGuid().ToString("N");
             await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
-                RuntimeDeferredToolProtocol.WorkflowCheckpointSchema, material.Digest,
-                JsonSerializer.SerializeToElement(workflowCheckpoint with { AgentSession = suspension.Session }, JsonOptions))
+                workflowCheckpoint is null ? RuntimeDeferredToolProtocol.GraphCheckpointSchema
+                    : RuntimeDeferredToolProtocol.WorkflowCheckpointSchema, material.Digest,
+                workflowCheckpoint is null
+                    ? JsonSerializer.SerializeToElement(new GraphContinuation(agent.ParticipantId, material.RunId,
+                        material.FlowDefinitionHash, agent.RevisionId, suspension.Session, null), JsonOptions)
+                    : JsonSerializer.SerializeToElement(workflowCheckpoint with { AgentSession = suspension.Session }, JsonOptions))
             {
                 DeferredTools = suspension.Calls.Select(call => new AwpDeferredToolCall(
                     call.ToolId, call.CallId, turn.TurnId, turn.Attempt.TurnAttemptId, call.Arguments)).ToArray()

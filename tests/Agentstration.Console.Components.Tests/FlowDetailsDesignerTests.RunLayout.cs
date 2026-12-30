@@ -16,6 +16,80 @@ namespace Agentstration.Web.Tests;
 public sealed partial class FlowDetailsDesignerTests
 {
     [TestMethod]
+    [DataRow("en-US", "deferred_flow_execution_unsupported", "requires deferred execution", "one active path")]
+    [DataRow("fr-FR", "deferred_flow_execution_unsupported", "exige une exécution différée", "un seul chemin actif")]
+    [DataRow("en-US", "deferred_flow_step_unsupported", "cannot suspend", "fixed tool target")]
+    [DataRow("fr-FR", "deferred_flow_step_unsupported", "ne peut pas suspendre", "cible fixe")]
+    [DataRow("en-US", "flow_checkpoint_invalid", "saved state", "completed steps")]
+    [DataRow("fr-FR", "flow_checkpoint_invalid", "état enregistré", "étapes terminées")]
+    [DataRow("en-US", "deferred_tool_outcome_uncertain", "without confirmation", "Before resending manually")]
+    [DataRow("fr-FR", "deferred_tool_outcome_uncertain", "sans confirmation", "Avant tout renvoi manuel")]
+    public void DeferredFlowRunExplainsTheFailureAndOnlyShowsRecordedReferences(
+        string language, string code, string cause, string action)
+    {
+        using var locale = new TestCultureScope(language);
+        using var context = RunLayoutContext();
+        const string node = "dispatch-notice";
+        var unknown = code == "deferred_tool_outcome_uncertain";
+        var run = LayoutRun("graph-execution");
+        var error = new FlowRunError(code, "protected-message", "private-arguments")
+        {
+            Origin = new(run.Id, node),
+            InvocationId = unknown ? Guid.NewGuid() : null,
+            AttemptId = unknown ? Guid.NewGuid() : null
+        };
+        run = run with
+        {
+            Status = FlowRunStatus.Failed,
+            Error = error,
+            Steps = unknown ? [new() { StepName = node, StepType = "tool", Error = error, Status = FlowStepRunStatus.Failed }] : []
+        };
+        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run));
+        var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
+
+        var summary = cut.Find(".run-error");
+        Assert.Contains(node, summary.TextContent);
+        Assert.Contains(cause, summary.QuerySelector(".contract-failure-summary")!.TextContent);
+        Assert.Contains(action, summary.QuerySelector(".contract-failure-advice")!.TextContent);
+        Assert.DoesNotContain(code, summary.TextContent);
+        var button = cut.Find(".run-error .contract-failure-toggle");
+        Assert.AreEqual("false", button.GetAttribute("aria-expanded"));
+        button.Click();
+        Assert.AreEqual("true", cut.Find(".run-error .contract-failure-toggle").GetAttribute("aria-expanded"));
+        var references = cut.FindAll(".run-error dd code").Select(element => element.TextContent).ToArray();
+        CollectionAssert.AreEqual(unknown
+            ? new[] { code, run.Id, error.InvocationId!.Value.ToString("D"), error.AttemptId!.Value.ToString("D") }
+            : new[] { code, run.Id }, references);
+        Assert.DoesNotContain("private-arguments", cut.Markup);
+        Assert.DoesNotContain("protected-message", cut.Markup);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Dynamic tool routing", "explicit tool steps")]
+    [DataRow("fr-FR", "routage dynamique", "désignent chacune un outil")]
+    public void DeferredFlowRunNamesTheUnsupportedRouteBeforeAnyStepExecutes(
+        string language, string title, string action)
+    {
+        using var locale = new TestCultureScope(language);
+        using var context = RunLayoutContext();
+        var run = LayoutRun("admission");
+        var route = new ToolRouteFlowStepDefinition { Name = "choose-target", Capability = "dispatch", ToolSet = new("targets", "1.0.0") };
+        run = run with
+        {
+            Status = FlowRunStatus.Failed,
+            Error = new("deferred_flow_execution_unsupported", "private-diagnostic") { Origin = new(run.Id, route.Name) },
+            DefinitionSnapshot = run.DefinitionSnapshot with { Graph = new() { EntryStep = route.Name, Steps = [route] } }
+        };
+        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run));
+        var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
+
+        Assert.Contains(title, cut.Find(".run-error .contract-failure-title").TextContent);
+        Assert.Contains(route.Name, cut.Find(".run-error").TextContent);
+        Assert.Contains(action, cut.Find(".run-error .contract-failure-advice").TextContent);
+        Assert.DoesNotContain("private-diagnostic", cut.Markup);
+    }
+
+    [TestMethod]
     public void FlowRunToolsGroupRecordedAttemptsAndTokenStepsKeepSeparateGraphLinks()
     {
         using var context = RunLayoutContext();

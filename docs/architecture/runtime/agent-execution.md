@@ -6,6 +6,30 @@ The Runtime owns technical execution, not the functional Work lifecycle. Model-p
 
 The Runtime Run scope comes from the authenticated server context and is persisted with the Run before it is queued. It is immutable and is restored only after authorization has been revalidated. Instance-wide deployment reconciliation is different: its hosted worker opens an explicit, short-lived system scope for each iteration and never presents that authority as a user Workspace context.
 
+## Deferred Tools in Graph Flows
+
+For a published root Graph with a single active path, the server selects worker
+material `1.9` when an Agent can use a Deferred Tool or an explicit Tool step
+requires it. No Flow setting is required. The server pins Agent revisions and
+Tool and provider publications. Conditions can select among declared paths.
+Dynamic Tool routes, parallel or nested execution, transient Runs and secret
+inputs require separate support. An unsupported graph reports the affected
+step before dispatch.
+
+The worker follows saved transitions and outputs up to the suspended step.
+An Agent resumes its protected model session with the ordered Tool results.
+A query failure returns to the Agent, which can still provide a valid answer.
+An explicit Tool step uses its own invocation and attempt, including for an
+Immediate Tool following an Agent. The authority records dispatch before
+calling the provider and protects the result while the worker is absent.
+A confirmed failure follows the step's error transition.
+
+When the delivery outcome is unknown, the Run stops with
+`deferred_tool_outcome_uncertain`. Neither outgoing transition runs. Check
+the destination using the Run, step, invocation and attempt references in
+Run details before considering a manual resend.
+See [ADR-0363](../../decisions/0363-graph-flows-resume-at-the-suspended-step.md).
+
 ## Deferred Tool timing
 
 A direct Run with pinned deferred Tools uses execution material `1.4`. When a Turn suspends, the server stores the protected session and ordered calls together. It releases the Worker and keeps the Run identity. A compatible Worker can resume the same Run once every call in the batch has a result.

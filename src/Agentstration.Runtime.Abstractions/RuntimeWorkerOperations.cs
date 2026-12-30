@@ -207,6 +207,9 @@ public interface IRuntimeWorkerOperationGateway
         RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
         ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
+    Task<RuntimeGovernedFlowToolResult> DispatchGraphToolAsync(RuntimeRootFlowExecutionMaterial flow,
+        RuntimeGraphToolPin pin, ToolInvocationOwner owner, JsonElement arguments, CancellationToken cancellationToken) =>
+        throw new RuntimeExecutionMaterialException("deferred_flow_step_unsupported", "Durable Graph dispatch is unavailable.");
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
         ResourceScopeRef executionScopeRef,
         WorkspaceId workspaceId,

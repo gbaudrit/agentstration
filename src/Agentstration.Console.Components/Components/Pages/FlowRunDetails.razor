@@ -30,7 +30,14 @@
         <article class="panel run-error" data-testid="flow-run-error">
             @if (run.Error.Origin is { } failureOrigin && failureOrigin.RunId != run.Id)
             { <p><span class="muted">@T("FailurePropagated")</span> · <a data-testid="flow-failure-origin" href="@CausalRunUrl(failureOrigin.RunId, failureOrigin.StepName)">@T("FailureOrigin"): @failureOrigin.StepName</a></p> }
-            <ContractFailurePanel Title="@AuthorityFailureTitle(run, run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Failed)?.StepName)" Details="@(IsContractFailure(run.Error) ? run.Error.Details : RunErrorDetail(run.Error))" ErrorCode="@run.Error.Code" Message="@RunErrorMessage(run.Error)" Run="run" RelatedRuns="contractOrigins" Collapsible="true" />
+            @if (DeferredFlowFailurePanel.Supports(run.Error))
+            {
+                <DeferredFlowFailurePanel Run="run" Error="run.Error" />
+            }
+            else
+            {
+                <ContractFailurePanel Title="@AuthorityFailureTitle(run, run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Failed)?.StepName)" Details="@(IsContractFailure(run.Error) ? run.Error.Details : RunErrorDetail(run.Error))" ErrorCode="@run.Error.Code" Message="@RunErrorMessage(run.Error)" Run="run" RelatedRuns="contractOrigins" Collapsible="true" />
+            }
         </article>
     }
     @if (pendingInput is not null)
@@ -148,6 +155,10 @@
                         @if (selected is null)
                         {
                             <p class="muted">@T("SelectStep")</p>
+                        }
+                        else if (DeferredFlowFailurePanel.ForStep(run, selected) is { } deferred)
+                        {
+                            <DeferredFlowFailurePanel Run="run" Error="deferred" StepName="@selected.StepName" />
                         }
                         else
                         {

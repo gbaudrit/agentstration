@@ -56,6 +56,7 @@ public sealed record RuntimeWorkerAssignment
     public DateTimeOffset? ApprovalWaitStartedAt { get; init; }
     public TimeSpan ApprovalWaitDuration { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
+    public RuntimeGraphAdmission? GraphAdmission { get; init; }
     public string? TerminationErrorCode { get; init; }
     public IReadOnlyList<RuntimeAssignmentAttempt> Attempts { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentStepExecution> StepExecutions { get; init; } = [];
@@ -89,6 +90,16 @@ public sealed record RuntimeWorkerAssignment
                 && approval.CanAnswer(observedAt) ? observedAt : null
         };
     }
+
+    // A lost worker may have acknowledged a settled Tool locally. Reissue only the
+    // continuation. The authority owns the durable result and never dispatches it again.
+    public bool CanRecoverGraphTool(DateTimeOffset now) =>
+        TargetKind == RuntimeAssignmentTargetKind.FlowRun && ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph
+        && CancellationRequestedAt is null && GetRunDeadline(now) > now
+        && DeferredBatch is { Calls: [{ GraphToolStep: { } step, ProtectedResult: not null }] } batch
+        && StepExecutions.LastOrDefault()?.StepDefinitionId == step
+        && Checkpoints.Any(value => value.CheckpointId == batch.CheckpointId
+            && value.SchemaVersion == RuntimeDeferredToolProtocol.GraphCheckpointSchema);
 
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {

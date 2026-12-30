@@ -1,0 +1,50 @@
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunDetailsStrings> Localizer
+
+<ContractFailurePanel Title="@Localizer[$"Deferred.{Category}.Title"]" FailureStep="@Node"
+                      Message="@Localizer[$"Deferred.{Category}.Cause"]" Advice="@Localizer[$"Deferred.{Category}.Action"]"
+                      ErrorCode="@Error.Code" References="References" Collapsible="true" />
+
+@code {
+    [Parameter, EditorRequired] public FlowRun Run { get; set; } = default!;
+    [Parameter, EditorRequired] public FlowRunError Error { get; set; } = default!;
+    [Parameter] public string? StepName { get; set; }
+
+    public static bool Supports(FlowRunError? error) => SupportsCode(error?.Code);
+
+    public static bool SupportsCode(string? code) => code is "deferred_flow_execution_unsupported"
+        or "deferred_flow_step_unsupported" or "flow_checkpoint_invalid" or "deferred_tool_outcome_uncertain";
+
+    public static FlowRunError? ForStep(FlowRun run, FlowStepRun step)
+    {
+        if (run.Error?.Origin is { } origin && origin.RunId == run.Id && origin.StepName == step.StepName && Supports(run.Error))
+            return run.Error;
+        return Supports(step.Error) ? step.Error : null;
+    }
+
+    private string? Node => Error.Origin?.StepName ?? StepName
+        ?? Run.Steps.LastOrDefault(step => step.Error?.Code == Error.Code)?.StepName;
+
+    private string Category => Error.Code switch
+    {
+        "deferred_tool_outcome_uncertain" => "Unknown",
+        "flow_checkpoint_invalid" => "Checkpoint",
+        "deferred_flow_step_unsupported" => "Tool",
+        _ when Run.DefinitionSnapshot.Graph?.Steps.FirstOrDefault(step => step.Name == Node) is ToolRouteFlowStepDefinition => "Route",
+        _ => "Graph"
+    };
+
+    // Only display typed references. Exception text and arbitrary details may include protected inputs.
+    private IReadOnlyList<(string Label, string Value)> References
+    {
+        get
+        {
+            var values = new List<(string, string)> { (Localizer["RunIdentifier"], Error.Origin?.RunId ?? Run.Id) };
+            if (Error.InvocationId is Guid invocation && invocation != Guid.Empty)
+                values.Add((Localizer["Deferred.Invocation"], invocation.ToString("D")));
+            if (Error.AttemptId is Guid attempt && attempt != Guid.Empty)
+                values.Add((Localizer["Attempt"], attempt.ToString("D")));
+            return values;
+        }
+    }
+}

@@ -9,6 +9,8 @@ namespace Agentstration.Flows;
 public sealed record FlowRunError(string Code, string Message, string? Details = null)
 {
     public FlowFailureOrigin? Origin { get; init; }
+    public Guid? InvocationId { get; init; }
+    public Guid? AttemptId { get; init; }
 }
 public sealed record FlowRunScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid TenantId,

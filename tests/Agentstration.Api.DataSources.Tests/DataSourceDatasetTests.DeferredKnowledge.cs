@@ -500,6 +500,19 @@ public sealed partial class DataSourceDatasetTests
     private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
         Fixture input, StructuredStorageFixture storage, CancellationToken ct)
     {
+        var id = await CreateUnpreparedKnowledgeSourceAsync(services, input, storage, ct);
+        var access = services.GetRequiredService<KnowledgeAccessService>();
+        var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
+        var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
+        var first = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, ct),
+            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, ct));
+        Assert.AreEqual("ready", first.State);
+        return (id, first.SnapshotId!);
+    }
+
+    private static async Task<ProjectionId> CreateUnpreparedKnowledgeSourceAsync(IServiceProvider services,
+        Fixture input, StructuredStorageFixture storage, CancellationToken ct)
+    {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
         var dataSource = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(draft, ct);
         var design = await storage.AdoptAsync(services, Owner, "deferred-knowledge-space",
@@ -534,14 +547,7 @@ public sealed partial class DataSourceDatasetTests
                     } }]
             }
         }, ct);
-        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
-        var access = services.GetRequiredService<KnowledgeAccessService>();
-        var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
-        var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
-        var first = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, ct),
-            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, ct));
-        Assert.AreEqual("ready", first.State);
-        return (id, first.SnapshotId!);
+        return new ProjectionId(source.Value.Name, ScopeRef: Owner);
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,

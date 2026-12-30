@@ -16,9 +16,10 @@ public static class RuntimeDeferredToolProtocol
     public const string MaterialVersion = "1.4";
     public const string CheckpointSchema = "maf-deferred-tool/1";
     public const string WorkflowCheckpointSchema = "maf-sequential-deferred-tool/1";
+    public const string GraphCheckpointSchema = "maf-graph-deferred-tool/1";
     public const string ContextCheckpointSchema = "context-preparation/1";
 
-    public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema or ContextCheckpointSchema;
+    public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema or GraphCheckpointSchema or ContextCheckpointSchema;
 }
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
@@ -49,6 +50,7 @@ public sealed record RuntimeDeferredToolWork(
     public string? ParticipantId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public int AttemptNumber { get; init; }
+    public string? GraphToolStep { get; init; }
     public string? PreparationRunId { get; init; }
     public string? ContextProviderDigest { get; init; }
 
@@ -149,7 +151,20 @@ public static class RuntimeToolInvocationOwnership
         && !(parent.GetRunDeadline(now) <= now) && owner.ExpiresAt > now;
 }
 
-public sealed record RuntimeDeferredToolResult(string CallId, JsonElement Result);
+public sealed record RuntimeDeferredToolResult(string CallId, JsonElement Result)
+{
+    public string? OutcomeCode { get; init; }
+}
+
+public sealed record RuntimeGraphToolPin(string StepName, string ToolName, Guid ToolUid, long ToolGeneration,
+    Guid ProviderUid, long ProviderGeneration, RuntimeToolExecutionPolicy Policy, bool RequiresApproval);
+
+public sealed record RuntimeGraphAdmission(IReadOnlyDictionary<string, Guid> AgentRevisions,
+    IReadOnlyList<RuntimeGraphToolPin> Tools, string? UnsupportedStep = null)
+{
+    public IReadOnlyDictionary<string, IReadOnlyList<RuntimeToolReference>> AgentTools { get; init; }
+        = new Dictionary<string, IReadOnlyList<RuntimeToolReference>>(StringComparer.Ordinal);
+}
 
 public sealed record RuntimeDeferredToolResume(string CheckpointId, IReadOnlyList<RuntimeDeferredToolResult> Results);
 

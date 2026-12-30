@@ -10,6 +10,7 @@ public static class RuntimeExecutionMaterialVersions
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
     public const string DeferredSequentialFlow = "1.5";
+    public const string DeferredGraph = "1.9";
     public const string CollectionSources = "1.6";
 
     public const string AgentConstraints = "1.7";
@@ -17,7 +18,7 @@ public static class RuntimeExecutionMaterialVersions
 
     public static bool SupportsCollections(string version) => version == CollectionSources || SupportsAgentConstraints(version);
     public static bool SupportsAgentConstraints(string version) => version is AgentConstraints or OutputContractConstraints;
-    public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
+    public static bool SupportsGraphRecovery(string version) => version is DurableGraph or DeferredGraph || SupportsCollections(version);
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
@@ -146,6 +147,7 @@ public sealed record RuntimeRootFlowExecutionMaterial(
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
+    public string? ActiveGraphStep { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }

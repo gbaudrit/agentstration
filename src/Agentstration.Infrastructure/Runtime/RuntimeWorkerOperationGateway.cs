@@ -544,12 +544,23 @@ public sealed partial class RuntimeWorkerOperationGateway(
         return new RuntimeGovernedArtifact(artifactId, name, reference.ContentType, reference.Length, content);
     }
 
-    public async Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
+    public Task<RuntimeGovernedFlowToolResult> DispatchGraphToolAsync(RuntimeRootFlowExecutionMaterial flow,
+        RuntimeGraphToolPin pin, ToolInvocationOwner owner, JsonElement arguments, CancellationToken cancellationToken) =>
+        ExecuteFlowToolAsync(flow.ScopeRef, flow.WorkspaceId, flow.RunId, pin.StepName, arguments, pin, owner, cancellationToken);
+
+    public Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
+        ResourceScopeRef executionScopeRef, Agentstration.Resources.WorkspaceId workspaceId, string flowRunId,
+        string stepDefinitionId, JsonElement arguments, CancellationToken cancellationToken) =>
+        ExecuteFlowToolAsync(executionScopeRef, workspaceId, flowRunId, stepDefinitionId, arguments, null, null, cancellationToken);
+
+    private async Task<RuntimeGovernedFlowToolResult> ExecuteFlowToolAsync(
         ResourceScopeRef executionScopeRef,
         Agentstration.Resources.WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
         JsonElement arguments,
+        RuntimeGraphToolPin? pin,
+        ToolInvocationOwner? owner,
         CancellationToken cancellationToken)
     {
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
@@ -631,6 +642,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 arguments,
                 resolvedRoute)
             {
+                InvocationOwner = owner,
+                Publication = pin is null ? null : (pin.ToolUid, pin.ToolGeneration, pin.ProviderUid, pin.ProviderGeneration),
                 SecretInputs = run.SecretInputs,
                 TransientPayloads = run.TransientPayloads,
                 VerifiedOrigin = run.VerifiedOrigin,

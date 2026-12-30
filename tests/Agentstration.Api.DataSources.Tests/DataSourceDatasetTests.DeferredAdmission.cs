@@ -46,7 +46,6 @@ public sealed partial class DataSourceDatasetTests
         [
             ("direct", new DirectFlowDefinition(target), null),
             ("routing", new RoutingFlowDefinition(FlowRoutingStrategy.Deterministic, [target, other]), null),
-            ("graph", new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []), graph),
             ("sequential", new OrchestrationFlowDefinition([other, target], new SequentialOrchestrationPattern(false)), null),
             ("parallel", new OrchestrationFlowDefinition([other, target], new ConcurrentOrchestrationPattern()), null)
         ];
@@ -60,6 +59,27 @@ public sealed partial class DataSourceDatasetTests
             var refused = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(assignment, ct));
             Assert.AreEqual("deferred_flow_execution_unsupported", refused.Code, name);
         }
+
+        var workflow = new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []);
+        var (_, resumable) = await SubmitAsync("graph", workflow, graph);
+        Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraph, resumable.ExecutionMaterialVersion);
+        Assert.IsNotNull(resumable.GraphAdmission);
+        Assert.AreNotEqual(Guid.Empty, resumable.GraphAdmission.AgentRevisions["agent"]);
+        var material = await materials.ResolveFlowRunAsync(resumable, resumable.TargetRunId, ct);
+        Assert.AreEqual("input", material.ActiveGraphStep);
+        Assert.IsNull(material.DeferredResume);
+        var wrongScope = resumable with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) };
+        var unavailable = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(wrongScope, ct));
+        Assert.AreEqual("execution_run_not_found", unavailable.Code);
+        var changed = resumable with
+        {
+            GraphAdmission = resumable.GraphAdmission with
+            {
+                AgentRevisions = new Dictionary<string, Guid> { ["agent"] = Guid.NewGuid() }
+            }
+        };
+        var substituted = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(changed, ct));
+        Assert.AreEqual("deferred_tool_not_authorized", substituted.Code);
 
         var (_, history) = await SubmitAsync("history", new OrchestrationFlowDefinition(
             [other, target], new SequentialOrchestrationPattern(true)), null, optIn: true);
@@ -80,6 +100,18 @@ public sealed partial class DataSourceDatasetTests
             Transitions = [new("input-child", "input", "completed", "invoke-child"),
                 new("child-output", "invoke-child", "completed", "output")]
         };
+        var nested = childGraph with
+        {
+            Steps = [.. childGraph.Steps, graph.Steps.Single(step => step.Name == "agent")],
+            Transitions = [new("input-agent", "input", "completed", "agent"),
+                new("agent-child", "agent", "success", "invoke-child"),
+                new("child-output", "invoke-child", "completed", "output")]
+        };
+        var (_, unsafeGraph) = await SubmitAsync("nested", workflow, nested);
+        Assert.AreEqual("invoke-child", unsafeGraph.GraphAdmission?.UnsupportedStep);
+        var unsupported = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(unsafeGraph, ct));
+        Assert.AreEqual("deferred_flow_execution_unsupported", unsupported.Code);
+
         var (parent, parentAssignment) = await SubmitAsync("calls-child", new WorkflowFlowDefinition("input",
             [new FlowNode("input", FlowNodeKind.Input)], []), childGraph);
         var child = await factory.Services.GetRequiredService<FlowRunService>().CreateOrGetAssignedChildExactAsync(

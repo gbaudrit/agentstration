@@ -404,4 +404,21 @@
   <data name="ToolInput.Maximum" xml:space="preserve"><value>Le paramètre {0} dépasse le maximum fixé par le schéma publié.</value></data>
   <data name="ToolInput.Invalid" xml:space="preserve"><value>Le paramètre {0} ne respecte pas le schéma publié.</value></data>
   <data name="ToolInput.InvalidRoot" xml:space="preserve"><value>Les arguments ne respectent pas le schéma publié.</value></data>
+  <data name="FailureAdvice" xml:space="preserve"><value>Action conseillée</value></data>
+  <data name="Deferred.Invocation" xml:space="preserve"><value>Appel de l’outil</value></data>
+  <data name="Deferred.Unknown.Title" xml:space="preserve"><value>Résultat de l’outil inconnu</value></data>
+  <data name="Deferred.Unknown.Cause" xml:space="preserve"><value>L’outil a peut-être effectué l’action, mais l’exécution s’est arrêtée sans confirmation. Il n’y aura aucune nouvelle tentative automatique.</value></data>
+  <data name="Deferred.Unknown.Action" xml:space="preserve"><value>Avant tout renvoi manuel, vérifiez la destination à l’aide des références dans les détails de l’erreur pour éviter un doublon.</value></data>
+  <data name="Deferred.Checkpoint.Title" xml:space="preserve"><value>Reprise de l’exécution impossible</value></data>
+  <data name="Deferred.Checkpoint.Cause" xml:space="preserve"><value>L’état enregistré est absent ou ne correspond pas au chemin suivi dans le Flow.</value></data>
+  <data name="Deferred.Checkpoint.Action" xml:space="preserve"><value>Consultez les étapes terminées et vérifiez leurs effets avant de lancer une autre exécution.</value></data>
+  <data name="Deferred.Tool.Title" xml:space="preserve"><value>Outil incompatible avec cette étape</value></data>
+  <data name="Deferred.Tool.Cause" xml:space="preserve"><value>Cet outil exige une exécution différée. L’étape actuelle ne peut pas suspendre puis reprendre l’appel.</value></data>
+  <data name="Deferred.Tool.Action" xml:space="preserve"><value>Déclarez une cible fixe dans un graphe qui permet la reprise et vérifiez que le worker accepte les appels différés.</value></data>
+  <data name="Deferred.Graph.Title" xml:space="preserve"><value>Flow incompatible avec l’exécution différée</value></data>
+  <data name="Deferred.Graph.Cause" xml:space="preserve"><value>Un outil exige une exécution différée, mais la configuration de ce Flow empêche la reprise à l’étape concernée.</value></data>
+  <data name="Deferred.Graph.Action" xml:space="preserve"><value>Vérifiez que le graphe suit un seul chemin actif, que les agents et les outils sont définis à l’avance et que le worker prend en charge la reprise du graphe.</value></data>
+  <data name="Deferred.Route.Title" xml:space="preserve"><value>Le routage dynamique de l’outil empêche la reprise</value></data>
+  <data name="Deferred.Route.Cause" xml:space="preserve"><value>Le graphe exige une exécution différée, mais cette étape choisit l’outil en cours d’exécution.</value></data>
+  <data name="Deferred.Route.Action" xml:space="preserve"><value>Remplacez le routage dynamique par des étapes qui désignent chacune un outil. Utilisez des conditions pour choisir la branche.</value></data>
 </root>

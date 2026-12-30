@@ -285,7 +285,10 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The checkpoint is required.");
         ValidateCommand(identity, request.Context, dispatch);
         var proof = ToProof(request.Context);
-        var checkpoint = request.DeferredTools is { Count: > 0 } calls
+        var checkpoint = request.GraphToolStep is { } graphStep
+            ? await execution.SuspendGraphToolAsync(proof, graphStep.Value, request.CheckpointId, request.SchemaVersion,
+                request.CompatibilityKey, request.Payload, cancellationToken)
+            : request.DeferredTools is { Count: > 0 } calls
             ? await execution.SuspendForToolAsync(proof, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
                 request.Payload, calls.Select(call => new RuntimeDeferredToolCall(
                     call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments)).ToArray(), cancellationToken)
@@ -870,7 +873,7 @@ public static class AwpRuntimeWorkerEndpoints
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
             RunDeadline = flow.RunDeadline,
             DeferredResume = flow.DeferredResume is { } workflowResume
-                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result) { OutcomeCode = result.OutcomeCode }).ToArray())
                 : null,
             ProcessOrigin = flow.ProcessOrigin,
             ContractContext = flow.ContractContext is null ? null : JsonSerializer.SerializeToElement(flow.ContractContext, ContractJson)
