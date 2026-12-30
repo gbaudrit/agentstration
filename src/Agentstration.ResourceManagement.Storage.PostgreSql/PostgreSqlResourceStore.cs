@@ -19,6 +19,7 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql;
 public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagementDbContext> options) : DbContext(options)
 {
     internal DbSet<ControlPlaneDocument> Documents => Set<ControlPlaneDocument>();
+    internal DbSet<ResourceCatalogMaterializationReceiptRow> ResourceCatalogMaterializationReceipts => Set<ResourceCatalogMaterializationReceiptRow>();
     internal DbSet<ResourceScopeRow> ResourceScopes => Set<ResourceScopeRow>();
     internal DbSet<TenantRow> Tenants => Set<TenantRow>();
     internal DbSet<WorkspaceRow> Workspaces => Set<WorkspaceRow>();
@@ -43,6 +44,12 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("management");
+        var catalogReceipt = modelBuilder.Entity<ResourceCatalogMaterializationReceiptRow>();
+        catalogReceipt.ToTable("ResourceCatalogMaterializationReceipts");
+        catalogReceipt.HasKey(value => new { value.OwnerScopeRef, value.Fingerprint });
+        catalogReceipt.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        catalogReceipt.Property(value => value.Fingerprint).HasMaxLength(71);
+
         var document = modelBuilder.Entity<ControlPlaneDocument>();
         document.ToTable("ControlPlaneResources");
         document.HasKey(value => value.StorageKey);
@@ -128,7 +135,7 @@ public sealed partial class PostgreSqlResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore, ISourceChannelSnapshotHistory
+    ISecurityAuditWriter? audit = null) : IResourceStore, IResourceCatalogMaterializationStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore, ISourceChannelSnapshotHistory
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -378,7 +385,13 @@ public sealed partial class PostgreSqlResourceStore(
     public async Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource
         => await PutExactAsync(ResolveWriteScopeRef(resource), resource, ifMatch, ifNoneMatch, cancellationToken);
 
-    public async Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource
+    public async Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch,
+        CancellationToken cancellationToken) where T : Resource =>
+        (await PutExactCoreAsync(scopeRef, resource, ifMatch, ifNoneMatch, null, cancellationToken)).Resource;
+
+    private async Task<(StoredResource<T> Resource, ResourceCatalogMaterializationReceipt? Receipt)> PutExactCoreAsync<T>(
+        ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, ResourceCatalogMaterializationProof? proof,
+        CancellationToken cancellationToken) where T : Resource
     {
         if (resource is IImmutableResource or AgentRevision or SourceResource or SourceVersionResource or SourceChannelSnapshotResource)
             throw new InvalidOperationException($"Resource kind '{resource.Kind}' is immutable and must be created through CreateImmutableAsync.");
@@ -434,11 +447,22 @@ public sealed partial class PostgreSqlResourceStore(
             existing.ETag = etag;
             existing.UpdatedAt = now;
         }
+        ResourceCatalogMaterializationReceipt? receipt = null;
+        if (proof is not null)
+        {
+            receipt = new(proof, new(uid, scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, versioned.Generation, null, etag));
+            context.ResourceCatalogMaterializationReceipts.Add(new()
+            {
+                OwnerScopeRef = scopeRef.Value,
+                Fingerprint = proof.Fingerprint(),
+                Payload = JsonSerializer.Serialize(receipt, JsonOptions)
+            });
+        }
         await SaveAsync(context, cancellationToken);
         if (existing is null && versioned.Governance.AppliedBy is not null)
             governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
-        return new StoredResource<T>(versioned, etag, now);
+        return (new StoredResource<T>(versioned, etag, now), receipt);
     }
 
     public async Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource
@@ -922,6 +946,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.TryAddSingleton<ITriggerExecutionContext, TriggerExecutionContextAdapter>();
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "management").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
+        services.AddSingleton<IResourceCatalogMaterializationStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<ISourceChannelSnapshotHistory>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentToolSetAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());

@@ -2,6 +2,7 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Packs;
+using Agentstration.Infrastructure.Provisioning;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -32,6 +33,9 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, PrincipalDefaultContextBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, PackInstallationBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ParameterBootstrapResourceHandler>();
+        services.AddScoped<EditableParameterMaterializer>();
+        services.AddScoped<LocalParameterProvisioning>();
+        services.AddScoped<SourceParameterProvisioning>();
         services.AddScoped<BootstrapResourcePreparation>();
         services.AddScoped<IBootstrapResourceHandler, VaultBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, SecretBootstrapResourceHandler>();

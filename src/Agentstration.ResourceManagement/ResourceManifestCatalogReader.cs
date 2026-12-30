@@ -37,9 +37,7 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
         if (catalog.ApiVersion != ResourceApiVersions.CoreV1 || catalog.Kind != ResourceManifestCatalogContract.Kind
             || catalog.Metadata is null || catalog.Definition is null || catalog.Definition.Entries is null)
             throw Invalid("manifest_catalog_invalid", "A resource manifest catalog requires the native v1 index envelope and an entries array.");
-        RequireIdentifier(catalog.Metadata.Name, "catalog name");
-        if (catalog.Metadata.Name.Contains('+') || catalog.Metadata.Name.Contains('_'))
-            throw Invalid("manifest_catalog_invalid", "A catalog name may use ASCII letters, digits, dots and hyphens.");
+        ValidateCatalogName(catalog.Metadata.Name);
         if (!catalog.Metadata.Namespace.IsDefault)
             throw Invalid("manifest_catalog_invalid", "A resource manifest catalog cannot declare a resource namespace.");
         if (catalog.Definition.Entries.Count > ResourceManifestCatalogContract.MaximumEntries)
@@ -125,6 +123,22 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
             throw Invalid("manifest_catalog_path_invalid", "Catalog and manifest paths must be relative forward-slash descendant paths.");
         if (Path.GetExtension(path).ToLowerInvariant() is not (".yaml" or ".yml" or ".json"))
             throw Invalid("manifest_catalog_path_invalid", "Catalog and manifest paths must end in .yaml, .yml or .json.");
+    }
+
+    internal static void ValidateReference(ResourceCatalogReference reference)
+    {
+        RequireIdentifier(reference.Catalog.Provider, "catalog provider");
+        ValidateCatalogName(reference.Catalog.Name);
+        if (reference.Manifest.Locale is not { Length: <= 128 })
+            throw Invalid("manifest_locale_invalid", "A manifest locale must be canonical BCP 47 or neutral.");
+        ValidateIdentity(reference.Manifest);
+    }
+
+    private static void ValidateCatalogName(string name)
+    {
+        RequireIdentifier(name, "catalog name");
+        if (name.Contains('+') || name.Contains('_'))
+            throw Invalid("manifest_catalog_invalid", "A catalog name may use ASCII letters, digits, dots and hyphens.");
     }
 
     private static void ValidateIdentity(ResourceManifestIdentity identity)
@@ -303,7 +317,7 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
                 && (char.IsAsciiDigit(device[3]) || device[3] is '¹' or '²' or '³');
     }
 
-    private static bool IsDigest(string value) =>
+    internal static bool IsDigest(string value) =>
         value is { Length: 71 } && value.StartsWith("sha256:", StringComparison.Ordinal)
         && value.AsSpan(7).ToArray().All(character => char.IsAsciiDigit(character) || character is >= 'a' and <= 'f');
 

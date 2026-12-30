@@ -10,7 +10,8 @@ public sealed class ParameterManagementService(
     IResourceStore store,
     IResourceScopeOperations scopeOperations,
     DescendantResourceUseAuthorizer useAuthorizer,
-    IEnumerable<IParameterUsageProvider> usageProviders) : IParameterResolver
+    IEnumerable<IParameterUsageProvider> usageProviders,
+    IResourceCatalogMaterializationStore? materializations = null) : IParameterResolver
 {
     public const int MaximumValueBytes = 65_536;
     public const int MaximumDisplayNameLength = 200;
@@ -32,16 +33,27 @@ public sealed class ParameterManagementService(
         await ValidateAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
     }
 
-    public async Task<StoredResource<ParameterResource>> CreateAsync(ParameterResource resource,
-        CancellationToken cancellationToken)
+    public Task<StoredResource<ParameterResource>> CreateAsync(ParameterResource resource, CancellationToken cancellationToken) =>
+        CreateAsync(resource, (scope, value, token) => store.PutExactAsync(scope, value, null, true, token), cancellationToken);
+
+    internal Task<ResourceCatalogMaterializationReceipt> CreateWithCatalogMaterializationAsync(
+        ParameterResource resource, ResourceCatalogMaterializationProof proof, CancellationToken cancellationToken)
+    {
+        _ = RequireScope(resource);
+        var receipts = materializations ?? throw new InvalidOperationException("The Parameter store does not support materialization receipts.");
+        return CreateAsync(resource, (scope, value, token) =>
+            receipts.CreateWithCatalogMaterializationAsync(scope, value, proof, token), cancellationToken);
+    }
+
+    private Task<TResult> CreateAsync<TResult>(ParameterResource resource,
+        Func<ResourceScopeRef, ParameterResource, CancellationToken, Task<TResult>> write, CancellationToken cancellationToken)
     {
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ParameterResourceKinds.Parameter);
         var scoped = resource with { ScopeRef = scopeRef };
-        return await scopeOperations.WriteAsync(scoped, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        return scopeOperations.WriteAsync(scoped, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             await ValidateForCreateAsync(scoped, token);
-            return await store.PutExactAsync(scopeRef,
-                scoped with { Generation = 1, Status = Succeeded() }, null, true, token);
+            return await write(scopeRef, scoped with { Generation = 1, Status = Succeeded() }, token);
         }, cancellationToken);
     }
 

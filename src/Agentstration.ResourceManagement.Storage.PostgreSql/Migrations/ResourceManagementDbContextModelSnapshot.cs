@@ -326,6 +326,25 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql.Migrations
                     b.ToTable("Users", "management");
                 });
 
+            modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ResourceCatalogMaterializationReceiptRow", b =>
+                {
+                    b.Property<string>("OwnerScopeRef")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("OwnerScopeRef", "Fingerprint");
+
+                    b.ToTable("ResourceCatalogMaterializationReceipts", "management");
+                });
+
             modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ResourceScopeRow", b =>
                 {
                     b.Property<long>("Id")

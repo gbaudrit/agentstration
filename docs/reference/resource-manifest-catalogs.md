@@ -44,4 +44,16 @@ In-process readers can pass a `ResourceCatalogReference` and the selected index 
 
 A Source refresh verifies the index, manifests and retained snapshot advertisements before advertising a new snapshot. To change a manifest, publish a new version. Historical Source pins continue to select their retained contents. Catalog pins and verified Source trust are separate.
 
-Keep previous local versions in the active index when adding a version. The local reader rejects conflicts against versions advertised during its lifetime. Keep immutable copies of the release directory and index across operator-managed restarts and deployments. Opening the directory on a new process trusts the operator's installed publication. A stale local index digest fails, so a recorded selection never silently changes to a different index. No new SQLite or PostgreSQL migration is required.
+Keep previous local versions in the active index when adding a version. The local reader rejects conflicts against versions advertised during its lifetime. Keep immutable copies of the release directory and index across operator-managed restarts and deployments. Opening the directory on a new process trusts the operator's installed publication. A stale local index digest fails, so a recorded selection never silently changes to a different index.
+
+## Native Parameter identity and receipts
+
+The Local adapter checks the current Core installation UID for a Platform Administrator and verifies the exact index, raw manifest and canonical digests. The UID comes from persistent local installation metadata. Local receipts retain the UID and the catalog pins without the directory or manifest path.
+
+The Source adapter requires the concrete Source scope, Source UID, Source Version UID, Channel, snapshot UID and snapshot digest in addition to the index and manifest digests. The adapter resolves these pins under the existing Source read authorization. An authorized Workspace write can use a Source owned by the Workspace or one of its ancestors.
+
+Both adapters use the Parameter management service to create an editable resource in the explicitly selected Workspace. A conflicting native address, unsupported management intent, incompatible Agentstration version or unverified required capability prevents creation. The receipt carries the catalog coordinates and versioned origin separately from the native owner, namespace, name, UID, generation and ETag. Parameter uses the generation to pin its mutable definition.
+
+SQLite and PostgreSQL record the native write and the receipt in the same transaction. SQLite adds the receipt table on initialization. PostgreSQL uses an additive Management migration. The receipt is indexed by Workspace and the canonical fingerprint of the complete verified proof. A repeat with identical evidence reuses the recorded native identity only while it matches the receipt. An ordinary edit preserves the historical receipt and makes current verification fail. Receipt lookup stays within the provisioning service and the retained evidence excludes the manifest document and values. Native verification requires current Workspace authorization and can reopen the exact receipt without reading the catalog again.
+
+The in-process foundation is available for versioned composition in #1619, read-only Bootstrap preview in #1621 and the approved family effect in #1622. The section describes the editable Parameter path. Other families continue to own their persistence and publication rules.
