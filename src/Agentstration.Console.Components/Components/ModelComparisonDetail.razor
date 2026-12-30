@@ -1,135 +1,155 @@
 @using System.Globalization
+@inject IJSRuntime JS
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
 
-<div class="comparison-body" tabindex="0" role="region" aria-label="@T("CompareTitle")">
+<div class="comparison-body" @ref="comparisonBody">
     <div class="comparison-summary">
         <strong class="comparison-count">@T("ReplacementCount", Comparison.Parts.Sum(part => part.Changes.Count))</strong>
-        @if (gain is { } total)
+        @if (lengthChange is { } total)
         {
-            <strong class="comparison-gain @GainStyle(total)" title="@T("CompareGainHelp")" data-testid="comparison-gain-total">@T("CompareTotalGain", Signed(total))</strong>
+            <strong class="comparison-length-total @LengthStyle(total)" title="@T("CompareLengthHelp")" data-testid="comparison-length-total">@T("CompareTotalLengthChange", Signed(total))</strong>
         }
         @if (Comparison.Partial) { <span class="comparison-warning" title="@T("ComparePartial")">@T("ComparePartialLabel")</span> }
         @if (Comparison.Truncated) { <span class="comparison-warning">@T("CaptureTruncated")</span> }
         @if (Comparison.Interrupted) { <span class="comparison-warning">@T("CompareInterrupted")</span> }
         @if (!Comparison.ReplacementEnabled) { <span class="comparison-warning">@T("CompareOff")</span> }
     </div>
-    <div class="comparison-tabs" role="group" aria-label="@T("CompareTitle")">
-        <button type="button" aria-pressed="@(!allMessages ? "true" : "false")"
-                @onclick="() => allMessages = false">@T("CompareChangedFields")</button>
-        <button type="button" aria-pressed="@(allMessages ? "true" : "false")"
-                @onclick="() => allMessages = true">@T("CompareAllMessages")</button>
+    <div class="inspection-tabs">
+        <ResourcePageTabs Items="ComparisonTabs" Value="@comparisonView" ValueChanged="view => comparisonView = view"
+                          Label="@T("CompareTitle")" IdPrefix="@tabId" PanelId="@PanelId" />
     </div>
-
-    @if (allMessages)
-    {
-        @if (Comparison.Parts.Count == 0) { <p class="muted comparison-empty" role="status">@T("CompareEmpty")</p> }
-        @foreach (var part in Comparison.Parts)
+    <div @key="comparisonView" class="comparison-panel" id="@PanelId" role="tabpanel"
+         aria-labelledby="@($"{tabId}-{comparisonView}")" tabindex="0">
+        @if (comparisonView == AllMessagesView)
         {
-            <section class="comparison-section">
-                @PartHeading(part)
-                @FullPart(part)
-                @if (part.ChangedAfterReplacement) { <p class="muted">@T("CompareLater")</p> }
-            </section>
-        }
-    }
-    else if (groups.Count > 0)
-    {
-        @if (groups.Any(group => group.Fields.Any(field => field.Gain is null)))
-        {
-            <p class="muted comparison-gain-help">@T("CompareGainPartial")</p>
-        }
-        @foreach (var group in groups)
-        {
-            <section class="comparison-section">
-                @PartHeading(group.Part)
-                <table class="comparison-field-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">@T("CompareLocation")</th>
-                            <th scope="col">@T("CompareBefore")</th>
-                            <th scope="col">@T("CompareSent")</th>
-                            <th scope="col">@T("CompareGain")</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var field in group.Fields)
-                        {
-                            <tr>
-                                <th scope="row"><code>@Location(field.Path)</code></th>
-                                <td><span class="comparison-mobile-label">@T("CompareBefore")</span>
-                                    @Value(field.Before)
-                                </td>
-                                <td><span class="comparison-mobile-label">@T("CompareSent")</span>
-                                    @if (field.References.Count == 1 && field.Sent == field.References[0])
-                                    {
-                                        <ModelInputReferenceBadge Value="@field.References[0]" />
-                                    }
-                                    else
-                                    {
-                                        @Value(field.Sent)
-                                        @if (field.References.Count > 0)
-                                        {
-                                            <ul class="comparison-aliases" aria-label="@T("ReferencedValues")">
-                                                @foreach (var alias in field.References)
-                                                {
-                                                    <li><ModelInputReferenceBadge Value="@alias" /></li>
-                                                }
-                                            </ul>
-                                        }
-                                    }
-                                </td>
-                                <td class="comparison-delta @GainStyle(field.Gain)">
-                                    <span class="comparison-mobile-label">@T("CompareGain")</span>
-                                    <span class="comparison-delta-badge">@(field.Gain is { } delta ? Signed(delta) : "—")</span>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-                @if (group.Part.ChangedAfterReplacement) { <p class="muted">@T("CompareLater")</p> }
-                <details class="comparison-disclosure">
-                    <summary><TablerIcon Name="chevron-right" />@T("CompareFullPart")</summary>
-                    @FullPart(group.Part)
-                </details>
-            </section>
-        }
-        <p class="muted comparison-gain-help">@T("CompareGainHelp")</p>
-    }
-    else
-    {
-        <p class="muted comparison-empty" role="status">@T(Comparison.Parts.Count == 0 ? "CompareEmpty"
-            : !Comparison.Partial && !Comparison.Interrupted && !Comparison.Truncated && Comparison.Parts.All(part => part.Before == part.Sent)
-                ? "CompareUnchanged" : "CompareNoFields")</p>
-    }
-
-    <details class="comparison-disclosure comparison-evidence">
-        <summary><TablerIcon Name="chevron-right" />@T("CompareEvidence")</summary>
-        <p class="muted">@T("CompareBoundary")</p>
-        <dl class="comparison-meta">
-            <div><dt>@T("ModelCall")</dt><dd><code>@Comparison.ModelCallId</code></dd></div>
-            @if (Comparison.TurnAttemptId is { } attempt)
+            @if (Comparison.Parts.Count == 0) { <p class="muted comparison-empty" role="status">@T("CompareEmpty")</p> }
+            @foreach (var part in Comparison.Parts)
             {
-                <div><dt>@T("CompareAttempt")</dt><dd><code>@attempt</code></dd></div>
+                <section class="comparison-section">
+                    @PartHeading(part)
+                    @FullPart(part)
+                    @if (part.ChangedAfterReplacement) { <p class="muted">@T("CompareLater")</p> }
+                </section>
             }
-            <div><dt>@T("CompareRevision")</dt><dd><code>@Comparison.PolicyRevision</code></dd></div>
-        </dl>
-    </details>
+        }
+        else if (groups.Count > 0)
+        {
+            @if (groups.Any(group => group.Fields.Any(field => field.LengthChange is null)))
+            {
+                <p class="muted comparison-length-help">@T("CompareLengthPartial")</p>
+            }
+            @foreach (var group in groups)
+            {
+                <section class="comparison-section">
+                    @PartHeading(group.Part)
+                    <table class="comparison-field-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">@T("CompareLocation")</th>
+                                <th scope="col">@T("CompareBefore")</th>
+                                <th scope="col">@T("CompareSent")</th>
+                                <th scope="col">@T("CompareLengthChange")</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var field in group.Fields)
+                            {
+                                <tr>
+                                    <th scope="row"><code>@Location(field.Path)</code></th>
+                                    <td><span class="comparison-mobile-label">@T("CompareBefore")</span>
+                                        @Value(field.Before)
+                                    </td>
+                                    <td><span class="comparison-mobile-label">@T("CompareSent")</span>
+                                        @if (field.References.Count == 1 && field.Sent == field.References[0])
+                                        {
+                                            <ModelInputReferenceBadge Value="@field.References[0]" />
+                                        }
+                                        else
+                                        {
+                                            @Value(field.Sent)
+                                            @if (field.References.Count > 0)
+                                            {
+                                                <ul class="comparison-aliases" aria-label="@T("ReferencedValues")">
+                                                    @foreach (var alias in field.References)
+                                                    {
+                                                        <li><ModelInputReferenceBadge Value="@alias" /></li>
+                                                    }
+                                                </ul>
+                                            }
+                                        }
+                                    </td>
+                                    <td class="comparison-delta @LengthStyle(field.LengthChange)">
+                                        <span class="comparison-mobile-label">@T("CompareLengthChange")</span>
+                                        <span class="comparison-delta-badge">@(field.LengthChange is { } delta ? Signed(delta) : "—")</span>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (group.Part.ChangedAfterReplacement) { <p class="muted">@T("CompareLater")</p> }
+                    <details class="comparison-disclosure">
+                        <summary><TablerIcon Name="chevron-right" />@T("CompareFullPart")</summary>
+                        @FullPart(group.Part)
+                    </details>
+                </section>
+            }
+            <p class="muted comparison-length-help">@T("CompareLengthHelp")</p>
+        }
+        else
+        {
+            <p class="muted comparison-empty" role="status">@T(Comparison.Parts.Count == 0 ? "CompareEmpty"
+                : !Comparison.Partial && !Comparison.Interrupted && !Comparison.Truncated && Comparison.Parts.All(part => part.Before == part.Sent)
+                    ? "CompareUnchanged" : "CompareNoFields")</p>
+        }
+
+        <details class="comparison-disclosure comparison-evidence">
+            <summary><TablerIcon Name="chevron-right" />@T("CompareEvidence")</summary>
+            <p class="muted">@T("CompareBoundary")</p>
+            <dl class="comparison-meta">
+                <div><dt>@T("ModelCall")</dt><dd><code>@Comparison.ModelCallId</code></dd></div>
+                @if (Comparison.TurnAttemptId is { } attempt)
+                {
+                    <div><dt>@T("CompareAttempt")</dt><dd><code>@attempt</code></dd></div>
+                }
+                <div><dt>@T("CompareRevision")</dt><dd><code>@Comparison.PolicyRevision</code></dd></div>
+            </dl>
+        </details>
+    </div>
 </div>
 
 @code {
     [Parameter, EditorRequired] public ModelInputComparison Comparison { get; set; } = default!;
 
     private IReadOnlyList<(ModelInputComparisonPart Part, IReadOnlyList<ModelInputField> Fields)> groups = [];
-    private long? gain;
-    private bool allMessages;
+    private long? lengthChange;
+    private ElementReference comparisonBody;
+    private readonly string tabId = $"model-comparison-{Guid.NewGuid():N}";
+    private string PanelId => $"{tabId}-panel";
+    private const string ChangedFieldsView = "changes";
+    private const string AllMessagesView = "messages";
+    private string comparisonView = ChangedFieldsView;
+    private IReadOnlyList<ResourcePageTab> ComparisonTabs =>
+        [new(ChangedFieldsView, T("CompareChangedFields")), new(AllMessagesView, T("CompareAllMessages"))];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import",
+                "./_content/Agentstration.Console.Components/execution-inspection.js");
+            await module.InvokeVoidAsync("linkComparisonScroll", comparisonBody);
+        }
+        catch (JSDisconnectedException) { }
+    }
 
     protected override void OnParametersSet()
     {
         groups = Comparison.Parts.Where(part => part.Changes.Count > 0)
             .Select(part => (part, ModelInputInspection.ChangedFields(part))).ToArray();
         var comparable = groups.SelectMany(group => group.Fields)
-            .Select(field => field.Gain).OfType<int>().ToArray();
-        gain = comparable.Length > 0 ? comparable.Sum(value => (long)value)
+            .Select(field => field.LengthChange).OfType<int>().ToArray();
+        lengthChange = comparable.Length > 0 ? comparable.Sum(value => (long)value)
             : groups.Count == 0 && !Comparison.Partial && !Comparison.Truncated && !Comparison.Interrupted
                 && Comparison.Parts.Count != 0 && Comparison.Parts.All(part => part.Before == part.Sent) ? 0 : null;
     }
@@ -150,19 +170,38 @@
     {
         var structured = part.ToolCallId is not null || part.Changes.Any(change => change.Path.Length != 0);
         return @<text>
-            <div class="comparison-values">
-                <div><h4>@T("CompareBefore")</h4><pre tabindex="0">@ModelInputInspection.FormatPart(part.Before, structured)</pre></div>
-                <div><h4>@T("CompareSent")</h4><pre tabindex="0">@ModelInputInspection.FormatPart(part.Sent, structured)</pre></div>
+            <div class="comparison-values" data-comparison-pair>
+                <div><h4>@T("CompareBefore")</h4><pre tabindex="0" aria-label="@T("CompareBefore")" data-comparison-pane>@ModelInputInspection.FormatPart(part.Before, structured)</pre></div>
+                <div><h4>@T("CompareSent")</h4><pre tabindex="0" aria-label="@T("CompareSent")" data-comparison-pane>@ModelInputInspection.FormatPart(part.Sent, structured)</pre></div>
             </div>
             @if (part.Changes.Count > 0)
             {
-                <h4>@T("CompareChanges", part.Changes.Count)</h4>
-                <ol class="comparison-change-list">
-                    @foreach (var change in part.Changes)
-                    {
-                        <li><code>@Location(change.Path)</code> · <code>@change.RuleId</code> · <code>@change.Alias</code></li>
-                    }
-                </ol>
+                <table class="comparison-change-table">
+                    <caption>@T("CompareChanges", part.Changes.Count)</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">@T("CompareLocation")</th>
+                            <th scope="col">@T("CompareRule")</th>
+                            <th scope="col">@T("ReferenceSent")</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var change in part.Changes)
+                        {
+                            <tr>
+                                <th scope="row"><code>@Location(change.Path)</code></th>
+                                <td>
+                                    <span class="comparison-mobile-label">@T("CompareRule")</span>
+                                    <code class="comparison-rule">@change.RuleId</code>
+                                </td>
+                                <td>
+                                    <span class="comparison-mobile-label">@T("ReferenceSent")</span>
+                                    <ModelInputReferenceBadge Value="@change.Alias" />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
             }
         </text>;
     }
@@ -174,6 +213,6 @@
 
     private string Location(string path) => path.Length == 0 ? T("CompareRoot") : path;
     private static string Signed(long value) => value.ToString("+#,0;-#,0;0", CultureInfo.CurrentCulture);
-    private static string GainStyle(long? value) => value switch { > 0 => "gain-positive", < 0 => "gain-negative", _ => "" };
+    private static string LengthStyle(long? value) => value switch { < 0 => "length-reduction", > 0 => "length-increase", _ => "" };
     private string T(string key, params object[] values) => Localizer[key, values];
 }

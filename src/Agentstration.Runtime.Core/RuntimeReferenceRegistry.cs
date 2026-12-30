@@ -31,8 +31,9 @@ public sealed partial class RuntimeReferenceRegistry(
 {
     private const string StateType = "runtime-references";
     private const string StateId = "values";
-    private const int MaximumEntries = 256;
+    private const int MaximumEntries = 1024;
     private const int MaximumValueBytes = 8192;
+    private const int MaximumStoredValueBytes = 2 * 1024 * 1024;
     private const int MaximumTransientRuns = 256;
     private const int MaximumTransientBytes = 64 * 1024 * 1024;
     private static readonly TimeSpan DurableLifetime = TimeSpan.FromDays(2);
@@ -167,7 +168,9 @@ public sealed partial class RuntimeReferenceRegistry(
             }
             handles[index] = $"[[v:{entry.Alias}]]";
         }
-        return (entries.Count == bag.Entries.Length ? bag : bag with { Entries = entries.Values.ToArray() }, handles);
+        if (entries.Count == bag.Entries.Length) return (bag, handles);
+        if (entries.Keys.Sum(value => Encoding.UTF8.GetByteCount(value.Value)) > MaximumStoredValueBytes) throw Capacity();
+        return (bag with { Entries = entries.Values.ToArray() }, handles);
     }
 
     private void PurgeTransient(DateTimeOffset now)

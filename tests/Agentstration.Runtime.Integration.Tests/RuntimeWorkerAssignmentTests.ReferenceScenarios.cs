@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Xml.Linq;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.ModelProviders;
@@ -249,6 +250,50 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var next = await processor.ProcessAsync(input, context with { Policy = mandatory, Comparison = null }, default);
         var imposed = ((RuntimeGovernedModelToolResult)next.Messages[2].Contents[0]).Result;
         StringAssert.StartsWith(imposed.GetProperty("link").GetString()!, "[[v:");
+    }
+
+    [TestMethod]
+    public async Task LargeRssToolResultsUseTheSameUrlRulesAsSimulation()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var assignment = (await fixture.ClaimRequiredAsync()).Assignment;
+        var run = new RuntimeReferenceRun(assignment.ExecutionScopeRef, fixture.RunId, assignment.Id, Guid.NewGuid(), false);
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock);
+        var tool = new RuntimeExecutionToolMaterial("http.get", ResourceNamespace.Default, "http.get", null,
+            JsonSerializer.SerializeToElement(new { type = "object" }), null, false, null, null, null);
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, [tool]);
+        var evaluator = new ReferencePolicyEvaluator();
+        var policy = evaluator.Resolve(run.Scope, "1", new(), [new(ResourceScopeRef.Instance, new())]);
+        var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, fixture.RunId, fixture.RunId, Guid.NewGuid(),
+            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Policy = policy };
+        var url = "https://nantes.example.test/rss/" + new string('a', 250);
+        var description = new string('x', 800);
+        var items = Enumerable.Range(0, 100).Select(index => FormattableString.Invariant(
+            $"<item><link>{url}/{index}</link><description>&lt;a href=\"{url}/{index}\"&gt;{description}&lt;/a&gt;</description><source url=\"https://example.test/source\">Source</source></item>"));
+        var rss = "<rss><channel>" + string.Concat(items) + "</channel></rss>";
+        Assert.IsTrue(rss.Length > 138000);
+        var preview = new ReferenceSimulator(evaluator).Simulate(policy,
+            new(run.Scope, rss, ReferenceOrigin.ToolResults), default);
+        Assert.HasCount(300, preview.Matches);
+
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }))]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("call", JsonSerializer.SerializeToElement(new
+            {
+                mediaType = "application/xml",
+                content = rss
+            }))])
+        ], []);
+        var updated = await new RuntimeReferenceInputProcessor(registry).ProcessAsync(input, context, default);
+        var payload = ((RuntimeGovernedModelToolResult)updated.Messages[1].Contents[0]).Result;
+        var sent = payload.GetProperty("content").GetString()!;
+        Assert.AreEqual("application/xml", payload.GetProperty("mediaType").GetString());
+        Assert.DoesNotContain("https://", sent);
+        Assert.HasCount(preview.Matches.Count, sent.Split("[[v:", StringSplitOptions.None).Skip(1).ToArray());
+        var firstLink = XDocument.Parse(sent).Descendants("link").First().Value;
+        Assert.AreEqual(url + "/0", await registry.ResolveAsync(run, firstLink[4..^2], default));
     }
 
     [TestMethod]

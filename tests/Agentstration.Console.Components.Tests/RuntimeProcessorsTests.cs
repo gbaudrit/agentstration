@@ -1,3 +1,4 @@
+using System.Text;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -7,6 +8,7 @@ using Agentstration.Web.Console;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 
 namespace Agentstration.Web.Tests;
 
@@ -42,10 +44,10 @@ public sealed class RuntimeProcessorsTests
         var simulator = page.Find("dialog [data-testid=rule-simulator]");
         await simulator.QuerySelector("select")!.ChangeAsync("_selection");
         await page.Find("dialog input[role=switch][aria-label=URL]").ChangeAsync(true);
-        var textarea = page.Find("textarea:not([readonly])");
-        await textarea.InputAsync("https://example.test/one");
+        var sample = "<rss><description>" + new string('a', 138000) + "</description><link>https://example.test/one</link></rss>";
+        SetupSample(context, sample);
         await page.Find("[data-testid=rule-simulator] .button-primary").ClickAsync();
-        Assert.AreEqual("https://example.test/one", client.Request?.Input);
+        Assert.AreEqual(sample, client.Request?.Input);
         CollectionAssert.AreEqual(new[] { "builtin.url" }, client.Request?.SelectedRuleIds?.ToArray());
         await page.FindAll("dialog button").First(x => x.TextContent.Trim() == reset).ClickAsync();
         Assert.AreEqual("", page.Find("textarea:not([readonly])").TextContent);
@@ -77,7 +79,7 @@ public sealed class RuntimeProcessorsTests
 
         page.WaitForElement("[data-testid=runtime-processor-rule] [data-testid=rule-simulator]");
         Assert.IsEmpty(page.FindAll("dialog"));
-        await page.Find("textarea:not([readonly])").InputAsync("https://example.test/rule");
+        SetupSample(context, "https://example.test/rule");
         await page.Find("[data-testid=rule-simulator] .button-primary").ClickAsync();
         Assert.AreEqual("builtin.url", client.Request?.RuleId);
         Assert.IsNull(client.Request?.SelectedRuleIds);
@@ -113,6 +115,26 @@ public sealed class RuntimeProcessorsTests
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IReferencePoliciesClient>(client);
         return context;
+    }
+
+    private static void SetupSample(BunitContext context, string input)
+    {
+        var module = context.JSInterop.SetupModule("./_content/Agentstration.Console.Components/reference-simulation.js");
+        module.Setup<RuntimeProcessors.SampleTransfer>("readReferenceSample", _ => true)
+            .SetResult(new(new SampleStream(Encoding.UTF8.GetBytes(input))));
+    }
+
+    private sealed class SampleStream(byte[] bytes) : IJSStreamReference
+    {
+        public long Length => bytes.LongLength;
+        public ValueTask<Stream> OpenReadStreamAsync(long maxAllowedSize = 512000, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.IsTrue(Length <= maxAllowedSize);
+            return ValueTask.FromResult<Stream>(new MemoryStream(bytes, writable: false));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class Client : IReferencePoliciesClient

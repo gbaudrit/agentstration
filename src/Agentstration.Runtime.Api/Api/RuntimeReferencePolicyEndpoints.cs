@@ -9,6 +9,9 @@ namespace Agentstration.Runtime.Api.Api;
 
 internal static class RuntimeReferencePolicyEndpoints
 {
+    // A JSON string can require six bytes per UTF-16 code unit, plus the policy selection.
+    private const int MaximumSimulationBodyBytes = ReferencePolicyLimits.MaximumInputLength * 6 + 64 * 1024;
+
     internal static void Map(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/runtime/reference-policies");
@@ -26,8 +29,8 @@ internal static class RuntimeReferencePolicyEndpoints
             .WithSummary("Replace local Runtime processor settings at the reviewed policy revision");
         group.MapPost("/simulate", SimulateAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadResources)
-            .Produces<ReferenceSimulationResult>().ProducesProblem(400)
-            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(512 * 1024))
+            .Produces<ReferenceSimulationResult>().ProducesProblem(400).Produces(StatusCodes.Status413PayloadTooLarge)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaximumSimulationBodyBytes))
             .WithSummary("Test a reference rule or effective policy with synthetic handles and no execution");
     }
 

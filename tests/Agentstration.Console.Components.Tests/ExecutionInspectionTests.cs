@@ -342,9 +342,10 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual((scope, run.Id, second.Id), audit.PromptRequest);
         Assert.AreEqual("View data", rendered.Find("dialog h2").TextContent);
         Assert.Contains("Prompt sent to the model", rendered.Find("dialog header p").TextContent);
-        Assert.AreEqual("true", rendered.Find(".capture-tabs button").GetAttribute("aria-pressed"));
-        Assert.AreEqual("0", rendered.Find(".reference-count").TextContent);
-        rendered.FindAll(".capture-tabs button")[1].Click();
+        var tabs = rendered.FindAll("dialog [role=tab]");
+        Assert.AreEqual("true", tabs[0].GetAttribute("aria-selected"));
+        Assert.AreEqual("Referenced values (0)", tabs[1].TextContent);
+        tabs[1].Click();
         Assert.Contains("No references were detected", rendered.Find(".capture-empty").TextContent);
         Assert.AreEqual(2, audit.Reads);
     }
@@ -539,11 +540,13 @@ public sealed class ExecutionInspectionTests
             Assert.Contains(partial, activity.Find("dialog").TextContent);
             Assert.HasCount(1, activity.FindAll("dialog .comparison-field-table tbody tr"));
             Assert.Contains("example.test", activity.Find("dialog pre").TextContent);
-            activity.FindAll(".comparison-tabs button")[1].Click();
+            activity.FindAll("dialog [role=tab]")[1].Click();
+            var selected = activity.Find("dialog [role=tab][aria-selected=true]");
+            Assert.AreEqual(selected.Id, activity.Find("dialog [role=tabpanel]").GetAttribute("aria-labelledby"));
             Assert.IsEmpty(activity.FindAll(".comparison-field-table"));
             Assert.Contains("example.test", activity.Find("dialog pre").TextContent);
-            Assert.HasCount(2, activity.FindAll(".comparison-change-list li"));
-            Assert.Contains("builtin.url", activity.Find(".comparison-change-list").TextContent);
+            Assert.HasCount(2, activity.FindAll(".comparison-change-table tbody tr"));
+            Assert.Contains("builtin.url", activity.Find(".comparison-change-table").TextContent);
             activity.Find("dialog button.icon-button").Click();
             Assert.DoesNotContain("example.test", activity.Markup);
             causal.Find(".response-trigger").Click();
@@ -556,10 +559,11 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
-    public void ComparisonShowsNestedFieldsAndSignsTheNetCharacterGain()
+    public void ComparisonShowsNestedFieldsAndSignsTheCharacterChange()
     {
         using var culture = new TestCultureScope("fr-FR");
         using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         var part = new ModelInputComparisonPart(2, 0, "tool", "call-1",
             """{"values":[{"key/name":"123456789012345","emoji":"🙂"}]}""",
@@ -569,13 +573,15 @@ public sealed class ExecutionInspectionTests
         var rendered = context.Render<ModelComparisonDetail>(parameters => parameters
             .Add(value => value.Comparison, new(Guid.NewGuid(), null, true, "v1", true, false, false, [part])));
 
-        var rows = rendered.FindAll("tbody tr");
+        var rows = rendered.FindAll(".comparison-field-table tbody tr");
         Assert.HasCount(3, rows);
         Assert.Contains("/values/0/key~1name", rows[0].TextContent);
-        Assert.Contains("+8", rows[0].TextContent);
-        Assert.Contains("-6", rows[1].TextContent);
+        Assert.Contains("-8", rows[0].TextContent);
+        Assert.IsNotNull(rows[0].QuerySelector(".length-reduction"));
+        Assert.Contains("+6", rows[1].TextContent);
+        Assert.IsNotNull(rows[1].QuerySelector(".length-increase"));
         Assert.Contains("Valeur indisponible", rows[2].TextContent);
-        Assert.Contains("+2", rendered.Find("[data-testid=comparison-gain-total]").TextContent);
+        Assert.Contains("-2 caractères au total", rendered.Find("[data-testid=comparison-length-total]").TextContent);
         Assert.Contains("Comparaison partielle", rendered.Markup);
         Assert.IsFalse(rendered.Find(".comparison-disclosure").HasAttribute("open"));
     }
@@ -624,7 +630,7 @@ public sealed class ExecutionInspectionTests
         Assert.Contains(first, rendered.Find("pre").TextContent);
         Assert.Contains("Copy raw text", rendered.Find(".response-actions").TextContent);
         Assert.Contains("Download capture", rendered.Find(".response-actions").TextContent);
-        rendered.FindAll(".capture-tabs button")[1].Click();
+        rendered.FindAll("dialog [role=tab]")[1].Click();
         Assert.AreEqual(2, audit.Reads);
         var references = rendered.Find("[data-testid=captured-references]").TextContent;
         Assert.Contains(prompt ? "prompt-original" : "tool-original", references);
@@ -646,7 +652,7 @@ public sealed class ExecutionInspectionTests
             Assert.AreEqual(other, rendered.FindAll(".reference-marker code")[1].TextContent);
         }
 
-        rendered.FindAll(".capture-tabs button")[0].Click();
+        rendered.FindAll("dialog [role=tab]")[0].Click();
         Assert.Contains(first, rendered.Find("pre").TextContent);
         rendered.Find("dialog header button").Click();
         rendered.Find(".response-trigger").Click();

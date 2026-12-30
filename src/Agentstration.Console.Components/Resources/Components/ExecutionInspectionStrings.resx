@@ -111,21 +111,23 @@
   <data name="CompareLater" xml:space="preserve"><value>A later processor also changed this content.</value></data>
   <data name="CompareNotRetained" xml:space="preserve"><value>No comparison recorded for this call.</value></data>
   <data name="ReplacementCount" xml:space="preserve"><value>{0} replacements</value></data>
-  <data name="CompareTotalGain" xml:space="preserve"><value>Total gain {0} characters</value></data>
+  <data name="CompareTotalLengthChange" xml:space="preserve"><value>{0} characters overall</value></data>
   <data name="ComparePartialLabel" xml:space="preserve"><value>Partial comparison</value></data>
   <data name="CompareChangedFields" xml:space="preserve"><value>Changed fields</value></data>
   <data name="CompareAllMessages" xml:space="preserve"><value>All messages</value></data>
   <data name="CompareLocation" xml:space="preserve"><value>Location</value></data>
+  <data name="CompareRule" xml:space="preserve"><value>Rule</value></data>
   <data name="CompareRoot" xml:space="preserve"><value>Entire value</value></data>
   <data name="CaptureLocation" xml:space="preserve"><value>Capture</value></data>
-  <data name="CompareGain" xml:space="preserve"><value>Gain</value></data>
-  <data name="CompareGainHelp" xml:space="preserve"><value>Character differences are positive when the sent value is shorter. The total covers the displayed changes.</value></data>
-  <data name="CompareGainPartial" xml:space="preserve"><value>Fields with a missing value are excluded from the total.</value></data>
+  <data name="CompareLengthChange" xml:space="preserve"><value>Length change</value></data>
+  <data name="CompareLengthHelp" xml:space="preserve"><value>A negative change means fewer characters were sent. The total covers the displayed changes.</value></data>
+  <data name="CompareLengthPartial" xml:space="preserve"><value>Fields with a missing value are excluded from the total.</value></data>
   <data name="CompareNoFields" xml:space="preserve"><value>Open All messages to see the retained differences. No field-level replacements were recorded.</value></data>
   <data name="CompareValueUnavailable" xml:space="preserve"><value>Value unavailable</value></data>
   <data name="CompareFullPart" xml:space="preserve"><value>Show full content</value></data>
   <data name="CompareEvidence" xml:space="preserve"><value>Model call details</value></data>
   <data name="ReferencedValues" xml:space="preserve"><value>Referenced values</value></data>
+  <data name="ReferencedValuesCount" xml:space="preserve"><value>Referenced values ({0})</value></data>
   <data name="NoCapturedReferences" xml:space="preserve"><value>No references were detected in the retained capture.</value></data>
   <data name="ReferencedValuesHelp" xml:space="preserve"><value>Original values are shown when retained before replacement and available with your access.</value></data>
   <data name="ReferenceOriginal" xml:space="preserve"><value>Original value</value></data>

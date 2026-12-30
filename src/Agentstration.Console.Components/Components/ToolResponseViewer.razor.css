@@ -4,7 +4,8 @@
     box-sizing: border-box;
     width: min(1440px, calc(100vw - 2rem));
     max-width: none;
-    max-height: calc(100dvh - 2rem);
+    height: min(1100px, calc(100dvh - 2rem));
+    max-height: none;
     padding: 0;
     overflow: hidden;
     border-radius: var(--radius-lg);
@@ -12,10 +13,10 @@
     background: var(--color-surface-elevated);
 }
 .response-window {
+    height: 100%;
     display: flex;
     flex-direction: column;
-    min-height: min(72dvh, 35rem);
-    max-height: calc(100dvh - 2rem);
+    overflow: auto;
 }
 .response-header, .response-toolbar {
     display: flex;
@@ -61,60 +62,35 @@
 }
 
 
-.response-header, .response-toolbar, .capture-tabs { flex-shrink: 0; }
-.capture-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin: var(--space-4) var(--space-6) 0;
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+.response-header, .response-toolbar, .inspection-tabs { flex-shrink: 0; }
+.response-window ::deep .inspection-tabs {
+    padding-inline: var(--space-6);
 }
-.capture-tabs button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    min-height: 3rem;
+.response-window ::deep .inspection-tabs .resource-tabs {
+    margin-bottom: var(--space-1);
+}
+.response-window ::deep .inspection-tabs button {
     color: var(--text);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    font: inherit;
-    font-weight: 650;
-    cursor: pointer;
+    border-bottom-width: 3px;
 }
-.capture-tabs button[aria-pressed=true] {
+.response-window ::deep .inspection-tabs button:is(.active, :hover) {
     color: var(--primary);
-    border-color: var(--primary);
-    background: var(--color-action-primary-soft);
 }
-.capture-tabs button:not([aria-pressed=true]):hover { background: var(--color-surface); }
-.reference-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    min-width: 1.62rem;
-    min-height: 1.62rem;
-    padding-inline: var(--space-1);
-    border-radius: 999px;
-    color: var(--primary);
-    background: var(--color-action-primary-soft);
-    font-size: .85rem;
-    font-variant-numeric: tabular-nums;
+.response-window ::deep .inspection-tabs button:focus-visible { outline-offset: -2px; }
+.capture-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
 }
-.capture-tabs button[aria-pressed=true] .reference-count {
-    background: var(--primary);
-    color: var(--color-action-on-primary);
-}
+.inspection-tabs + .capture-panel .response-toolbar { padding-block-start: var(--space-2); }
 .captured-references {
     flex: 1;
     min-height: 0;
     overflow: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
-    padding: var(--space-4) var(--space-6) var(--space-6);
+    padding: var(--space-2) var(--space-6) var(--space-6);
 }
 .capture-empty {
     margin: 0;
@@ -123,11 +99,8 @@
     border-radius: var(--radius-md);
     background: var(--surface-2);
 }
-.capture-tabs + .response-toolbar { border-top: 0; }
-
 @media (max-width: 630px) {
-    .capture-tabs { margin-inline: var(--space-3); }
-    .capture-tabs button { font-size: .86rem; padding-inline: var(--space-1); }
-    .capture-tabs button ::deep svg { display: none; }
+    .response-window ::deep .inspection-tabs { padding-inline: var(--space-3); }
+    .response-window ::deep .inspection-tabs button { padding-inline: var(--space-2); }
     .captured-references { padding-inline: var(--space-3); }
 }

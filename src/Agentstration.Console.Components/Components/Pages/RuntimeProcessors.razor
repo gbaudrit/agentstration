@@ -2,6 +2,7 @@
 @page "/settings/runtime-processors/{RuleId}"
 @implements IDisposable
 @inject IReferencePoliciesClient Client
+@inject IJSRuntime JS
 @inject ConsoleContextState Context
 @inject NavigationManager Navigation
 @inject IServiceProvider Services
@@ -288,7 +289,7 @@ else
             else { <strong>@T("Hypothetical")</strong> }
             <FormGrid>
                 <FormField Label="@T("Before")">
-                    <ClearableText Multiline rows="7" maxlength="65536" @bind-Value="sample" @bind-Value:after="ClearResult" spellcheck="false" />
+                    <ClearableText @key="sampleVersion" @ref="sampleInput" Multiline BrowserManaged rows="7" spellcheck="false" />
                 </FormField>
                 <FormField Label="@T("After")">
                     <ClearableText Multiline ReadOnly rows="7" Value="@result?.Output" />

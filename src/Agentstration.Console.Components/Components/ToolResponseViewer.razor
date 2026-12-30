@@ -52,54 +52,53 @@
             {
                 @if (IsModelCapture)
                 {
-                    <div class="capture-tabs" role="group" aria-label="@T(CaptureTitle)">
-                        <button type="button" aria-pressed="@(!showReferences ? "true" : "false")"
-                                @onclick="() => showReferences = false">@T("CompareSent")</button>
-                        <button type="button" aria-pressed="@(showReferences ? "true" : "false")"
-                                @onclick="OpenReferencesAsync">
-                            <TablerIcon Name="link" />@T("ReferencedValues") <span class="reference-count">@Count(capturedReferences.Count)</span>
-                        </button>
+                    <div class="inspection-tabs">
+                        <ResourcePageTabs Items="CaptureTabs" Value="@CaptureView" ValueChanged="SelectCaptureViewAsync"
+                                          Label="@T(CaptureTitle)" IdPrefix="@CaptureTabId" PanelId="@CapturePanelId" />
                     </div>
                 }
-                @if (showReferences)
-                {
-                    <div class="captured-references" data-testid="captured-references">
-                        @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
-                        @if (loadingReferences)
-                        {
-                            <p role="status">@T("Loading")</p>
-                        }
-                        else if (capturedReferences.Count == 0)
-                        {
-                            <p class="capture-empty muted" role="status">@T("NoCapturedReferences")</p>
-                        }
-                        else
-                        {
-                            <ModelInputReferenceList Fields="referencedFields" Unpaired="unpairedReferences" />
-                        }
-                    </div>
-                }
-                else
-                {
-                    <div class="response-toolbar">
-                        <div class="response-info">
-                            <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
-                            @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
-                        </div>
-                        <div class="response-actions">
-                            @if (formatted is not null)
+                <div @key="CaptureView" class="capture-panel" id="@CapturePanelId" role="@(IsModelCapture ? "tabpanel" : null)"
+                     aria-labelledby="@(IsModelCapture ? $"{CaptureTabId}-{CaptureView}" : null)">
+                    @if (showReferences)
+                    {
+                        <div class="captured-references" tabindex="0" data-testid="captured-references">
+                            @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
+                            @if (loadingReferences)
                             {
-                                <button type="button" class="button-secondary" aria-pressed="@showRaw.ToString().ToLowerInvariant()" @onclick="() => showRaw = !showRaw">
-                                    <TablerIcon Name="code" />@T("RawCapture")
-                                </button>
+                                <p role="status">@T("Loading")</p>
                             }
-                            <button type="button" class="button-secondary" @onclick="CopyAsync"><UiIcon Name="copy" />@T("CopyCapture")</button>
-                            <button type="button" class="button-secondary" @onclick="DownloadAsync"><UiIcon Name="download" />@T("Download")</button>
+                            else if (capturedReferences.Count == 0)
+                            {
+                                <p class="capture-empty muted" role="status">@T("NoCapturedReferences")</p>
+                            }
+                            else
+                            {
+                                <ModelInputReferenceList Fields="referencedFields" Unpaired="unpairedReferences" />
+                            }
                         </div>
-                    </div>
-                    @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
-                    <pre class="response-raw" tabindex="0" aria-label="@T(ShowPrompt || ModelCallId is not null ? CaptureTitle : "ResponsePreview")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
-                }
+                    }
+                    else
+                    {
+                        <div class="response-toolbar">
+                            <div class="response-info">
+                                <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
+                                @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
+                            </div>
+                            <div class="response-actions">
+                                @if (formatted is not null)
+                                {
+                                    <button type="button" class="button-secondary" aria-pressed="@showRaw.ToString().ToLowerInvariant()" @onclick="() => showRaw = !showRaw">
+                                        <TablerIcon Name="code" />@T("RawCapture")
+                                    </button>
+                                }
+                                <button type="button" class="button-secondary" @onclick="CopyAsync"><UiIcon Name="copy" />@T("CopyCapture")</button>
+                                <button type="button" class="button-secondary" @onclick="DownloadAsync"><UiIcon Name="download" />@T("Download")</button>
+                            </div>
+                        </div>
+                        @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
+                        <pre class="response-raw" tabindex="0" aria-label="@T(ShowPrompt || ModelCallId is not null ? CaptureTitle : "ResponsePreview")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
+                    }
+                </div>
             }
         </div>
     </ModalFrame>
@@ -130,6 +129,13 @@
     private IReadOnlyList<ModelInputField> referencedFields = [];
     private bool IsModelCapture => ModelCallId.HasValue && !RetainedReplacementCount.HasValue;
     private string CaptureTitle => RetainedReplacementCount.HasValue ? "CompareTitle" : ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
+    private string CaptureTabId => $"{titleId}-tab";
+    private string CapturePanelId => $"{titleId}-panel";
+    private string CaptureView => showReferences ? ReferencesView : SentView;
+    private const string SentView = "sent";
+    private const string ReferencesView = "references";
+    private IReadOnlyList<ResourcePageTab> CaptureTabs =>
+        [new(SentView, T("CompareSent")), new(ReferencesView, T("ReferencedValuesCount", Count(capturedReferences.Count)))];
     private IJSObjectReference? module;
 
     protected override void OnParametersSet()
@@ -192,10 +198,10 @@
         finally { if (version == loadVersion) loading = false; }
     }
 
-    private async Task OpenReferencesAsync()
+    private async Task SelectCaptureViewAsync(string view)
     {
-        showReferences = true;
-        if (capturedReferences.Count == 0 || loadedReferences || loadingReferences ||
+        showReferences = view == ReferencesView;
+        if (!showReferences || capturedReferences.Count == 0 || loadedReferences || loadingReferences ||
             capture is not { IsTruncated: false } retained || ModelCallId is not { } callId) return;
 
         loadingReferences = true;

@@ -161,7 +161,9 @@ permit exceptions. Custom IDs are permanent. Use a display name for renames.
 Custom detectors use the .NET non-backtracking regular expression subset
 with at most 256 characters and cannot match the empty string.
 
-A simulation accepts up to 65,536 UTF-16 code units and 512 matches.
+The Runtime evaluates string values up to 524,288 UTF-16 code units. A
+simulation accepts the same input length and up to 512 matches.
+Each run can hold up to 1,024 references and 2 MiB of UTF-8 reference values.
 Use synthetic examples. The operation issues temporary display handles,
 creates no Run or registry entry, and omits the HTTP bodies from diagnostics.
 The live Instance switch takes effect at the next model call. Turning it off

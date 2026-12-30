@@ -10,7 +10,7 @@ public sealed record ReferenceMatch(int Start, int Length, string RuleId);
 /// <summary>Works on one authorized string leaf. Positions are UTF-16 offsets into the original value.</summary>
 public static partial class ReferenceMatcher
 {
-    public const int MaximumLength = 65536;
+    public const int MaximumLength = ReferencePolicyLimits.MaximumInputLength;
     public const int MaximumMatches = 512;
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
 

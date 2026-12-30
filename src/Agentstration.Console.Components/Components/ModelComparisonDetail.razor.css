@@ -1,18 +1,29 @@
 .comparison-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+.comparison-panel {
     flex: 1;
     min-height: 0;
     overflow: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
-    padding: var(--space-1) var(--space-6) var(--space-6);
+    padding: var(--space-2) var(--space-6) var(--space-6);
 }
-.comparison-summary, .comparison-tabs, .comparison-meta {
+.comparison-panel > :first-child { margin-block-start: 0; }
+.comparison-summary, .comparison-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2) var(--space-3);
 }
-.comparison-summary { margin-bottom: var(--space-3); }
-.comparison-count, .comparison-gain, .comparison-warning, .comparison-delta-badge {
+.comparison-summary {
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-6) var(--space-3);
+}
+.comparison-count, .comparison-length-total, .comparison-warning, .comparison-delta-badge {
     display: inline-flex;
     align-items: center;
     min-height: 1.8rem;
@@ -28,36 +39,16 @@
     background: color-mix(in srgb, var(--color-warning) 16%, var(--surface));
     font-size: .88rem;
 }
-.comparison-gain, .comparison-delta-badge { font-variant-numeric: tabular-nums; }
-.comparison-gain.gain-positive, .gain-positive .comparison-delta-badge {
+.comparison-length-total, .comparison-delta-badge { font-variant-numeric: tabular-nums; }
+.comparison-length-total.length-reduction, .length-reduction .comparison-delta-badge {
     color: var(--status-success-text);
     background: color-mix(in srgb, var(--color-success) 14%, var(--surface));
 }
-.comparison-gain.gain-negative, .gain-negative .comparison-delta-badge {
+.comparison-length-total.length-increase, .length-increase .comparison-delta-badge {
     color: var(--color-danger);
     background: color-mix(in srgb, var(--color-danger) 9%, var(--surface));
 }
-.comparison-tabs {
-    gap: var(--space-3);
-    border-bottom: 1px solid var(--border);
-}
-.comparison-tabs button {
-    background: transparent;
-    border: 0;
-    border-bottom: 3px solid transparent;
-    padding: var(--space-3) var(--space-4);
-    min-height: 3rem;
-    font: inherit;
-    cursor: pointer;
-    color: var(--text);
-}
-.comparison-tabs button:hover { color: var(--primary); }
-.comparison-tabs button[aria-pressed=true] {
-    border-bottom-color: var(--primary);
-    color: var(--primary);
-    font-weight: 700;
-}
-.comparison-gain-help, .comparison-empty { margin: var(--space-3) 0; font-size: .86rem; }
+.comparison-length-help, .comparison-empty { margin: var(--space-3) 0; font-size: .86rem; }
 .comparison-section { margin: var(--space-6) 0 var(--space-4); }
 .comparison-part-heading {
     display: flex;
@@ -70,7 +61,7 @@
 .comparison-part-heading h3 { font-size: 1.125rem; font-weight: 720; }
 .comparison-part-heading p { color: var(--muted); font-size: .84rem; }
 .comparison-values h4 { font-size: .94rem; margin-bottom: var(--space-2); }
-.comparison-field-table {
+:is(.comparison-field-table, .comparison-change-table) {
     table-layout: fixed;
     width: 100%;
     border-collapse: separate;
@@ -79,19 +70,19 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
 }
-.comparison-field-table :is(td, th) {
+:is(.comparison-field-table, .comparison-change-table) :is(td, th) {
     padding: var(--space-3) var(--space-4);
     text-align: start;
     vertical-align: middle;
     border-bottom: 1px solid var(--border);
 }
-.comparison-field-table thead th {
+:is(.comparison-field-table, .comparison-change-table) thead th {
     background: color-mix(in srgb, var(--color-action-primary-soft) 64%, var(--surface));
     color: var(--text);
     font-size: .9rem;
     font-weight: 700;
 }
-.comparison-field-table tbody tr:last-child > * { border-bottom: 0; }
+:is(.comparison-field-table, .comparison-change-table) tbody tr:last-child > * { border-bottom: 0; }
 .comparison-field-table thead th:first-child { width: 23%; }
 .comparison-field-table thead th:last-child { width: 6rem; }
 .comparison-field-table td:nth-child(2) { background: color-mix(in srgb, var(--color-action-primary-soft) 32%, var(--surface)); }
@@ -106,10 +97,16 @@
 }
 .comparison-field-table pre { max-height: 9rem; overflow: auto; }
 .comparison-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-.comparison-values > div { min-width: 0; }
+.comparison-values > div {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
 .comparison-values pre {
+    flex: 1;
     max-height: 22rem;
     overflow: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface-2);
@@ -118,8 +115,23 @@
 .comparison-unavailable { display: inline-flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 .comparison-aliases { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; margin: var(--space-2) 0 0; list-style: none; }
 .comparison-aliases li { max-width: 100%; }
-.comparison-change-list { padding-inline-start: var(--space-6); }
-.comparison-change-list li + li { margin-top: var(--space-2); }
+.comparison-change-table { margin-top: var(--space-4); }
+.comparison-change-table caption {
+    text-align: start;
+    padding-bottom: var(--space-2);
+    color: var(--text);
+    font-weight: 700;
+}
+.comparison-change-table thead th:first-child { width: 35%; }
+.comparison-change-table thead th:nth-child(2) { width: 17%; }
+.comparison-change-table tbody tr:nth-child(even) { background: var(--surface-2); }
+.comparison-rule {
+    display: inline-block;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+}
 .comparison-disclosure { margin-top: var(--space-4); }
 .comparison-disclosure > summary {
     display: flex;
@@ -143,15 +155,14 @@
 .comparison-meta dt { color: var(--muted); }
 .comparison-mobile-label { display: none; }
 @media (max-width: 700px) {
-    .comparison-body { padding-inline: var(--space-3); }
-    .comparison-tabs { gap: var(--space-1); }
-    .comparison-tabs button { padding-inline: var(--space-2); }
+    .comparison-panel, .comparison-summary { padding-inline: var(--space-3); }
     .comparison-values { grid-template-columns: minmax(0, 1fr); }
     .comparison-field-table, .comparison-field-table tbody, .comparison-field-table tr,
-    .comparison-field-table :is(th, td) { display: block; width: auto; }
-    .comparison-field-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-    .comparison-field-table tbody th:first-child { width: auto; background: var(--color-action-primary-soft); }
-    .comparison-field-table tbody tr:last-child > :not(:last-child) { border-bottom: 1px solid var(--border); }
+    .comparison-field-table :is(th, td),
+    .comparison-change-table, .comparison-change-table :is(caption, tbody, tr, th, td) { display: block; width: auto; }
+    :is(.comparison-field-table, .comparison-change-table) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    :is(.comparison-field-table, .comparison-change-table) tbody th:first-child { width: auto; background: var(--color-action-primary-soft); }
+    :is(.comparison-field-table, .comparison-change-table) tbody tr:last-child > :not(:last-child) { border-bottom: 1px solid var(--border); }
     .comparison-field-table .comparison-delta { text-align: start; }
     .comparison-mobile-label { display: block; font-size: .8rem; font-weight: 700; margin-bottom: var(--space-1); }
 }

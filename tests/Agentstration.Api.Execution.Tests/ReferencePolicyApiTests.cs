@@ -49,6 +49,28 @@ public sealed class ReferencePolicyApiTests
     }
 
     [TestMethod]
+    public async Task SimulatesLongEscapedXmlThroughTheHttpEndpoint()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        factory.UseKestrel(0);
+        var ct = TestContext.CancellationToken;
+        using var client = factory.CreateClient();
+        var snapshot = await client.GetFromJsonAsync<ReferencePolicySnapshot>(Path, ct);
+        Assert.IsNotNull(snapshot);
+        var body = new string('é', 138_000);
+        var sample = new ReferenceSimulationRequest(snapshot.Scope,
+            $"<item><link>https://example.test/</link><description>{body}</description></item>", ReferenceOrigin.ToolResults);
+
+        using var response = await client.PostAsJsonAsync(Path + "/simulate", sample, ct);
+
+        response.EnsureSuccessStatusCode();
+        var report = await response.Content.ReadFromJsonAsync<ReferenceSimulationResult>(ct);
+        Assert.IsNotNull(report);
+        Assert.HasCount(1, report.Matches);
+        Assert.AreEqual($"<item><link>[[v:1]]</link><description>{body}</description></item>", report.Output);
+    }
+
+    [TestMethod]
     public async Task ExecutionOptionsIdentifyPoliciesThatCannotBeDisabled()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));

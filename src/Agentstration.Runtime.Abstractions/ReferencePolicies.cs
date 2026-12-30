@@ -3,6 +3,11 @@ using Agentstration.Resources;
 
 namespace Agentstration.Runtime.Abstractions;
 
+public static class ReferencePolicyLimits
+{
+    public const int MaximumInputLength = 512 * 1024;
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<ReferenceOrigin>))]
 public enum ReferenceOrigin { ToolResults, Knowledge, ContextProviders, FlowInputs, UserMessages, History }
 

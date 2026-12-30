@@ -8,8 +8,8 @@ namespace Agentstration.Web.Components;
 
 public sealed record ModelInputField(string Path, string? Before, string? Sent, IReadOnlyList<string> References)
 {
-    public int? Gain => Before is not null && Sent is not null
-        ? Before.EnumerateRunes().Count() - Sent.EnumerateRunes().Count() : null;
+    public int? LengthChange => Before is not null && Sent is not null
+        ? Sent.EnumerateRunes().Count() - Before.EnumerateRunes().Count() : null;
 }
 
 public sealed record CapturedReference(string? Path, string Alias);

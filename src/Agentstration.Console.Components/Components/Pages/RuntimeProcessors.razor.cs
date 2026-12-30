@@ -4,6 +4,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 
 namespace Agentstration.Web.Components.Pages;
 
@@ -27,7 +28,9 @@ public partial class RuntimeProcessors
     private CollectionQuery query = new();
     private string? scopeKey, notice;
     private bool creating, showSettings, testing, busy, dirty, json;
-    private string id = "", name = "", pattern = "", testId = "", sample = "";
+    private string id = "", name = "", pattern = "", testId = "";
+    private ClearableText? sampleInput;
+    private int sampleVersion;
     private int priority;
     private ReferenceOrigin origin = ReferenceOrigin.ToolResults;
     private ReferencePresentation fieldPresentation, binding;
@@ -159,7 +162,8 @@ public partial class RuntimeProcessors
         busy = true;
         try { await work(token); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is AgentstrationApiException or HttpRequestException or OperationCanceledException)
+        catch (JSDisconnectedException) { }
+        catch (Exception ex) when (ex is AgentstrationApiException or HttpRequestException or OperationCanceledException or JSException)
         {
             if (!token.IsCancellationRequested)
                 notice = (ex as AgentstrationApiException)?.ProblemCode switch
@@ -171,6 +175,7 @@ public partial class RuntimeProcessors
                     "invalid_json" => "InvalidJson",
                     "empty_input" => "EmptyInput",
                     "match_limit" or "input_limit" or "match_timeout" => "Limit",
+                    _ when ex is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.RequestEntityTooLarge } => "Limit",
                     _ => "Error"
                 };
         }
@@ -351,6 +356,11 @@ public partial class RuntimeProcessors
     {
         ClearResult();
         var route = RuleId;
+        var sample = await ReadSampleAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        if (RuleId != route) return;
+        if (sample is null) { notice = "Limit"; return; }
+        if (string.IsNullOrWhiteSpace(sample)) { notice = "EmptyInput"; return; }
         var request = new ReferenceSimulationRequest(snapshot!.Scope, sample, origin, json,
             IsEffectiveTest || testId == DraftKey ? null : testId, testId == DraftKey ? draftTest : null, fieldPresentation, binding)
         {
@@ -368,9 +378,26 @@ public partial class RuntimeProcessors
         result = report;
     });
 
+    internal sealed record SampleTransfer(IJSStreamReference? Content);
+
+    private async Task<string?> ReadSampleAsync(CancellationToken ct)
+    {
+        const long maxBytes = ReferencePolicyLimits.MaximumInputLength * 3L;
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ct,
+            "./_content/Agentstration.Console.Components/reference-simulation.js");
+        var transfer = await module.InvokeAsync<SampleTransfer?>("readReferenceSample", ct,
+            sampleInput!.Element, ReferencePolicyLimits.MaximumInputLength);
+        if (transfer is null) return null;
+        await using var sample = transfer.Content;
+        if (sample is null || sample.Length == 0) return string.Empty;
+        if (sample.Length > maxBytes) return null;
+        using var reader = new StreamReader(await sample.OpenReadStreamAsync(maxBytes, ct), detectEncodingFromByteOrderMarks: false);
+        return await reader.ReadToEndAsync(ct);
+    }
+
     private void ResetSample()
     {
-        sample = "";
+        sampleVersion++;
         json = false;
         origin = ReferenceOrigin.ToolResults;
         fieldPresentation = binding = ReferencePresentation.Auto;
