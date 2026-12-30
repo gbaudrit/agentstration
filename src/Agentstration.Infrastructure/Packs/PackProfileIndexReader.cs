@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Packs;
@@ -18,7 +19,7 @@ internal static class PackProfileIndexReader
 
     internal static PackManifest ReadManifest(byte[] bytes, string path)
     {
-        var manifest = Deserialize<PackManifest>(bytes, path);
+        var (manifest, _) = Deserialize<PackManifest>(bytes, path);
         if (manifest.ApiVersion != ResourceApiVersions.CoreV1 || manifest.Kind != PackKinds.Pack
             || manifest.Metadata is not { } metadata || manifest.Definition?.Profiles is null || manifest.Definition.Resources is null
             || !IsPackName(metadata.Publisher) || !IsPackName(metadata.Name) || !SourceSemanticVersion.TryParse(metadata.Version, out _))
@@ -26,7 +27,8 @@ internal static class PackProfileIndexReader
         return manifest;
     }
 
-    internal static async Task<PackProfileIndex> ReadAsync(PackManifest manifest, ReadOnlyMemory<byte> archive,
+    internal static async Task<(PackProfileIndex Index, IReadOnlyList<PackProfileContent> Contents)> ReadAsync(
+        PackManifest manifest, ReadOnlyMemory<byte> archive,
         Func<string, CancellationToken, Task<byte[]>> readFile, CancellationToken cancellationToken)
     {
         var entries = manifest.Definition.Profiles!;
@@ -36,6 +38,7 @@ internal static class PackProfileIndexReader
         var identities = new HashSet<PackProfileIdentity>();
         var descriptorPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var profiles = new List<PackProfilePin>(entries.Count);
+        var contents = new List<PackProfileContent>(entries.Count);
         var remainingClaims = MaximumClaims - entries.Count;
         foreach (var entry in entries)
         {
@@ -43,7 +46,8 @@ internal static class PackProfileIndexReader
             if (entry is null || !IsPortableIdentifier(entry.Name) || string.IsNullOrEmpty(entry.Version)
                 || !BootstrapProfileCatalog.IsVersion(entry.Version) || entry.Resources is null)
                 throw Invalid("pack_profile_identity_invalid", "A Pack profile requires a portable identity, an exact version and an ordered resources array.");
-            var identity = new PackProfileIdentity(PortableNamespace(entry.Namespace), entry.Name, entry.Version);
+            var identity = new PackProfileIdentity(PortableNamespace(entry.Namespace), entry.Name, entry.Version,
+                CanonicalLocale(entry.Locale));
             if (!identities.Add(identity) || !descriptorPaths.Add(entry.Path))
                 throw Invalid("pack_profile_duplicate", "A Pack cannot claim the same profile version or descriptor path more than once.");
             if (entry.Resources.Count > remainingClaims)
@@ -61,6 +65,7 @@ internal static class PackProfileIndexReader
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.Path };
             var resources = new HashSet<ResourceAddress>();
             var pins = new List<PackProfileResourcePin>(entry.Resources.Count);
+            var documents = new List<PackResourceDocument>(entry.Resources.Count);
             foreach (var path in entry.Resources)
             {
                 if (!paths.Add(path))
@@ -73,15 +78,19 @@ internal static class PackProfileIndexReader
                 if (!resources.Add(address))
                     throw Invalid("pack_profile_claim_duplicate", "A Pack profile cannot claim the same native resource identity more than once.");
                 pins.Add(new(address, member.Pin));
+                documents.Add(new(path, resource.ApiVersion, resource.Kind, resource.Metadata.Name, member.Manifest));
             }
-            profiles.Add(new(identity, descriptor.Pin, pins.AsReadOnly()));
+            var pin = new PackProfilePin(identity, descriptor.Pin, pins.AsReadOnly());
+            profiles.Add(pin);
+            contents.Add(new(pin, descriptor.Manifest, documents.AsReadOnly()));
         }
 
-        return new(new(manifest.Metadata.Publisher, manifest.Metadata.Name), manifest.Metadata.Version,
+        var index = new PackProfileIndex(new(manifest.Metadata.Publisher, manifest.Metadata.Name), manifest.Metadata.Version,
             ResourceManifestCatalogReader.Digest(archive.Span), profiles.AsReadOnly());
+        return (index, contents.AsReadOnly());
     }
 
-    private static async Task<(BootstrapResourceDocument Document, PackProfileFilePin Pin, byte[] Bytes)> ReadFileAsync(
+    private static async Task<(BootstrapResourceDocument Document, JsonElement Manifest, PackProfileFilePin Pin, byte[] Bytes)> ReadFileAsync(
         string path, Func<string, CancellationToken, Task<byte[]>> readFile, CancellationToken cancellationToken)
     {
         try { ResourceManifestCatalogReader.ValidatePath(path); }
@@ -90,11 +99,11 @@ internal static class PackProfileIndexReader
             throw Invalid("pack_profile_path_invalid", "A Pack profile claim requires a portable relative JSON or YAML path.");
         }
         var bytes = await readFile(path, cancellationToken);
-        var document = Deserialize<BootstrapResourceDocument>(bytes, path);
+        var (document, manifest) = Deserialize<BootstrapResourceDocument>(bytes, path);
         if (document.Metadata is null || document.ApiVersion != ResourceApiVersions.CoreV1 || !IsPortableIdentifier(document.Kind)
             || !IsPortableIdentifier(document.Metadata.Name) || document.Definition.ValueKind != JsonValueKind.Object)
             throw Invalid("pack_profile_document_invalid", "A Pack profile file requires a native v1 document with a portable identity and object definition.");
-        return (document, new(path, ResourceManifestCatalogReader.Digest(bytes)), bytes);
+        return (document, manifest, new(path, ResourceManifestCatalogReader.Digest(bytes)), bytes);
     }
 
     private static void ValidateDescriptor(JsonElement definition, byte[] bytes, string digest, string profile,
@@ -117,12 +126,14 @@ internal static class PackProfileIndexReader
         }
     }
 
-    private static T Deserialize<T>(byte[] bytes, string path)
+    private static (T Value, JsonElement Manifest) Deserialize<T>(byte[] bytes, string path)
     {
         try
         {
-            return ResourceManifestCatalogReader.ReadIndexDocument(bytes, path).Deserialize<T>(StrictJson)
+            var manifest = ResourceManifestCatalogReader.ReadIndexDocument(bytes, path);
+            var value = manifest.Deserialize<T>(StrictJson)
                 ?? throw Invalid("pack_profile_document_invalid", "A Pack profile document cannot be empty.");
+            return (value, manifest);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or ResourceValidationException)
         {
@@ -142,6 +153,20 @@ internal static class PackProfileIndexReader
             || value.Any(character => !char.IsAsciiLetterLower(character) && !char.IsAsciiDigit(character) && character is not ('.' or '-')))
             throw Invalid("pack_profile_identity_invalid", "A Pack profile requires a canonical portable namespace.");
         return new(value);
+    }
+
+    private static string CanonicalLocale(string? locale)
+    {
+        if (locale == "neutral") return locale;
+        if (locale is { Length: > 0 and <= 128 })
+        {
+            try
+            {
+                if (CultureInfo.GetCultureInfo(locale).Name == locale) return locale;
+            }
+            catch (CultureNotFoundException) { }
+        }
+        throw Invalid("pack_profile_locale_invalid", "A Pack profile locale must be canonical BCP 47 or neutral.");
     }
 
     private static PackValidationException Invalid(string code, string message) => new(code, message);

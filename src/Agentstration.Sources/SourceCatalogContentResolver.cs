@@ -41,7 +41,9 @@ public sealed class SourceCatalogContentResolver(
                     ?? throw new ResourceNotFoundException(new(
                         SourceResourceKinds.SourceChannelSnapshot, selection.SnapshotUid.ToString("D")));
 
-                var content = await contentReader.OpenAsync(snapshot.Definition.Artifact, token);
+                var content = selection.VerifySnapshotArtifact
+                    ? await contentReader.OpenVerifiedAsync(snapshot.Definition.Artifact, token)
+                    : await contentReader.OpenAsync(snapshot.Definition.Artifact, token);
                 try
                 {
                     SourceCatalogDocument? selectedCatalog = null;

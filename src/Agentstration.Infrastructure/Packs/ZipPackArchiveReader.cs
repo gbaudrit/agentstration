@@ -47,11 +47,12 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
         var hasProfiles = definition.EnumerateObject().Any(property => property.Name.Equals("profiles", StringComparison.OrdinalIgnoreCase));
         var manifest = hasProfiles ? PackProfileIndexReader.ReadManifest(manifestBytes, manifestEntry.FullName)
             : Parse<PackManifest>(manifestEntry, manifestText);
-        var profileIndex = hasProfiles
+        var (profileIndex, profileContents) = hasProfiles
             ? await PackProfileIndexReader.ReadAsync(manifest, content, archiveFiles.ReadClaimAsync, cancellationToken)
-            : null;
+            : ((PackProfileIndex?)null, Array.Empty<PackProfileContent>());
 
         var documents = new List<PackResourceDocument>(manifest.Definition.Resources.Count);
+        var legacyResourceFiles = new List<PackProfileFilePin>(manifest.Definition.Resources.Count);
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var declaredPath in manifest.Definition.Resources)
         {
@@ -64,11 +65,18 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
             var text = ReadText(entry, bytes);
             var json = Parse<JsonElement>(entry, text);
             documents.Add(ReadDocument(path, json));
+            legacyResourceFiles.Add(new(path, ResourceManifestCatalogReader.Digest(bytes)));
         }
 
         var safeSource = string.IsNullOrWhiteSpace(source) ? "local-archive" : Path.GetFileName(source.Trim());
         if (safeSource.Length > 256) safeSource = safeSource[..256];
-        return new PackArchive(manifest, documents, safeSource, content) { ProfileIndex = profileIndex };
+        return new PackArchive(manifest, documents.AsReadOnly(), safeSource, content)
+        {
+            ProfileIndex = profileIndex,
+            ProfileContents = profileContents,
+            ManifestPin = new(NormalizePath(manifestEntry.FullName), ResourceManifestCatalogReader.Digest(manifestBytes)),
+            LegacyResourceFiles = legacyResourceFiles.AsReadOnly()
+        };
     }
 
     private static PackResourceDocument ReadDocument(string path, JsonElement manifest)

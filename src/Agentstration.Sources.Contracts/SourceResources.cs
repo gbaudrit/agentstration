@@ -581,6 +581,8 @@ public interface ISourceSnapshotContent : IAsyncDisposable
 public interface ISourceSnapshotContentReader
 {
     Task<ISourceSnapshotContent> OpenAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken);
+    Task<ISourceSnapshotContent> OpenVerifiedAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken) =>
+        throw new SourceValidationException("source_snapshot_verification_unavailable", "The Source content reader cannot verify the stored snapshot bytes.");
     Task<ISourceSnapshotContent> OpenUnpublishedAsync(
         MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken);
 }
@@ -593,7 +595,10 @@ public sealed record SourceCatalogContentSelection(
     string Channel,
     Guid SnapshotUid,
     string CatalogKind,
-    string CatalogName);
+    string CatalogName)
+{
+    public bool VerifySnapshotArtifact { get; init; }
+}
 
 public interface IResolvedSourceCatalogContent : IAsyncDisposable
 {

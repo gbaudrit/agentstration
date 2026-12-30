@@ -13,6 +13,15 @@ public sealed class ZipSourceSnapshotContentReader(ISourceSnapshotArtifactStore 
         return await OpenZipAsync(stream, reference.EntryCount, reference.ExpandedBytes);
     }
 
+    public async Task<ISourceSnapshotContent> OpenVerifiedAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken)
+    {
+        ValidateMediaType(reference.MediaType);
+        var stream = await artifacts.OpenReadAsync(reference, cancellationToken);
+        try { await SourceSnapshotArtifactVerification.VerifyStoredAsync(stream, reference, cancellationToken); }
+        catch { await stream.DisposeAsync(); throw; }
+        return await OpenZipAsync(stream, reference.EntryCount, reference.ExpandedBytes);
+    }
+
     public Task<ISourceSnapshotContent> OpenUnpublishedAsync(
         MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken)
     {

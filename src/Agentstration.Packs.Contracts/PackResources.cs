@@ -71,11 +71,12 @@ public sealed record PackProfileEntry
     public required string Name { get; init; }
     public required string Namespace { get; init; }
     public required string Version { get; init; }
+    public string Locale { get; init; } = "neutral";
     public required string Path { get; init; }
     public required IReadOnlyList<string> Resources { get; init; }
 }
 
-public sealed record PackProfileIdentity(ResourceNamespace Namespace, string Name, string Version);
+public sealed record PackProfileIdentity(ResourceNamespace Namespace, string Name, string Version, string Locale = "neutral");
 
 public sealed record PackProfileFilePin(string Path, string ContentDigest);
 
@@ -83,6 +84,20 @@ public sealed record PackProfileResourcePin(ResourceAddress Identity, PackProfil
 
 public sealed record PackProfilePin(PackProfileIdentity Identity, PackProfileFilePin Descriptor,
     IReadOnlyList<PackProfileResourcePin> Resources);
+
+public sealed record PackProfileContent(PackProfilePin Pin, JsonElement? Descriptor,
+    IReadOnlyList<PackResourceDocument> Resources);
+
+public sealed record PackArchivePin(PackIdentity Identity, string Version, string ArchiveDigest);
+
+public sealed record PackProfileSelection(PackArchivePin Archive, PackProfileIdentity Identity, string Path,
+    PackProfileSourcePin? Source = null);
+
+public sealed record PackProfileCatalogView(PackProfileIndex Index, PackProfileSourcePin? Source = null);
+
+/// <summary>Verified distribution content. Native management authority is established during Core admission.</summary>
+public sealed record ResolvedPackProfile(PackProfileSelection Selection, PackProfileContent Content,
+    PackDefinition? LegacyDefinition = null);
 
 public enum PackProfileVersionConflict { None, PackArchive, ProfileContent }
 
@@ -279,6 +294,9 @@ public sealed record PackArchive(
     ReadOnlyMemory<byte> Content = default)
 {
     public PackProfileIndex? ProfileIndex { get; init; }
+    public IReadOnlyList<PackProfileContent> ProfileContents { get; init; } = [];
+    public PackProfileFilePin? ManifestPin { get; init; }
+    public IReadOnlyList<PackProfileFilePin> LegacyResourceFiles { get; init; } = [];
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackResourceChange>))]

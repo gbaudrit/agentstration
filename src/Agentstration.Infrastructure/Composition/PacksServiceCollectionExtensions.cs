@@ -33,6 +33,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<PackCompositionService>();
         services.AddSingleton<PackSourceCatalogHandler>();
         services.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
+        services.AddSingleton<PackProfileCatalog>();
         services.AddSingleton<PackSourceInstallationService>();
         return services;
     }
