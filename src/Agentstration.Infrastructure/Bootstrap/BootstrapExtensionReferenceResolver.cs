@@ -21,22 +21,29 @@ public sealed class BootstrapExtensionReferenceResolver(
     public async Task<BootstrapResolvedReference> ResolveExtensionAsync(
         BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {
-        var registration = await RegistrationAsync(selector, consumerScope, cancellationToken);
-        return Resolved(registration.Value, registration.ETag);
+        var (registration, enrollment) = await RegistrationAsync(selector, consumerScope, cancellationToken);
+        var resolved = Resolved(registration.Value, registration.ETag);
+        return enrollment is null ? resolved : resolved with
+        {
+            Fingerprint = $"{resolved.Fingerprint}:{RevisionFingerprint(enrollment.Value, enrollment.ETag)}"
+        };
     }
 
     public async Task<BootstrapResolvedReference> ResolveContributionAsync(
         BootstrapContributionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {
-        var registration = await RegistrationAsync(new() { Id = selector.ExtensionId, InstanceId = selector.InstanceId },
+        var (registration, enrollment) = await RegistrationAsync(new() { Id = selector.ExtensionId, InstanceId = selector.InstanceId },
             consumerScope, cancellationToken);
         var resolver = contributions.SingleOrDefault(value => value.Kind == selector.Kind)
             ?? throw new BootstrapDependencyException("contribution_kind_unsupported", $"Bootstrap cannot resolve extension contribution kind '{selector.Kind}'.");
         var resolved = await resolver.ResolveAsync(registration.Value, selector, cancellationToken);
-        return resolved with { Fingerprint = $"{registration.Value.Uid:D}:{registration.ETag}:{resolved.Fingerprint}" };
+        var installationFingerprint = enrollment is null
+            ? $"{registration.Value.Uid:D}:{registration.ETag}"
+            : $"{RevisionFingerprint(registration.Value, registration.ETag)}:{RevisionFingerprint(enrollment.Value, enrollment.ETag)}";
+        return resolved with { Fingerprint = $"{installationFingerprint}:{resolved.Fingerprint}" };
     }
 
-    private async Task<StoredResource<ExtensionRegistrationResource>> RegistrationAsync(
+    private async Task<(StoredResource<ExtensionRegistrationResource> Registration, StoredResource<AepEnrollmentRequestResource>? Enrollment)> RegistrationAsync(
         BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(selector.Id) || selector.Id.Length > 256 || selector.InstanceId == Guid.Empty)
@@ -50,26 +57,49 @@ public sealed class BootstrapExtensionReferenceResolver(
         var requests = await ReadResolutionWindowAsync((skip, take) =>
             store.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance,
                 ExtensionKinds.AepEnrollmentRequest, skip, take, cancellationToken));
-        if (selector.InstanceId is null && candidates.Length > 1)
-            throw new BootstrapDependencyException("extension_ambiguous", $"Extension '{selector.Id}' has several visible installations; select instanceId explicitly.");
-        // An installation selector binds to its durable server-owned enrollment,
-        // never to a similarly named registration or a caller-supplied endpoint.
-        candidates = candidates.Where(candidate =>
+        StoredResource<AepEnrollmentRequestResource>? enrollment = null;
+        if (selector.InstanceId is { } instanceId)
         {
-            var enrolled = requests.Where(value => value.Value.Definition.RegistrationName == candidate.Value.Name
-                && value.Value.Definition.TargetScopeRef == candidate.Value.ScopeRef
-                && value.Value.Definition.ExtensionId == selector.Id).ToArray();
-            if (enrolled.Length == 0) return selector.InstanceId is null;
-            return enrolled.Any(value => value.Value.Definition.State == AepEnrollmentState.Available
-                && (selector.InstanceId is null || selector.InstanceId == value.Value.Definition.InstanceId));
-        }).ToArray();
+            // Both AEP enrollment modes persist the request at this instance-owned address.
+            var requestName = instanceId.ToString("N");
+            enrollment = requests.SingleOrDefault(value => value.Value.Namespace.IsDefault && value.Value.Name == requestName);
+            if (enrollment is not { Value.Definition: { } definition }
+                || definition.InstanceId != instanceId || definition.ExtensionId != selector.Id
+                || definition.State != AepEnrollmentState.Available)
+                candidates = [];
+            else
+                candidates = candidates.Where(candidate => MatchesInstallation(definition, candidate.Value)).ToArray();
+        }
+        else
+        {
+            if (candidates.Length > 1)
+                throw new BootstrapDependencyException("extension_ambiguous", $"Extension '{selector.Id}' has several visible installations; select instanceId explicitly.");
+            candidates = candidates.Where(candidate =>
+            {
+                var enrolled = requests.Where(value => MatchesRegistration(value.Value.Definition, candidate.Value)
+                    && value.Value.Definition.ExtensionId == selector.Id).ToArray();
+                return enrolled.Length == 0 || enrolled.Any(value => value.Value.Definition.State == AepEnrollmentState.Available);
+            }).ToArray();
+        }
         return candidates.Length switch
         {
-            1 => candidates[0],
+            1 => (candidates[0], enrollment),
             0 => throw new BootstrapDependencyException("extension_unavailable", $"Required extension '{selector.Id}' installation '{selector.InstanceId}' is not available from '{consumerScope}'."),
             _ => throw new BootstrapDependencyException("extension_ambiguous", $"Extension '{selector.Id}' has several visible installations; select instanceId explicitly.")
         };
     }
+
+    private static bool MatchesRegistration(AepEnrollmentRequestProperties enrollment, ExtensionRegistrationResource registration) =>
+        enrollment.RegistrationName == registration.Name && enrollment.TargetScopeRef == registration.ScopeRef;
+
+    private static bool MatchesInstallation(AepEnrollmentRequestProperties enrollment, ExtensionRegistrationResource registration) =>
+        registration.Namespace.IsDefault && enrollment.TargetScopeRef is not null && MatchesRegistration(enrollment, registration)
+        && enrollment.EnrollmentMode is AepEnrollmentMode.PairingCode or AepEnrollmentMode.SharedKeyFile
+        && enrollment.EnrollmentMode == registration.Definition.EnrollmentMode
+        // AEP registration and request writers can differ in their use of a trailing slash.
+        && enrollment.Endpoint is { IsAbsoluteUri: true } endpoint
+        && registration.Definition.Endpoint is { IsAbsoluteUri: true } registeredEndpoint
+        && string.Equals(endpoint.AbsoluteUri.TrimEnd('/'), registeredEndpoint.AbsoluteUri.TrimEnd('/'), StringComparison.Ordinal);
 
     private static async Task<IReadOnlyList<StoredResource<T>>> ReadResolutionWindowAsync<T>(
         Func<int, int, Task<IReadOnlyList<StoredResource<T>>>> readPage) where T : Resource
@@ -91,7 +121,10 @@ public sealed class BootstrapExtensionReferenceResolver(
     }
 
     internal static BootstrapResolvedReference Resolved(Resource resource, string revision) => new(
-        new(resource.Name, resource.ScopeRef, resource.Namespace), $"{resource.Uid:D}:{resource.Generation}:{revision}");
+        new(resource.Name, resource.ScopeRef, resource.Namespace), RevisionFingerprint(resource, revision));
+
+    private static string RevisionFingerprint(Resource resource, string revision) =>
+        $"{resource.Uid:D}:{resource.Generation}:{revision}";
 
     internal static bool IsOwnedBy(Resource resource, ExtensionRegistrationResource registration) =>
         resource.Governance.Origin.Kind == ResourceOriginKind.Extension

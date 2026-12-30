@@ -49,26 +49,34 @@ public sealed class BootstrapExtensionResolutionWindowTests
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = ExtensionKinds.ExtensionRegistration,
                 Uid = Guid.NewGuid(),
-                Metadata = new() { Name = $"fixture-{index:D4}", Namespace = new("fixture") },
+                Metadata = new() { Name = $"fixture-{index:D4}" },
                 ScopeRef = scope,
-                Definition = new() { DisplayName = $"Fixture {index}", Endpoint = Endpoint, ExpectedExtensionId = $"extension.fixture-{index:D4}" }
+                Definition = new()
+                {
+                    DisplayName = $"Fixture {index}",
+                    Endpoint = Endpoint,
+                    ExpectedExtensionId = $"extension.fixture-{index:D4}",
+                    EnrollmentMode = AepEnrollmentMode.SharedKeyFile
+                }
             }, "registration-revision", DateTimeOffset.UnixEpoch)).ToArray();
         var requests = Enumerable.Range(0, Count(enrollmentWindow))
-            .Select(index => new StoredResource<AepEnrollmentRequestResource>(new()
+            .Select(index => (Index: index, InstanceId: Guid.NewGuid()))
+            .Select(entry => new StoredResource<AepEnrollmentRequestResource>(new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = ExtensionKinds.AepEnrollmentRequest,
                 Uid = Guid.NewGuid(),
-                Metadata = new() { Name = $"fixture-{index:D4}" },
+                Metadata = new() { Name = entry.InstanceId.ToString("N") },
                 ScopeRef = ResourceScopeRef.Instance,
                 Definition = new()
                 {
-                    InstanceId = Guid.NewGuid(),
-                    ExtensionId = $"extension.fixture-{index:D4}",
-                    ExtensionName = $"Fixture {index}",
+                    InstanceId = entry.InstanceId,
+                    ExtensionId = $"extension.fixture-{entry.Index:D4}",
+                    ExtensionName = $"Fixture {entry.Index}",
                     ExtensionVersion = "1.0.0",
                     Endpoint = Endpoint,
-                    RegistrationName = $"fixture-{index:D4}",
+                    EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
+                    RegistrationName = $"fixture-{entry.Index:D4}",
                     TargetScopeRef = scope,
                     State = AepEnrollmentState.Available
                 }
