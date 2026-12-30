@@ -147,9 +147,14 @@ public sealed class CatalogManagementIntentTests
                 ScopeRef = ResourceScopeRef.Instance,
                 Definition = new()
                 {
-                    InstanceId = Selector.InstanceId.Value, TargetScopeRef = Target, RegistrationName = Registration.Name,
-                    State = AepEnrollmentState.Available, Endpoint = endpoint, ExtensionId = Selector.Id,
-                    ExtensionName = "Provider", ExtensionVersion = "9.9.9"
+                    InstanceId = Selector.InstanceId.Value,
+                    TargetScopeRef = Target,
+                    RegistrationName = Registration.Name,
+                    State = AepEnrollmentState.Available,
+                    Endpoint = endpoint,
+                    ExtensionId = Selector.Id,
+                    ExtensionName = "Provider",
+                    ExtensionVersion = "9.9.9"
                 }
             };
             var store = new Mock<IResourceStore>(MockBehavior.Strict);

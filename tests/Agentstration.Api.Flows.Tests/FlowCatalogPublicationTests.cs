@@ -201,7 +201,8 @@ public sealed class FlowCatalogPublicationTests
             await reopened.DeleteExactAsync(scopeA, id, retained.ETag, token);
             var replacement = await reopened.CreateAsync(retained.Value with { Uid = Guid.NewGuid() }, token);
             _ = await reopened.CreateVersionAsync(new(scopeA, id, nativeVersion, null, spec, new Dictionary<string, string>(),
-                DateTimeOffset.UnixEpoch, DefinitionHash: first.DefinitionHash) { ResourceUid = replacement.Value.Uid }, token);
+                DateTimeOffset.UnixEpoch, DefinitionHash: first.DefinitionHash)
+                { ResourceUid = replacement.Value.Uid }, token);
             var stale = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => verify.VerifyNativeReferenceAsync(first, token));
             Assert.AreEqual("flow_catalog_publication_stale", stale.Code);
             Assert.AreEqual(first, await reopened.FindCatalogPublicationAsync(scopeA, id, nativeVersion, token));

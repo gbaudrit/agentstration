@@ -24,8 +24,11 @@ public sealed partial class FlowService
         if (agentReferences is null)
             throw new FlowValidationException("flow_catalog_target_unresolved", "The Flow publication requires an authorized exact Agent revision.");
         var target = await agentReferences.ResolveCatalogPublicationAsync(owner, id.Namespace, direct.Target, cancellationToken);
-        if (target is not { Kind: FlowTargetKind.Agent, ScopeRef: not null, Namespace: not null, Version.Length: > 0,
-            ResourceUid: { } agentUid, RevisionUid: { } revisionUid, DefinitionHash.Length: > 0 }
+        if (target is not
+            {
+                Kind: FlowTargetKind.Agent, ScopeRef: not null, Namespace: not null, Version.Length: > 0,
+                ResourceUid: { } agentUid, RevisionUid: { } revisionUid, DefinitionHash.Length: > 0
+            }
             || agentUid == Guid.Empty || revisionUid == Guid.Empty)
             throw new FlowValidationException("flow_catalog_target_unresolved", "The Flow publication requires an authorized exact Agent revision.");
         var publication = await PreparePublicationAsync(definition, releaseNotes: null, cancellationToken, direct with { Target = target });
