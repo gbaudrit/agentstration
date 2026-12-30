@@ -15,6 +15,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Sources.Contracts;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Web.Console;
@@ -86,6 +87,7 @@ public sealed class StandaloneRegistrationContractTests
             AssertSingleDescriptor<IWorkItemRepository>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IFlowRepository>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IRuntimeRunStore>(services, ServiceLifetime.Singleton);
+            AssertSingleDescriptor<IResourceManifestCatalog>(services, ServiceLifetime.Singleton);
 
             await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
             {
@@ -158,6 +160,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
             [typeof(IPackResourceHandler)] = 14,
+            [typeof(ISourceCatalogHandler)] = 2,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,
