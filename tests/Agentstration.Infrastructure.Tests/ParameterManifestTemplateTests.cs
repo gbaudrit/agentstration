@@ -77,7 +77,7 @@ public sealed class ParameterManifestTemplateTests
         Assert.AreEqual("caption", actual.Manifest.GetProperty("definition").GetProperty("value").GetProperty("binding").GetString());
         Assert.AreEqual("Operator caption", prepared.Document.Definition.GetProperty("value").GetString());
         Assert.IsEmpty(validator.Validate(prepared.Document.Definition));
-        Assert.AreEqual(target, prepared.Target);
+        Assert.AreEqual(target, prepared.Target.ScopeRef);
         Assert.AreNotEqual(entry.CanonicalDigest, prepared.EvidenceDigest);
     }
 

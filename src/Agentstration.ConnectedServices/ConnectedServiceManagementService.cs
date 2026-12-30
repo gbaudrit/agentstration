@@ -375,28 +375,7 @@ public sealed class ConnectedServiceManagementService(
             || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ConnectedServiceValidationException("Invalid ConnectedService resource envelope.");
         ValidateName(resource.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ConnectedServiceValidationException(
-                $"Connected Service display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ConnectedServiceValidationException(
-                $"Connected Service descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        if (resource.Definition.Type is null
-            || resource.Definition.Type.Type is null
-            || string.IsNullOrWhiteSpace(resource.Definition.Type.Type.Name)
-            || resource.Definition.Type.TypeUid == Guid.Empty
-            || string.IsNullOrWhiteSpace(resource.Definition.Type.Version)
-            || string.IsNullOrWhiteSpace(resource.Definition.Type.SchemaDigest))
-            throw new ConnectedServiceValidationException(
-                "Connected Service type references require an exact type, typeUid, version and schemaDigest.");
-        if (resource.Definition.Bindings is null)
-            throw new ConnectedServiceValidationException("Connected Service bindings cannot be null.");
-        if (resource.Definition.Options.ValueKind != JsonValueKind.Object)
-            throw new ConnectedServiceValidationException("Connected Service options must be a JSON object.");
-        if (JsonSerializer.SerializeToUtf8Bytes(resource.Definition.Options).Length > MaximumOptionsBytes)
-            throw new ConnectedServiceValidationException(
-                $"Connected Service options cannot exceed {MaximumOptionsBytes} bytes.");
+        ValidateDefinitionShape(resource.Definition);
         var scopeRef = RequireScope(resource);
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
         await useAuthorizer.ValidateAsync(scopeRef, resource.Definition.UsePolicy, cancellationToken);
@@ -406,6 +385,32 @@ public sealed class ConnectedServiceManagementService(
         return resource.Definition.Enabled
             ? Observed(ConnectedServiceAvailability.Ready)
             : Observed(ConnectedServiceAvailability.Disabled, "disabled", "The Connected Service is disabled.");
+    }
+
+    internal static void ValidateDefinitionShape(ConnectedServiceProperties definition)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName)
+            || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ConnectedServiceValidationException(
+                $"Connected Service display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ConnectedServiceValidationException(
+                $"Connected Service descriptions cannot exceed {MaximumDescriptionLength} characters.");
+        if (definition.Type is null
+            || definition.Type.Type is null
+            || string.IsNullOrWhiteSpace(definition.Type.Type.Name)
+            || definition.Type.TypeUid == Guid.Empty
+            || string.IsNullOrWhiteSpace(definition.Type.Version)
+            || string.IsNullOrWhiteSpace(definition.Type.SchemaDigest))
+            throw new ConnectedServiceValidationException(
+                "Connected Service type references require an exact type, typeUid, version and schemaDigest.");
+        if (definition.Bindings is null)
+            throw new ConnectedServiceValidationException("Connected Service bindings cannot be null.");
+        if (definition.Options.ValueKind != JsonValueKind.Object)
+            throw new ConnectedServiceValidationException("Connected Service options must be a JSON object.");
+        if (JsonSerializer.SerializeToUtf8Bytes(definition.Options).Length > MaximumOptionsBytes)
+            throw new ConnectedServiceValidationException(
+                $"Connected Service options cannot exceed {MaximumOptionsBytes} bytes.");
     }
 
     private async Task<ConnectedServiceObservedState> ObserveAsync(
