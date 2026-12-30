@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.Resources;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
+using Agentstration.Web.Console;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,6 +15,73 @@ namespace Agentstration.Web.Tests;
 
 public sealed partial class FlowDetailsDesignerTests
 {
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, false)]
+    [DataRow(false, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, false)]
+    [DataRow(true, true, true)]
+    public async Task ManagedFlowMetadataRemainsReadOnlyInTheOwnerScope(bool extension, bool orchestration, bool administrator)
+    {
+        using var context = FlowContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var workspaceId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var owner = administrator ? ResourceScopeRef.Instance : ResourceScopeRef.Workspace(workspaceId);
+        var permissions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.ResourcesWrite,
+            AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute
+        };
+        if (administrator)
+        {
+            permissions.UnionWith([AuthorizationPermissions.TenantsRead, AuthorizationPermissions.ResourcesDelete,
+                AuthorizationPermissions.AuthorizationRead, AuthorizationPermissions.AuthorizationWrite]);
+        }
+        var snapshot = new ConsoleContextSnapshot(Guid.NewGuid(), administrator ? "Administrator" : "Local writer",
+            owner.Value, administrator ? ConsoleContextKind.Instance : ConsoleContextKind.Workspace,
+            Guid.NewGuid(), "test", "Test tenant", workspaceId, "default", "Default workspace", permissions, [], []);
+        context.Services.AddSingleton<IConsoleNavigationContext>(new FlowCollectionNavigation(owner.Value));
+        context.Services.AddSingleton<IConsoleContextProvider>(new TestConsoleContextProvider(snapshot));
+        context.Services.AddScoped<ConsoleContextState>();
+        var client = new FlowClientStub(orchestration, scopeRef: owner, managed: !extension, extensionManaged: extension);
+        var supplied = await client.GetFlowAsync("sample", CancellationToken.None);
+        client.SnapshotOverride = new(supplied with
+        {
+            Metadata = supplied.Metadata with { Annotations = new Dictionary<string, string> { ["note"] = "Supplied" } }
+        }, "\"managed\"");
+        context.Services.AddSingleton<IFlowApiClient>(client);
+        if (orchestration) context.Services.AddSingleton<IManagementApiClient>(new ManagementClientStub());
+
+        var page = context.Render<FlowDetails>(p => p.Add(c => c.FlowId, "sample"));
+        page.WaitForElement("[data-testid=flow-identity-summary]");
+        SelectFlowSection(context, "definition/identity");
+        var form = page.WaitForElement(orchestration ? "[data-testid=flow-orchestration-editor]" : "[data-testid=flow-definition-form]");
+        Assert.AreEqual(ResourceReadOnlyReason.Managed, page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.DefinitionReadOnlyReason);
+        Assert.IsTrue(page.FindComponent<ResourceDefinitionForm>().Instance.ReadOnly);
+        Assert.AreEqual("owner", page.Find("[data-testid=label-key]").GetAttribute("value"));
+        Assert.AreEqual("platform", page.Find("[data-testid=label-value]").GetAttribute("value"));
+        Assert.AreEqual("note", page.Find("[data-testid=flow-annotation-key]").GetAttribute("value"));
+        Assert.AreEqual("Supplied", page.Find("[data-testid=flow-annotation-value]").GetAttribute("value"));
+        Assert.IsTrue(page.Find("[data-testid=label-key]").HasAttribute("disabled"));
+        Assert.IsTrue(page.Find("[data-testid=label-value]").HasAttribute("disabled"));
+        Assert.IsTrue(page.Find("[data-testid=flow-annotation-key]").HasAttribute("readonly"));
+        Assert.IsTrue(page.Find("[data-testid=flow-annotation-value]").HasAttribute("readonly"));
+        Assert.IsEmpty(page.FindAll("[data-testid=labels-editor] button, [data-testid=flow-annotations] button, .flow-header-designer"));
+        await form.SubmitAsync();
+        Assert.AreEqual(0, client.DraftLoadCount);
+        Assert.IsEmpty(client.Writes);
+        Assert.IsNull(client.LastDefinitionUpdate);
+        SelectFlowSection(context, "yaml");
+        var editor = page.FindComponent<ResourceYamlEditor>().Instance;
+        Assert.IsTrue(editor.ReadOnly);
+        var metadata = ResourceManifestSerializer.FromYaml<JsonElement>(editor.Value).GetProperty("metadata");
+        Assert.AreEqual("platform", metadata.GetProperty("tags").GetProperty("owner").GetString());
+        Assert.AreEqual("Supplied", metadata.GetProperty("annotations").GetProperty("note").GetString());
+    }
+
     private static void EditFlowMetadata(IRenderedComponent<FlowDetails> page)
     {
         page.Find("[data-testid=label-value]").Input("reviewers");
