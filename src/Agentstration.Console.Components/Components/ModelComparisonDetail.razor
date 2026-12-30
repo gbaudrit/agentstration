@@ -4,13 +4,13 @@
 
 <div class="comparison-body" @ref="comparisonBody">
     <div class="comparison-summary">
-        <strong class="comparison-count">@T("ReplacementCount", Comparison.Parts.Sum(part => part.Changes.Count))</strong>
+        <strong class="comparison-count">@T(Comparison.Truncated ? "RetainedReplacementCount" : "ReplacementCount", Comparison.Parts.Sum(part => part.Changes.Count))</strong>
         @if (lengthChange is { } total)
         {
             <strong class="comparison-length-total @LengthStyle(total)" title="@T("CompareLengthHelp")" data-testid="comparison-length-total">@T("CompareTotalLengthChange", Signed(total))</strong>
         }
         @if (Comparison.Partial) { <span class="comparison-warning" title="@T("ComparePartial")">@T("ComparePartialLabel")</span> }
-        @if (Comparison.Truncated) { <span class="comparison-warning">@T("CaptureTruncated")</span> }
+        @if (Comparison.Truncated) { <span class="comparison-warning">@T("CompareCaptureTruncated")</span> }
         @if (Comparison.Interrupted) { <span class="comparison-warning">@T("CompareInterrupted")</span> }
         @if (!Comparison.ReplacementEnabled) { <span class="comparison-warning">@T("CompareOff")</span> }
     </div>
@@ -20,6 +20,26 @@
     </div>
     <div @key="comparisonView" class="comparison-panel" id="@PanelId" role="tabpanel"
          aria-labelledby="@($"{tabId}-{comparisonView}")" tabindex="0">
+        @if (Comparison.Truncated)
+        {
+            <aside class="comparison-capture-notice" aria-label="@T("CompareCaptureLimits")">
+                <ul>
+                    @foreach (var limit in Comparison.CaptureLimits)
+                    {
+                        <li>@FormatCaptureLimit(limit)</li>
+                    }
+                    @if (Comparison.CaptureLimits.Count == 0)
+                    {
+                        <li>@T("CompareCaptureLimitUnavailable")</li>
+                    }
+                </ul>
+                <p>@T("CompareCaptureCoverage", Comparison.Parts.Count)</p>
+                @if (Comparison.CaptureLimits.Count == 0 || Comparison.CaptureLimits.Any(limit => limit.Kind != ModelInputCaptureLimitKind.ObservedPartCount))
+                {
+                    <p>@T("CompareCaptureSetting") <code>Agentstration:ToolExecution:MaximumResponseLength</code></p>
+                }
+            </aside>
+        }
         @if (comparisonView == AllMessagesView)
         {
             @if (Comparison.Parts.Count == 0) { <p class="muted comparison-empty" role="status">@T("CompareEmpty")</p> }
@@ -99,7 +119,7 @@
         {
             <p class="muted comparison-empty" role="status">@T(Comparison.Parts.Count == 0 ? "CompareEmpty"
                 : !Comparison.Partial && !Comparison.Interrupted && !Comparison.Truncated && Comparison.Parts.All(part => part.Before == part.Sent)
-                    ? "CompareUnchanged" : "CompareNoFields")</p>
+                    ? "CompareUnchanged" : Comparison.Truncated ? "CompareRetainedMessages" : "CompareNoFields")</p>
         }
 
         <details class="comparison-disclosure comparison-evidence">
@@ -210,6 +230,14 @@
         @if (value is null) { <span class="comparison-unavailable"><TablerIcon Name="eye-off" />@T("CompareValueUnavailable")</span> }
         else { <pre tabindex="0">@value</pre> }
     </text>;
+
+    private string FormatCaptureLimit(ModelInputCaptureLimit limit) => T(limit.Kind switch
+    {
+        ModelInputCaptureLimitKind.ObservationLength => "CompareObservationLengthLimit",
+        ModelInputCaptureLimitKind.ObservedPartCount => "CompareObservedPartCountLimit",
+        ModelInputCaptureLimitKind.ComparisonLength => "CompareComparisonLengthLimit",
+        _ => "CompareCaptureLimitUnavailable"
+    }, limit.Maximum);
 
     private string Location(string path) => path.Length == 0 ? T("CompareRoot") : path;
     private static string Signed(long value) => value.ToString("+#,0;-#,0;0", CultureInfo.CurrentCulture);

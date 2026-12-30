@@ -49,6 +49,19 @@
     background: color-mix(in srgb, var(--color-danger) 9%, var(--surface));
 }
 .comparison-length-help, .comparison-empty { margin: var(--space-3) 0; font-size: .86rem; }
+.comparison-capture-notice {
+    display: grid;
+    gap: var(--space-2);
+    margin-block-end: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-inline-start: 3px solid var(--color-warning);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    font-size: .88rem;
+}
+.comparison-capture-notice :is(p, ul) { margin: 0; }
+.comparison-capture-notice ul { padding: 0; list-style: none; font-weight: 650; }
 .comparison-section { margin: var(--space-6) 0 var(--space-4); }
 .comparison-part-heading {
     display: flex;

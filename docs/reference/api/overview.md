@@ -187,6 +187,11 @@ can still resolve within their retention period.
 `MaximumTransientRuns`, `MaximumTransientBytes`, `DurableLifetime` and
 `TransientLifetime` are host settings under `References`. The inspection capture
 length is controlled separately by `Agentstration:ToolExecution:MaximumResponseLength`.
+It defaults to 65,536 UTF-16 code units and accepts values from 64 to 1,048,576.
+The comparison shows the threshold recorded at the time of capture when an
+observation or saved comparison reaches this budget, measured in UTF-16 code
+units. Observations also have a 512-part ceiling. Replacement counts in truncated
+comparisons cover the retained evidence.
 Use synthetic examples. The operation issues temporary display handles,
 creates no Run or registry entry, and omits the HTTP bodies from diagnostics.
 The live Instance switch takes effect at the next model call. Turning it off

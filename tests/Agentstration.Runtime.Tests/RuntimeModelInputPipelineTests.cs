@@ -53,12 +53,34 @@ public sealed class RuntimeModelInputPipelineTests
         Assert.IsFalse(observation.Snapshot.ReplacementEnabled);
         Assert.IsTrue(observation.Snapshot.Partial);
         Assert.IsTrue(observation.Snapshot.Truncated);
+        Assert.AreEqual(new ModelInputCaptureLimit(ModelInputCaptureLimitKind.ObservationLength, 64),
+            observation.Snapshot.CaptureLimits.Single());
         Assert.AreEqual("allowed", observation.Snapshot.Parts.Single().Before);
         Assert.IsEmpty(observation.Snapshot.Parts.Single().Changes);
         var off = new RuntimeModelInputObservation(new(), 64);
         off.Begin(input, true, "v1");
         off.End(input);
         Assert.IsNull(off.Snapshot);
+    }
+
+    [TestMethod]
+    public void CaptureReportsThePartCeilingSeparatelyFromTheLengthBudget()
+    {
+        var input = new RuntimeModelInput(
+            [new(RuntimeMessageRole.User, Enumerable.Repeat<RuntimeGovernedModelContent>(new RuntimeGovernedModelText("x"), 513).ToArray())], []);
+        var observation = new RuntimeModelInputObservation(new()
+        {
+            PersistModelInputBeforeReplacement = true, PersistModelPrompt = true
+        }, 4096);
+
+        observation.Begin(input, true, "v1");
+        observation.End(input);
+
+        Assert.IsNotNull(observation.Snapshot);
+        Assert.IsTrue(observation.Snapshot.Truncated);
+        Assert.HasCount(512, observation.Snapshot.Parts);
+        Assert.AreEqual(new ModelInputCaptureLimit(ModelInputCaptureLimitKind.ObservedPartCount, 512),
+            observation.Snapshot.CaptureLimits.Single());
     }
 
     [TestMethod]

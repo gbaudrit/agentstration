@@ -589,6 +589,37 @@ public sealed class ExecutionInspectionTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public void TruncatedComparisonReportsTheRecordedLimitAndCountsRetainedEvidence(bool recordedLimit)
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var comparison = new ModelInputComparison(Guid.NewGuid(), null, true, "v1", true, true, false,
+            [new(0, 0, "user", null, "Court", "Court", [])])
+        {
+            CaptureLimits = recordedLimit
+                ? [new(ModelInputCaptureLimitKind.ObservationLength, 8192), new(ModelInputCaptureLimitKind.ComparisonLength, 16_384)] : []
+        };
+        var rendered = context.Render<ModelComparisonDetail>(parameters => parameters.Add(value => value.Comparison, comparison));
+
+        Assert.Contains("Remplacements conservés · 0", rendered.Find(".comparison-count").TextContent);
+        var notice = rendered.Find(".comparison-capture-notice");
+        Assert.Contains("Parties conservées · 1", notice.TextContent);
+        Assert.Contains("Agentstration:ToolExecution:MaximumResponseLength", notice.TextContent);
+        if (recordedLimit)
+        {
+            Assert.Contains(8192.ToString("N0", CultureInfo.CurrentCulture), notice.QuerySelectorAll("li")[0].TextContent);
+            Assert.Contains(16_384.ToString("N0", CultureInfo.CurrentCulture), notice.QuerySelectorAll("li")[1].TextContent);
+        }
+        else Assert.Contains("Le plafond appliqué à cette capture n’a pas été enregistré.", notice.TextContent);
+        rendered.FindAll("[role=tab]")[1].Click();
+        Assert.IsNotNull(rendered.Find(".comparison-capture-notice"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public void CaptureKeepsItsDefaultAndOnlyShowsOriginalsFromTheMatchingLane(bool prompt)
     {
         using var culture = new TestCultureScope("en-US");

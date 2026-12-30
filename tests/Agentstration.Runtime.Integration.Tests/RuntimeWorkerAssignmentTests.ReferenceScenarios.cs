@@ -15,10 +15,12 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    [DataRow(false, false)]
-    public async Task ReferenceScenarioUsesOnePolicyPerAuthorizedCallAndRendersOnlyForItsRecipient(bool streaming, bool capture)
+    [DataRow(false, true, 65_536)]
+    [DataRow(true, true, 65_536)]
+    [DataRow(false, false, 65_536)]
+    [DataRow(false, true, 256)]
+    [DataRow(false, true, 800)]
+    public async Task ReferenceScenarioUsesOnePolicyPerAuthorizedCallAndRendersOnlyForItsRecipient(bool streaming, bool capture, int captureLength)
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
         await fixture.CreateAssignmentAsync();
@@ -44,11 +46,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.HasCount(2, preview.Matches);
         var pipeline = new RuntimeModelInputPipeline([new RuntimeReferenceInputProcessor(registry)], live);
         using var model = new ReferenceEcho();
+        var captureOptions = new ToolExecutionCaptureOptions { MaximumResponseLength = captureLength };
         using var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, fixture.ExecutionStates, null!,
             null!, null!, null!, null!, fixture.Clock, new CurrentRequestContext(), NullLogger<RuntimeWorkerOperationGateway>.Instance,
-            runtimeRuns: fixture.Runs, captures: new ToolResponseCaptures(fixture.ExecutionStates, null!), captureOptions: new());
+            runtimeRuns: fixture.Runs, captures: new ToolResponseCaptures(fixture.ExecutionStates, null!), captureOptions: captureOptions);
         var execution = new RuntimeWorkerExecutionService(fixture.Service, new ControlledSuspensionMaterials(material, null),
-            gateway, new(), fixture.LeaseGuards, protector, fixture.Clock, modelInputs: pipeline, references: registry);
+            gateway, new(), fixture.LeaseGuards, protector, fixture.Clock, modelInputs: pipeline, modelCaptureOptions: captureOptions, references: registry);
         var turn = await fixture.Service.OpenTurnAsync(claim.Ownership, fixture.RunId, null, agent.ParticipantId, default);
         var user = new RuntimeGovernedModelMessage(RuntimeMessageRole.User, [new RuntimeGovernedModelText(text)]);
         var delivery = new RuntimeReferenceDelivery(registry, fixture.Assignments);
@@ -120,6 +123,16 @@ public sealed partial class RuntimeWorkerAssignmentTests
             .ToDictionary(item => item.ModelCallId);
         var before = retained[calls[0].Id];
         Assert.AreEqual(preview.Revision, before.PolicyRevision);
+        if (captureLength < 1000)
+        {
+            var kind = captureLength < text.Length ? ModelInputCaptureLimitKind.ObservationLength : ModelInputCaptureLimitKind.ComparisonLength;
+            Assert.IsTrue(before.Truncated);
+            Assert.AreEqual(new ModelInputCaptureLimit(kind, captureLength), before.CaptureLimits.Single());
+            Assert.IsEmpty(before.Parts);
+            Assert.AreEqual(0, calls[0].RetainedReplacementCount);
+            return;
+        }
+        Assert.IsEmpty(before.CaptureLimits);
         Assert.AreEqual(2, calls[0].RetainedReplacementCount);
         var part = before.Parts.Single();
         Assert.AreEqual(text, part.Before);

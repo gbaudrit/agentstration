@@ -11,10 +11,12 @@ public sealed partial record RuntimeModelInputContext
 /// exclusions and matches. Nothing here writes a capture or resolves a value.</summary>
 public sealed class RuntimeModelInputObservation(RuntimeExecutionOptions options, int maximumLength)
 {
+    private const int MaximumParts = 512;
     private readonly Dictionary<(int Message, int Content), ModelInputComparisonPart> entries = [];
     private readonly Dictionary<(int Message, int Content), List<ModelInputChange>> changes = [];
     private int remaining;
-    private bool enabled, partial, truncated, started;
+    private bool enabled, partial, started;
+    private ModelInputCaptureLimit? captureLimit;
     private string policyRevision = string.Empty;
 
     public ModelInputComparison? Snapshot { get; private set; }
@@ -50,9 +52,10 @@ public sealed class RuntimeModelInputObservation(RuntimeExecutionOptions options
                 }
 
                 // Keep whole parts only. A sliced JSON value or alias would be misleading.
-                if (!Reserve(1L + text.Length + (callId?.Length ?? 0)) || entries.Count >= 512)
+                if (!Reserve(1L + text.Length + (callId?.Length ?? 0))) return;
+                if (entries.Count >= MaximumParts)
                 {
-                    truncated = true;
+                    captureLimit = new(ModelInputCaptureLimitKind.ObservedPartCount, MaximumParts);
                     return;
                 }
                 entries.Add((m, c), new(m, c, message.Role.ToString(), callId, text, string.Empty, []));
@@ -93,12 +96,19 @@ public sealed class RuntimeModelInputObservation(RuntimeExecutionOptions options
             parts.Add(entry with { Sent = after, Changes = changes.TryGetValue(key, out var list) ? list.ToArray() : [] });
         }
 
-        Snapshot = new(Guid.Empty, null, enabled, policyRevision, partial, truncated, false, parts);
+        Snapshot = new(Guid.Empty, null, enabled, policyRevision, partial, captureLimit is not null, false, parts)
+        {
+            CaptureLimits = captureLimit is { } limit ? [limit] : []
+        };
     }
 
     private bool Reserve(long size)
     {
-        if (size > remaining) { truncated = true; return false; }
+        if (size > remaining)
+        {
+            captureLimit ??= new(ModelInputCaptureLimitKind.ObservationLength, maximumLength);
+            return false;
+        }
         remaining -= (int)size;
         return true;
     }

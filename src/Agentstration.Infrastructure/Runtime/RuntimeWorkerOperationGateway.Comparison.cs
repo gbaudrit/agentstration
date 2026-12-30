@@ -19,7 +19,7 @@ public sealed partial class RuntimeWorkerOperationGateway
         try
         {
             var partial = observation.Partial;
-            var truncated = observation.Truncated;
+            var captureLimits = observation.CaptureLimits;
             var remaining = captureOptions.MaximumResponseLength;
             List<ModelInputComparisonPart> parts = [];
             foreach (var part in observation.Parts)
@@ -45,7 +45,11 @@ public sealed partial class RuntimeWorkerOperationGateway
                             JsonSerializer.Deserialize<JsonElement>(sent))
                 };
                 var size = JsonSerializer.Serialize(candidate, ProcessJson).Length;
-                if (size > remaining) { truncated = true; break; }
+                if (size > remaining)
+                {
+                    captureLimits = [.. captureLimits, new(ModelInputCaptureLimitKind.ComparisonLength, captureOptions.MaximumResponseLength)];
+                    break;
+                }
                 parts.Add(candidate);
                 remaining -= size;
             }
@@ -54,7 +58,8 @@ public sealed partial class RuntimeWorkerOperationGateway
                 ReplacementObservation = observation with
                 {
                     ModelCallId = call.Id, TurnAttemptId = call.TurnAttemptId,
-                    Parts = parts, Partial = partial, Truncated = truncated
+                    Parts = parts, Partial = partial, Truncated = observation.Truncated || captureLimits.Count > 0,
+                    CaptureLimits = captureLimits
                 }
             };
         }

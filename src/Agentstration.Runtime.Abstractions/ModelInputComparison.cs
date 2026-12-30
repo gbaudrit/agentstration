@@ -7,7 +7,15 @@ public sealed record ModelInputComparisonPart(
     int MessageIndex, int ContentIndex, string Role, string? ToolCallId,
     string Before, string Sent, IReadOnlyList<ModelInputChange> Changes, bool ChangedAfterReplacement = false);
 
+public enum ModelInputCaptureLimitKind { ObservationLength, ObservedPartCount, ComparisonLength }
+
+/// <summary>An enforced capture-time bound. Only the configured threshold is reported.</summary>
+public sealed record ModelInputCaptureLimit(ModelInputCaptureLimitKind Kind, int Maximum);
+
 /// <summary>Authorized, bounded evidence for one physical call. Never include this in Run events.</summary>
 public sealed record ModelInputComparison(
     Guid ModelCallId, Guid? TurnAttemptId, bool ReplacementEnabled, string PolicyRevision,
-    bool Partial, bool Truncated, bool Interrupted, IReadOnlyList<ModelInputComparisonPart> Parts);
+    bool Partial, bool Truncated, bool Interrupted, IReadOnlyList<ModelInputComparisonPart> Parts)
+{
+    public IReadOnlyList<ModelInputCaptureLimit> CaptureLimits { get; init; } = [];
+}

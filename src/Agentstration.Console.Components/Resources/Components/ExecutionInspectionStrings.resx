@@ -132,4 +132,14 @@
   <data name="ReferencedValuesHelp" xml:space="preserve"><value>Original values are shown when retained before replacement and available with your access.</value></data>
   <data name="ReferenceOriginal" xml:space="preserve"><value>Original value</value></data>
   <data name="ReferenceSent" xml:space="preserve"><value>Reference sent</value></data>
+  <data name="RetainedReplacementCount" xml:space="preserve"><value>Retained replacements · {0:N0}</value></data>
+  <data name="CompareCaptureTruncated" xml:space="preserve"><value>Capture truncated</value></data>
+  <data name="CompareCaptureLimits" xml:space="preserve"><value>Capture limits</value></data>
+  <data name="CompareObservationLengthLimit" xml:space="preserve"><value>Collection limit before comparison · {0:N0} UTF-16 units shared by the retained inputs and replacement details</value></data>
+  <data name="CompareObservedPartCountLimit" xml:space="preserve"><value>Collection limit · {0:N0} parts per call</value></data>
+  <data name="CompareComparisonLengthLimit" xml:space="preserve"><value>Recorded comparison limit · {0:N0} UTF-16 units for the before and sent values and their details</value></data>
+  <data name="CompareCaptureLimitUnavailable" xml:space="preserve"><value>The threshold applied to this capture was not recorded.</value></data>
+  <data name="CompareCaptureCoverage" xml:space="preserve"><value>Retained parts · {0:N0}. This limit applies to recording the comparison.</value></data>
+  <data name="CompareCaptureSetting" xml:space="preserve"><value>Length limit in the host appsettings</value></data>
+  <data name="CompareRetainedMessages" xml:space="preserve"><value>Open All messages to view the retained parts.</value></data>
 </root>
