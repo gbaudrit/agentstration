@@ -16,6 +16,8 @@ public sealed class BootstrapExtensionReferenceResolver(
     IResourceStore store,
     IEnumerable<IBootstrapContributionResourceResolver> contributions) : IBootstrapExtensionReferenceResolver
 {
+    private const int MaximumResolutionRows = 1000;
+
     public async Task<BootstrapResolvedReference> ResolveExtensionAsync(
         BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {
@@ -39,17 +41,15 @@ public sealed class BootstrapExtensionReferenceResolver(
     {
         if (string.IsNullOrWhiteSpace(selector.Id) || selector.Id.Length > 256 || selector.InstanceId == Guid.Empty)
             throw new BootstrapDependencyException("extension_selector_invalid", "A public extension selector requires a bounded ID and a valid optional installation ID.");
-        var visible = await store.ListVisibleAsync<ExtensionRegistrationResource>(consumerScope,
-            ExtensionKinds.ExtensionRegistration, 0, 1001, cancellationToken);
-        if (visible.Count > 1000)
-            throw new BootstrapDependencyException("extension_resolution_limit", "Bootstrap extension resolution exceeds its bounded candidate window.");
+        var visible = await ReadResolutionWindowAsync((skip, take) =>
+            store.ListVisibleAsync<ExtensionRegistrationResource>(consumerScope,
+                ExtensionKinds.ExtensionRegistration, skip, take, cancellationToken));
         var candidates = visible
             .Where(value => value.Value.Definition.Enabled
                 && value.Value.Definition.ExpectedExtensionId == selector.Id).ToArray();
-        var requests = await store.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance,
-            ExtensionKinds.AepEnrollmentRequest, 0, 1001, cancellationToken);
-        if (requests.Count > 1000 || candidates.Length > 1000)
-            throw new BootstrapDependencyException("extension_resolution_limit", "Bootstrap extension resolution exceeds its bounded candidate window.");
+        var requests = await ReadResolutionWindowAsync((skip, take) =>
+            store.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance,
+                ExtensionKinds.AepEnrollmentRequest, skip, take, cancellationToken));
         if (selector.InstanceId is null && candidates.Length > 1)
             throw new BootstrapDependencyException("extension_ambiguous", $"Extension '{selector.Id}' has several visible installations; select instanceId explicitly.");
         // An installation selector binds to its durable server-owned enrollment,
@@ -69,6 +69,25 @@ public sealed class BootstrapExtensionReferenceResolver(
             0 => throw new BootstrapDependencyException("extension_unavailable", $"Required extension '{selector.Id}' installation '{selector.InstanceId}' is not available from '{consumerScope}'."),
             _ => throw new BootstrapDependencyException("extension_ambiguous", $"Extension '{selector.Id}' has several visible installations; select instanceId explicitly.")
         };
+    }
+
+    private static async Task<IReadOnlyList<StoredResource<T>>> ReadResolutionWindowAsync<T>(
+        Func<int, int, Task<IReadOnlyList<StoredResource<T>>>> readPage) where T : Resource
+    {
+        var rows = await readPage(0, MaximumResolutionRows);
+        if (rows.Count < MaximumResolutionRows) return rows;
+        if (rows.Count > MaximumResolutionRows)
+            throw new BootstrapDependencyException("extension_resolution_limit", "Bootstrap extension resolution exceeds its bounded candidate window.");
+
+        // Both stores cap page sizes at one thousand. Overlap the last row to
+        // detect overflow and reject an inconsistent boundary between reads.
+        var boundary = await readPage(MaximumResolutionRows - 1, 2);
+        if (boundary.Count > 1)
+            throw new BootstrapDependencyException("extension_resolution_limit", "Bootstrap extension resolution exceeds its bounded candidate window.");
+        if (boundary.Count != 1 || boundary[0].Value.Uid != rows[^1].Value.Uid
+            || !string.Equals(boundary[0].ETag, rows[^1].ETag, StringComparison.Ordinal))
+            throw new BootstrapDependencyException("extension_resolution_limit", "Bootstrap extension resolution could not confirm a complete candidate window.");
+        return rows;
     }
 
     internal static BootstrapResolvedReference Resolved(Resource resource, string revision) => new(
