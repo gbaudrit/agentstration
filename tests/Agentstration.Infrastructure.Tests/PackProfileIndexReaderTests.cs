@@ -45,6 +45,45 @@ public sealed class PackProfileIndexReaderTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnAddressCanBeClaimedByMutuallyExclusiveFilesOnly(bool overlap)
+    {
+        var files = FixtureFiles();
+        files[ZetaResource] = Resource("Parameter", "alpha");
+        files[AlphaDescriptor] = JsonSerializer.Serialize(new
+        {
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = "BootstrapProfile",
+            metadata = new { name = "alpha", @namespace = "fixture.profiles" },
+            definition = new
+            {
+                version = "2.0.0",
+                targetScope = "workspace",
+                infrastructure = new
+                {
+                    variants = new[]
+                    {
+                        new { name = "ollama", resourceFiles = overlap ? new[] { ZetaResource, AlphaResource } : [ZetaResource], modelRoles = Array.Empty<object>() },
+                        new { name = "foundry", resourceFiles = new[] { AlphaResource }, modelRoles = Array.Empty<object>() }
+                    }
+                }
+            }
+        });
+        if (overlap)
+        {
+            var failure = await Assert.ThrowsExactlyAsync<PackValidationException>(() => ReadIndexAsync(files));
+            Assert.AreEqual("pack_profile_claim_duplicate", failure.Code);
+            return;
+        }
+
+        var index = await ReadIndexAsync(files);
+        var alternatives = index.Profiles[0].Resources;
+        CollectionAssert.AreEqual(new[] { ZetaResource, AlphaResource }, alternatives.Select(resource => resource.File.Path).ToArray());
+        Assert.AreEqual(alternatives[0].Identity, alternatives[1].Identity);
+    }
+
+    [TestMethod]
     public async Task PriorVerifiedIndexRejectsArchiveDriftAndAllowsIndependentlyVersionedProfiles()
     {
         var files = FixtureFiles();

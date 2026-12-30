@@ -1,3 +1,4 @@
+using Agentstration.Bootstrap.Contracts;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -60,10 +61,7 @@ internal static class PackProfileIndexReader
                 || !descriptor.Document.Definition.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.String
                 || version.GetString() != identity.Version)
                 throw Invalid("pack_profile_identity_mismatch", "A Pack profile descriptor must match its indexed name, namespace and version.");
-            ValidateDescriptor(descriptor.Document.Definition, descriptor.Bytes, descriptor.Pin.ContentDigest, identity.Name, cancellationToken);
-
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.Path };
-            var resources = new HashSet<ResourceAddress>();
             var pins = new List<PackProfileResourcePin>(entry.Resources.Count);
             var documents = new List<PackResourceDocument>(entry.Resources.Count);
             var byteCount = descriptor.Bytes.LongLength;
@@ -76,12 +74,13 @@ internal static class PackProfileIndexReader
                 if (resource.Kind is BootstrapKinds.BootstrapProfile or PackKinds.Pack or PackBootstrapKinds.PackInstallation or ResourceManifestCatalogContract.Kind)
                     throw Invalid("pack_profile_resource_invalid", "A Pack profile resource claim must identify a native resource, without a nested Pack or catalogue.");
                 var address = new ResourceAddress(resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name);
-                if (!resources.Add(address))
-                    throw Invalid("pack_profile_claim_duplicate", "A Pack profile cannot claim the same native resource identity more than once.");
                 pins.Add(new(address, member.Pin));
                 documents.Add(new(path, resource.ApiVersion, resource.Kind, resource.Metadata.Name, member.Manifest));
                 byteCount += member.Bytes.LongLength;
             }
+            var summary = ValidateDescriptor(descriptor.Document.Definition, descriptor.Bytes, descriptor.Pin.ContentDigest,
+                identity.Name, pins.Select(resource => resource.File.Path).ToArray(), cancellationToken);
+            ValidateActiveClaims(pins, summary.Infrastructure);
             var pin = new PackProfilePin(identity, descriptor.Pin, pins.AsReadOnly());
             profiles.Add(pin);
             contents.Add(new(pin, descriptor.Manifest, documents.AsReadOnly()) { ByteCount = byteCount });
@@ -108,8 +107,8 @@ internal static class PackProfileIndexReader
         return (document, manifest, new(path, ResourceManifestCatalogReader.Digest(bytes)), bytes);
     }
 
-    private static void ValidateDescriptor(JsonElement definition, byte[] bytes, string digest, string profile,
-        CancellationToken cancellationToken)
+    private static BootstrapProfileSummary ValidateDescriptor(JsonElement definition, byte[] bytes, string digest, string profile,
+        IReadOnlyList<string> verifiedPaths, CancellationToken cancellationToken)
     {
         if (definition.TryGetProperty("bindings", out var bindings)
             && (bindings.ValueKind != JsonValueKind.Array || bindings.EnumerateArray().Any(binding => binding.ValueKind != JsonValueKind.Object)))
@@ -117,15 +116,32 @@ internal static class PackProfileIndexReader
         try
         {
             // Validate Bootstrap profile semantics over just the explicitly selected descriptor.
-            var parsed = BootstrapProfileCatalog.ReadProfiles([new(profile, string.Empty, digest,
-                new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength)], cancellationToken).Single();
+            var parsed = BootstrapProfileCatalog.ReadProfile(new(profile, string.Empty, digest,
+                new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength), cancellationToken, verifiedPaths);
             if (!Enum.IsDefined(parsed.Summary.Scope))
                 throw Invalid("pack_profile_document_invalid", "A Pack profile descriptor must use a supported target scope.");
+            return parsed.Summary;
         }
         catch (DeclarativeBootstrapException)
         {
             throw Invalid("pack_profile_document_invalid", "A Pack profile descriptor must satisfy the Bootstrap profile contract.");
         }
+    }
+
+    private static void ValidateActiveClaims(IReadOnlyList<PackProfileResourcePin> claims, BootstrapInfrastructureChoice? choice)
+    {
+        var duplicates = claims.GroupBy(claim => claim.Identity).Where(group => group.Count() > 1).ToArray();
+        if (duplicates.Length == 0) return;
+        if (choice is not null)
+        {
+            var alternatives = choice.Variants.SelectMany(variant => variant.ResourceFiles).ToHashSet(StringComparer.Ordinal);
+            if (choice.Variants.All(variant =>
+            {
+                var active = variant.ResourceFiles.ToHashSet(StringComparer.Ordinal);
+                return duplicates.All(group => group.Count(claim => !alternatives.Contains(claim.File.Path) || active.Contains(claim.File.Path)) <= 1);
+            })) return;
+        }
+        throw Invalid("pack_profile_claim_duplicate", "Two active Pack profile files cannot claim the same native resource identity.");
     }
 
     private static (T Value, JsonElement Manifest) Deserialize<T>(byte[] bytes, string path)

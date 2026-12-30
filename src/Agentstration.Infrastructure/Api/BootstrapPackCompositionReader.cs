@@ -58,7 +58,7 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
             throw Invalid("The selected Pack profile exceeds the remaining Bootstrap expanded-content budget.");
         var digest = PackProfileCatalog.ProfileDigest(content.Pin);
         var summary = content.Descriptor is { } descriptor
-            ? ReadDescriptor(descriptor, content.Pin.Identity.Name, digest, cancellationToken)
+            ? ReadDescriptor(descriptor, content.Pin.Identity.Name, digest, content.Resources.Select(resource => resource.Path).ToArray(), cancellationToken)
             : FixedProfile(content.Pin.Identity, digest, selected.LegacyDefinition
                 ?? throw Invalid("A legacy Pack profile requires its fixed resource selection."));
         var documents = new List<BootstrapResourceSource>(content.Resources.Count);
@@ -68,7 +68,7 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
             var location = $"pack/{content.Pin.Identity.Name}/{resource.Path}";
             var document = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(resource.Manifest.GetRawText());
             BootstrapProfileCatalog.ValidateEnvelope(document, location);
-            documents.Add(new(document, location));
+            documents.Add(new(document, location) { ResourceFile = resource.Path });
         }
 
         return new(summary with
@@ -84,11 +84,11 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
     }
 
     private static BootstrapProfileSummary ReadDescriptor(JsonElement descriptor, string name, string digest,
-        CancellationToken cancellationToken)
+        IReadOnlyList<string> verifiedPaths, CancellationToken cancellationToken)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(descriptor);
-        return BootstrapProfileCatalog.ReadProfiles([new(name, string.Empty, digest,
-            new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength)], cancellationToken).Single().Summary;
+        return BootstrapProfileCatalog.ReadProfile(new(name, string.Empty, digest,
+            new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength), cancellationToken, verifiedPaths).Summary;
     }
 
     private static BootstrapProfileSummary FixedProfile(PackProfileIdentity identity, string digest, PackDefinition definition)
