@@ -28,7 +28,8 @@ internal sealed class PackSourceArchiveReader(ISourceCatalogContentResolver sour
                     selection.Channel,
                     selection.SnapshotUid,
                     PackCatalogKinds.Pack,
-                    selection.CatalogName) { VerifySnapshotArtifact = verifySnapshotArtifact },
+                    selection.CatalogName)
+                { VerifySnapshotArtifact = verifySnapshotArtifact },
                 cancellationToken);
         }
         catch (SourceValidationException exception) when (exception.Code == "source_catalog_missing")

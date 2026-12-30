@@ -156,38 +156,60 @@ public sealed class PackProfileCatalogTests
             var scope = ResourceScopeRef.Instance;
             source = new()
             {
-                Uid = Guid.Parse("c5ffcfb4-9a58-498f-bec0-b30648015fec"), ApiVersion = ResourceApiVersions.CoreV1,
-                ScopeRef = scope, Metadata = new() { Name = "distribution" }, Definition = new() { Publisher = publisher }
+                Uid = Guid.Parse("c5ffcfb4-9a58-498f-bec0-b30648015fec"),
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
+                Metadata = new() { Name = "distribution" },
+                Definition = new() { Publisher = publisher }
             };
             version = new()
             {
-                Uid = Guid.Parse("3da565ea-b42d-4c33-84cf-c88cd046eea9"), ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = scope,
+                Uid = Guid.Parse("3da565ea-b42d-4c33-84cf-c88cd046eea9"),
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
                 Definition = new()
                 {
-                    SourceUid = source.Uid, SourceName = source.Name, Publisher = publisher, Version = "4.1.0",
-                    ManifestDigest = ResourceManifestCatalogReader.Digest("fixture manifest"u8), RawManifest = "fixture",
-                    ImportedAt = DateTimeOffset.UnixEpoch, PublishedDefinition = new() { Publisher = new() { Name = publisher }, Version = "4.1.0" }
+                    SourceUid = source.Uid,
+                    SourceName = source.Name,
+                    Publisher = publisher,
+                    Version = "4.1.0",
+                    ManifestDigest = ResourceManifestCatalogReader.Digest("fixture manifest"u8),
+                    RawManifest = "fixture",
+                    ImportedAt = DateTimeOffset.UnixEpoch,
+                    PublishedDefinition = new() { Publisher = new() { Name = publisher }, Version = "4.1.0" }
                 }
             };
             catalog = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                apiVersion = ResourceApiVersions.CoreV1, kind = PackCatalogKinds.Pack, metadata = new { name = "published" },
+                apiVersion = ResourceApiVersions.CoreV1,
+                kind = PackCatalogKinds.Pack,
+                metadata = new { name = "published" },
                 definition = new { displayName = "Fixture Packs", entries = new[] { new { name = packName, path = "packs/fixture.zip" } } }
             });
             SnapshotBytes = BuildSnapshot("original outside Pack");
             var digest = ResourceManifestCatalogReader.Digest(SnapshotBytes)["sha256:".Length..];
             snapshot = new()
             {
-                Uid = Guid.Parse("60f08569-5de0-4553-a34f-26b8c5a197f4"), ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = scope,
+                Uid = Guid.Parse("60f08569-5de0-4553-a34f-26b8c5a197f4"),
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
                 Definition = new()
                 {
-                    SourceUid = source.Uid, SourceVersionUid = version.Uid, SourceVersion = "4.1.0", Channel = "stable",
-                    ResolvedRevision = "fixture-revision", ResolvedIntegrity = new("sha256", digest),
+                    SourceUid = source.Uid,
+                    SourceVersionUid = version.Uid,
+                    SourceVersion = "4.1.0",
+                    Channel = "stable",
+                    ResolvedRevision = "fixture-revision",
+                    ResolvedIntegrity = new("sha256", digest),
                     RequestedConfiguration = new() { OptionSet = "fixture", Version = "1.0.0", SchemaDigest = "fixture" },
                     Provider = new()
                     {
-                        Uid = Guid.Parse("4e2eb64c-5513-4f82-9926-29a73df45d66"), ScopeRef = scope,
-                        Namespace = ResourceNamespace.Default, Name = "fixture", Generation = 1, ContributionId = "fixture"
+                        Uid = Guid.Parse("4e2eb64c-5513-4f82-9926-29a73df45d66"),
+                        ScopeRef = scope,
+                        Namespace = ResourceNamespace.Default,
+                        Name = "fixture",
+                        Generation = 1,
+                        ContributionId = "fixture"
                     },
                     Artifact = new("fixture", "application/zip", digest, SnapshotBytes.Length, catalog.Length + pack.Length + 21, 3),
                     MaterializedAt = DateTimeOffset.UnixEpoch
@@ -223,7 +245,7 @@ public sealed class PackProfileCatalogTests
         {
             Assert.AreEqual(new SourceCatalogContentSelection(Selection.ScopeRef, Selection.SourcePublisher, Selection.SourceName,
                 Selection.SourceVersionUid, Selection.Channel, Selection.SnapshotUid, PackCatalogKinds.Pack, Selection.CatalogName)
-                { VerifySnapshotArtifact = true }, selection);
+            { VerifySnapshotArtifact = true }, selection);
             if (rawSource) throw new SourceValidationException("source_catalog_missing", "The exact Pack catalogue was not declared.");
             var content = await new ZipSourceSnapshotContentReader(artifacts.Object).OpenVerifiedAsync(snapshot.Definition.Artifact, cancellationToken);
             try
