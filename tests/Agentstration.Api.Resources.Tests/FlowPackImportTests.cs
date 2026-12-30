@@ -1,14 +1,22 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Web.Hosting;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using static Agentstration.TestFixtures.PackArchiveFixtures;
@@ -107,6 +115,102 @@ public sealed class FlowPackImportTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ManagedFlowMetadataRejectsLocalHttpAndManifestChangesEvenForAdministrators(bool fromPack)
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Testing").UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "false"));
+        using var client = factory.CreateClient();
+        var context = (await client.GetFromJsonAsync<ConsoleContextView>("/api/identity/context"))!.Context;
+        var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
+        client.DefaultRequestHeaders.Add(PrincipalResolutionMiddleware.WorkspaceHeader, context.WorkspaceId.ToString("D"));
+        client.DefaultRequestHeaders.Add(RequestContextMiddleware.ConsoleContextHeader, scope.Value);
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        var requests = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var governance = factory.Services.GetRequiredService<IResourceGovernanceContext>();
+        var flows = factory.Services.GetRequiredService<FlowService>();
+        var handler = factory.Services.GetServices<IPackResourceHandler>().OfType<FlowPackResourceHandler>().Single();
+        var manager = fromPack ? ResourceGovernance.Pack("installation-a", Pack.Name, "1.0.0")
+            : ResourceGovernance.Extension("installation-a", "test-extension", "1.0.0");
+        var initial = await ReadArchiveAsync("yaml", "1.0.0", "initial", "initial");
+        StoredFlow original;
+        using (requests.Push(context))
+        using (governance.Push(manager))
+            original = await flows.CreateExactAsync(scope, new CreateFlowCommand(Id.Value, null, "1.0.0", true,
+                new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "assistant")),
+                new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "datasource.acquisition/v1" })
+            {
+                DescriptiveMetadata = FlowMetadataPatch.FromEnvelope(initial.Manifest.GetProperty("metadata"))
+            }, Id.Namespace, default);
+        Assert.AreEqual(manager, original.Value.Governance);
+        AssertMaps(original.Value.ResourceMetadata, "omitted", "omitted");
+        var path = $"/api/namespaces/{Id.Namespace.Value}/flows/{Id.Value}";
+        var query = $"?scopeRef={Uri.EscapeDataString(scope.Value)}";
+        var supplied = (await client.GetFromJsonAsync<FlowResponse>(path + query))!;
+        Assert.AreEqual(original.Value.MetadataETag, supplied.MetadataETag);
+        Assert.AreEqual(manager, supplied.Governance);
+
+        foreach (var administrator in new[] { false, true })
+        {
+            if (administrator)
+                await identities.AddPlatformAdministratorAsync(new PlatformAdministrator(context.PrincipalId, DateTimeOffset.UtcNow), default);
+            Assert.AreEqual(administrator, await identities.IsPlatformAdministratorAsync(context.PrincipalId, default));
+            foreach (var state in new[] { "replace", "empty" })
+            {
+                var incoming = await ReadArchiveAsync("json", "2.0.0", state, state);
+                var envelope = incoming.Manifest.GetProperty("metadata");
+                using var request = new HttpRequestMessage(HttpMethod.Put, path + "/metadata" + query)
+                {
+                    Content = JsonContent.Create(new { tags = envelope.GetProperty("tags"), annotations = envelope.GetProperty("annotations") })
+                };
+                request.Headers.TryAddWithoutValidation("If-Match", supplied.MetadataETag);
+                using var response = await client.SendAsync(request);
+                Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode, await response.Content.ReadAsStringAsync());
+                var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.AreEqual("resource_managed", problem.GetProperty("title").GetString());
+
+                // Supply valid ZIP manifests and the current functional revision, without a manager grant.
+                using var local = requests.Push(context);
+                foreach (var manifest in new[] { incoming, await ReadArchiveAsync("yaml", "2.0.0", state, state) })
+                {
+                    var current = new ManagedPackResource
+                    {
+                        Name = Id.Value, Namespace = Id.Namespace, Kind = FlowResourceKinds.Flow,
+                        VersionToken = original.ETag, Path = manifest.Path
+                    };
+                    var denied = await Assert.ThrowsExactlyAsync<ResourceGovernanceViolationException>(() =>
+                        handler.UpdateAsync(manifest, current, Pack, "2.0.0", default));
+                    Assert.AreEqual("resource_managed", denied.Code);
+                }
+                var unchanged = await flows.GetExactAsync(scope, Id, default);
+                Assert.IsNotNull(unchanged);
+                Assert.AreEqual(original.Value.Uid, unchanged.Value.Uid);
+                Assert.AreEqual(manager, unchanged.Value.Governance);
+                Assert.AreEqual(original.ETag, unchanged.ETag);
+                Assert.AreEqual(original.Value.MetadataETag, unchanged.Value.MetadataETag);
+                AssertMaps(unchanged.Value.ResourceMetadata, "omitted", "omitted");
+                Assert.IsNull(await flows.GetVersionExactAsync(scope, Id, "2.0.0", default));
+            }
+        }
+
+        var replacement = await ReadArchiveAsync("yaml", "1.0.0", "replace", "replace");
+        using (requests.Push(context))
+        using (governance.Push(manager))
+        {
+            var reconciled = await flows.UpdateMetadataExactAsync(scope, Id,
+                FlowMetadataPatch.FromEnvelope(replacement.Manifest.GetProperty("metadata")), supplied.MetadataETag, default);
+            Assert.AreEqual(original.ETag, reconciled.ETag);
+            Assert.AreNotEqual(original.Value.MetadataETag, reconciled.Value.MetadataETag);
+            Assert.AreEqual("datasource.acquisition/v1", reconciled.Value.Metadata[FlowMetadataKeys.Contract]);
+        }
+        var reread = (await client.GetFromJsonAsync<FlowResponse>(path + query))!;
+        Assert.AreEqual(original.Value.Uid, reread.Uid);
+        Assert.AreEqual(manager, reread.Governance);
+        AssertMaps(reread.Metadata, "replace", "replace");
     }
 
     private static void AssertMaps(ResourceMetadata metadata, string tags, string annotations)
