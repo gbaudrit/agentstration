@@ -370,7 +370,7 @@ else
             <button type="button" class="button-secondary" @onclick="CloseAdoption" disabled="@busy">@Forms["Cancel"]</button>
             @if (impact is null)
             {
-                <button type="button" class="button-secondary" disabled="@(!CanPreview)" @onclick="PreviewAdoptionAsync" data-testid="store-adoption-preview">@T("Store.PreviewAdoption")</button>
+                <button type="button" class="button-secondary" disabled="@(!CanPreview)" @onclick="PreviewAdoptionAsync" data-testid="store-adoption-preview" data-preserve-preview-focus="true">@T("Store.PreviewAdoption")</button>
             }
             <button type="submit" class="button-primary" disabled="@(!CanAdopt)" data-testid="store-adopt-submit">@T("Store.Adopt")</button>
         </FormActions>
@@ -626,6 +626,7 @@ else
                 {
                     AgentstrationApiException { IsConcurrencyConflict: true } or
                         AgentstrationApiException { ProblemCode: "store_revision_conflict" or "store_model_preview_stale" } => "Store.AdoptionConflict",
+                    AgentstrationApiException { ProblemCode: "store_operation_unavailable" } => "Store.AdoptionUnavailable",
                     AgentstrationApiException { ProblemCode: "store_provider_model_incompatible" } => "Store.ProviderRefused",
                     _ => "Store.AdoptionFailed"
                 });

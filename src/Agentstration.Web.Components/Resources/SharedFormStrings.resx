@@ -137,6 +137,9 @@
   <data name="Realtime.Offline" xml:space="preserve">
     <value>Offline</value>
   </data>
+  <data name="LoadedResult" xml:space="preserve">
+    <value>{0} loaded resource</value>
+  </data>
   <data name="LoadedResults" xml:space="preserve">
     <value>{0} loaded resources</value>
   </data>

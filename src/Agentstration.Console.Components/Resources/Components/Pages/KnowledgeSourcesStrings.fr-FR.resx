@@ -185,6 +185,9 @@
   <data name="ToolContentEvidence.published_metadata" xml:space="preserve"><value>Les métadonnées du Snapshot courant sont disponibles. La disponibilité du contenu n’a pas été vérifiée.</value></data>
   <data name="ToolContentEvidence.declared_json" xml:space="preserve"><value>Modèle documentaire déclaré ; aucun contenu publié n’a été inspecté.</value></data>
   <data name="ToolContentEvidence.not_checked" xml:space="preserve"><value>Le contenu n’a pas été inspecté.</value></data>
+  <data name="ToolIssue.AcquisitionMissing" xml:space="preserve"><value>Aucune acquisition réussie avec des artefacts n’est disponible pour cette Data Source. Lancez une acquisition, puis actualisez les Tools proposés.</value></data>
+  <data name="ToolIssue.AcquisitionStale" xml:space="preserve"><value>La dernière acquisition dépasse l’âge maximal autorisé pour cette liaison. Lancez une nouvelle acquisition, puis actualisez les Tools proposés.</value></data>
+  <data name="ToolIssue.DataSourceDisabled" xml:space="preserve"><value>Cette Data Source est désactivée. Activez-la, puis actualisez les Tools proposés.</value></data>
   <data name="ToolIssue.NameConflict" xml:space="preserve"><value>Un nom de Tool ou de ToolSet généré est déjà utilisé par une autre ressource. Résolvez le conflit avant de publier.</value></data>
   <data name="ToolIssue.UnresolvedContribution" xml:space="preserve"><value>Enregistrez une liaison valide vers une Data Source avant de publier cette contribution.</value></data>
   <data name="ToolIssue.MissingEvidence" xml:space="preserve"><value>Le Snapshot n’identifie pas cette contribution sans ambiguïté. Publiez une projection dont la sortie est traçable avant d’exposer cet accès.</value></data>

@@ -551,12 +551,14 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "The provider refused this model.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
-    [DataRow("fr-FR", "Le fournisseur a refusé ce modèle.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
-    public void RefusedPreviewBlocksAdoptionAndRetryShowsTheLocalizedImpact(string culture, string refusal, string change, string unavailable)
+    [DataRow("en-US", false, "The provider refused this model.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
+    [DataRow("fr-FR", false, "Le fournisseur a refusé ce modèle.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
+    [DataRow("en-US", true, "This Store profile does not support model compatibility checks.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
+    [DataRow("fr-FR", true, "Le profil de ce Store ne permet pas de vérifier la compatibilité des modèles.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
+    public void RefusedPreviewBlocksAdoptionAndRetryShowsTheLocalizedImpact(string culture, bool unavailableOperation, string refusal, string change, string unavailable)
     {
         using var locale = new TestCultureScope(culture);
-        using var api = new StoreApi { RefusePreview = true, DenyProducerInventory = true };
+        using var api = new StoreApi { RefusePreview = true, UnavailableOperation = unavailableOperation, DenyProducerInventory = true };
         using var context = Console(api);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/stores/existing?context=%2Finstance#model");
@@ -568,7 +570,12 @@ public sealed class StoreDetailsTests
         screen.Find("[data-testid=store-adoption-schema-version]").Change("2026.1");
         screen.Find("[data-testid=store-adoption-model-version]").Change("3.0.0");
         screen.Find("[data-testid=store-adoption-preview]").Click();
-        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("[role=alert]").TextContent, refusal));
+        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find(".store-model-adoption [role=alert]").TextContent, refusal));
+        var retry = screen.Find("[data-testid=store-adoption-preview]");
+        Assert.AreEqual("true", retry.GetAttribute("data-preserve-preview-focus"));
+        Assert.IsFalse(retry.HasAttribute("disabled"));
+        Assert.AreEqual("3.0.0", screen.Find("[data-testid=store-adoption-model-version]").GetAttribute("value"));
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-adoption-impact]"));
         Assert.IsTrue(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
         screen.Find("form#store-adoption-form").Submit();
         Assert.IsNull(api.Adopted);
@@ -680,6 +687,7 @@ public sealed class StoreDetailsTests
         public AdoptStoreModelRequest? Previewed { get; private set; }
         public string? PreviewETag { get; private set; }
         public bool RefusePreview { get; set; }
+        public bool UnavailableOperation { get; init; }
         public bool DenyProducerInventory { get; init; }
         public bool DenyQueries { get; init; }
         public bool DenyTools { get; init; }
@@ -895,6 +903,8 @@ public sealed class StoreDetailsTests
                 case "/api/stores/existing/adopt/preview":
                     PreviewETag = request.Headers.IfMatch.Single().Tag;
                     Previewed = await request.Content!.ReadFromJsonAsync<AdoptStoreModelRequest>(cancellationToken);
+                    if (RefusePreview && UnavailableOperation)
+                        return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = "store_operation_unavailable" }) };
                     if (RefusePreview)
                         return new(HttpStatusCode.UnprocessableEntity) { Content = JsonContent.Create(new { code = "store_provider_model_incompatible" }) };
                     return Reply(new StoreModelAdoptionPreview("2.0.0", Previewed!.Version, Previewed.ExpectedSchemaHash!,

@@ -74,7 +74,7 @@
             }
             @if (ShowItems && Pagination?.Total is null)
             {
-                <p class="collection-result-count" role="status">@Shared["LoadedResults", Items.Count]</p>
+                <p class="collection-result-count" role="status">@Shared[Items.Count == 1 ? "LoadedResult" : "LoadedResults", Items.Count]</p>
             }
         </BeforeResults>
         <ContentState>

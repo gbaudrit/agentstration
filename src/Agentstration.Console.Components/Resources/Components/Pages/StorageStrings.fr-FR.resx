@@ -323,6 +323,7 @@
   <data name="Store.ModelVersionExists" xml:space="preserve"><value>Choisissez une version de modèle encore inutilisée.</value></data>
   <data name="Store.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>Cet espace de stockage a changé. Actualisez-le avant d’adopter un modèle.</value></data>
+  <data name="Store.AdoptionUnavailable" xml:space="preserve"><value>Le profil de ce Store ne permet pas de vérifier la compatibilité des modèles. Utilisez un Store dont le profil prend en charge les données structurées.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
   <data name="Store.Binding.Title" xml:space="preserve"><value>Lier un Store</value></data>
   <data name="Store.Binding.Target" xml:space="preserve"><value>Sélection du Store</value></data>

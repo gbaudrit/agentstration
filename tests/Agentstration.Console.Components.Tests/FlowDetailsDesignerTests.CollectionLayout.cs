@@ -34,7 +34,7 @@ public sealed partial class FlowDetailsDesignerTests
         Assert.AreEqual("default/flow-0", cut.Find(".collection-qualified-name code").TextContent);
         CollectionAssert.AreEqual(new[] { (0, 20), (20, 20), (20, 20), (0, 20) }, requests);
         Assert.IsEmpty(cut.FindAll(".collection-page-number, .collection-pager [role=status]"));
-        StringAssert.Contains(cut.Find(".collection-result-count").TextContent, "1 loaded resources");
+        StringAssert.Contains(cut.Find(".collection-result-count").TextContent, "1 loaded resource");
     }
 
     [TestMethod]
