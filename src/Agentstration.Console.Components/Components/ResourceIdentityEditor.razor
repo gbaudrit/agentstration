@@ -14,7 +14,7 @@
                 else if (!IsNew || ScopeReadOnly || ReadOnly) { <ResourceScopeReadOnlyField ScopeRef="@(PresentationScopeRef ?? ScopeRef)" DisplayName="@ScopeTargets?.FirstOrDefault(target => target.ScopeRef == (PresentationScopeRef ?? ScopeRef))?.DisplayName" Validation="ScopeValidation" /> }
                 else { <ResourceScopeFormField ResourceKind="@ResourceKind" Value="ScopeRef" ValueChanged="ScopeRefChanged" Disabled="@(!IsNew || ReadOnly)" Targets="ScopeTargets" Validation="ScopeValidation" /> }
                 <FormField Optional="true" Label="@Shared["Description"]" Class="form-span-2"><ChildContent><ClearableText Multiline Value="@Description" ValueChanged="DescriptionChanged" ValueExpression="DescriptionExpression" ReadOnly="DescriptionReadOnly" maxlength="@DescriptionMaxLength" rows="3" data-testid="@DescriptionTestId" /></ChildContent><Validation><ValidationMessage For="DescriptionExpression" /></Validation></FormField>
-                <FormField Label="@Shared["Labels"]" Class="form-span-2"><LabelsEditor Value="@Labels" ValueChanged="LabelsChanged" ValueExpression="LabelsExpression" ReadOnly="@(ReadOnly || LabelsReadOnly)" /></FormField>
+                <FormField Label="@Shared["Labels"]" Class="form-span-2" Validation="LabelsValidation"><LabelsEditor Value="@Labels" ValueChanged="LabelsChanged" ValueExpression="LabelsExpression" ReadOnly="@(ReadOnly || LabelsReadOnly)" /></FormField>
             </FormGrid>
         </fieldset>
     </FormSection>
@@ -49,6 +49,7 @@
     [Parameter] public bool DescriptionReadOnly { get; set; }
     [Parameter] public int? DescriptionMaxLength { get; set; }
     [Parameter] public RenderFragment? ScopeContent { get; set; }
+    [Parameter] public RenderFragment? LabelsValidation { get; set; }
     [Parameter] public RenderFragment? ScopeValidation { get; set; }
     [Parameter] public IReadOnlyList<ResourceScopeTargetResponse>? ScopeTargets { get; set; }
     [Parameter] public bool IsNew { get; set; }

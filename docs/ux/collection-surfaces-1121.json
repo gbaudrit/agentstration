@@ -19260,6 +19260,11 @@
       "reason": "Publication history remains mapped above; saved configuration moved into FlowResourceSummary shared by detail and on-demand Preview. Definition and navigation options retain native semantics."
     },
     {
+      "source": "src/Agentstration.Console.Components/Components/Pages/FlowOrchestrationEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "The labels field renders its localized validation messages. The resource tags and descriptive annotation controls are inventoried at their shared component sources."
+    },
+    {
       "source": "src/Agentstration.Console.Components/Components/Pages/NewFlow.razor",
       "classification": "inventoried",
       "reason": "Functional collections are mapped above; surrounding fixed form/enum/navigation options retain native semantics."
