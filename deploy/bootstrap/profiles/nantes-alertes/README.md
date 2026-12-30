@@ -83,8 +83,9 @@ repository root:
 ```
 
 The smoke starts an isolated authority, extensions and Worker, applies the
-**catalogue** twice, checks the two live acquisitions and the combined
-Projection, then stops its own processes. It supplies a disposable password for
+**catalogue** twice, then verifies that the combined Projection's Knowledge
+Snapshot records both live acquisitions and their exact local publications.
+The smoke stops its own processes. It supplies a disposable password for
 the configured PostgreSQL connection unless given a secure string explicitly.
 
 The structured ingestion change in [PR #1511](https://github.com/gbaudrit/agentstration/pull/1511)

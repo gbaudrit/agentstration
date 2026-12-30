@@ -124,20 +124,47 @@ try {
     if (@($catalogApplication.definition.resources | Where-Object disposition -NE 'skip').Count -gt 0) { throw 'The second application created resources.' }
     Write-Host 'Both catalogue applications succeeded; every second-application resource was skipped.'
     if ($Acquire) {
-        $acquisitions = @{}
-        foreach ($sourceName in @('nantes-alertes', 'nantes-actualites')) {
+        $sources = [ordered]@{ alertes = 'nantes-alertes'; actualites = 'nantes-actualites' }
+        $acquisitionIds = @{}
+        $publications = @{}
+        foreach ($bindingName in $sources.Keys) {
+            $sourceName = $sources[$bindingName]
             $run = Api POST "/api/datasources/$sourceName/acquisitions?scopeRef=/instance&namespace=default" @{dataSourceScopeRef='/instance'}
             $runName = $run.metadata.name
             Until { $script:completed = Api GET "/api/datasourceacquisitions/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } "Acquisition $sourceName"
             if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Acquisition failed: $($completed.errorCode)" }
-            if ($null -eq $completed.publication) { throw "Acquisition has no retained publication: $sourceName" }
-            $acquisitions[$(if($sourceName -eq 'nantes-alertes'){'alertes'}else{'actualites'})] = $runName
+            $publication = $completed.publication
+            if ($publication.target.storage.storage.name -cne 'nantes-alertes-content' -or
+                $publication.binding.type.type.name -cne 'local' -or -not $publication.key -or
+                -not $publication.version -or -not $publication.sha256) {
+                throw "Acquisition did not retain an exact local publication: $sourceName"
+            }
+            $acquisitionIds[$bindingName] = $runName
+            $publications[$bindingName] = $publication
         }
-        $run = Api POST '/api/projections/nantes-alertes/runs?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitions;idempotencyKey=[Guid]::NewGuid().ToString('N')}
+        $run = Api POST '/api/projections/nantes-alertes/runs?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitionIds;idempotencyKey=[Guid]::NewGuid().ToString('N')}
         $runName = $run.metadata.name
         Until { $script:completed = Api GET "/api/projection-runs/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Projection'
         if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Projection failed: $($completed.errorCode)" }
-        Write-Host 'Both live acquisitions and the combined Projection passed. JSONB writes were not tested.'
+        if (-not $completed.snapshotName) { throw "Projection did not publish a Snapshot: $runName" }
+        $snapshotName = [Uri]::EscapeDataString($completed.snapshotName)
+        $snapshot = (Api GET "/api/knowledgesnapshots/${snapshotName}?namespace=default").snapshot
+        if ($snapshot.projectionId -cne $runName -or @($snapshot.projectionInputs).Count -ne $sources.Count) {
+            throw "Snapshot does not record both inputs for Projection: $runName"
+        }
+        foreach ($bindingName in $sources.Keys) {
+            $inputs = @($snapshot.projectionInputs | Where-Object bindingName -CEQ $bindingName)
+            $publication = $publications[$bindingName]
+            if ($inputs.Count -ne 1 -or $inputs[0].dataSourceName -cne $sources[$bindingName] -or
+                $inputs[0].acquisitionId -cne $acquisitionIds[$bindingName] -or
+                $inputs[0].storageInput.storage.storageUid -cne $publication.target.storage.storageUid -or
+                $inputs[0].storageInput.key -cne $publication.key -or
+                $inputs[0].storageInput.version -cne $publication.version -or
+                $inputs[0].storageInput.sha256 -cne $publication.sha256) {
+                throw "Snapshot input does not match the retained acquisition and publication: $bindingName"
+            }
+        }
+        Write-Host "Both live acquisitions and their exact local publications are recorded in Snapshot $($snapshot.metadata.name)."
     }
     # Exercise PR #1218 using the full, unmodified RSS query and local publication.
     $run = Api POST '/api/datasources/nantes-actualites/acquisitions?scopeRef=/instance&namespace=default' @{ dataSourceScopeRef = '/instance' }
