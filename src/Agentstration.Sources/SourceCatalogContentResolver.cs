@@ -53,7 +53,7 @@ public sealed class SourceCatalogContentResolver(
                             declaration.Path, $"Catalog '{declaration.Kind}' path");
                         var raw = await content.ReadTextAsync(
                             catalogPath, SourceCatalogLimits.MaximumManifestBytes, token);
-                        var catalog = manifests.ReadCatalog(raw, declaration.Kind);
+                        var catalog = manifests.ReadCatalog(raw, declaration.Kind, catalogPath);
                         if (!string.Equals(catalog.Name, selection.CatalogName, StringComparison.Ordinal)) continue;
                         if (selectedCatalog is not null)
                             throw Invalid("source_catalog_name_duplicate", $"Catalog metadata.name '{catalog.Name}' is declared more than once in Source Version '{version.Definition.Version}'.");

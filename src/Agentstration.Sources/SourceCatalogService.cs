@@ -44,7 +44,7 @@ public sealed class SourceCatalogService(
             {
                 var catalogPath = SourceDescendantPath.Normalize(declaration.Path, $"Catalog '{declaration.Kind}' path");
                 var raw = await content.ReadTextAsync(catalogPath, SourceCatalogLimits.MaximumManifestBytes, token);
-                var parsed = manifests.ReadCatalog(raw, declaration.Kind);
+                var parsed = manifests.ReadCatalog(raw, declaration.Kind, catalogPath);
                 if (!catalogNames.Add(parsed.Name))
                     throw Invalid("source_catalog_name_duplicate", $"Catalog metadata.name '{parsed.Name}' is declared more than once in Source Version '{version.Definition.Version}'.");
                 var provenance = new SourceCatalogProvenance(

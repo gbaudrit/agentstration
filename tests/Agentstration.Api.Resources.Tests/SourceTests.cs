@@ -181,16 +181,19 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public async Task UnitManifestCatalogPinsSourceSnapshotAndRejectsSameVersionSubstitutionAsync()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnitManifestCatalogPinsSourceSnapshotAndRejectsSameVersionSubstitutionAsync(bool json)
     {
         await using var fixture = await Fixture.CreateAsync();
         using var system = fixture.Context.PushSystem();
         await fixture.CreateSourceProviderAsync();
-        var (index, manifest) = UnitManifestPublication("initial");
+        var catalogPath = json ? "catalogs/resources.json" : "catalogs/resources.yaml";
+        var (index, manifest) = UnitManifestPublication("initial", json);
         fixture.Materializer.Content = CatalogArchive(
-            ("catalogs/resources.yaml", index), ("catalogs/definitions/caption.json", manifest),
+            (catalogPath, index), ("catalogs/definitions/caption.json", manifest),
             ("unreferenced/invalid.yaml", "not: a resource"));
-        var sourceManifest = ManifestWithCatalog("1", SourceCatalogKinds.ResourceManifest, "catalogs/resources.yaml");
+        var sourceManifest = ManifestWithCatalog("1", SourceCatalogKinds.ResourceManifest, catalogPath);
         var imported = await fixture.Service.ImportYamlAsync(sourceManifest, default);
         _ = await fixture.Bindings.ConfigureAsync(
             "agentstration", "official-samples", imported.Version.Uid, [Selection()], imported.Source.Configuration.ETag!, default);
@@ -208,15 +211,15 @@ public sealed class SourceTests
             imported.Version.Uid, "stable", published.Snapshot.Uid, SourceCatalogKinds.ResourceManifest, "unit-resources");
         var pinned = await fixture.ResourceManifests.GetAsync(selection, catalog.ManifestIndex.Pin.IndexDigest, entry.Identity, default);
         Assert.AreEqual("initial", pinned.Resource.Manifest.GetProperty("definition").GetProperty("value").GetString());
-        Assert.AreEqual("catalogs/resources.yaml", pinned.Provenance.CatalogPath);
+        Assert.AreEqual(catalogPath, pinned.Provenance.CatalogPath);
         Assert.AreEqual(imported.Version.Uid, pinned.Provenance.SourceVersionUid);
         Assert.AreEqual(published.Snapshot.Uid, pinned.Provenance.SnapshotUid);
         Assert.AreEqual(published.Snapshot.Definition.Artifact.Sha256, pinned.Provenance.SnapshotDigest);
 
-        var (changedIndex, changedManifest) = UnitManifestPublication("changed");
+        var (changedIndex, changedManifest) = UnitManifestPublication("changed", json);
         fixture.Materializer.Revision = "changed";
         fixture.Materializer.Content = CatalogArchive(
-            ("catalogs/resources.yaml", changedIndex), ("catalogs/definitions/caption.json", changedManifest));
+            (catalogPath, changedIndex), ("catalogs/definitions/caption.json", changedManifest));
         var conflict = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Snapshots.RefreshExactAsync(
             ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default));
         Assert.AreEqual("manifest_version_conflict", conflict.Code);
@@ -256,12 +259,42 @@ public sealed class SourceTests
         }
     }
 
-    private static (string Catalog, string Manifest) UnitManifestPublication(string value)
+    private static (string Catalog, string Manifest) UnitManifestPublication(string value, bool json = false)
     {
         var manifest = $$$"""
             {"apiVersion":"agentstration.io/v1","kind":"Parameter","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"string","value":"{{{value}}}"}}
             """;
         using var document = JsonDocument.Parse(manifest);
+        var contentDigest = ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(manifest));
+        var canonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(document.RootElement);
+        if (json)
+        {
+            // YAML folds U+0085 to a space. JSON preserves it in the distinct annotation key.
+            const char nextLine = '\u0085';
+            var jsonCatalog = $$$"""
+                {
+                  "apiVersion": "agentstration.io/v1",
+                  "kind": "ResourceManifestCatalog",
+                  "metadata": {
+                    "name": "unit-resources",
+                    "annotations": {"release notes": "space", "release{{{nextLine}}}notes": "next line"}
+                  },
+                  "definition": {
+                    "entries": [{
+                      "identity": {
+                        "kind": "Parameter", "namespace": "default", "name": "caption", "version": "1.0.0", "locale": "fr-FR"
+                      },
+                      "path": "definitions/caption.json",
+                      "contentDigest": "{{{contentDigest}}}",
+                      "canonicalDigest": "{{{canonicalDigest}}}",
+                      "managementIntent": "editable"
+                    }]
+                  }
+                }
+                """;
+            return (jsonCatalog, manifest);
+        }
+
         var catalog = $$"""
             apiVersion: agentstration.io/v1
             kind: ResourceManifestCatalog
@@ -276,8 +309,8 @@ public sealed class SourceTests
                     version: '1.0.0'
                     locale: fr-FR
                   path: definitions/caption.json
-                  contentDigest: {{ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(manifest))}}
-                  canonicalDigest: {{ResourceManifestCatalogReader.CanonicalDigest(document.RootElement)}}
+                  contentDigest: {{contentDigest}}
+                  canonicalDigest: {{canonicalDigest}}
                   managementIntent: editable
             """;
         return (catalog, manifest);

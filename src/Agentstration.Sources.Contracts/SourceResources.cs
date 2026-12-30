@@ -566,7 +566,7 @@ public sealed record SourceBootstrapProfileContract(
 
 public interface ISourceCatalogManifestReader
 {
-    SourceCatalogDocument ReadCatalog(string content, string declaredKind);
+    SourceCatalogDocument ReadCatalog(string content, string declaredKind, string catalogPath = "catalog.yaml");
     BootstrapCatalogManifest ReadBootstrapCatalog(SourceCatalogDocument catalog);
     SourceBootstrapProfileContract ReadBootstrapProfile(string content);
 }
