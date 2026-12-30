@@ -507,3 +507,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 361. [ADR-0361 — Runtime references and selective streaming](0361-runtime-references-and-selective-streaming.md)
 
 362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)
+
+363. [ADR-0363 — Graph Flows resume at the suspended step](0363-graph-flows-resume-at-the-suspended-step.md)
