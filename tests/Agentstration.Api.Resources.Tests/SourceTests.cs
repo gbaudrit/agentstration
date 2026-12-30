@@ -1036,6 +1036,33 @@ public sealed class SourceTests
     }
 
     [TestMethod]
+    public async Task SnapshotArtifactReuseRejectsCorruptBytesWithoutReplacingTheFileAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-source-artifacts-");
+        try
+        {
+            var store = new FileSystemSourceSnapshotArtifactStore(directory.FullName);
+            var content = new byte[100_000];
+            var materialized = new MaterializedSourceRevision(
+                "revision", "application/zip", content, content.Length, 1, new("sha256", Digest(content)));
+            var first = await store.SaveAsync(materialized, default);
+            Assert.AreEqual(first, await store.SaveAsync(materialized, default));
+
+            var storedPath = Path.Combine(directory.FullName, first.StorageKey);
+            var corrupted = (byte[])content.Clone();
+            corrupted[^1] = 1;
+            await File.WriteAllBytesAsync(storedPath, corrupted);
+            var error = await Assert.ThrowsExactlyAsync<SourceRetrievalException>(() => store.SaveAsync(materialized, default));
+            Assert.AreEqual("source_artifact_collision", error.Code);
+            CollectionAssert.AreEqual(corrupted, await File.ReadAllBytesAsync(storedPath));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task InvalidLaterDefinitionPreservesVersionsAndExposesObservedFailureAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
