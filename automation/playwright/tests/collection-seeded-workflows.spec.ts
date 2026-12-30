@@ -64,12 +64,16 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   await testInfo.attach('collection-observations', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' });
 
   try {
-    for (const [locale, width] of [['fr-FR', 390], ['en-US', 320]] as const) {
-      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, locale);
+    for (const [locale, width, theme] of [
+      ['fr-FR', 390, 'dark'], ['en-US', 320, 'dark'],
+      ['fr-FR', 390, 'light'], ['en-US', 620, 'light'],
+    ] as const) {
+      await pages.sharedForms.configure(product.consoleUrl, locale, theme);
       await page.setViewportSize({ width, height: 844 });
       await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
+      await expect(pages.workplace.shell).toHaveClass(new RegExp('theme-' + theme));
       await pages.workplace.showTasks();
-      await pages.workplace.assertTaskCopyRecovery(taskId, locale);
+      await pages.workplace.assertTaskCopyRecovery(taskId, locale, theme);
     }
   } finally {
     await page.setViewportSize(viewport);
