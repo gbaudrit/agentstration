@@ -156,12 +156,17 @@ public sealed class ParameterManagementService(
 
     internal static void ValidateDefinition(ParameterProperties definition)
     {
+        ValidateDefinitionMetadata(definition);
+        ValidateValue(definition.ValueType, definition.Value);
+    }
+
+    internal static void ValidateDefinitionMetadata(ParameterProperties definition)
+    {
         if (string.IsNullOrWhiteSpace(definition?.DisplayName)
             || definition.DisplayName.Length > MaximumDisplayNameLength)
             throw new ParameterManagementException($"Parameter display names must contain 1 to {MaximumDisplayNameLength} characters.");
         if (definition.Description?.Length > MaximumDescriptionLength)
             throw new ParameterManagementException($"Parameter descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        ValidateValue(definition.ValueType, definition.Value);
     }
 
     private static void ValidateName(string name)

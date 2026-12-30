@@ -31,6 +31,8 @@ internal sealed class EditableParameterMaterializer(
             var entry = resource.Entry;
             if (entry.ContentDigest != contentDigest || entry.CanonicalDigest != canonicalDigest)
                 throw Invalid("catalog_content_pin_mismatch", "The verified manifest digests do not match the selected entry.");
+            if (resource.BindingUses.Count > 0)
+                throw Invalid("catalog_binding_required", "Prepare the catalogue bindings for approval before materializing the Parameter.");
             CatalogManagementIntent.RequireEditable(entry.ManagementIntent, governance.Current);
             CatalogManifestCompatibility.Validate(entry, versions);
 

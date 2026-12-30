@@ -4,16 +4,38 @@ using Agentstration.ResourceManagement.Contracts;
 
 namespace Agentstration.Parameters;
 
-public sealed class ParameterManifestDefinitionValidator : IResourceManifestDefinitionValidator
+public sealed class ParameterManifestDefinitionValidator : IResourceManifestBindingTemplateValidator
 {
     public string Kind => ParameterResourceKinds.Parameter;
 
-    public IReadOnlyList<ResourceManifestDefinitionIssue> Validate(JsonElement definition)
+    public IReadOnlyList<ResourceManifestDefinitionIssue> Validate(JsonElement definition) =>
+        ValidateDefinition(definition, ParameterManagementService.ValidateDefinition);
+
+    public IReadOnlyList<ResourceManifestDefinitionIssue> ValidateTemplate(
+        JsonElement definition, IReadOnlyList<ResourceManifestBindingUse> bindings) =>
+        ValidateDefinition(definition, parameter =>
+        {
+            ParameterManagementService.ValidateDefinitionMetadata(parameter);
+            ResourceManifestBindingKind? valueKind = parameter.ValueType switch
+            {
+                ParameterValueType.Text => ResourceManifestBindingKind.Text,
+                ParameterValueType.WholeNumber => ResourceManifestBindingKind.WholeNumber,
+                ParameterValueType.DecimalNumber => ResourceManifestBindingKind.DecimalNumber,
+                ParameterValueType.Logical => ResourceManifestBindingKind.Logical,
+                _ => null
+            };
+            if (valueKind is null || bindings is not [{ Path: "/value", Slot: { Required: true } slot }]
+                || slot.Kind != valueKind)
+                throw new ParameterManagementException("A Parameter template can bind its required value to one scalar slot matching its value type.");
+        });
+
+    private static IReadOnlyList<ResourceManifestDefinitionIssue> ValidateDefinition(
+        JsonElement definition, Action<ParameterProperties> validate)
     {
         try
         {
             var parameter = ResourceManifestSerializer.FromJsonStrict<ParameterProperties>(definition.GetRawText());
-            ParameterManagementService.ValidateDefinition(parameter);
+            validate(parameter);
             return [];
         }
         catch (JsonException)
