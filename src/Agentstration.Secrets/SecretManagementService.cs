@@ -380,24 +380,35 @@ public sealed class SecretManagementService(
 
     public async Task<ResolvedSecret?> ResolveAsync(SecretReference reference, SecretResolutionContext resolution, CancellationToken cancellationToken = default)
     {
-        var authorized = await AuthorizeCoreAsync(reference, resolution, cancellationToken);
+        var authorized = await AuthorizeCoreAsync(reference, resolution, readOnly: false, cancellationToken);
         if (authorized is null) return null;
-        var (secret, provider, context) = authorized.Value;
+        var (stored, provider, context) = authorized.Value;
+        var secret = stored.Value;
         var value = await provider.GetAsync(context, secret.Definition.Key, cancellationToken);
         return value is null ? null : new ResolvedSecret(secret.Address, context.Vault, value);
     }
 
     public async Task<SecretValueStatus> GetAuthorizedStatusAsync(SecretReference reference, SecretResolutionContext resolution, CancellationToken cancellationToken = default)
     {
-        var authorized = await AuthorizeCoreAsync(reference, resolution, cancellationToken);
+        var authorized = await AuthorizeCoreAsync(reference, resolution, readOnly: false, cancellationToken);
         if (authorized is null) return SecretValueStatus.Missing;
-        var (secret, provider, context) = authorized.Value;
-        return await provider.GetStatusAsync(context, secret.Definition.Key, cancellationToken);
+        var (stored, provider, context) = authorized.Value;
+        return await provider.GetStatusAsync(context, stored.Value.Definition.Key, cancellationToken);
     }
 
-    private async Task<(SecretResource Secret, ISecretVaultProvider Provider, SecretVaultContext Context)?> AuthorizeCoreAsync(
+    internal async Task<ResourceIdentitySnapshot?> ResolveUseIdentityAsync(SecretReference reference,
+        SecretResolutionContext resolution, CancellationToken cancellationToken)
+    {
+        var authorized = await AuthorizeCoreAsync(reference, resolution, readOnly: true, cancellationToken);
+        return authorized?.Secret is { Value: { ScopeRef: { } scope } resource } stored
+            ? new(resource.Uid, scope, resource.Namespace, resource.Kind, resource.Name, resource.Generation, null, stored.ETag)
+            : null;
+    }
+
+    private async Task<(StoredResource<SecretResource> Secret, ISecretVaultProvider Provider, SecretVaultContext Context)?> AuthorizeCoreAsync(
         SecretReference reference,
         SecretResolutionContext resolution,
+        bool readOnly,
         CancellationToken cancellationToken)
     {
         if (reference.Address.Kind != SecretResourceKinds.Secret)
@@ -406,14 +417,14 @@ public sealed class SecretManagementService(
         var secretScope = reference.ScopeRef ?? resolution.ConsumerScopeRef;
         if (!await useAuthorizer.IsSameOrDescendantAsync(secretScope, resolution.ConsumerScopeRef, cancellationToken))
             throw new SecretAccessDeniedException(reference.Address);
-        var secret = (await store.GetExactAsync<SecretResource>(ScopedResourceAddress.Create(
-            secretScope, reference.Address.Namespace, SecretResourceKinds.Secret, reference.Address.Name), cancellationToken))?.Value;
-        if (secret is null) return null;
-        if (!(await accessPolicies.EvaluateAsync(AccessIdentity(secret), resolution.ConsumerScopeRef,
-                ResourceAccessAction.Use, cancellationToken)).Allowed)
+        var stored = await store.GetExactAsync<SecretResource>(ScopedResourceAddress.Create(
+            secretScope, reference.Address.Namespace, SecretResourceKinds.Secret, reference.Address.Name), cancellationToken);
+        if (stored is null) return null;
+        var secret = stored.Value;
+        if (!(await EvaluateUseAsync(secret, resolution.ConsumerScopeRef, readOnly, cancellationToken)).Allowed)
             throw new SecretAccessDeniedException(reference.Address);
-        var (provider, context) = await ProviderAsync(secret, cancellationToken);
-        return (secret, provider, context);
+        var (provider, context) = await ProviderAsync(secret, readOnly, cancellationToken);
+        return (stored, provider, context);
     }
 
     private async Task<SecretView> ViewAsync(SecretResource secret, CancellationToken cancellationToken)
@@ -427,7 +438,11 @@ public sealed class SecretManagementService(
         var provider = providers.SingleOrDefault(value => string.Equals(value.ProviderType, vault.Definition.ProviderType, StringComparison.OrdinalIgnoreCase));
         return new(vault, provider is null ? "unavailable" : await provider.GetHealthAsync(new(RequireScope(vault), vault.Address, vault.Definition.ProviderOptions), cancellationToken));
     }
-    private async Task<(ISecretVaultProvider Provider, SecretVaultContext Context)> ProviderAsync(SecretResource secret, CancellationToken cancellationToken)
+    private Task<(ISecretVaultProvider Provider, SecretVaultContext Context)> ProviderAsync(SecretResource secret,
+        CancellationToken cancellationToken) => ProviderAsync(secret, readOnly: false, cancellationToken);
+
+    private async Task<(ISecretVaultProvider Provider, SecretVaultContext Context)> ProviderAsync(SecretResource secret,
+        bool readOnly, CancellationToken cancellationToken)
     {
         var address = secret.Definition.Vault.Resolve(secret.Namespace, SecretResourceKinds.Vault);
         var secretScopeRef = RequireScope(secret);
@@ -437,12 +452,16 @@ public sealed class SecretManagementService(
         var vault = (await store.GetExactAsync<VaultResource>(
             ScopedResourceAddress.Create(vaultScopeRef, address.Namespace, address.Kind, address.Name),
             cancellationToken))?.Value ?? throw new VaultResourceNotFoundException(address.Name);
-        if (!(await accessPolicies.EvaluateAsync(AccessIdentity(vault), secretScopeRef,
-                ResourceAccessAction.Use, cancellationToken)).Allowed)
+        if (!(await EvaluateUseAsync(vault, secretScopeRef, readOnly, cancellationToken)).Allowed)
             throw new SecretAccessDeniedException(secret.Address);
         var provider = providers.SingleOrDefault(value => string.Equals(value.ProviderType, vault.Definition.ProviderType, StringComparison.OrdinalIgnoreCase)) ?? throw new SecretVaultUnavailableException(vault.Definition.ProviderType);
         return (provider, new(vaultScopeRef, vault.Address, vault.Definition.ProviderOptions));
     }
+
+    private Task<ResourceAccessDecision> EvaluateUseAsync(Resource resource, ResourceScopeRef consumer, bool readOnly,
+        CancellationToken cancellationToken) => readOnly
+        ? accessPolicies.EvaluateReadOnlyAsync(AccessIdentity(resource), consumer, ResourceAccessAction.Use, cancellationToken)
+        : accessPolicies.EvaluateAsync(AccessIdentity(resource), consumer, ResourceAccessAction.Use, cancellationToken);
 
     private static ResourceScopeRef RequireScope(Resource resource)
     {

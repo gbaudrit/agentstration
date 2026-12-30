@@ -1,5 +1,6 @@
 using Agentstration.Infrastructure.Api;
 using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Infrastructure.Provisioning;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -51,6 +52,8 @@ internal static class SourcesServiceCollectionExtensions
         services.AddSingleton<SourceRefreshScheduler>();
         services.AddSingleton<ISourceCatalogContentResolver, SourceCatalogContentResolver>();
         services.AddSingleton<ResourceManifestCatalogReader>();
+        services.AddSingleton<IResourceManifestBindingReferenceResolver, NativeManifestBindingReferenceResolver>();
+        services.AddSingleton<ResourceManifestBindingPreparer>();
         services.AddSingleton<SourceResourceManifestPublication>();
         services.AddSingleton<IResourceManifestCatalog>(provider => new LocalResourceManifestCatalog(
             provider.GetRequiredService<ResourceManifestCatalogReader>(),

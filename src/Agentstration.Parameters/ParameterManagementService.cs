@@ -100,6 +100,22 @@ public sealed class ParameterManagementService(
     public async Task<ResolvedParameter?> ResolveAsync(ParameterReference parameter, ParameterResolutionContext context,
         CancellationToken cancellationToken = default)
     {
+        var stored = await AuthorizeUseAsync(parameter, context, cancellationToken);
+        return stored is null ? null : new(parameter.Address, stored.Value.Definition.Value.Clone());
+    }
+
+    internal async Task<ResourceIdentitySnapshot?> ResolveUseIdentityAsync(ParameterReference parameter,
+        ParameterResolutionContext context, CancellationToken cancellationToken)
+    {
+        var stored = await AuthorizeUseAsync(parameter, context, cancellationToken);
+        return stored is { Value: { ScopeRef: { } scope } resource }
+            ? new(resource.Uid, scope, resource.Namespace, resource.Kind, resource.Name, resource.Generation, null, stored.ETag)
+            : null;
+    }
+
+    private async Task<StoredResource<ParameterResource>?> AuthorizeUseAsync(ParameterReference parameter,
+        ParameterResolutionContext context, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(parameter);
         ArgumentNullException.ThrowIfNull(context);
         if (parameter.Address.Kind != ParameterResourceKinds.Parameter)
@@ -112,7 +128,7 @@ public sealed class ParameterManagementService(
         if (!await useAuthorizer.CanUseAsync(parameter.ScopeRef, context.ConsumerScopeRef,
                 stored.Value.Definition.UsePolicy, cancellationToken))
             throw new ParameterAccessDeniedException(parameter.Address);
-        return new(parameter.Address, stored.Value.Definition.Value.Clone());
+        return stored;
     }
 
     private async Task<StoredResource<ParameterResource>> PutAsync(StoredResource<ParameterResource> existing,
