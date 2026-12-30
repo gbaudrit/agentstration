@@ -35,7 +35,10 @@ public sealed class BootstrapDeclarativeWorkspacePlanTests
             Guid.Parse("eb6d22d2-b677-4cc9-8500-9373ccf33168"));
         var indexed = reader.ReadManifest(new(reference.Catalog, pin.IndexDigest), new()
         {
-            Identity = reference.Manifest, Path = "caption.json", ContentDigest = pin.ContentDigest, CanonicalDigest = pin.CanonicalDigest
+            Identity = reference.Manifest,
+            Path = "caption.json",
+            ContentDigest = pin.ContentDigest,
+            CanonicalDigest = pin.CanonicalDigest
         }, bytes);
         var settings = new ConfigurationBuilder().Build();
         var environment = new Mock<IHostEnvironment>();

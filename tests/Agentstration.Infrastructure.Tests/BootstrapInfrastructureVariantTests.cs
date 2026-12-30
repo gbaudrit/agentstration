@@ -123,7 +123,10 @@ public sealed class BootstrapInfrastructureVariantTests
         var definition = new ModelProfileProperties { DisplayName = "Example", Provider = new("foundry"), Model = new() { Name = "deployment" } };
         var profile = new ModelProfileResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = ModelResourceKinds.ModelProfile, Metadata = new() { Name = "chat" }, Definition = definition
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ModelResourceKinds.ModelProfile,
+            Metadata = new() { Name = "chat" },
+            Definition = definition
         };
         var result = new ModelProfileResolution(profile, null, new("available", null), null, "available", [])
         {

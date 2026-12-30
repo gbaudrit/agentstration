@@ -134,19 +134,22 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, exception.Message) { ExactTarget = exactTarget });
+                        BootstrapResourceDisposition.Invalid, exception.Message)
+                    { ExactTarget = exactTarget });
                     continue;
                 }
                 if (!handlers.TryGetValue(resource.Kind, out var handler))
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'.") { ExactTarget = exactTarget });
+                        BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'.")
+                    { ExactTarget = exactTarget });
                     continue;
                 }
                 if (!handler.SupportsProfileScope(profile.Summary.Scope))
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'.") { ExactTarget = exactTarget });
+                        BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'.")
+                    { ExactTarget = exactTarget });
                     continue;
                 }
                 try
@@ -176,7 +179,8 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, exception.Message) { ExactTarget = exactTarget });
+                        BootstrapResourceDisposition.Invalid, exception.Message)
+                    { ExactTarget = exactTarget });
                 }
             }
         }

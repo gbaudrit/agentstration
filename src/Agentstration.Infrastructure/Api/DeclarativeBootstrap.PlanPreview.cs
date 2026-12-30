@@ -44,7 +44,8 @@ public sealed partial class DeclarativeBootstrapService
             var document = selection.DependencyDocuments![address].Document;
             var source = new BootstrapResourceSource(document, $"@dependencies/{NativeGraph.Id(address)}");
             var profile = new LoadedBootstrapProfile(new("@dependencies", "Required resources", null, scope, 0, 1, dependent.ContentDigest,
-                []), string.Empty, [source]) { UnitOnly = true };
+                []), string.Empty, [source])
+            { UnitOnly = true };
             sourceProfiles.Add(address, profile);
         }
         return dependencies.Order.Select(address => sourceProfiles[address]).ToArray();

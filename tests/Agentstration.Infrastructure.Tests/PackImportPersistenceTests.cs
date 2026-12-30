@@ -206,10 +206,19 @@ public sealed class PackImportPersistenceTests
                 var scope = ResourceScopeRef.Workspace(uid);
                 active.Add(await Resources.PutExactAsync(scope, new InstalledPackResource
                 {
-                    ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = scope, Kind = PackKinds.InstalledPack,
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    ScopeRef = scope,
+                    Kind = PackKinds.InstalledPack,
                     Metadata = new() { Name = new PackIdentity("fixture", "example").ResourceName },
-                    Definition = new() { Publisher = "fixture", PackName = "example", Version = workspace.Version, Source = "fixture",
-                        InstalledAt = DateTimeOffset.UnixEpoch, State = InstalledPackState.Installed }
+                    Definition = new()
+                    {
+                        Publisher = "fixture",
+                        PackName = "example",
+                        Version = workspace.Version,
+                        Source = "fixture",
+                        InstalledAt = DateTimeOffset.UnixEpoch,
+                        State = InstalledPackState.Installed
+                    }
                 }, null, true, default));
             }
             return [.. active];

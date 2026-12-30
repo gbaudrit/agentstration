@@ -144,7 +144,7 @@ public sealed partial class BootstrapProfileManagementService
                 {
                     preview = await bootstrap.PreviewAsync(new([item.Application.Profile], item.ResolvedTarget, await ResolvePlanBindingsAsync(item.Application, plan, token),
                         Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray())
-                        { Variant = item.Profile.SelectedVariant?.Name }, token, actor);
+                    { Variant = item.Profile.SelectedVariant?.Name }, token, actor);
                     inputs.AddRange(preview.Inputs);
                     deferred = predecessorCreates && !preview.CanApply && item.Profile.SelectedVariant is null;
                 }
@@ -208,7 +208,7 @@ public sealed partial class BootstrapProfileManagementService
                 var completed = resources.ToArray();
                 var execution = await bootstrap.ExecuteAsync(new([profile.Name], target, await ResolvePlanBindingsAsync(application, await LoadPlanAsync(selection, actor, token), token),
                     Inputs: selection.Inputs?.Where(input => input.Profile == profile.Name).ToArray())
-                    { Variant = loaded.Summary.Infrastructure is null ? null : preview.ActiveVariant }, token,
+                { Variant = loaded.Summary.Infrastructure is null ? null : preview.ActiveVariant }, token,
                     expectedDigest: preview.Applications.Single(item => item.Profile == profile.Name).Digest,
                     reportProgress: (progress, cancellation) => report(new(preview,
                         completed.Concat(progress.Resources).ToArray(), progress.CurrentResource is { } current

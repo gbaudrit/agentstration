@@ -50,8 +50,16 @@ internal static class BootstrapDeclarativePlanBuilder
             .ThenBy(issue => issue.Code, StringComparer.Ordinal).ThenBy(issue => issue.BlocksApproval).ToArray();
         var fingerprint = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new
         {
-            Format, ActorPrincipalId = actor, options.Mode, Target = target, Variant = activeVariant, options.MaximumEffects,
-            Profiles = profilePins, Actions = ordered, Issues = orderedIssues, NativeEvidenceDigest = nativeEvidenceDigest
+            Format,
+            ActorPrincipalId = actor,
+            options.Mode,
+            Target = target,
+            Variant = activeVariant,
+            options.MaximumEffects,
+            Profiles = profilePins,
+            Actions = ordered,
+            Issues = orderedIssues,
+            NativeEvidenceDigest = nativeEvidenceDigest
         }, Json));
         return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues, nativeEvidenceDigest);
     }

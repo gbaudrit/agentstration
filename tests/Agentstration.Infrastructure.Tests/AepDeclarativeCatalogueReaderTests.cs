@@ -275,7 +275,10 @@ public sealed class AepDeclarativeCatalogueReaderTests
             var directory = Directory.CreateDirectory(Path.Combine(source ? this.source : local, name));
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "entry.yaml"), ResourceManifestSerializer.ToYaml(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind, Metadata = new { Name = resource }, Definition = new { Label = resource }
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind,
+                Metadata = new { Name = resource },
+                Definition = new { Label = resource }
             }));
             var profile = await catalog.LoadFromRootAsync(source ? this.source : local, name, default);
             return new(profile.Summary.Version, profile.Summary.Digest, source ? null : name, source ? SourceRequest(name) : null);

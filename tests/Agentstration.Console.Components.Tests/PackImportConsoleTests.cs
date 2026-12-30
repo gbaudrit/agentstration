@@ -97,9 +97,12 @@ public sealed class PackImportConsoleTests
             if (request.RequestUri!.AbsolutePath == "/api/pack-imports/preview")
             {
                 if (++Previews == 1) return new(HttpStatusCode.ServiceUnavailable);
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new PackImportPreview(
+                return new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new PackImportPreview(
                     new() { Publisher = "fixture", Name = "sample", Version = "1.1.0" }, Proof, "review.pack.zip",
-                    [new(new(new("fixture.sample"), "onboarding", "2.0.0", "fr-FR"), new("profile.yaml", "profile-digest"), [])], PackImportValidation.Ready)) };
+                    [new(new(new("fixture.sample"), "onboarding", "2.0.0", "fr-FR"), new("profile.yaml", "profile-digest"), [])], PackImportValidation.Ready))
+                };
             }
             Assert.AreEqual("/api/pack-imports", request.RequestUri.AbsolutePath);
             Imports++;
