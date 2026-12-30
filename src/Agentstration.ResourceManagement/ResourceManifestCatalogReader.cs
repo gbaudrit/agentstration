@@ -83,15 +83,41 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
         if (!string.Equals(entry.ContentDigest, Digest(bytes.Span), StringComparison.Ordinal))
             throw Invalid("manifest_content_mismatch", "The manifest bytes differ from the catalog pin.");
         var document = ReadDocument(bytes, entry.Path, ResourceManifestCatalogContract.MaximumManifestBytes);
-        var resource = ValidateManifest(document, entry.Identity);
+        var resource = ValidateManifest(document, entry.Identity, out var bindings);
         if (!string.Equals(entry.CanonicalDigest, CanonicalDigest(document), StringComparison.Ordinal))
             throw Invalid("manifest_canonical_mismatch", "The canonical manifest differs from the catalog pin.");
+        ValidateDefinition(resource, bindings);
+        return new(catalog, entry, ResourceManifestCatalogContract.CanonicalFormat, document) { BindingUses = bindings };
+    }
+
+    internal BootstrapResourceDocument ReadForPreparation(
+        CatalogResourceManifest manifest, out IReadOnlyList<ResourceManifestBindingUse> bindings)
+    {
+        if (manifest.Manifest.ValueKind != JsonValueKind.Object
+            || manifest.CanonicalFormat != ResourceManifestCatalogContract.CanonicalFormat
+            || manifest.Entry.CanonicalDigest != CanonicalDigest(manifest.Manifest))
+            throw Invalid("manifest_canonical_mismatch", "The canonical manifest differs from the catalog pin.");
+        var resource = ValidateManifest(manifest.Manifest, manifest.Entry.Identity, out bindings);
+        ValidateDefinition(resource, bindings);
+        return resource;
+    }
+
+    internal void ValidateDefinition(BootstrapResourceDocument resource, IReadOnlyList<ResourceManifestBindingUse> bindings)
+    {
         if (!validators.Contains(resource.Kind))
             throw Invalid("manifest_definition_schema_unavailable", $"No native manifest definition validator is available for kind '{resource.Kind}'.");
-        var issues = validators[resource.Kind].SelectMany(validator => validator.Validate(resource.Definition))
+        var issues = (bindings.Count == 0
+                ? validators[resource.Kind].SelectMany(validator => validator.Validate(resource.Definition))
+                : TemplateValidator(resource.Kind).ValidateTemplate(resource.Definition, bindings))
             .Select(issue => new ResourceValidationIssue(issue.Code, issue.Message)).ToArray();
         if (issues.Length > 0) throw new ResourceValidationException(issues);
-        return new(catalog, entry, ResourceManifestCatalogContract.CanonicalFormat, document);
+    }
+
+    internal IResourceManifestBindingTemplateValidator TemplateValidator(string kind)
+    {
+        var families = validators[kind].OfType<IResourceManifestBindingTemplateValidator>().ToArray();
+        return families.Length == 1 ? families[0]
+            : throw Invalid("manifest_binding_schema_unavailable", $"Kind '{kind}' requires one native binding template validator.");
     }
 
     /// <summary>Rejects divergent definitions under an existing version before a publisher advertises a revision.</summary>
@@ -160,15 +186,37 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
         }
     }
 
-    private static BootstrapResourceDocument ValidateManifest(JsonElement document, ResourceManifestIdentity identity)
+    private static BootstrapResourceDocument ValidateManifest(
+        JsonElement document, ResourceManifestIdentity identity, out IReadOnlyList<ResourceManifestBindingUse> bindings)
     {
-        var resource = Deserialize<BootstrapResourceDocument>(document);
+        var template = document.ValueKind == JsonValueKind.Object && document.TryGetProperty("bindings", out _)
+            ? Deserialize<TemplateDocument>(document)
+            : null;
+        var resource = template is null
+            ? Deserialize<BootstrapResourceDocument>(document)
+            : new BootstrapResourceDocument
+            {
+                ApiVersion = template.ApiVersion,
+                Kind = template.Kind,
+                Metadata = template.Metadata,
+                Definition = template.Definition
+            };
         if (resource.ApiVersion != ResourceApiVersions.CoreV1 || resource.Kind != identity.Kind
             || resource.Metadata is null || resource.Metadata.Name != identity.Name
             || resource.Metadata.Namespace != identity.Namespace || resource.Definition.ValueKind != JsonValueKind.Object
             || resource.Kind is "BootstrapProfile" or ResourceManifestCatalogContract.Kind)
             throw Invalid("manifest_identity_mismatch", "The native resource manifest must have the indexed identity and an object definition.");
+        bindings = template is null ? [] : ResourceManifestBindingTemplate.ReadUses(resource.Definition, template.Bindings);
         return resource;
+    }
+
+    private sealed record TemplateDocument
+    {
+        public string ApiVersion { get; init; } = string.Empty;
+        public string Kind { get; init; } = string.Empty;
+        public ResourceMetadata Metadata { get; init; } = new();
+        public JsonElement Definition { get; init; }
+        public required IReadOnlyList<ResourceManifestBindingSlot> Bindings { get; init; }
     }
 
     private static T Deserialize<T>(JsonElement document)
@@ -178,7 +226,7 @@ public sealed class ResourceManifestCatalogReader(IEnumerable<IResourceManifestD
             return document.Deserialize<T>(StrictJson)
                 ?? throw Invalid("manifest_document_invalid", "The manifest is empty.");
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException or InvalidOperationException)
         {
             throw Invalid("manifest_document_invalid", "The manifest does not conform to the declared native envelope.");
         }

@@ -49,7 +49,11 @@ public sealed record CatalogResourceManifest(
     ResourceManifestCatalogPin Catalog,
     ResourceManifestCatalogEntry Entry,
     string CanonicalFormat,
-    JsonElement Manifest);
+    JsonElement Manifest)
+{
+    [JsonIgnore]
+    public IReadOnlyList<ResourceManifestBindingUse> BindingUses { get; init; } = [];
+}
 
 /// <summary>Reads one authorized, explicitly selected catalog. There is no implicit latest version.</summary>
 public interface IResourceManifestCatalog
