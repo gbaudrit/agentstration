@@ -421,4 +421,7 @@
   <data name="Deferred.Route.Title" xml:space="preserve"><value>Le routage dynamique de l’outil empêche la reprise</value></data>
   <data name="Deferred.Route.Cause" xml:space="preserve"><value>Le graphe exige une exécution différée, mais cette étape choisit l’outil en cours d’exécution.</value></data>
   <data name="Deferred.Route.Action" xml:space="preserve"><value>Remplacez le routage dynamique par des étapes qui désignent chacune un outil. Utilisez des conditions pour choisir la branche.</value></data>
+  <data name="Deferred.AgentConstraints.Title" xml:space="preserve"><value>Les contraintes de l’agent empêchent la reprise</value></data>
+  <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>Ce graphe exige une exécution différée. Le worker ne peut pas reprendre une étape d’agent avec des contraintes sur les appels d’outils ou la sortie.</value></data>
+  <data name="Deferred.AgentConstraints.Action" xml:space="preserve"><value>Conservez les contraintes requises dans un Flow distinct qui utilise uniquement des outils à exécution immédiate.</value></data>
 </root>

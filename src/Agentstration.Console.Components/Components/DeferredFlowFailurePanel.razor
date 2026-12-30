@@ -30,8 +30,13 @@
         "deferred_tool_outcome_uncertain" => "Unknown",
         "flow_checkpoint_invalid" => "Checkpoint",
         "deferred_flow_step_unsupported" => "Tool",
-        _ when Run.DefinitionSnapshot.Graph?.Steps.FirstOrDefault(step => step.Name == Node) is ToolRouteFlowStepDefinition => "Route",
-        _ => "Graph"
+        _ when Error.Origin is { } origin && origin.RunId != Run.Id => "Graph",
+        _ => Run.DefinitionSnapshot.Graph?.Steps.FirstOrDefault(step => step.Name == Node) switch
+        {
+            ToolRouteFlowStepDefinition => "Route",
+            AgentFlowStepDefinition { Constraints.Count: > 0 } => "AgentConstraints",
+            _ => "Graph"
+        }
     };
 
     // Only display typed references. Exception text and arbitrary details may include protected inputs.

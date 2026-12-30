@@ -65,27 +65,39 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Dynamic tool routing", "explicit tool steps")]
-    [DataRow("fr-FR", "routage dynamique", "désignent chacune un outil")]
-    public void DeferredFlowRunNamesTheUnsupportedRouteBeforeAnyStepExecutes(
-        string language, string title, string action)
+    [DataRow("en-US", false, "Dynamic tool routing", "selects a tool at run time", "explicit tool steps")]
+    [DataRow("fr-FR", false, "routage dynamique", "choisit l’outil en cours d’exécution", "désignent chacune un outil")]
+    [DataRow("en-US", true, "Agent constraints", "constraints on tool calls or output", "only immediate tools")]
+    [DataRow("fr-FR", true, "contraintes de l’agent", "contraintes sur les appels d’outils ou la sortie", "outils à exécution immédiate")]
+    public void DeferredFlowRunExplainsTheUnsupportedNodeBeforeAnyStepExecutes(
+        string language, bool constrainedAgent, string title, string cause, string action)
     {
         using var locale = new TestCultureScope(language);
         using var context = RunLayoutContext();
         var run = LayoutRun("admission");
-        var route = new ToolRouteFlowStepDefinition { Name = "choose-target", Capability = "dispatch", ToolSet = new("targets", "1.0.0") };
+        FlowStepDefinition step = constrainedAgent
+            ? new AgentFlowStepDefinition
+            {
+                Name = "verify-output",
+                Agent = new("reviewer"),
+                Constraints = [new FlowOutputContractConstraint { Id = "format", Correction = "private-correction" }]
+            }
+            : new ToolRouteFlowStepDefinition { Name = "choose-target", Capability = "dispatch", ToolSet = new("targets", "1.0.0") };
         run = run with
         {
             Status = FlowRunStatus.Failed,
-            Error = new("deferred_flow_execution_unsupported", "private-diagnostic") { Origin = new(run.Id, route.Name) },
-            DefinitionSnapshot = run.DefinitionSnapshot with { Graph = new() { EntryStep = route.Name, Steps = [route] } }
+            Error = new("deferred_flow_execution_unsupported", "private-diagnostic") { Origin = new(run.Id, step.Name) },
+            DefinitionSnapshot = run.DefinitionSnapshot with { Graph = new() { EntryStep = step.Name, Steps = [step] } }
         };
         context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run));
         var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
 
         Assert.Contains(title, cut.Find(".run-error .contract-failure-title").TextContent);
-        Assert.Contains(route.Name, cut.Find(".run-error").TextContent);
+        Assert.Contains(step.Name, cut.Find(".run-error").TextContent);
+        Assert.Contains(cause, cut.Find(".run-error .contract-failure-summary").TextContent);
         Assert.Contains(action, cut.Find(".run-error .contract-failure-advice").TextContent);
+        cut.Find(".run-error .contract-failure-toggle").Click();
+        Assert.DoesNotContain("private-correction", cut.Find(".run-error").TextContent);
         Assert.DoesNotContain("private-diagnostic", cut.Markup);
     }
 
