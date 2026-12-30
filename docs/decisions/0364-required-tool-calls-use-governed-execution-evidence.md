@@ -28,9 +28,21 @@ from the same step. Each required Tool must have a successful invocation.
 
 Before publishing a successful child Run or completing the root assignment,
 the authority checks the completed path against the pinned Flow. It follows
-the graph from the entry step to a successful output, re-evaluating conditions
-and transition priority. The final assignment write checks the same execution
-coordinates and event count to detect concurrent updates.
+the graph from the entry step to a successful output. It re-evaluates
+transformations, routing, conditions and transition priority. A failed
+condition cannot select a boolean branch. A Flow call on the selected path
+must match the registered child for that parent, step and attempt, including
+the child's terminal outcome and output. This check also applies when only
+the child has a required Tool. Dynamic orchestrations with Tool requirements
+must record at least one participating Agent.
+
+An input request can release the assignment while the Flow waits for a
+response. The authority checks the persisted waiting state and the matching
+assignment checkpoint before allowing that release. A later successful
+completion still requires the normal evidence. Failed, cancelled and timed-out
+children retain their failure outcomes without a successful-call check.
+The final assignment write checks the same execution coordinates and event
+count to detect concurrent updates.
 
 When the model proposes a final answer and evidence is missing, the authority
 reserves a correction from the affected Tool's model-correction policy for

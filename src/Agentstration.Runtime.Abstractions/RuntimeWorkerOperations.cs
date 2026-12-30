@@ -197,7 +197,10 @@ public interface IRuntimeWorkerOperationGateway
         string? candidate, JsonElement? session, CancellationToken ct) =>
         throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
 
-    Task ValidateFlowCompletionPathAsync(RuntimeRootFlowExecutionMaterial flow,
+    Task<bool> IsWaitingForInputAsync(ResourceScopeRef scope, string runId, string stateId, CancellationToken cancellationToken)
+        => Task.FromResult(false);
+
+    Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
         IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, CancellationToken cancellationToken) =>
         throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
             "The completed path through the Flow could not be verified.");

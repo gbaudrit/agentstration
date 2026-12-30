@@ -110,7 +110,7 @@ public sealed partial class FlowRunService
                 $"Step '{step.Name}' does not declare an Artifact storage Flow.")
     };
 
-    private static string ChildFlowRunId(FlowRun parent, string stepName, int attempt, int? iteration = null)
+    public static string ChildFlowRunId(FlowRun parent, string stepName, int attempt, int? iteration = null)
     {
         var identity = iteration is null
             ? $"{parent.Scope.ScopeRef.Value}:{parent.Id}:{stepName}:{attempt}"

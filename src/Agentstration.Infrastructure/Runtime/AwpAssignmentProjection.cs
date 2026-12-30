@@ -353,10 +353,10 @@ public sealed class AwpAssignmentProjection(
         CancellationToken cancellationToken)
     {
         if (stored.Value.RootFlowRunId is null || stored.Value.Status.IsTerminal()) return;
-        var statusValue = StringProperty(payload, "status");
-        var timedOut = string.Equals(statusValue, "timedOut", StringComparison.OrdinalIgnoreCase);
-        var cancelled = string.Equals(statusValue, "cancelled", StringComparison.OrdinalIgnoreCase);
-        var failed = timedOut || cancelled || string.Equals(statusValue, "failed", StringComparison.OrdinalIgnoreCase);
+        var failure = RuntimeAssignmentExecutionEvent.ChildFailure(StringProperty(payload, "status"));
+        var timedOut = failure == RuntimeChildFlowFailure.TimedOut;
+        var cancelled = failure == RuntimeChildFlowFailure.Cancelled;
+        var failed = failure is not null;
         var origin = failed ? await ResolveFailureOriginAsync(stored.Value, null, payload, cancellationToken) : null;
         var updated = stored.Value with
         {

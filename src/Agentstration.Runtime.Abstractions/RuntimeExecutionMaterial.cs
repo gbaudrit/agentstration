@@ -156,6 +156,7 @@ public sealed record RuntimeRootFlowExecutionMaterial(
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
         = new Dictionary<string, string>(StringComparer.Ordinal);
+    [JsonIgnore] public bool HasFlowCalls { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<string>> StepRequiredToolCalls { get; init; }
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }

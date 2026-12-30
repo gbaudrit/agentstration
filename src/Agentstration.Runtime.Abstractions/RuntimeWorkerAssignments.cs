@@ -209,8 +209,18 @@ public sealed record RuntimeAssignmentTurn
     public required DateTimeOffset OpenedAt { get; init; }
 }
 
+public enum RuntimeChildFlowFailure { Failed, Cancelled, TimedOut }
+
 public sealed record RuntimeAssignmentExecutionEvent
 {
+    public static RuntimeChildFlowFailure? ChildFailure(string? status) => status?.ToLowerInvariant() switch
+    {
+        "failed" => RuntimeChildFlowFailure.Failed,
+        "cancelled" => RuntimeChildFlowFailure.Cancelled,
+        "timedout" => RuntimeChildFlowFailure.TimedOut,
+        _ => null
+    };
+
     public required Guid EventId { get; init; }
     public required long AttemptEventSequence { get; init; }
     public required DateTimeOffset OccurredAt { get; init; }

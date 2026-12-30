@@ -145,7 +145,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             foreach (var completion in events)
             {
                 if (completion.Kind == "RunCompleted" && owner.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-                    && !IsFailedRun(completion))
+                    && !IsFailedRun(owner.Assignment, completion))
                     await ValidateFlowSuccessAsync(owner.Assignment, completion.RunId, pending, cancellationToken);
                 else
                     await ValidateRequiredToolCallsAsync(owner.Assignment, completion, cancellationToken);
@@ -241,21 +241,33 @@ public sealed partial class RuntimeWorkerExecutionService(
             .Concat(assignment.StepExecutions.Select(step => step.FlowRunId)).Distinct(StringComparer.Ordinal))
         {
             var terminal = assignment.ExecutionEvents.LastOrDefault(value => value.RunId == runId && value.Kind == "RunCompleted");
-            if (terminal is not null && IsFailedRun(terminal)) continue;
+            if (terminal is not null && IsFailedRun(assignment, terminal)) continue;
+            // A durable input request releases this assignment before the workflow has a final result.
+            if (terminal is null && runId == assignment.TargetRunId
+                && assignment.ExecutionEvents.LastOrDefault(value => value.RunId == runId) is
+                    { Kind: "WaitingForInput", Payload: { ValueKind: JsonValueKind.Object } request }
+                && request.TryGetProperty("stateId", out var state) && state.ValueKind == JsonValueKind.String
+                && state.GetString() is { Length: > 0 } stateId
+                && assignment.Checkpoints.Any(checkpoint => checkpoint.CheckpointId == stateId
+                    && checkpoint.CompatibilityKey == assignment.ExecutionMaterialDigest)
+                && await operations.IsWaitingForInputAsync(assignment.ExecutionScopeRef, runId, stateId, cancellationToken))
+                continue;
             await ValidateFlowSuccessAsync(assignment, runId, [], cancellationToken);
         }
     }
 
-    private static bool IsFailedRun(RuntimeAssignmentExecutionEvent completion) =>
+    private static bool IsFailedRun(RuntimeWorkerAssignment assignment, RuntimeAssignmentExecutionEvent completion) =>
         completion.Payload is { ValueKind: JsonValueKind.Object } payload
         && payload.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
-        && string.Equals(status.GetString(), "failed", StringComparison.OrdinalIgnoreCase);
+        && (completion.RunId == assignment.TargetRunId
+            ? string.Equals(status.GetString(), "failed", StringComparison.OrdinalIgnoreCase)
+            : RuntimeAssignmentExecutionEvent.ChildFailure(status.GetString()) is not null);
 
     private async Task ValidateFlowSuccessAsync(RuntimeWorkerAssignment assignment, string runId,
         IReadOnlyList<RuntimeAssignmentExecutionEvent> pending, CancellationToken cancellationToken)
     {
         var flow = await materials.ResolveFlowRunAsync(assignment, runId, cancellationToken);
-        if (flow.StepRequiredToolCalls.Count == 0 && !flow.Agents.Any(agent => agent.ToolCallPolicies?.Values.Contains(true) == true))
+        if (!flow.HasFlowCalls && flow.StepRequiredToolCalls.Count == 0 && !flow.Agents.Any(agent => agent.ToolCallPolicies?.Values.Contains(true) == true))
             return;
 
         var steps = assignment.StepExecutions.Where(step => step.FlowRunId == runId).ToDictionary(step => step.Id);
@@ -267,7 +279,7 @@ public sealed partial class RuntimeWorkerExecutionService(
 
         foreach (var occurrence in steps.Values.Where(step => step.StepType == "agent").GroupBy(step => step.StepDefinitionId))
             await ValidateFlowAgentToolsAsync(assignment, flow, occurrence.Last(), cancellationToken);
-        await operations.ValidateFlowCompletionPathAsync(flow, completed, cancellationToken);
+        await operations.ValidateFlowCompletionPathAsync(assignment, flow, completed, cancellationToken);
     }
 
     private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
