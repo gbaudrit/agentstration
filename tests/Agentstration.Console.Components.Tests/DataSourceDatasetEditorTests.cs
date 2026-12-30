@@ -328,19 +328,31 @@ public sealed partial class DataSourceDatasetEditorTests
         rendered.WaitForElement("[data-resource-section=content]");
         DataSourceScreenTestSupport.Select(rendered, "content");
         const string picker = ".dataset-content-picker select";
-        Assert.AreEqual("true", rendered.WaitForElement(picker).GetAttribute("data-preserve-preview-focus"));
+        rendered.WaitForAssertion(() =>
+        {
+            var select = rendered.Find(picker);
+            Assert.AreEqual("true", select.GetAttribute("data-preserve-preview-focus"));
+            Assert.IsFalse(select.HasAttribute("disabled"));
+        });
         var change = rendered.Find(picker).ChangeAsync(handler.Acquisitions[0].Uid.ToString());
         try
         {
             rendered.WaitForAssertion(() => Assert.IsTrue(rendered.Find(picker).HasAttribute("disabled")));
             DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+            rendered.WaitForAssertion(() =>
+                Assert.AreEqual("page", rendered.Find("[data-resource-section=acquisitions]").GetAttribute("aria-current")));
         }
         finally { pending.SetResult(); }
         await change;
-        Assert.AreEqual("page", rendered.Find("[data-resource-section=acquisitions]").GetAttribute("aria-current"));
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("page", rendered.Find("[data-resource-section=acquisitions]").GetAttribute("aria-current"));
+            Assert.IsFalse(rendered.Find(picker).HasAttribute("disabled"));
+            Assert.Contains("acq-0", rendered.Find("[data-testid=dataset-content]").TextContent);
+        });
         DataSourceScreenTestSupport.Select(rendered, "content");
-        Assert.IsFalse(rendered.Find(picker).HasAttribute("disabled"));
-        Assert.Contains("acq-0", rendered.Find("[data-testid=dataset-content]").TextContent);
+        rendered.WaitForAssertion(() => Assert.Contains("acq-0",
+            rendered.Find(".resource-details-section:not([hidden]) [data-testid=dataset-content]").TextContent));
         Assert.AreEqual(1, handler.ContentReads);
     }
 
