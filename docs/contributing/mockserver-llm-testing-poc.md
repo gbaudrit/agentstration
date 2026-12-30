@@ -48,6 +48,14 @@ AGENTSTRATION_PLAYWRIGHT_NO_BUILD=true scripts/ci/run-mockserver-playwright.sh
 
 Le script réserve le port par publication dynamique, vérifie la disponibilité et arrête le conteneur à la sortie. Le Worker et la Console sont lancés par les fixtures Playwright. Le résultat est vérifié sur l’écran Agent Runner et via le compteur de requêtes MockServer.
 
+### Profil Aspire HTTPS
+
+Le [profil `https-MockServer`](../reference/declarative-bootstrap.md#start-with-aspire-and-mockserver) démarre MockServer 9.4.1 avec une fixture de chat texte et le bootstrap Ollama de développement. `MockServer:Enabled` est désactivé par défaut dans AppHost. Lorsqu’il est activé, Aspire transmet une URL HTTP sur port dynamique aux trois extensions locales. Le tableau de bord utilise HTTPS et le profil isole ses données dans le slot `mockserver`. Foundry garde ses liaisons HTTPS par Model Provider et reste désactivé dans ce profil.
+
+La qualification locale sous Linux a vérifié le tableau de bord en HTTPS avec le certificat de développement, la disponibilité de la Console, puis un Run de `ollama-assistant` dans Chromium. La Console a affiché `Réponse de démonstration MockServer.` et l’état `Succeeded`. `PUT /mockserver/verify` a confirmé exactement un `POST /api/chat` avec le prompt du Run. Les appels AEP aux trois extensions ont vérifié leurs catalogues, le chat texte en JSON et en streaming, ainsi que l’usage JSON de **12 / 7 / 19** tokens. Sur le port du conteneur, `/mockserver/mode` a confirmé `SIMULATE` avec `proxyUnmatchedRequests=false`. Un modèle inconnu a reçu HTTP 404. La fixture de lancement couvre ce démarrage de démonstration. La suite MSTest conserve les scénarios multi-tours et de résilience.
+
+Le même Run a réussi depuis `https-BootstrapOllama` avec `MockServer__Enabled=true` et les trois URL d’inférence d’origine volontairement invalides. Les trois extensions ont démarré, et MockServer a de nouveau enregistré exactement un appel correspondant au prompt. L’activation simultanée de MockServer et de Foundry a échoué dès la configuration de l’AppHost.
+
 ## Architecture effective et herméticité
 
 - **Run Agent et FlowRun** → API Kestrel et SQLite → Worker MAF dans un processus distinct via AWP → résolveur du Model Profile et gateway de l’autorité → extension Ollama réelle via AEP HTTP → OllamaSharp → MockServer.

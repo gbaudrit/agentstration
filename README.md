@@ -253,6 +253,8 @@ Aspire starts Agentstration's local AEP extensions against existing inference se
 
 The optional Hindsight memory extension has a local Aspire profile. Run `dotnet run --project src/Agentstration.AppHost --launch-profile https-Hindsight` to start Hindsight with embedded PostgreSQL and semantic recall. See the [Hindsight development guide](src/extensions/Agentstration.Extensions.Hindsight/README.md) for external PostgreSQL, LLM configuration, and OCI validation.
 
+Run `dotnet run --project src/Agentstration.AppHost --launch-profile https-MockServer` to try the bootstrapped Ollama agent with simulated inference. See the [MockServer launch guide](docs/reference/declarative-bootstrap.md#start-with-aspire-and-mockserver) for AppHost settings and sample models.
+
 ## Build and test
 
 ```powershell

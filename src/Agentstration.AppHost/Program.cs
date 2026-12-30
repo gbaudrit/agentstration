@@ -64,28 +64,11 @@ if (!int.TryParse(builder.Configuration["Agentstration:RuntimeWorkers:Count"] ??
     throw new InvalidOperationException("Agentstration:RuntimeWorkers:Count must be between 1 and 16.");
 }
 
-var ollamaEndpoint = builder.Configuration["Ollama:Endpoint"] ?? "http://localhost:11434";
-if (!Uri.TryCreate(ollamaEndpoint, UriKind.Absolute, out var parsedOllamaEndpoint)
-    || (parsedOllamaEndpoint.Scheme != Uri.UriSchemeHttp && parsedOllamaEndpoint.Scheme != Uri.UriSchemeHttps))
-{
-    throw new InvalidOperationException("Ollama:Endpoint must be an absolute HTTP(S) URL.");
-}
-var llamaCppEndpoint = builder.Configuration["LlamaCpp:Endpoint"] ?? "http://localhost:8080";
-if (!Uri.TryCreate(llamaCppEndpoint, UriKind.Absolute, out var parsedLlamaCppEndpoint)
-    || (parsedLlamaCppEndpoint.Scheme != Uri.UriSchemeHttp && parsedLlamaCppEndpoint.Scheme != Uri.UriSchemeHttps))
-{
-    throw new InvalidOperationException("LlamaCpp:Endpoint must be an absolute HTTP(S) URL.");
-}
-var localAiEndpoint = builder.Configuration["LocalAI:Endpoint"] ?? "http://localhost:8081";
-if (!Uri.TryCreate(localAiEndpoint, UriKind.Absolute, out var parsedLocalAiEndpoint)
-    || (parsedLocalAiEndpoint.Scheme != Uri.UriSchemeHttp && parsedLocalAiEndpoint.Scheme != Uri.UriSchemeHttps))
-{
-    throw new InvalidOperationException("LocalAI:Endpoint must be an absolute HTTP(S) URL.");
-}
 var foundryEnabledSetting = builder.Configuration["Foundry:Enabled"];
 if (foundryEnabledSetting is not null && !bool.TryParse(foundryEnabledSetting, out _))
     throw new InvalidOperationException("Foundry:Enabled must be true or false.");
 var foundryEnabled = bool.TryParse(foundryEnabledSetting, out var configuredFoundryEnabled) && configuredFoundryEnabled;
+var mockServer = builder.AddMockServerIfEnabled(foundryEnabled);
 var openApiEnabledSetting = builder.Configuration["OpenApi:Enabled"];
 if (openApiEnabledSetting is not null && !bool.TryParse(openApiEnabledSetting, out _))
     throw new InvalidOperationException("OpenApi:Enabled must be true or false.");
@@ -168,7 +151,7 @@ var ollamaInferenceTimeout = builder.Configuration["Ollama:Inference:Timeout"];
 var ollamaExtension = builder.AddDotnetProject(
     "ollama-extension", "../extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
-    .WithEnvironment("Ollama__Endpoint", parsedOllamaEndpoint.AbsoluteUri)
+    .WithInferenceEndpoint(builder.Configuration, "Ollama", "http://localhost:11434", mockServer)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
 if (ollamaInferenceTimeout is not null)
@@ -177,15 +160,17 @@ if (ollamaInferenceTimeout is not null)
 var llamaCppExtension = builder.AddDotnetProject(
     "llama-cpp-extension", "../extensions/Agentstration.Extensions.LlamaCpp/Agentstration.Extensions.LlamaCpp.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
-    .WithEnvironment("LlamaCpp__Endpoint", parsedLlamaCppEndpoint.AbsoluteUri)
+    .WithInferenceEndpoint(builder.Configuration, "LlamaCpp", "http://localhost:8080", mockServer)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
 var localAiExtension = builder.AddDotnetProject(
     "localai-extension", "../extensions/Agentstration.Extensions.LocalAI/Agentstration.Extensions.LocalAI.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
-    .WithEnvironment("LocalAI__Endpoint", parsedLocalAiEndpoint.AbsoluteUri)
+    .WithInferenceEndpoint(builder.Configuration, "LocalAI", "http://localhost:8081", mockServer)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
+if (mockServer is not null)
+    localAiExtension.WithEnvironment("LocalAI__ApiKey", "agentstration-public-poc-fixture");
 var gitExtension = builder.AddDotnetProject(
     "git-source-extension", "../extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
