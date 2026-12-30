@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed in [#2730](https://github.com/gbaudrit/agentstration/issues/2730)
+Accepted by the maintainer in [#2730](https://github.com/gbaudrit/agentstration/issues/2730)
 for [#2904](https://github.com/gbaudrit/agentstration/issues/2904).
 This extends the scope of [ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md).
 The baseline is `07465c2d`. Implementation and qualification are pending.
