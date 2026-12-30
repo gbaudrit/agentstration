@@ -16,15 +16,19 @@ public sealed class ResourceManifestCatalog(
         return reader.ReadIndex(index, indexPath, provider);
     }
 
-    public async Task<CatalogResourceManifest> GetAsync(
+    public Task<CatalogResourceManifest> GetAsync(
         ResourceManifestCatalogPin catalog,
         ResourceManifestIdentity identity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        GetAsync(new(catalog.Identity, identity), catalog.IndexDigest, cancellationToken);
+
+    public async Task<CatalogResourceManifest> GetAsync(
+        ResourceCatalogReference reference, string indexDigest, CancellationToken cancellationToken)
     {
         var index = await BrowseAsync(cancellationToken);
-        if (catalog != index.Pin)
+        if (index.Pin.Identity != reference.Catalog || index.Pin.IndexDigest != indexDigest)
             throw ResourceManifestCatalogReader.Invalid("manifest_catalog_pin_mismatch", "The catalog no longer matches the selected index pin.");
-        var entry = index.Entries.SingleOrDefault(entry => entry.Identity == identity)
+        var entry = index.Entries.SingleOrDefault(entry => entry.Identity == reference.Manifest)
             ?? throw ResourceManifestCatalogReader.Invalid("manifest_version_missing", "The exact manifest version and locale are absent from this catalog.");
         var separator = indexPath.LastIndexOf('/');
         var path = separator < 0 ? entry.Path : $"{indexPath[..separator]}/{entry.Path}";

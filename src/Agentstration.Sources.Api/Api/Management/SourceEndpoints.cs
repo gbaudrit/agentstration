@@ -468,8 +468,8 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         IResourceManifestCatalog catalog,
         CancellationToken cancellationToken) =>
         SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.GetAsync(
-            new(new("local", catalogName), indexDigest),
-            new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral"),
+            new(new("local", catalogName), new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral")),
+            indexDigest,
             cancellationToken)));
 
     private static Agentstration.Resources.ResourceScopeRef? Scope(string? value) =>

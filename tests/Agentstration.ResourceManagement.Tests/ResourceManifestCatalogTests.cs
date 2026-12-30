@@ -37,6 +37,37 @@ public sealed class ResourceManifestCatalogTests
     }
 
     [TestMethod]
+    public async Task QualifiedReferenceRejectsWrongProvidersAndCoordinatesBeforeContentRead()
+    {
+        var fixture = new Fixture(new ExampleDefinitionValidator());
+        var token = TestContext.CancellationToken;
+        var index = await fixture.Catalog.BrowseAsync(token);
+        var reference = new ResourceCatalogReference(index.Pin.Identity, Example);
+        foreach (var (candidate, digest, failure) in new[]
+        {
+            (reference with { Catalog = index.Pin.Identity with { Provider = "pack.publisher.example" } }, index.Pin.IndexDigest, "manifest_catalog_pin_mismatch"),
+            (reference with { Catalog = index.Pin.Identity with { Name = "other" } }, index.Pin.IndexDigest, "manifest_catalog_pin_mismatch"),
+            (reference, index.Entries.Single().ContentDigest, "manifest_catalog_pin_mismatch"),
+            (reference with { Manifest = Example with { Kind = "OtherKind" } }, index.Pin.IndexDigest, "manifest_version_missing"),
+            (reference with { Manifest = Example with { Namespace = new("other") } }, index.Pin.IndexDigest, "manifest_version_missing"),
+            (reference with { Manifest = Example with { Name = "other" } }, index.Pin.IndexDigest, "manifest_version_missing"),
+            (reference with { Manifest = Example with { Version = "2.0.1" } }, index.Pin.IndexDigest, "manifest_version_missing"),
+            (reference with { Manifest = Example with { Locale = "fr-FR" } }, index.Pin.IndexDigest, "manifest_version_missing")
+        })
+        {
+            var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(() => fixture.Catalog.GetAsync(candidate, digest, token));
+            Assert.AreEqual(failure, error.Issues.Single().Code);
+        }
+        Assert.IsTrue(fixture.ReadPaths.All(path => path == IndexPath));
+
+        var resolved = await fixture.Catalog.GetAsync(reference, index.Pin.IndexDigest, token);
+        Assert.AreEqual(reference.Catalog, resolved.Catalog.Identity);
+        Assert.AreEqual(reference.Manifest, resolved.Entry.Identity);
+        Assert.AreEqual(index.Entries.Single().ContentDigest, resolved.Entry.ContentDigest);
+        Assert.AreEqual(index.Entries.Single().CanonicalDigest, resolved.Entry.CanonicalDigest);
+    }
+
+    [TestMethod]
     public async Task SameVersionSubstitutionFailsForChangedIndexOrBytes()
     {
         var fixture = new Fixture();

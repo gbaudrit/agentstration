@@ -38,6 +38,8 @@ The index contains at most 256 entries. The index and each manifest are at most 
 
 Use the digest returned by discovery. Requests accept identities and pins. The catalog resolves the file path. The endpoint requires Platform Administrator access and the Source read policy applies to snapshot requests.
 
+In-process readers can pass a `ResourceCatalogReference` and the selected index digest. The reference combines the logical provider and catalog with the exact manifest kind, namespace, name, version and locale. A Source reader also requires the installed Source coordinates, scope, Version UID, Channel and snapshot UID. Both readers return the verified catalog pin, entry and manifest document. Source responses retain the concrete Source provenance separately.
+
 ## Publication lifecycle
 
 A Source refresh verifies the index, manifests and retained snapshot advertisements before advertising a new snapshot. To change a manifest, publish a new version. Historical Source pins continue to select their retained contents. Catalog pins and verified Source trust are separate.

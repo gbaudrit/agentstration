@@ -7,21 +7,30 @@ public sealed class SourceResourceManifestCatalog(
 {
     public string Kind => SourceCatalogKinds.ResourceManifest;
 
-    public async Task<SourceCatalogResourceManifest> GetAsync(
+    public Task<SourceCatalogResourceManifest> GetAsync(
         SourceCatalogContentSelection selection,
         string indexDigest,
         ResourceManifestIdentity identity,
+        CancellationToken cancellationToken) =>
+        GetAsync(selection, new(new(ProviderIdentity(selection.SourcePublisher, selection.SourceName), selection.CatalogName), identity),
+            indexDigest, cancellationToken);
+
+    public async Task<SourceCatalogResourceManifest> GetAsync(
+        SourceCatalogContentSelection selection,
+        ResourceCatalogReference reference,
+        string indexDigest,
         CancellationToken cancellationToken)
     {
         if (selection.CatalogKind != Kind)
             throw new SourceValidationException("source_catalog_kind_mismatch", "The requested catalog is not a resource manifest catalog.");
         await using var content = await resolver.ResolveAsync(selection, cancellationToken);
         var provider = ProviderIdentity(content.Source.Definition.Publisher, content.Source.Name);
-        var pin = new ResourceManifestCatalogPin(new(provider, selection.CatalogName), indexDigest);
-        if (content.Snapshot.Definition.ResourceManifestCatalogs?.Any(index => index.Pin == pin) != true)
+        var pin = new ResourceManifestCatalogPin(reference.Catalog, indexDigest);
+        if (reference.Catalog != new ResourceManifestCatalogIdentity(provider, selection.CatalogName)
+            || content.Snapshot.Definition.ResourceManifestCatalogs?.Any(index => index.Pin == pin) != true)
             throw new SourceValidationException("manifest_catalog_pin_mismatch", "The Source snapshot did not publish the selected manifest catalog pin.");
-        IResourceManifestCatalog catalog = new ResourceManifestCatalog(reader, provider, content.Provenance.CatalogPath, content.ReadBytesAsync);
-        var manifest = await catalog.GetAsync(pin, identity, cancellationToken);
+        var catalog = new ResourceManifestCatalog(reader, provider, content.Provenance.CatalogPath, content.ReadBytesAsync);
+        var manifest = await catalog.GetAsync(reference, indexDigest, cancellationToken);
         return new(content.Provenance, manifest);
     }
 

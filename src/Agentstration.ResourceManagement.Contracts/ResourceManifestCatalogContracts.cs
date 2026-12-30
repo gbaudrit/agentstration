@@ -18,6 +18,9 @@ public sealed record ResourceManifestCatalogIdentity(string Provider, string Nam
 public sealed record ResourceManifestIdentity(
     string Kind, ResourceNamespace Namespace, string Name, string Version, string Locale = "neutral");
 
+/// <summary>Logical coordinates for one exact manifest, independent of its installation or native resource.</summary>
+public sealed record ResourceCatalogReference(ResourceManifestCatalogIdentity Catalog, ResourceManifestIdentity Manifest);
+
 public sealed record ResourceManifestCatalogPin(ResourceManifestCatalogIdentity Identity, string IndexDigest);
 
 [JsonConverter(typeof(JsonStringEnumConverter<ResourceManifestManagementIntent>))]
@@ -57,6 +60,11 @@ public interface IResourceManifestCatalog
         ResourceManifestCatalogPin catalog,
         ResourceManifestIdentity identity,
         CancellationToken cancellationToken);
+
+    /// <summary>Verifies the index and reads only the referenced manifest version and locale.</summary>
+    Task<CatalogResourceManifest> GetAsync(
+        ResourceCatalogReference reference, string indexDigest, CancellationToken cancellationToken) =>
+        GetAsync(new(reference.Catalog, indexDigest), reference.Manifest, cancellationToken);
 }
 
 public sealed record ResourceManifestDefinitionIssue(string Code, string Message);
