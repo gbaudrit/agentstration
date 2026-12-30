@@ -13,19 +13,4 @@
 .conversation-thread > * { min-width: 0; }
 .result-diagnostics-toggle { max-width: 100%; flex-wrap: wrap; }
 
-@media (max-width: 620px) {
-    .interaction-view {
-        box-sizing: border-box;
-        width: 100%;
-        max-width: 100%;
-        min-height: calc(100svh - 94px);
-        padding-bottom: 12rem;
-    }
-
-    .conversation-thread {
-        box-sizing: border-box;
-        min-height: 0;
-        align-content: start;
-        padding: 1rem 1rem 2rem;
-    }
-}
+@media(max-width:620px){.interaction-view{box-sizing:border-box;width:100%;max-width:100%;min-height:calc(100svh - 94px);padding-bottom:12rem}.conversation-thread{box-sizing:border-box;min-height:0;align-content:start;padding:1rem 1rem 2rem}}
