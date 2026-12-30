@@ -11,11 +11,15 @@ namespace Agentstration.Web.Hosting;
 internal sealed record BootstrapLoadedUnit(CatalogResourceManifest Manifest, SourceCatalogProvenance? Source = null);
 
 internal sealed class BootstrapCompositionCatalogReader(
-    LocalCatalogReader local, SourceResourceManifestCatalog sources, DescendantResourceUseAuthorizer scopeAccess)
+    LocalCatalogReader local, SourceResourceManifestCatalog sources, DescendantResourceUseAuthorizer scopeAccess,
+    BootstrapAepCompositionReader? aep = null)
 {
     public async Task<BootstrapLoadedUnit> ReadAsync(
         BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken)
     {
+        if (pin.Aep is not null)
+            return await (aep ?? throw new DeclarativeBootstrapException("AEP unit selection is unavailable."))
+                .ReadUnitAsync(pin, target, cancellationToken);
         if (pin.Source is null)
         {
             var manifest = await local.ReadAsync(new(pin.Reference, new(pin.LocalInstallationUid!.Value), pin.IndexDigest,

@@ -264,13 +264,19 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         if (!string.Equals(version.Digest, profile.Summary.Digest, StringComparison.Ordinal)
             || profile.CompositionRevision is { } revision
             && (version.Composition is { } prior ? prior.CompositionDigest != revision.CompositionDigest
-                : revision.Pack is not null || version.Source != revision.Source))
+                : revision.Pack is not null || revision.Aep is not null || version.Source != revision.Source))
             throw new DeclarativeBootstrapException(
                 $"Bootstrap profile '{profile.Summary.Name}' version '{profile.Summary.Version}' already has different content or pinned origin.");
     }
 
     private static string ProfileId(LoadedBootstrapProfile profile, BootstrapSourceProvenance? source)
     {
+        if (profile.CompositionRevision?.Aep?.Pin is { } aep)
+        {
+            var installation = aep.Catalogue.Installation;
+            return Id("aep", installation.ExtensionId, installation.InstanceId.ToString("N"),
+                installation.Registration.Uid.ToString("N"), aep.Catalogue.Namespace, aep.Name, aep.Locale);
+        }
         if (profile.CompositionRevision?.Pack is { } pack)
         {
             var identity = pack.Selection.Identity;

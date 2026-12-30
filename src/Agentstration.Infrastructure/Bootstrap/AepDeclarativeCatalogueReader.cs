@@ -39,12 +39,19 @@ public sealed class AepDeclarativeCatalogueReader(
 
     public IResourceManifestCatalog OpenManifestCatalogue(AepCatalogueSelection selection) => new ManifestCatalogue(this, selection);
 
-    public Task<AepCatalogueProfile> ReadProfileAsync(AepCatalogueSelection selection, AepCatalogueProfileIdentity profile,
+    public async Task<AepCatalogueProfile> ReadProfileAsync(AepCatalogueSelection selection, AepCatalogueProfileIdentity profile,
+        CancellationToken cancellationToken) =>
+        (await ReadProfileSnapshotAsync(selection, profile, AepDeclarativeCatalogueProtocol.MaximumPublicationBytes, cancellationToken)).Publication;
+
+    internal Task<(AepCatalogueProfile Publication, LoadedBootstrapProfile Native)> ReadProfileSnapshotAsync(
+        AepCatalogueSelection selection, AepCatalogueProfileIdentity profile, long remainingBytes,
         CancellationToken cancellationToken) => ReadSelectionAsync(selection, async (client, catalogue, token) =>
         {
             var pin = catalogue.Profiles.SingleOrDefault(value => value.Name == profile.Name && value.Version == profile.Version
                 && value.Locale == profile.Locale && value.Digest == profile.Digest)
                 ?? throw Failure("aep_profile_unavailable", "The exact Bootstrap profile is unavailable in the pinned AEP catalogue.");
+            if (pin.Files.Sum(file => (long)file.Length) > remainingBytes)
+                throw Failure("aep_profile_budget_exceeded", "The selected AEP Bootstrap profile exceeds the remaining content budget.");
             var files = new List<AepCatalogueProfileFile>(pin.Files.Count);
             var contentByPath = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var file in pin.Files.OrderBy(file => file.Path, StringComparer.Ordinal))
@@ -56,8 +63,8 @@ public sealed class AepDeclarativeCatalogueReader(
             var loaded = BootstrapProfileCatalog.ReadPinnedFiles(pin.Name, contentByPath, token);
             if (loaded.Summary.Version != pin.Version)
                 throw Failure("aep_profile_version_mismatch", "The native Bootstrap descriptor has a different profile version.");
-            return new AepCatalogueProfile(selection, pin, loaded.Summary,
-                loaded.Resources.Select(value => value.Resource).ToArray(), files.AsReadOnly());
+            return (new AepCatalogueProfile(selection, pin, loaded.Summary,
+                loaded.Resources.Select(value => value.Resource).ToArray(), files.AsReadOnly()), loaded);
         }, cancellationToken);
 
     private Task<T> ReadSelectionAsync<T>(AepCatalogueSelection selection,

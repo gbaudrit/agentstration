@@ -18,6 +18,8 @@ public sealed record BootstrapPinnedProfile(string Version, string Digest,
     public BootstrapPackProfilePin? Pack { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepProfilePin? Aep { get; init; }
 }
 
 public sealed record BootstrapPackBuildOrigin(ResourceScopeRef Owner, Guid ProjectUid, Guid BuildUid);
@@ -33,7 +35,11 @@ public enum BootstrapPackDistributionIntent
 public sealed record BootstrapSourceUnitPin(SourceCatalogContentSelection Selection, Guid SourceUid, string SnapshotDigest);
 
 public sealed record BootstrapCatalogUnitPin(ResourceCatalogReference Reference, string IndexDigest, string ContentDigest,
-    string CanonicalDigest, Guid? LocalInstallationUid = null, BootstrapSourceUnitPin? Source = null);
+    string CanonicalDigest, Guid? LocalInstallationUid = null, BootstrapSourceUnitPin? Source = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepCataloguePin? Aep { get; init; }
+}
 
 public sealed record BootstrapProfileUnitRoot(BootstrapCatalogUnitPin Pin, IReadOnlyList<ResourceManifestBindingSelection>? Bindings = null);
 
@@ -56,6 +62,8 @@ public sealed record BootstrapProfileRevisionEvidence(string Profile, string Ver
     public BootstrapPackProfilePin? Pack { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackDistributionIntent? PackIntent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepProfileEvidence? Aep { get; init; }
 }
 
 public sealed record BootstrapCompositionRootEvidence(ScopedResourceAddress Target, string ContentDigest,

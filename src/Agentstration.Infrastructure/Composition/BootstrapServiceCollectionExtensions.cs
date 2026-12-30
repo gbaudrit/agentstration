@@ -27,6 +27,7 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddSingleton<BootstrapExtensionReferenceResolver>();
         services.AddSingleton<IBootstrapExtensionReferenceResolver>(provider => provider.GetRequiredService<BootstrapExtensionReferenceResolver>());
         services.AddScoped<AepDeclarativeCatalogueReader>();
+        services.AddScoped<BootstrapAepCompositionReader>();
         services.AddHttpClient(AepDeclarativeCatalogueReader.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(provider => AepSecureHttpMessageHandler.Create(provider.GetRequiredService<AepTransportSecurityOptions>()));
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapToolContributionResolver>();
@@ -58,7 +59,8 @@ internal static class BootstrapServiceCollectionExtensions
                 provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadAsync,
                 provider.GetRequiredService<ResourceManifestBindingPreparer>(),
                 packReader is null ? null : packReader.ReadAsync,
-                provider.GetRequiredService<BootstrapCompositionDependencyPlanner>());
+                provider.GetRequiredService<BootstrapCompositionDependencyPlanner>(),
+                provider.GetRequiredService<BootstrapAepCompositionReader>());
         });
         services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();

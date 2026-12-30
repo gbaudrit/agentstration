@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceGraph.Contracts;
@@ -45,7 +46,8 @@ internal sealed class BootstrapPinnedDependencyCatalog(
             {
                 var result = await bindings.PrepareForGraphAsync(unit.Manifest, target, null, selections.GetValueOrDefault(pin), this, cancellationToken);
                 var evidence = new BootstrapCompositionRootEvidence(address, pin.ContentDigest, pin, unit.Source,
-                    unit.Source is null ? null : unit.Manifest.Entry.Path, unit.Manifest.Entry.ManagementIntent, result.EvidenceDigest);
+                    unit.Source is null && pin.Aep is null ? null : unit.Manifest.Entry.Path,
+                    unit.Manifest.Entry.ManagementIntent, result.EvidenceDigest);
                 chargeBytes(Encoding.UTF8.GetByteCount(result.Document.Definition.GetRawText()));
                 prepared = new(result.Document, evidence);
                 resolved.Add(address, prepared);
@@ -80,7 +82,8 @@ internal sealed class BootstrapPinnedDependencyCatalog(
                     unit = await loadUnit(pin, target, cancellationToken);
                 }
                 catch (Exception exception) when (exception is AuthorizationDeniedException or ResourceScopeAccessDeniedException
-                    or ResourceValidationException or SourceValidationException)
+                    or ResourceValidationException or SourceValidationException
+                    || pin.Aep is not null && exception is (AepProtocolException or BootstrapDependencyException))
                 {
                     unit = null;
                 }
