@@ -38,7 +38,7 @@ using static Agentstration.TestFixtures.SourceManifestFixtures;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class SourceTests
+public sealed partial class SourceTests
 {
     [TestMethod]
     public async Task ExactDefinitionDigestIsVerifiedForYamlAndUrlImportsWithoutBecomingRequiredAsync()
@@ -351,7 +351,7 @@ public sealed class SourceTests
     }
 
     private static (string Catalog, string Manifest) UnitManifestPublication(string value, bool json = false,
-        string kind = ParameterResourceKinds.Parameter, string valueType = "string")
+        string kind = ParameterResourceKinds.Parameter, string valueType = "string", string version = "1.0.0")
     {
         var manifest = $$$"""
             {"apiVersion":"agentstration.io/v1","kind":"{{{kind}}}","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"{{{valueType}}}","value":"{{{value}}}"}}
@@ -374,7 +374,7 @@ public sealed class SourceTests
                   "definition": {
                     "entries": [{
                       "identity": {
-                        "kind": "{{{kind}}}", "namespace": "default", "name": "caption", "version": "1.0.0", "locale": "fr-FR"
+                        "kind": "{{{kind}}}", "namespace": "default", "name": "caption", "version": "{{{version}}}", "locale": "fr-FR"
                       },
                       "path": "definitions/caption.json",
                       "contentDigest": "{{{contentDigest}}}",
@@ -398,7 +398,7 @@ public sealed class SourceTests
                     kind: {{kind}}
                     namespace: default
                     name: caption
-                    version: '1.0.0'
+                    version: '{{version}}'
                     locale: fr-FR
                   path: definitions/caption.json
                   contentDigest: {{contentDigest}}
@@ -1736,6 +1736,7 @@ public sealed class SourceTests
         public SourceManagementService Service => services.GetRequiredService<SourceManagementService>();
         public CurrentRequestContext Context => services.GetRequiredService<CurrentRequestContext>();
         public IResourceStore Store => services.GetRequiredService<IResourceStore>();
+        public IIdentityStore Identities => services.GetRequiredService<IIdentityStore>();
         public SourceBindingManagementService Bindings => services.GetRequiredService<SourceBindingManagementService>();
         public SourceChannelSnapshotService Snapshots => services.GetRequiredService<SourceChannelSnapshotService>();
         public ISourceChannelSnapshotHistory SnapshotHistory => services.GetRequiredService<ISourceChannelSnapshotHistory>();
