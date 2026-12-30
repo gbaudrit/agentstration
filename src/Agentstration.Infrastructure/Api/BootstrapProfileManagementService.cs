@@ -40,7 +40,8 @@ public sealed partial class BootstrapProfileManagementService(
     ILogger<BootstrapProfileManagementService>? logger = null,
     IBootstrapWorkspaceDestinationService? workspaceDestinations = null,
     Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver? planDependencyReader = null,
-    Agentstration.Flows.Application.FlowService? planFlows = null) : IBootstrapProfileApiService
+    Agentstration.Flows.Application.FlowService? planFlows = null,
+    Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -244,6 +245,8 @@ public sealed partial class BootstrapProfileManagementService(
         {
             using var systemScope = scopes.PushSystem();
             var application = (await store.GetAsync<BootstrapApplicationResource>(new(BootstrapKinds.BootstrapApplication, applicationId), cancellationToken))?.Value;
+            if (application?.Definition.DeclarativeExecution is not null)
+                return await CancelDeclarativeAsync(application, actorPrincipalId, cancellationToken);
             if (application?.Definition.Status != BootstrapApplicationStatus.Running || application.Definition.CancellationRequested) return application;
             return await SaveApplicationAsync(application with
             {
@@ -260,8 +263,8 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (request.Composition is not null)
-            throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
+        if (request.Composition is not null || request.DeclarativePlanOptions is not null)
+            return await StartDeclarativeAsync(request, actorPrincipalId, cancellationToken);
         if (string.IsNullOrWhiteSpace(request.ExpectedDigest) || request.RequestId == Guid.Empty)
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
         var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
@@ -392,8 +395,13 @@ public sealed partial class BootstrapProfileManagementService(
         {
             var applications = await ListApplicationsWithRecoveryAsync(cancellationToken);
             var application = applications.LastOrDefault(value => value.Definition.Status == BootstrapApplicationStatus.Running
-                && value.Definition.Selection is not null);
+                && value.Definition.Selection is not null && CanProcessDeclarativeApplication(value));
             if (application is null) return false;
+            if (application.Definition.DeclarativeExecution is not null)
+            {
+                try { return await ProcessDeclarativeActionAsync(application, cancellationToken); }
+                catch (ResourceConcurrencyException) { return false; }
+            }
             _ = await ExecuteApplicationAsync(application, application.Definition.Selection!, cancellationToken, background: true);
             return true;
         }
@@ -639,7 +647,7 @@ public sealed partial class BootstrapProfileManagementService(
 
     private async Task<BootstrapApplicationResource?> RecoverAsync(BootstrapApplicationResource? application, CancellationToken cancellationToken)
     {
-        if (application?.Definition.Status != BootstrapApplicationStatus.Running
+        if (application?.Definition.Status != BootstrapApplicationStatus.Running || application.Definition.DeclarativeExecution is not null
             || application.Definition.ExecutionOwner == applicationLock.Owner) return application;
         await applicationLock.State.WaitAsync(cancellationToken);
         try

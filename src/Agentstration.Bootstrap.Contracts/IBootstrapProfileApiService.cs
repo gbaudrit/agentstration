@@ -21,6 +21,8 @@ public interface IBootstrapProfileApiService
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetPlanBindingTargetsAsync(BootstrapBindingTargetsRequest request, Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> CancelAsync(string applicationId, Guid actorPrincipalId, CancellationToken cancellationToken);
+    Task<BootstrapApplicationResource?> ResumeDeclarativeAsync(string applicationId, BootstrapDeclarativeResumeRequest request,
+        Guid actorPrincipalId, CancellationToken cancellationToken) => Task.FromResult<BootstrapApplicationResource?>(null);
     Task<BootstrapApplicationResource> StartAsync(ApplyBootstrapProfilesRequest request, Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, Guid actorPrincipalId, CancellationToken cancellationToken);
 }

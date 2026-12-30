@@ -96,6 +96,8 @@ public sealed record BootstrapApplicationProperties
     public BootstrapOperationProgress? Operation { get; init; }
     public string? ExecutionOwner { get; init; }
     public BootstrapProfileSelection? Selection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeclarativeExecution? DeclarativeExecution { get; init; }
     public string? RequestFingerprint { get; init; }
     public IReadOnlyList<Guid> RequestIds { get; init; } = [];
     public IReadOnlyList<BootstrapAppliedResource> Resources { get; init; } = [];

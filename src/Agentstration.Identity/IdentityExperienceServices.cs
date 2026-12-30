@@ -142,7 +142,18 @@ public sealed class IdentityAdministrationService(
     public Task<Workspace> CreateWorkspaceAsync(string name, string displayName, CancellationToken cancellationToken) =>
         CreateWorkspaceAsync(requestContext.Current.TenantId, name, displayName, cancellationToken);
 
-    public async Task<Workspace> CreateWorkspaceAsync(Guid tenantId, string name, string displayName, CancellationToken cancellationToken)
+    public Task<Workspace> CreateWorkspaceAsync(Guid tenantId, string name, string displayName, CancellationToken cancellationToken) =>
+        CreateWorkspaceCoreAsync(tenantId, name, displayName, approvedUid: null, cancellationToken);
+
+    public Task<Workspace> CreateApprovedBootstrapWorkspaceAsync(Guid tenantId, Guid workspaceUid, string name, string displayName,
+        CancellationToken cancellationToken)
+    {
+        if (workspaceUid == Guid.Empty) throw new ArgumentException("An approved Workspace identity is required.", nameof(workspaceUid));
+        return CreateWorkspaceCoreAsync(tenantId, name, displayName, workspaceUid, cancellationToken);
+    }
+
+    private async Task<Workspace> CreateWorkspaceCoreAsync(Guid tenantId, string name, string displayName, Guid? approvedUid,
+        CancellationToken cancellationToken)
     {
         var context = requestContext.Current;
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.WorkspacesWrite, cancellationToken);
@@ -155,10 +166,24 @@ public sealed class IdentityAdministrationService(
             throw new ArgumentException("An active ordinary Tenant is required.", nameof(tenantId));
         name = WorkspaceCreationValidation.NormalizeName(name);
         displayName = WorkspaceCreationValidation.NormalizeDisplayName(displayName);
+        if (approvedUid is { } exactUid)
+        {
+            if (!await store.IsPlatformAdministratorAsync(context.PrincipalId, cancellationToken))
+                throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesWrite);
+            if (await store.GetWorkspaceAsync(tenantId, exactUid, cancellationToken) is { } recorded)
+            {
+                if (recorded.TenantId != tenantId || recorded.Name != name || recorded.DisplayName != displayName
+                    || recorded.Status is not (WorkspaceStatus.Initializing or WorkspaceStatus.Active))
+                    throw new ResourceConcurrencyException("The approved Workspace identity refers to different native state.");
+                if (recorded.Status == WorkspaceStatus.Initializing)
+                    await workspaceProvisioner.ProvisionAsync(recorded, cancellationToken);
+                return recorded with { Status = WorkspaceStatus.Active };
+            }
+        }
         if (await store.FindWorkspaceByNameAsync(tenantId, name, cancellationToken) is not null)
             throw new ResourceConcurrencyException($"Workspace '{name}' already exists in the current tenant.");
         var now = timeProvider.GetUtcNow();
-        var workspace = new Workspace(Guid.NewGuid(), tenantId, name, displayName, WorkspaceStatus.Initializing, now);
+        var workspace = new Workspace(approvedUid ?? Guid.NewGuid(), tenantId, name, displayName, WorkspaceStatus.Initializing, now);
         await store.AddWorkspaceAsync(workspace, cancellationToken);
         if (!await store.IsPlatformAdministratorAsync(context.PrincipalId, cancellationToken))
             await store.AddWorkspaceMembershipAsync(new WorkspaceMembership(Guid.NewGuid(), workspace.Id, context.PrincipalId, MembershipStatus.Active, now), cancellationToken);

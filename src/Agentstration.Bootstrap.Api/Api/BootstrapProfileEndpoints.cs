@@ -88,6 +88,9 @@ public static class BootstrapProfileEndpoints
         group.MapPost("/applications", ApplyAsync);
         group.MapGet("/applications/{applicationId}", GetApplicationAsync);
         group.MapPost("/applications/{applicationId}/cancel", CancelAsync);
+        group.MapPost("/applications/{applicationId}/resume", ResumeDeclarativeAsync)
+            .Produces<BootstrapApplicationResource>(StatusCodes.Status202Accepted).ProducesProblem(400).Produces(404)
+            .WithSummary("Resume safe actions from the same approved declarative application");
         return endpoints;
     }
 
@@ -192,6 +195,15 @@ public static class BootstrapProfileEndpoints
         await ExecuteAsync(async () =>
         {
             var application = await service.CancelAsync(applicationId, requestContext.Current.PrincipalId, cancellationToken);
+            return application is null ? Results.NotFound() : Results.Accepted($"/api/bootstrap/applications/{applicationId}", application);
+        });
+
+    private static async Task<IResult> ResumeDeclarativeAsync(string applicationId, BootstrapDeclarativeResumeRequest request,
+        IBootstrapProfileApiService service, ICurrentRequestContext requestContext, CancellationToken cancellationToken) =>
+        await ExecuteAsync(async () =>
+        {
+            var application = await service.ResumeDeclarativeAsync(applicationId, request,
+                requestContext.Current.PrincipalId, cancellationToken);
             return application is null ? Results.NotFound() : Results.Accepted($"/api/bootstrap/applications/{applicationId}", application);
         });
 

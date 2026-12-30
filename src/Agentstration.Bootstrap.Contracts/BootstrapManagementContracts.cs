@@ -161,6 +161,8 @@ public sealed record ApplyBootstrapProfilesRequest(
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapVersionedComposition? Composition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeclarativePlanOptions? DeclarativePlanOptions { get; init; }
 }
 
 public sealed record BootstrapExecutionProgress(
