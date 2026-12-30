@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Infrastructure" />
+    <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <ProjectReference Include="../Agentstration.Functions/Agentstration.Functions.csproj" />
     <ProjectReference Include="../Agentstration.SystemGraph.Contracts/Agentstration.SystemGraph.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.Flows/Agentstration.Flows.csproj" />
