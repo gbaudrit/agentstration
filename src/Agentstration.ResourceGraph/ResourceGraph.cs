@@ -115,10 +115,11 @@ public sealed partial class ResourceGraph
                         if (!MatchesEvidence(reference, target.Evidence)) { AddIssue("reference-pin-mismatch"); continue; }
                         if (DeclarationMismatch(target, requirement, reference) is { } mismatch) { AddIssue(mismatch); continue; }
                         if (reference.Output is { } output)
-                            result.Add(new(node.Address, requirement.Name, OutputId(target.Id, output), ResourceGraphBindingState.DeferredOutput, requirement.OrdersApplication));
+                            result.Add(new(node.Address, requirement.Name, OutputId(target.Id, output), ResourceGraphBindingState.DeferredOutput, requirement.OrdersApplication)
+                            { TargetAddress = closure is null ? null : target.Address });
                         else result.Add(new(node.Address, requirement.Name, target.Id,
                             target.Evidence is null ? ResourceGraphBindingState.Declared : ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
-                        { Evidence = closure is null ? null : target.Evidence });
+                        { Evidence = closure is null ? null : target.Evidence, TargetAddress = closure is null ? null : target.Address });
                         continue;
                     }
                     // Output promises always need their producer declaration, not a same-name resource join.
@@ -138,7 +139,7 @@ public sealed partial class ResourceGraph
                     else if (reference.Version is { } selected && found.Evidence.Version != selected && !found.Publications.Contains(selected, StringComparer.Ordinal))
                         AddIssue("publication-unavailable");
                     else result.Add(new(node.Address, requirement.Name, Id(found.Address), ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
-                    { Evidence = closure is null ? null : found.Evidence });
+                    { Evidence = closure is null ? null : found.Evidence, TargetAddress = closure is null ? null : found.Address });
                 }
 
                 void AddIssue(string code) => errors.Add(new(node.Address, requirement.Name, requirement.Description,

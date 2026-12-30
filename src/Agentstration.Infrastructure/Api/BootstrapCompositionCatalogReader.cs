@@ -14,16 +14,25 @@ internal sealed class BootstrapCompositionCatalogReader(
     LocalCatalogReader local, SourceResourceManifestCatalog sources, DescendantResourceUseAuthorizer scopeAccess,
     BootstrapAepCompositionReader? aep = null)
 {
-    public async Task<BootstrapLoadedUnit> ReadAsync(
-        BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken)
+    public Task<BootstrapLoadedUnit> ReadAsync(BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken) =>
+        ReadAsync(pin, target, prospectiveWorkspace: false, cancellationToken);
+
+    public Task<BootstrapLoadedUnit> ReadForWorkspacePlanAsync(BootstrapCatalogUnitPin pin, ResourceScopeRef tenant,
+        CancellationToken cancellationToken) => ReadAsync(pin, tenant, prospectiveWorkspace: true, cancellationToken);
+
+    private async Task<BootstrapLoadedUnit> ReadAsync(BootstrapCatalogUnitPin pin, ResourceScopeRef target,
+        bool prospectiveWorkspace, CancellationToken cancellationToken)
     {
         if (pin.Aep is not null)
             return await (aep ?? throw new DeclarativeBootstrapException("AEP unit selection is unavailable."))
                 .ReadUnitAsync(pin, target, cancellationToken);
         if (pin.Source is null)
         {
-            var manifest = await local.ReadAsync(new(pin.Reference, new(pin.LocalInstallationUid!.Value), pin.IndexDigest,
-                pin.ContentDigest, pin.CanonicalDigest), pin.Reference.Manifest.Kind, cancellationToken);
+            var selector = new LocalResourceCatalogSelector(pin.Reference, new(pin.LocalInstallationUid!.Value), pin.IndexDigest,
+                pin.ContentDigest, pin.CanonicalDigest);
+            var manifest = prospectiveWorkspace
+                ? await local.ReadForWorkspacePlanAsync(selector, pin.Reference.Manifest.Kind, target, cancellationToken)
+                : await local.ReadAsync(selector, pin.Reference.Manifest.Kind, cancellationToken);
             return new(manifest);
         }
 

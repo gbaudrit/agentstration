@@ -46,6 +46,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<LocalCatalogReader>();
         services.AddScoped<BootstrapCompositionCatalogReader>();
         services.AddScoped<BootstrapExistingDependencyResolver>();
+        services.AddScoped<Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver>(provider =>
+            provider.GetRequiredService<BootstrapExistingDependencyResolver>());
         services.AddScoped<BootstrapCompositionDependencyPlanner>();
         services.AddScoped(provider =>
         {
@@ -60,7 +62,8 @@ internal static class BootstrapServiceCollectionExtensions
                 provider.GetRequiredService<ResourceManifestBindingPreparer>(),
                 packReader is null ? null : packReader.ReadAsync,
                 provider.GetRequiredService<BootstrapCompositionDependencyPlanner>(),
-                provider.GetRequiredService<BootstrapAepCompositionReader>());
+                aepReader: provider.GetRequiredService<BootstrapAepCompositionReader>(),
+                loadProspectiveUnit: provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadForWorkspacePlanAsync);
         });
         services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();

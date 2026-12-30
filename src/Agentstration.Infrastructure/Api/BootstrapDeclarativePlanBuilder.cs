@@ -16,12 +16,12 @@ internal static class BootstrapDeclarativePlanBuilder
 
     public static BootstrapDeclarativePlan Build(Guid actor, BootstrapDeclarativePlanOptions options, BootstrapDeclarativePlanTarget target,
         string? activeVariant, IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
-        IReadOnlyList<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken)
+        IReadOnlyList<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, string? nativeEvidenceDigest = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(target);
-        if (actor == Guid.Empty || !Enum.IsDefined(options.Mode) || !Enum.IsDefined(target.Scope)
-            || options.MaximumEffects is < 0 or > MaximumPermittedEffects || actions.Count > MaximumActions
+        ValidateOptions(options);
+        if (actor == Guid.Empty || !Enum.IsDefined(target.Scope) || actions.Count > MaximumActions
             || !ValidTarget(options, target))
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
         if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
@@ -51,15 +51,21 @@ internal static class BootstrapDeclarativePlanBuilder
         var fingerprint = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new
         {
             Format, ActorPrincipalId = actor, options.Mode, Target = target, Variant = activeVariant, options.MaximumEffects,
-            Profiles = profilePins, Actions = ordered, Issues = orderedIssues
+            Profiles = profilePins, Actions = ordered, Issues = orderedIssues, NativeEvidenceDigest = nativeEvidenceDigest
         }, Json));
-        return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues);
+        return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues, nativeEvidenceDigest);
+    }
+
+    internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
+    {
+        if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects)
+            throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
     }
 
     public static void RequireApplicable(BootstrapDeclarativePlan plan, string expectedFingerprint, Guid actor)
     {
         if (actor == Guid.Empty || plan.ActorPrincipalId != actor)
-            throw new AuthorizationDeniedException("bootstrap/approve");
+            throw new AuthorizationDeniedException("platform/admin");
         if (!string.Equals(expectedFingerprint, plan.Fingerprint, StringComparison.Ordinal))
             throw new DeclarativeBootstrapException("bootstrap_plan_approval_stale");
         if (!plan.CanApprove)

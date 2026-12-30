@@ -3,6 +3,8 @@ using Agentstration.Sources;
 
 namespace Agentstration.Web.Hosting;
 
+internal sealed record BootstrapProspectiveRoot(BootstrapResourceDocument Document, BootstrapSymbolicPublication Publication, string? Profile);
+
 internal sealed class LoadedBootstrapSelection(
     IReadOnlyList<LoadedBootstrapProfile> profiles,
     BootstrapSourceProvenance? sourceProvenance = null,
@@ -13,6 +15,9 @@ internal sealed class LoadedBootstrapSelection(
     public BootstrapSourceProvenance? SourceProvenance { get; } = sourceProvenance;
     public BootstrapProfileScope? CompositionScope { get; init; }
     public BootstrapCompositionEvidence? Composition { get; init; }
+    public IReadOnlyList<BootstrapProspectiveRoot> ProspectiveRoots { get; init; } = [];
+    public Func<Agentstration.Resources.ResourceAddress, CancellationToken, Task<IReadOnlyList<BootstrapProspectiveRoot>>>? ReadProspectiveCandidates { get; init; }
+    public IReadOnlyDictionary<Agentstration.Resources.ScopedResourceAddress, BootstrapResolvedDependency>? DependencyDocuments { get; init; }
 
     public async ValueTask DisposeAsync()
     {

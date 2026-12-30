@@ -62,7 +62,7 @@ internal static class BootstrapVariantSelection
     }
 
     public static IReadOnlyList<BootstrapProfileUnitRoot> UnitRoots(LoadedBootstrapProfile profile) =>
-        [.. profile.Summary.UnitRoots ?? [], .. profile.SelectedVariant?.UnitRoots ?? []];
+        [.. profile.CompositionRevision?.UnitRoots ?? profile.Summary.UnitRoots ?? [], .. profile.SelectedVariant?.UnitRoots ?? []];
 
     public static string? Active(IEnumerable<LoadedBootstrapProfile> profiles) =>
         profiles.Select(profile => profile.SelectedVariant?.Name).FirstOrDefault(name => name is not null);

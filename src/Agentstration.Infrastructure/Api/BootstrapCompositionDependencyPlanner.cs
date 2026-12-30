@@ -7,6 +7,7 @@ using Agentstration.Knowledge;
 using Agentstration.Models;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -24,6 +25,9 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
         new SchemaResourceGraphFamily(), new StorageResourceGraphFamily(), new SecretDependencies(), new FlowDependencies(),
         new Leaf("Parameter"), new Leaf("Vault"), new Leaf(RuntimeProfileResourceKinds.RuntimeProfile)
     ];
+
+    internal static ResourceGraphDescription? Describe(BootstrapResourceDocument document) =>
+        Families.SingleOrDefault(family => family.Kind == document.Kind)?.Describe(document.Definition);
 
     public async Task<BootstrapCompositionDependencyEvidence> ResolveAsync(ResourceScopeRef target,
         IReadOnlyList<LoadedBootstrapProfile> profiles, BootstrapPinnedDependencyCatalog catalogue, CancellationToken cancellationToken)
@@ -43,7 +47,8 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
                 .Select(node => catalogue.Resolved[node.Address].Evidence).ToArray(),
             plan.Validation.Bindings.Select(binding => new BootstrapCompositionDependencyEdge(binding.Source, binding.Requirement,
                 binding.TargetId, binding.State.ToString(), binding.OrdersApplication,
-                binding.Evidence is { } revision ? new(revision.Uid, revision.Generation, revision.ETag, revision.Version) : null)).ToArray(),
+                binding.Evidence is { } revision ? new(revision.Uid, revision.Generation, revision.ETag, revision.Version) : null)
+            { TargetAddress = binding.TargetAddress }).ToArray(),
             plan.Validation.Issues.Select(issue => new BootstrapCompositionDependencyIssue(issue.Resource, issue.Requirement, issue.SourceField,
                 issue.ExpectedKind, issue.Code)).ToArray(), plan.Dependencies.Cycles);
     }

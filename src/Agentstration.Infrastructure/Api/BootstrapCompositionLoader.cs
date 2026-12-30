@@ -22,6 +22,7 @@ public sealed class BootstrapCompositionLoader
     private readonly Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack;
     private readonly BootstrapCompositionDependencyPlanner? dependencies;
     private readonly BootstrapAepCompositionReader? aepReader;
+    private readonly Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>>? loadProspectiveUnit;
 
     internal BootstrapCompositionLoader(BootstrapProfileCatalog catalog,
         Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource,
@@ -29,7 +30,8 @@ public sealed class BootstrapCompositionLoader
         ResourceManifestBindingPreparer bindings,
         Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack = null,
         BootstrapCompositionDependencyPlanner? dependencies = null,
-        BootstrapAepCompositionReader? aepReader = null)
+        BootstrapAepCompositionReader? aepReader = null,
+        Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>>? loadProspectiveUnit = null)
     {
         this.catalog = catalog;
         this.loadSource = loadSource;
@@ -38,17 +40,14 @@ public sealed class BootstrapCompositionLoader
         this.loadPack = loadPack;
         this.dependencies = dependencies;
         this.aepReader = aepReader;
+        this.loadProspectiveUnit = loadProspectiveUnit;
     }
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
         BootstrapVersionedComposition composition, BootstrapApplicationTarget? target, CancellationToken cancellationToken,
         bool prepareResources = true, string? variant = null)
     {
-        if (composition.Format != BootstrapCompositionContract.Format || !Enum.IsDefined(composition.Scope)
-            || composition.Profiles is null || composition.UnitRoots is null
-            || composition.Profiles.Count > catalog.MaximumSelectedProfiles || composition.UnitRoots.Count > MaximumDeclarations
-            || composition.Profiles.Count == 0 && composition.UnitRoots.Count == 0)
-            throw Invalid("Choose a supported composition format and a bounded ordered set of profile revisions or unit roots.");
+        ValidateComposition(composition);
         var targetScope = composition.Scope switch
         {
             BootstrapProfileScope.Instance when target is null => ResourceScopeRef.Instance,
@@ -58,10 +57,34 @@ public sealed class BootstrapCompositionLoader
                 && owner != Guid.Empty && workspace != Guid.Empty => ResourceScopeRef.Workspace(workspace),
             _ => throw Invalid("The composition requires a concrete target matching its scope.")
         };
+        return await LoadWithScopeAsync(composition, targetScope, prepareResources, prospective: false, variant, cancellationToken);
+    }
+
+    internal Task<LoadedBootstrapSelection> InspectWorkspacePlanAsync(BootstrapVersionedComposition composition,
+        ResourceScopeRef tenant, string? variant, CancellationToken cancellationToken)
+    {
+        ValidateComposition(composition);
+        if (composition.Scope != BootstrapProfileScope.Workspace || tenant == default || tenant.Kind != ResourceScopeKind.Tenant)
+            throw Invalid("A future Workspace plan requires its exact authorized Tenant.");
+        return LoadWithScopeAsync(composition, tenant, prepareResources: false, prospective: true, variant, cancellationToken);
+    }
+
+    private void ValidateComposition(BootstrapVersionedComposition composition)
+    {
+        if (composition.Format != BootstrapCompositionContract.Format || !Enum.IsDefined(composition.Scope)
+            || composition.Profiles is null || composition.UnitRoots is null
+            || composition.Profiles.Count > catalog.MaximumSelectedProfiles || composition.UnitRoots.Count > MaximumDeclarations
+            || composition.Profiles.Count == 0 && composition.UnitRoots.Count == 0)
+            throw Invalid("Choose a supported composition format and a bounded ordered set of profile revisions or unit roots.");
+    }
+
+    private async Task<LoadedBootstrapSelection> LoadWithScopeAsync(BootstrapVersionedComposition composition, ResourceScopeRef targetScope,
+        bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken)
+    {
         var retained = new List<LoadedBootstrapSelection>();
         try
         {
-            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, variant, cancellationToken);
+            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, prospective, variant, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -82,12 +105,12 @@ public sealed class BootstrapCompositionLoader
 
     private async Task<LoadedBootstrapSelection> LoadCoreAsync(
         BootstrapVersionedComposition composition, ResourceScopeRef target,
-        List<LoadedBootstrapSelection> retained, bool prepareResources, string? variant, CancellationToken cancellationToken)
+        List<LoadedBootstrapSelection> retained, bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken)
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var candidates = composition.DependencyCandidates;
-        if (candidates is { } && !prepareResources)
+        if (candidates is { } && !prepareResources && !prospective)
             throw Invalid("Version registration cannot declare additional dependency candidates.");
         var declared = composition.UnitRoots.Count + (candidates?.Count ?? 0);
         CheckBudget(declared, 0);
@@ -101,7 +124,7 @@ public sealed class BootstrapCompositionLoader
                 throw Invalid("Each profile requires one exact Local, Source, Pack or enrolled AEP selection, a version and a content digest.");
             if (pin.Aep is { } aepPin && (!BootstrapAepCompositionReader.IsValid(aepPin) || aepPin.Version != pin.Version))
                 throw Invalid("An AEP profile requires an exact installation, catalogue release, profile version, locale and digest.");
-            if (pin.Aep is not null && !prepareResources)
+            if (pin.Aep is not null && !prepareResources && !prospective)
                 throw Invalid("AEP profiles are available through composition preview.");
             LoadedBootstrapProfile profile;
             BootstrapSourceProvenance? origin = null;
@@ -141,11 +164,25 @@ public sealed class BootstrapCompositionLoader
                     : Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Pack = pin.Pack, PackIntent = packIntent });
             var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest,
                 revisionDigest, origin, unitRoots) { Pack = pin.Pack, PackIntent = packIntent, Aep = aep };
-            profiles.Add(profile with { CompositionRevision = revision, VariantOverride = pin.Variant });
+            profiles.Add(profile with
+            {
+                CompositionRevision = revision,
+                VariantOverride = pin.Variant,
+                AepIndexDigest = aepIndexDigest
+            });
         }
 
-        if (prepareResources)
+        if (prepareResources || prospective)
             profiles = BootstrapVariantSelection.Select(profiles, variant, out _).ToList();
+        for (var index = 0; index < profiles.Count; index++)
+        {
+            var profile = profiles[index];
+            if (profile.CompositionRevision?.Aep is not { } aep || profile.SelectedVariant is not { UnitRoots: { Count: > 0 } roots } active)
+                continue;
+            var exact = BootstrapAepCompositionReader.ResolveProfileUnitRoots(roots, aep.Pin.Catalogue,
+                profile.AepIndexDigest, composition.UnitRoots);
+            profiles[index] = profile with { SelectedVariant = active with { UnitRoots = exact } };
+        }
         var profileUnits = profiles.SelectMany(BootstrapVariantSelection.UnitRoots).ToArray();
         foreach (var root in profileUnits)
             if (root is null) throw Invalid("A profile unit root requires an exact catalogue pin.");
@@ -154,6 +191,54 @@ public sealed class BootstrapCompositionLoader
         foreach (var pin in selectablePins) ValidatePin(pin);
         var selected = ReadSelections(composition.Selections, selectablePins);
         var overrides = MergeOverrides(profileUnits);
+        if (prospective)
+        {
+            var inspected = new List<BootstrapProspectiveRoot>();
+            var verified = new Dictionary<BootstrapCatalogUnitPin, BootstrapProspectiveRoot>();
+            var eligible = (candidates ?? []).Distinct().ToLookup(pin => new ResourceAddress(pin.Reference.Manifest.Namespace,
+                pin.Reference.Manifest.Kind, pin.Reference.Manifest.Name));
+            foreach (var profile in profiles)
+                foreach (var source in profile.Resources)
+                    inspected.Add(new(source.Resource, new(Digest(source.Resource), null, null, null), profile.Summary.Name));
+            foreach (var pin in allPins.Distinct())
+                inspected.Add(await InspectAsync(pin, cancellationToken));
+            return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())
+            {
+                ProspectiveRoots = inspected.AsReadOnly(),
+                ReadProspectiveCandidates = ReadEligibleAsync
+            };
+
+            async Task<BootstrapProspectiveRoot> InspectAsync(BootstrapCatalogUnitPin pin, CancellationToken token)
+            {
+                if (verified.TryGetValue(pin, out var cached)) return cached;
+                var unit = await ReadPinnedUnitAsync(pin, target, token, prospective: true);
+                var prepared = bindings.PrepareSymbolic(unit.Manifest, overrides.GetValueOrDefault(pin), selected.GetValueOrDefault(pin));
+                length += Math.Max(Encoding.UTF8.GetByteCount(unit.Manifest.Manifest.GetRawText()),
+                    Encoding.UTF8.GetByteCount(prepared.Document.Definition.GetRawText()));
+                CheckBudget(declared, length);
+                var root = new BootstrapProspectiveRoot(prepared.Document, new(pin.ContentDigest, pin, unit.Source, prepared.EvidenceDigest,
+                    unit.Manifest.Entry.ManagementIntent), null);
+                verified.Add(pin, root);
+                return root;
+            }
+
+            async Task<IReadOnlyList<BootstrapProspectiveRoot>> ReadEligibleAsync(ResourceAddress address, CancellationToken token)
+            {
+                var result = new List<BootstrapProspectiveRoot>();
+                foreach (var pin in eligible[address])
+                {
+                    token.ThrowIfCancellationRequested();
+                    try { result.Add(await InspectAsync(pin, token)); }
+                    catch (Exception exception) when (exception is Agentstration.Identity.Contracts.AuthorizationDeniedException
+                        or ResourceScopeAccessDeniedException or ResourceValidationException or SourceValidationException)
+                    {
+                        // Denied and missing publications cannot be used to expand a prospective target.
+                    }
+                    if (result.Count > 1) break;
+                }
+                return result;
+            }
+        }
         if (!prepareResources)
         {
             if (allPins.Any(pin => pin.Aep is not null))
@@ -255,14 +340,16 @@ public sealed class BootstrapCompositionLoader
         return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())
         {
             CompositionScope = composition.Scope,
-            Composition = new(composition.Format, digest, revisions, roots.AsReadOnly()) { Dependencies = dependencyEvidence }
+            Composition = new(composition.Format, digest, revisions, roots.AsReadOnly()) { Dependencies = dependencyEvidence },
+            DependencyDocuments = dependencyCatalog?.Resolved
         };
     }
 
     private async Task<BootstrapLoadedUnit> ReadPinnedUnitAsync(
-        BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken)
+        BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken, bool prospective = false)
     {
-        var loaded = await loadUnit(pin, target, cancellationToken);
+        var read = prospective ? loadProspectiveUnit ?? throw Invalid("Prospective catalogue reads are unavailable.") : loadUnit;
+        var loaded = await read(pin, target, cancellationToken);
         var manifest = loaded.Manifest;
         if (manifest.Catalog != new ResourceManifestCatalogPin(pin.Reference.Catalog, pin.IndexDigest)
             || manifest.Entry.Identity != pin.Reference.Manifest || manifest.Entry.ContentDigest != pin.ContentDigest

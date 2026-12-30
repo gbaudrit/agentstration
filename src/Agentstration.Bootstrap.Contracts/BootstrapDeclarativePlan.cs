@@ -1,5 +1,7 @@
 using System.Text.Json.Serialization;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Sources.Contracts;
 
 namespace Agentstration.Bootstrap.Contracts;
 
@@ -10,7 +12,7 @@ public enum BootstrapDeclarativeSelectionMode
     [JsonStringEnumMemberName("dependenciesOnly")] DependenciesOnly
 }
 
-public sealed record BootstrapProspectiveWorkspace(Guid TenantId, string Name);
+public sealed record BootstrapProspectiveWorkspace(Guid TenantId, string Name, string? DisplayName = null);
 
 public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode Mode,
     int MaximumEffects, BootstrapProspectiveWorkspace? PlannedWorkspace = null);
@@ -32,14 +34,20 @@ public enum BootstrapDeclarativeActionKind
 public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarativeActionKind Kind,
     ResourceAddress? Resource, ResourceScopeRef? Owner, BootstrapCompositionRootEvidence? Manifest,
     BootstrapCompositionDependencyRevision? ExpectedRevision, ResourceGovernance? ExpectedGovernance,
-    IReadOnlyList<string> DependsOn, IReadOnlyList<string> Reasons, bool Deferred = false);
+    IReadOnlyList<string> DependsOn, IReadOnlyList<string> Reasons, bool Deferred = false)
+{
+    public BootstrapSymbolicPublication? UnboundPublication { get; init; }
+}
+
+public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,
+    SourceCatalogProvenance? Source, string? BindingDigest, ResourceManifestManagementIntent? ManagementIntent = null);
 
 public sealed record BootstrapDeclarativePlanIssue(string Code, string? ActionId = null, bool BlocksApproval = true);
 
 public sealed record BootstrapDeclarativePlan(string Format, string Fingerprint, Guid ActorPrincipalId,
     BootstrapDeclarativeSelectionMode Mode, BootstrapDeclarativePlanTarget Target, string? Variant, int MaximumEffects,
     IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapDeclarativePlanAction> Actions,
-    IReadOnlyList<BootstrapDeclarativePlanIssue> Issues)
+    IReadOnlyList<BootstrapDeclarativePlanIssue> Issues, string? NativeEvidenceDigest = null)
 {
     public bool CanApprove => Issues.All(issue => !issue.BlocksApproval);
 }

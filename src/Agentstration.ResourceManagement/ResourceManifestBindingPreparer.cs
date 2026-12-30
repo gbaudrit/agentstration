@@ -31,6 +31,8 @@ public sealed record PreparedResourceManifestBindings(
     BootstrapResourceDocument Document, ScopedResourceAddress Target,
     IReadOnlyList<ResourceManifestBindingEvidence> Bindings, string EvidenceDigest);
 
+public sealed record PreparedSymbolicManifestBindings(BootstrapResourceDocument Document, string EvidenceDigest);
+
 /// <summary>Prepares a verified unit for native validation without updating its catalog proof or applying effects.</summary>
 public sealed class ResourceManifestBindingPreparer(
     ResourceManifestCatalogReader reader, IResourceManifestBindingReferenceResolver? references = null)
@@ -54,6 +56,26 @@ public sealed class ResourceManifestBindingPreparer(
         return PrepareAsync(manifest, target, profileOverrides, operatorSelections, declarations, cancellationToken);
     }
 
+    /// <summary>Validates authored choices and emits references without resolving a physical destination or native identity.</summary>
+    public PreparedSymbolicManifestBindings PrepareSymbolic(CatalogResourceManifest manifest,
+        IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
+        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections)
+    {
+        var resource = reader.ReadForPreparation(manifest, out var uses);
+        var chosen = Choose(uses, profileOverrides, operatorSelections);
+        var values = chosen.ToDictionary(pair => pair.Slot.Name, pair => pair.Value, StringComparer.Ordinal);
+        var replacements = new Dictionary<string, JsonElement?>(StringComparer.Ordinal);
+        foreach (var use in uses)
+        {
+            var value = values[use.Slot.Name];
+            replacements.Add(use.Path, value?.Reference is { } reference ? NativeReference(resource.Kind, use, reference) : value?.Literal);
+        }
+        resource = ApplyBindings(resource, replacements);
+        var digest = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(
+            new { Format = EvidenceFormat, SymbolicTarget = true, Choices = chosen.Select(pair => new { pair.Slot.Name, pair.Slot.Kind, pair.Value }).ToArray() }, Json));
+        return new(resource, digest);
+    }
+
     private async Task<PreparedResourceManifestBindings> PrepareAsync(CatalogResourceManifest manifest, ResourceScopeRef target,
         IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
         IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections,
@@ -64,18 +86,7 @@ public sealed class ResourceManifestBindingPreparer(
             throw Invalid("manifest_binding_target_required", "Binding preparation requires an exact target scope.");
         var resource = reader.ReadForPreparation(manifest, out var uses);
         var consumer = new ScopedResourceAddress(target, resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name);
-        var slots = uses.Select(use => use.Slot).DistinctBy(slot => slot.Name, StringComparer.Ordinal)
-            .ToDictionary(slot => slot.Name, StringComparer.Ordinal);
-        var profiles = IndexSelections(slots, profileOverrides);
-        var selections = IndexSelections(slots, operatorSelections);
-        var chosen = new List<(ResourceManifestBindingSlot Slot, ResourceManifestBindingValue? Value)>();
-        foreach (var slot in slots.Values.OrderBy(slot => slot.Name, StringComparer.Ordinal))
-        {
-            var value = selections.GetValueOrDefault(slot.Name) ?? profiles.GetValueOrDefault(slot.Name) ?? slot.Default;
-            if (value is null && slot.Required)
-                throw Invalid("manifest_binding_required", $"Binding '{slot.Name}' requires a selection.");
-            chosen.Add((slot, value));
-        }
+        var chosen = Choose(uses, profileOverrides, operatorSelections);
 
         var evidence = new List<ResourceManifestBindingEvidence>();
         var replacements = new Dictionary<string, JsonElement?>(StringComparer.Ordinal);
@@ -98,6 +109,35 @@ public sealed class ResourceManifestBindingPreparer(
                     evidence.Add(new(slot.Name, slot.Kind, literal.Clone()));
             }
         }
+        resource = ApplyBindings(resource, replacements);
+
+        var digest = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(
+            new { Format = EvidenceFormat, Target = consumer, Bindings = evidence }, Json));
+        return new(resource, consumer, evidence.AsReadOnly(), digest);
+    }
+
+    private static IReadOnlyList<(ResourceManifestBindingSlot Slot, ResourceManifestBindingValue? Value)> Choose(
+        IReadOnlyList<ResourceManifestBindingUse> uses, IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
+        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections)
+    {
+        var slots = uses.Select(use => use.Slot).DistinctBy(slot => slot.Name, StringComparer.Ordinal)
+            .ToDictionary(slot => slot.Name, StringComparer.Ordinal);
+        var profiles = IndexSelections(slots, profileOverrides);
+        var selections = IndexSelections(slots, operatorSelections);
+        var chosen = new List<(ResourceManifestBindingSlot Slot, ResourceManifestBindingValue? Value)>();
+        foreach (var slot in slots.Values.OrderBy(slot => slot.Name, StringComparer.Ordinal))
+        {
+            var value = selections.GetValueOrDefault(slot.Name) ?? profiles.GetValueOrDefault(slot.Name) ?? slot.Default;
+            if (value is null && slot.Required)
+                throw Invalid("manifest_binding_required", $"Binding '{slot.Name}' requires a selection.");
+            chosen.Add((slot, value));
+        }
+
+        return chosen;
+    }
+
+    private BootstrapResourceDocument ApplyBindings(BootstrapResourceDocument resource, IReadOnlyDictionary<string, JsonElement?> replacements)
+    {
         if (replacements.Count > 0)
         {
             var bound = Replace(resource.Definition, string.Empty, replacements);
@@ -105,9 +145,7 @@ public sealed class ResourceManifestBindingPreparer(
             reader.ValidateDefinition(resource, []);
         }
 
-        var digest = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(
-            new { Format = EvidenceFormat, Target = consumer, Bindings = evidence }, Json));
-        return new(resource, consumer, evidence.AsReadOnly(), digest);
+        return resource;
     }
 
     private static Dictionary<string, ResourceManifestBindingValue> IndexSelections(

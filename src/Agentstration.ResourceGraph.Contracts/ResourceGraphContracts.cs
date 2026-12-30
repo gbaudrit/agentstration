@@ -58,6 +58,8 @@ public sealed record ResourceGraphBinding(ScopedResourceAddress Source, string R
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ResourceGraphEvidence? Evidence { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? TargetAddress { get; init; }
 }
 
 public sealed record ResourceGraphValidation(IReadOnlyList<ResourceGraphBinding> Bindings, IReadOnlyList<ResourceGraphIssue> Issues)

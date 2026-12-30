@@ -26,6 +26,7 @@ internal sealed record LoadedBootstrapProfile(
     public bool UnitOnly { get; init; }
     public BootstrapProfileRevisionEvidence? CompositionRevision { get; init; }
     public string? VariantOverride { get; init; }
+    public string? AepIndexDigest { get; init; }
     public BootstrapInfrastructureVariant? SelectedVariant { get; init; }
 }
 

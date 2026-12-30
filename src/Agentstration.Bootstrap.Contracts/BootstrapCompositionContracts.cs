@@ -82,7 +82,11 @@ public sealed record BootstrapCompositionDependencyEvidence(bool IsComplete, IRe
     IReadOnlyList<BootstrapCompositionDependencyIssue> Issues, IReadOnlyList<IReadOnlyList<string>> Cycles);
 
 public sealed record BootstrapCompositionDependencyEdge(ScopedResourceAddress Consumer, string Requirement,
-    string TargetId, string State, bool OrdersApplication, BootstrapCompositionDependencyRevision? Revision = null);
+    string TargetId, string State, bool OrdersApplication, BootstrapCompositionDependencyRevision? Revision = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? TargetAddress { get; init; }
+}
 
 public sealed record BootstrapCompositionDependencyRevision(Guid Uid, long Generation, string? ETag, string? Version);
 

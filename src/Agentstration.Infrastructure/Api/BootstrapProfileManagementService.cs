@@ -37,7 +37,9 @@ public sealed partial class BootstrapProfileManagementService(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
     BootstrapApplicationLock applicationLock,
-    ILogger<BootstrapProfileManagementService>? logger = null) : IBootstrapProfileApiService
+    ILogger<BootstrapProfileManagementService>? logger = null,
+    IBootstrapWorkspaceDestinationService? workspaceDestinations = null,
+    Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver? planDependencyReader = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -93,6 +95,8 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (selection.DeclarativePlanOptions is { } planOptions)
+            return await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken);
         if (selection.Composition is null && selection.Applications is { Count: > 0 })
             return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);

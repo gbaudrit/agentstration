@@ -53,6 +53,8 @@ public sealed record BootstrapProfileSelection(
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapVersionedComposition? Composition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeclarativePlanOptions? DeclarativePlanOptions { get; init; }
 }
 
 public sealed record BootstrapResourcePreview(
@@ -66,6 +68,8 @@ public sealed record BootstrapResourcePreview(
 {
     public string? TargetLabel { get; init; }
     public bool ValidationDeferred { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? ExactTarget { get; init; }
 }
 
 public sealed record BootstrapCompositionPreview(
@@ -83,8 +87,12 @@ public sealed record BootstrapCompositionPreview(
     public string? ActiveVariant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapCompositionEvidence? Composition { get; init; }
-    public bool CanApply => Composition?.Dependencies?.IsComplete != false && Inputs.All(input => input.Configured)
-        && Resources.All(resource => resource.Disposition != BootstrapResourceDisposition.Invalid);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeclarativePlan? DeclarativePlan { get; init; }
+    [JsonIgnore]
+    public string? NativePlanEvidenceDigest { get; init; }
+    public bool CanApply => DeclarativePlan?.CanApprove != false && Composition?.Dependencies?.IsComplete != false
+        && Inputs.All(input => input.Configured) && Resources.All(resource => resource.Disposition != BootstrapResourceDisposition.Invalid);
 }
 
 public sealed record BootstrapConfigurationInput(string Profile, string Resource, string Configuration,
@@ -135,6 +143,8 @@ public sealed record BootstrapProfilePreviewRequest(
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapVersionedComposition? Composition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeclarativePlanOptions? DeclarativePlanOptions { get; init; }
 }
 
 public sealed record ApplyBootstrapProfilesRequest(

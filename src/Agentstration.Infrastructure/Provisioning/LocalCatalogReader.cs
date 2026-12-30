@@ -18,12 +18,19 @@ internal sealed class LocalCatalogReader(
     ICurrentRequestContext requestContext,
     IPlatformAuthorizationService platformAuthorization)
 {
-    public async Task<CatalogResourceManifest> ReadAsync(
-        LocalResourceCatalogSelector selector, string kind, CancellationToken cancellationToken)
+    public Task<CatalogResourceManifest> ReadAsync(LocalResourceCatalogSelector selector, string kind,
+        CancellationToken cancellationToken) => ReadCoreAsync(selector, kind,
+        requestContext.AccessMode == ControlPlaneAccessMode.Workspace, cancellationToken);
+
+    internal Task<CatalogResourceManifest> ReadForWorkspacePlanAsync(LocalResourceCatalogSelector selector, string kind,
+        ResourceScopeRef tenant, CancellationToken cancellationToken) => ReadCoreAsync(selector, kind,
+        requestContext.AccessMode == ControlPlaneAccessMode.Tenant && ResourceScopeRef.Tenant(requestContext.Current.TenantId) == tenant,
+        cancellationToken);
+
+    private async Task<CatalogResourceManifest> ReadCoreAsync(LocalResourceCatalogSelector selector, string kind,
+        bool hasExactContext, CancellationToken cancellationToken)
     {
-        // A Workspace Bootstrap target carries its approved actor in the request context.
-        if (requestContext.AccessMode != ControlPlaneAccessMode.Workspace
-            || !await platformAuthorization.IsPlatformAdministratorAsync(requestContext.Current.PrincipalId, cancellationToken))
+        if (!hasExactContext || !await platformAuthorization.IsPlatformAdministratorAsync(requestContext.Current.PrincipalId, cancellationToken))
             throw new AuthorizationDeniedException("platform/admin");
 
         var logical = selector.Reference;

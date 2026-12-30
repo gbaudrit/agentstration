@@ -114,13 +114,16 @@ public sealed partial class DeclarativeBootstrapService(
         var planning = new BootstrapPlanningContext();
         var inputs = new List<BootstrapConfigurationInput>();
         var resources = new List<BootstrapResourcePreview>();
-        foreach (var profile in profiles)
+        var orderedProfiles = selection.DeclarativePlanOptions is null ? profiles : OrderPlanProfiles(loadedSelection, scope,
+            BootstrapExtensionReferencePreparation.ConsumerScope(new("@composition", string.Empty, scope, selection.Target)));
+        foreach (var profile in orderedProfiles)
         {
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
             { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
             foreach (var source in profile.Resources)
             {
                 BootstrapResourceDocument resource;
+                var exactTarget = PlanAddress(selection, operation, source.Resource);
                 try
                 {
                     resource = ResolveResource(source, profile, bindings);
@@ -131,26 +134,26 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, exception.Message));
+                        BootstrapResourceDisposition.Invalid, exception.Message) { ExactTarget = exactTarget });
                     continue;
                 }
                 if (!handlers.TryGetValue(resource.Kind, out var handler))
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'."));
+                        BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'.") { ExactTarget = exactTarget });
                     continue;
                 }
                 if (!handler.SupportsProfileScope(profile.Summary.Scope))
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'."));
+                        BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'.") { ExactTarget = exactTarget });
                     continue;
                 }
                 try
                 {
                     var original = resource;
-                    var deferred = false;
-                    if (resourcePreparation is not null)
+                    var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget);
+                    if (!deferred && resourcePreparation is not null)
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
                     var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
                         : await handler.PlanAsync(resource, operation, planning, cancellationToken);
@@ -160,7 +163,7 @@ public sealed partial class DeclarativeBootstrapService(
                     planning.Register(original.Kind, original.Metadata.Name, original.Metadata.Namespace.Value, original);
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
                         plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
-                    { ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
+                    { ExactTarget = exactTarget, ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
                 }
                 catch (AepProtocolException exception) when (startupTargetLevel is not null && exception.Code == "aep_discovery_timeout")
                 {
@@ -173,7 +176,7 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, exception.Message));
+                        BootstrapResourceDisposition.Invalid, exception.Message) { ExactTarget = exactTarget });
                 }
             }
         }
@@ -190,7 +193,13 @@ public sealed partial class DeclarativeBootstrapService(
             ComputeDigest(profiles, scope, selection.Target, bindings, loadedSelection.SourceProvenance, fingerprints),
             resources,
             loadedSelection.SourceProvenance)
-        { Inputs = inputs.Distinct().ToArray(), Composition = loadedSelection.Composition, ActiveVariant = BootstrapVariantSelection.Active(profiles) };
+        {
+            Inputs = inputs.Distinct().ToArray(),
+            Composition = loadedSelection.Composition,
+            ActiveVariant = BootstrapVariantSelection.Active(profiles),
+            NativePlanEvidenceDigest = selection.DeclarativePlanOptions is null ? null : Agentstration.ResourceManagement.ResourceManifestCatalogReader.CanonicalDigest(
+                JsonSerializer.SerializeToElement(fingerprints.Skip(1).Order(StringComparer.Ordinal).ToArray(), JsonOptions))
+        };
     }
 
     public Task<BootstrapExecutionResult> ExecuteAsync(
