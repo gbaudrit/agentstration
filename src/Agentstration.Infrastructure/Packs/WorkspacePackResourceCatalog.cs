@@ -6,6 +6,7 @@ using Agentstration.Application.Work;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Declarative;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -29,9 +30,20 @@ public sealed class WorkspacePackResourceCatalog(
     IResourceStore store,
     FlowService flows,
     IWorkplaceRepository workplace,
-    IWorkplaceContext workplaceContext) : IPackWorkspaceResourceCatalog
+    IWorkplaceContext workplaceContext,
+    ICurrentRequestContext requestContext) : IPackWorkspaceResourceCatalog
 {
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    public ResourceScopeRef? WorkspaceScope
+    {
+        get
+        {
+            if (requestContext.AccessMode != ControlPlaneAccessMode.Workspace) return null;
+            var workspace = requestContext.Current.WorkspaceId;
+            return workspace == Guid.Empty ? null : ResourceScopeRef.Workspace(workspace);
+        }
+    }
 
     public async Task<IReadOnlyList<PackCompositionCatalogItem>> ListAsync(CancellationToken cancellationToken)
     {
@@ -176,7 +188,7 @@ public sealed class WorkspacePackResourceCatalog(
     private async Task<AgentResource?> ReadAgentForExportAsync(PackCompositionResourceKey key, CancellationToken ct)
     {
         if (key.AgentRevision is not { } pin)
-            return (await store.GetAsync<AgentResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct))?.Value;
+            return (await ReadDefinitionAsync<AgentResource>(key, ct))?.Value;
         var workspace = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
         if (pin.Scope != workspace)
             throw AgentRevisionUnavailable(key.Name, "The revision belongs to a different Workspace.");
@@ -248,6 +260,7 @@ public sealed class WorkspacePackResourceCatalog(
     {
         var id = new FlowId(key.Name, key.NamespaceValue);
         var draft = (await flows.GetAsync(workplaceContext.WorkspaceId, id, ct))?.Value;
+        if (key.BindingScope is { } owner && draft?.ScopeRef != owner) return null;
         if (key.PublishedFlowVersion is not { } version || draft is null) return draft;
         var scope = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
         var publication = (await flows.GetVersionExactAsync(scope, id, version, ct))?.Value;
@@ -281,7 +294,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<PackCompositionResourceSnapshot?> GetModelProfileAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var stored = await store.GetAsync<ModelProfileResource>(ResourceKey.Create(ModelResourceKinds.ModelProfile, key.Name, key.NamespaceValue), token);
+        var stored = await ReadDefinitionAsync<ModelProfileResource>(key, token);
         if (stored is null) return null;
         var profile = stored.Value;
         var dependencies = new[]
@@ -293,7 +306,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<PackCompositionResourceSnapshot?> GetModelProviderAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var stored = await store.GetAsync<ModelProviderResource>(ResourceKey.Create(ModelResourceKinds.ModelProvider, key.Name, key.NamespaceValue), token);
+        var stored = await ReadDefinitionAsync<ModelProviderResource>(key, token);
         if (stored is null) return null;
         var provider = stored.Value;
         var dependencies = new List<PackCompositionDependency>
@@ -316,13 +329,13 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<PackCompositionResourceSnapshot?> GetParameterAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var stored = await store.GetAsync<ParameterResource>(ResourceKey.Create(ParameterResourceKinds.Parameter, key.Name, key.NamespaceValue), token);
+        var stored = await ReadDefinitionAsync<ParameterResource>(key, token);
         return stored is null ? null : new(ParameterItem(stored.Value), []);
     }
 
     private async Task<PackCompositionResourceSnapshot?> GetRuntimeProfileAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var stored = await store.GetAsync<RuntimeProfileResource>(ResourceKey.Create(RuntimeProfileResourceKinds.RuntimeProfile, key.Name, key.NamespaceValue), token);
+        var stored = await ReadDefinitionAsync<RuntimeProfileResource>(key, token);
         return stored is null ? null : new(RuntimeProfileItem(stored.Value), []);
     }
 
@@ -343,6 +356,10 @@ public sealed class WorkspacePackResourceCatalog(
         };
         return new(BindingItem(stored.Value, displayName, $"This resource is emitted as a {BindingLabel(targetKind)} binding."), []);
     }
+
+    private Task<StoredResource<T>?> ReadDefinitionAsync<T>(PackCompositionResourceKey key, CancellationToken token) where T : Resource =>
+        key.BindingScope is { } owner ? store.GetExactAsync<T>(ScopedResourceAddress.Create(owner, key.NamespaceValue, key.Kind, key.Name), token)
+            : store.GetAsync<T>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), token);
 
     private async Task<JsonElement> ExportAgentAsync(
         PackCompositionResourceKey key,
@@ -555,7 +572,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportKnowledgeAsync(PackCompositionResourceKey key, CancellationToken ct)
     {
-        var stored = await store.GetAsync<KnowledgeResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+        var stored = await ReadDefinitionAsync<KnowledgeResource>(key, ct)
             ?? throw new KeyNotFoundException($"Knowledge '{key.Name}' was not found.");
         var definition = stored.Value;
         var versions = await PublicationsAsync<KnowledgeVersionResource>(definition.ScopeRef!.Value, KnowledgeKinds.Version,
@@ -619,7 +636,7 @@ public sealed class WorkspacePackResourceCatalog(
     private async Task<JsonElement> ExportProjectionAsync(PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
-        var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+        var stored = await ReadDefinitionAsync<ProjectionResource>(key, ct)
             ?? throw new KeyNotFoundException($"Projection '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
         if (!CanExportProjection(stored.Value))
@@ -672,7 +689,7 @@ public sealed class WorkspacePackResourceCatalog(
     private async Task<JsonElement> ExportStoreProfileAsync(PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
-        var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+        var stored = await ReadDefinitionAsync<StoreProfileDefinitionResource>(key, ct)
             ?? throw new KeyNotFoundException($"Store profile '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
         if (!CanExportStoreProfile(definition))
@@ -737,7 +754,7 @@ public sealed class WorkspacePackResourceCatalog(
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
-        var profile = (await store.GetAsync<ModelProfileResource>(ResourceKey.Create(ModelResourceKinds.ModelProfile, key.Name, key.NamespaceValue), token))?.Value
+        var profile = (await ReadDefinitionAsync<ModelProfileResource>(key, token))?.Value
             ?? throw new KeyNotFoundException($"Model Profile '{key.Name}' was not found.");
         var clean = profile with
         {
@@ -759,7 +776,7 @@ public sealed class WorkspacePackResourceCatalog(
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
-        var provider = (await store.GetAsync<ModelProviderResource>(ResourceKey.Create(ModelResourceKinds.ModelProvider, key.Name, key.NamespaceValue), token))?.Value
+        var provider = (await ReadDefinitionAsync<ModelProviderResource>(key, token))?.Value
             ?? throw new KeyNotFoundException($"Model Provider '{key.Name}' was not found.");
         var clean = provider with
         {
@@ -789,7 +806,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportParameterAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var parameter = (await store.GetAsync<ParameterResource>(ResourceKey.Create(ParameterResourceKinds.Parameter, key.Name, key.NamespaceValue), token))?.Value
+        var parameter = (await ReadDefinitionAsync<ParameterResource>(key, token))?.Value
             ?? throw new KeyNotFoundException($"Parameter '{key.Name}' was not found.");
         var clean = parameter with
         {
@@ -805,7 +822,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportRuntimeProfileAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var runtime = (await store.GetAsync<RuntimeProfileResource>(ResourceKey.Create(RuntimeProfileResourceKinds.RuntimeProfile, key.Name, key.NamespaceValue), token))?.Value
+        var runtime = (await ReadDefinitionAsync<RuntimeProfileResource>(key, token))?.Value
             ?? throw new KeyNotFoundException($"Runtime Profile '{key.Name}' was not found.");
         var clean = runtime with
         {
@@ -823,6 +840,8 @@ public sealed class WorkspacePackResourceCatalog(
     {
         var entry = await workplace.GetEntryDraftAsync(workplaceContext.WorkspaceId, new(key.Name, key.NamespaceValue), token)
             ?? throw new KeyNotFoundException($"Entry '{key.Name}' was not found.");
+        if (key.BindingScope is { } owner && owner != ResourceScopeRef.Workspace(entry.WorkspaceId.Value))
+            throw new KeyNotFoundException($"Entry '{key.Name}' was not found in the selected Workspace.");
         var envelope = new DeclarativeResourceEnvelope<DeclarativeEntryDefinition>
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -952,14 +971,15 @@ public sealed class WorkspacePackResourceCatalog(
             target.Add(new PackCompositionCatalogItem { Resource = new(kind, stored.Value.Name), DisplayName = DisplayName(stored.Value), Availability = PackCompositionAvailability.Unsupported, AvailabilityReason = reason });
     }
 
-    private static PackCompositionCatalogItem AgentItem(AgentResource value) => new() { Resource = new(AgentResourceKinds.Agent, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
-    private static PackCompositionCatalogItem FlowItem(FlowResource value) => new() { Resource = new(FlowResourceKinds.Flow, value.Name, value.Id.Namespace), DisplayName = value.DisplayName ?? value.Name, Description = value.Description, Version = value.ActiveVersion ?? value.Version, Status = value.ActiveVersion is null ? "Draft" : "Published" };
-    private static PackCompositionCatalogItem EntryItem(EntryDraft value) => new() { Resource = new(EntryResourceKinds.Entry, value.Name, value.Id.Namespace), DisplayName = value.DisplayName, Description = value.Description, Version = value.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.PublishedBinding is null ? "Draft" : "Published" };
-    private static PackCompositionCatalogItem ModelProfileItem(ModelProfileResource value) => new() { Resource = new(ModelResourceKinds.ModelProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
-    private static PackCompositionCatalogItem ModelProviderItem(ModelProviderResource value) => new() { Resource = new(ModelResourceKinds.ModelProvider, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"AEP contribution: {value.Definition.ContributionId}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
-    private static PackCompositionCatalogItem ParameterItem(ParameterResource value) => new() { Resource = new(ParameterResourceKinds.Parameter, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = "Visible nonsecret configuration. Explicit selection includes its reviewed value in the Pack.", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
+    private static PackCompositionCatalogItem AgentItem(AgentResource value) => new() { Owner = value.ScopeRef, Resource = new(AgentResourceKinds.Agent, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
+    private static PackCompositionCatalogItem FlowItem(FlowResource value) => new() { Owner = value.ScopeRef, Resource = new(FlowResourceKinds.Flow, value.Name, value.Id.Namespace), DisplayName = value.DisplayName ?? value.Name, Description = value.Description, Version = value.ActiveVersion ?? value.Version, Status = value.ActiveVersion is null ? "Draft" : "Published" };
+    private static PackCompositionCatalogItem EntryItem(EntryDraft value) => new() { Owner = ResourceScopeRef.Workspace(value.WorkspaceId.Value), Resource = new(EntryResourceKinds.Entry, value.Name, value.Id.Namespace), DisplayName = value.DisplayName, Description = value.Description, Version = value.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.PublishedBinding is null ? "Draft" : "Published" };
+    private static PackCompositionCatalogItem ModelProfileItem(ModelProfileResource value) => new() { Owner = value.ScopeRef, Resource = new(ModelResourceKinds.ModelProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
+    private static PackCompositionCatalogItem ModelProviderItem(ModelProviderResource value) => new() { Owner = value.ScopeRef, Resource = new(ModelResourceKinds.ModelProvider, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"AEP contribution: {value.Definition.ContributionId}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
+    private static PackCompositionCatalogItem ParameterItem(ParameterResource value) => new() { Owner = value.ScopeRef, Resource = new(ParameterResourceKinds.Parameter, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = "Visible nonsecret configuration. Explicit selection includes its reviewed value in the Pack.", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem KnowledgeItem(KnowledgeResource value) => new()
     {
+        Owner = value.ScopeRef,
         Resource = new(KnowledgeKinds.Knowledge, value.Name, value.Namespace),
         DisplayName = value.Definition.DisplayName,
         Description = value.Definition.Description,
@@ -968,6 +988,7 @@ public sealed class WorkspacePackResourceCatalog(
     };
     private static PackCompositionCatalogItem StoreProfileItem(StoreProfileDefinitionResource value) => new()
     {
+        Owner = value.ScopeRef,
         Resource = new(StoreProfileKinds.Definition, value.Name, value.Namespace),
         DisplayName = value.Definition.DisplayName,
         Description = value.Definition.Description,
@@ -981,6 +1002,7 @@ public sealed class WorkspacePackResourceCatalog(
         var portable = CanExportProjection(value);
         return new()
         {
+            Owner = value.ScopeRef,
             Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
             DisplayName = value.Definition.DisplayName,
             Description = value.Definition.Description,
@@ -990,8 +1012,8 @@ public sealed class WorkspacePackResourceCatalog(
             AvailabilityReason = portable ? null : "The Projection requires installation-specific output or acquisition targets."
         };
     }
-    private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
-    private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
+    private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Owner = value.ScopeRef, Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
+    private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Owner = value.ScopeRef, Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
     private static PackCompositionDependency IncludeDependency(string name, ResourceNamespace @namespace, string kind, string relationship) => new() { Target = new(kind, name, @namespace), Relationship = relationship };
     private static PackCompositionDependency BindingDependency(ResourceReference reference, ResourceNamespace owner, string kind,
         PackBindingTargetKind targetKind, string relationship) => new()

@@ -32,7 +32,7 @@ public sealed record PackProjectOrigin(
     string InstalledPackResourceName);
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackProjectSourceKind>))]
-public enum PackProjectSourceKind { Fork, WorkspaceSnapshot }
+public enum PackProjectSourceKind { Fork, WorkspaceSnapshot, PortableProfile }
 
 public sealed record PackProjectSourceResource(
     string Kind,
@@ -79,6 +79,8 @@ public sealed record PackProjectBuildProperties
     public required string PackName { get; init; }
     public required string Version { get; init; }
     public required PackArtifactReference Artifact { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PortableProfile { get; init; }
     public PackBuildState State { get; init; } = PackBuildState.Succeeded;
     public required DateTimeOffset CreatedAt { get; init; }
 }
@@ -152,6 +154,8 @@ public enum PackCompositionAvailability { Selectable, BindingOnly, Unsupported }
 public sealed record PackCompositionCatalogItem
 {
     public required PackCompositionResourceKey Resource { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceScopeRef? Owner { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public string? Version { get; init; }
@@ -179,6 +183,7 @@ public sealed record PackCompositionResourceSnapshot(
 
 public interface IPackWorkspaceResourceCatalog
 {
+    ResourceScopeRef? WorkspaceScope => null;
     Task<IReadOnlyList<PackCompositionCatalogItem>> ListAsync(CancellationToken cancellationToken);
     Task<PackCompositionResourceSnapshot?> GetAsync(PackCompositionResourceKey resource, CancellationToken cancellationToken);
     Task<JsonElement> ExportAsync(
@@ -194,7 +199,11 @@ public interface IPackWorkspaceResourceCatalog
 }
 
 public sealed record PreviewPackCompositionCommand(
-    IReadOnlyList<PackCompositionResourceKey> Resources);
+    IReadOnlyList<PackCompositionResourceKey> Resources)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PortableProfile { get; init; }
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackCompositionIssueSeverity>))]
 public enum PackCompositionIssueSeverity { Warning, Error }
@@ -240,4 +249,6 @@ public sealed record CreatePackProjectFromWorkspaceCommand
     public IReadOnlyList<string> Categories { get; init; } = [];
     public IReadOnlyList<string> Tags { get; init; } = [];
     public IReadOnlyList<PackCompositionResourceKey> Resources { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PortableProfile { get; init; }
 }

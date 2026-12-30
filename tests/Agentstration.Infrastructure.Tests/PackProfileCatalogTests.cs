@@ -328,7 +328,7 @@ public sealed class PackProfileCatalogTests
             ScopeRef = origin.Owner,
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = PackAuthoringKinds.PackProject,
-            Metadata = new() { Name = origin.ProjectUid.ToString("N") },
+            Metadata = new() { Name = Guid.Parse("c8897481-1c71-4e1c-b2b8-a1e1dc34f6f7").ToString("N") },
             Definition = new()
             {
                 Publisher = archive.Identity.Publisher,
@@ -343,7 +343,7 @@ public sealed class PackProfileCatalogTests
             ScopeRef = origin.Owner,
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = PackAuthoringKinds.PackProjectBuild,
-            Metadata = new() { Name = origin.BuildUid.ToString("N") },
+            Metadata = new() { Name = Guid.Parse("ae1cf49d-89d0-4142-bdb3-7ffa2baceb03").ToString("N") },
             Definition = new()
             {
                 ProjectId = origin.ProjectUid,
@@ -356,6 +356,12 @@ public sealed class PackProfileCatalogTests
             }
         };
         var resources = new Mock<IResourceStore>(MockBehavior.Strict);
+        resources.Setup(store => store.GetIdentityByUidAsync(project.Uid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceIdentitySnapshot(project.Uid, origin.Owner, project.Namespace, project.Kind, project.Name,
+                project.Generation, null, "project"));
+        resources.Setup(store => store.GetIdentityByUidAsync(build.Uid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceIdentitySnapshot(build.Uid, origin.Owner, build.Namespace, build.Kind, build.Name,
+                build.Generation, null, "build"));
         resources.Setup(store => store.GetExactAsync<PackProjectResource>(new(origin.Owner, ResourceNamespace.Default,
                 PackAuthoringKinds.PackProject, project.Name), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StoredResource<PackProjectResource>(project, "project", DateTimeOffset.UnixEpoch));

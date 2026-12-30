@@ -76,6 +76,7 @@ public sealed partial class PackAuthoringService(
     {
         var current = await RequiredProjectAsync(projectId, cancellationToken);
         ValidateCoordinate(current.Value.Definition.Publisher, current.Value.Definition.PackName, command.Version);
+        if (current.Value.Definition.SourceKind == PackProjectSourceKind.PortableProfile) PortablePackProfile.ValidateVersion(command.Version);
         var definition = current.Value.Definition with
         {
             Version = command.Version,
@@ -101,7 +102,7 @@ public sealed partial class PackAuthoringService(
     {
         var project = await RequiredProjectAsync(projectId, cancellationToken);
         var archive = await ReadSourceArchiveAsync(project.Value.Definition.SourceArtifact, cancellationToken);
-        return archive.Resources
+        return ClaimedResources(archive)
             .OrderBy(resource => resource.Path, StringComparer.Ordinal)
             .Select(resource => new PackProjectSourceDocument(resource.Path, resource.Kind, resource.Name, JsonSerializer.Serialize(resource.Manifest, JsonOptions)))
             .ToArray();
@@ -125,12 +126,19 @@ public sealed partial class PackAuthoringService(
         var source = await ReadArtifactAsync(current.Value.Definition.SourceArtifact, cancellationToken);
         await using var sourceStream = new MemoryStream(source, writable: false);
         var archive = await archiveReader.ReadAsync(sourceStream, current.Value.Definition.SourceArtifact.FileName, cancellationToken);
-        var existing = archive.Resources.SingleOrDefault(resource => string.Equals(resource.Path, command.Path, StringComparison.Ordinal))
+        var existing = ClaimedResources(archive).SingleOrDefault(resource => string.Equals(resource.Path, command.Path, StringComparison.Ordinal))
             ?? throw new PackValidationException("pack_project_resource_not_found", $"Pack source resource '{command.Path}' was not found.");
         var manifest = JsonSerializer.Deserialize<JsonElement>(command.Source, JsonOptions);
         var identity = ReadIdentity(manifest, command.Path);
         if (!string.Equals(identity.Kind, existing.Kind, StringComparison.Ordinal) || !string.Equals(identity.Name, existing.Name, StringComparison.Ordinal))
             throw new PackValidationException("pack_project_resource_identity_immutable", "A Pack source resource kind and metadata.name cannot be changed in place.");
+        if (current.Value.Definition.SourceKind == PackProjectSourceKind.PortableProfile)
+        {
+            var sourceNamespace = ReadNamespace(existing.Manifest);
+            if (ReadNamespace(manifest) != sourceNamespace)
+                throw new PackValidationException("pack_project_resource_identity_immutable", "A portable resource namespace cannot be changed in place.");
+            manifest = PortablePackProfile.Definition(manifest, new(existing.Kind, existing.Name, sourceNamespace));
+        }
         var bytes = BuildArchive(source, archive.Manifest, existing.Path, manifest);
         await using (var validationStream = new MemoryStream(bytes, writable: false))
             archive = await archiveReader.ReadAsync(validationStream, current.Value.Definition.SourceArtifact.FileName, cancellationToken);
@@ -173,7 +181,17 @@ public sealed partial class PackAuthoringService(
                 Tags = project.Value.Definition.Tags
             }
         };
-        var bytes = BuildArchive(source, manifest);
+        byte[] bytes;
+        if (project.Value.Definition.SourceKind == PackProjectSourceKind.PortableProfile)
+        {
+            var profile = parsed.ProfileContents.Single();
+            var updated = PortablePackProfile.UpdateDescriptor(manifest, profile);
+            bytes = BuildArchive(source, updated.Manifest, updated.Path, updated.Document);
+        }
+        else
+        {
+            bytes = BuildArchive(source, manifest);
+        }
         await using (var validationStream = new MemoryStream(bytes, writable: false))
             _ = await archiveReader.ReadAsync(validationStream, BuildFileName(project.Value.Definition), cancellationToken);
         var artifact = await artifacts.SaveAsync(bytes, BuildFileName(project.Value.Definition), cancellationToken);
@@ -194,6 +212,7 @@ public sealed partial class PackAuthoringService(
                 Publisher = project.Value.Definition.Publisher,
                 PackName = project.Value.Definition.PackName,
                 Version = project.Value.Definition.Version,
+                PortableProfile = parsed.ProfileIndex is not null,
                 Artifact = artifact,
                 CreatedAt = now
             }
@@ -201,7 +220,7 @@ public sealed partial class PackAuthoringService(
         _ = await store.PutAsync(project.Value with
         {
             Generation = checked(project.Value.Generation + 1),
-            Definition = project.Value.Definition with { State = PackProjectState.Built, LastBuildId = buildId, UpdatedAt = now },
+            Definition = project.Value.Definition with { State = PackProjectState.Built, LastBuildId = build.Value.Uid, UpdatedAt = now },
             Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded }
         }, project.ETag, false, cancellationToken);
         return build;
@@ -234,11 +253,14 @@ public sealed partial class PackAuthoringService(
     {
         if (owner == default || owner.Kind != ResourceScopeKind.Workspace || projectUid == Guid.Empty || buildUid == Guid.Empty)
             return null;
-        var project = await GetProjectExactAsync(owner, ResourceNamespace.Default, projectUid.ToString("N"), cancellationToken);
+        var projectAddress = await FindAuthoringAddressAsync(owner, projectUid, PackAuthoringKinds.PackProject, cancellationToken);
+        if (projectAddress is not { } exactProjectAddress) return null;
+        var project = await store.GetExactAsync<PackProjectResource>(exactProjectAddress, cancellationToken);
         if (project?.Value is not { } exactProject || exactProject.Uid != projectUid || exactProject.ScopeRef != owner)
             return null;
-        var build = await store.GetExactAsync<PackProjectBuildResource>(new(owner, ResourceNamespace.Default,
-            PackAuthoringKinds.PackProjectBuild, buildUid.ToString("N")), cancellationToken);
+        var buildAddress = await FindAuthoringAddressAsync(owner, buildUid, PackAuthoringKinds.PackProjectBuild, cancellationToken);
+        if (buildAddress is not { } exactBuildAddress) return null;
+        var build = await store.GetExactAsync<PackProjectBuildResource>(exactBuildAddress, cancellationToken);
         if (build?.Value is not { } exact || exact.ScopeRef != owner || exact.Uid != buildUid
             || exact.Definition.ProjectId != projectUid || exact.Definition.State != PackBuildState.Succeeded
             || exact.Definition.Publisher != pin.Identity.Publisher || exact.Definition.PackName != pin.Identity.Name
@@ -247,9 +269,18 @@ public sealed partial class PackAuthoringService(
         return await artifacts.OpenReadAsync(exact.Definition.Artifact, cancellationToken);
     }
 
+    private async Task<ScopedResourceAddress?> FindAuthoringAddressAsync(ResourceScopeRef owner, Guid uid, string kind, CancellationToken token)
+    {
+        var identity = await store.GetIdentityByUidAsync(uid, token);
+        return identity is { Namespace.IsDefault: true } && identity.Uid == uid && identity.ScopeRef == owner && identity.Kind == kind
+            && Guid.TryParseExact(identity.Name, "N", out _)
+            ? new(owner, identity.Namespace, kind, identity.Name) : null;
+    }
+
     public async Task<PackInstallationPreview> PreviewBuildAsync(Guid projectId, Guid buildId, CancellationToken cancellationToken)
     {
         var archive = await ReadBuildArchiveAsync(projectId, buildId, cancellationToken);
+        RequireLegacyBuild(archive);
         return await installations.PreviewAsync(archive, cancellationToken);
     }
 
@@ -264,6 +295,7 @@ public sealed partial class PackAuthoringService(
         CancellationToken cancellationToken)
     {
         var archive = await ReadBuildArchiveAsync(projectId, buildId, cancellationToken);
+        RequireLegacyBuild(archive);
         return await installations.InstallAsync(archive, replaceExisting, bindings, cancellationToken);
     }
 
@@ -341,12 +373,22 @@ public sealed partial class PackAuthoringService(
     }
 
     private static bool IsManifest(string path) => path.Replace('\\', '/') is "pack.yaml" or "pack.yml" or "pack.json";
-    private static IReadOnlyList<PackProjectSourceResource> SourceResources(PackArchive archive) => archive.Resources.Select(resource =>
+    private static IEnumerable<PackResourceDocument> ClaimedResources(PackArchive archive) => archive.ProfileIndex is null
+        ? archive.Resources : archive.ProfileContents.SelectMany(profile => profile.Resources).DistinctBy(resource => resource.Path, StringComparer.Ordinal);
+
+    private static IReadOnlyList<PackProjectSourceResource> SourceResources(PackArchive archive) => ClaimedResources(archive)
+        .Select(resource => new PackProjectSourceResource(resource.Kind, resource.Name, ReadNamespace(resource.Manifest), resource.Path, true))
+        .ToArray();
+
+    private static string ReadNamespace(JsonElement manifest) =>
+        manifest.GetProperty("metadata").TryGetProperty("namespace", out var ns) && ns.ValueKind == JsonValueKind.String
+            ? ns.GetString()! : ResourceNamespace.DefaultValue;
+
+    private static void RequireLegacyBuild(PackArchive archive)
     {
-        var metadata = resource.Manifest.GetProperty("metadata");
-        var @namespace = metadata.TryGetProperty("namespace", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : Agentstration.Resources.ResourceNamespace.DefaultValue;
-        return new PackProjectSourceResource(resource.Kind, resource.Name, @namespace, resource.Path, true);
-    }).ToArray();
+        if (archive.ProfileIndex is not null)
+            throw new PackValidationException("pack_profile_requires_bootstrap", "Browse this build's portable profiles and select an exact profile for Bootstrap preview.");
+    }
     private static (string Kind, string Name) ReadIdentity(JsonElement manifest, string path)
     {
         if (manifest.ValueKind != JsonValueKind.Object || !manifest.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String

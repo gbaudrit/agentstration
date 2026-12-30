@@ -19,6 +19,10 @@ else
     @if (loadState.Status is ResourceLoadStatus.Failed or ResourceLoadStatus.Refreshing) { <ResourceLoadFeedback State="loadState" OnRetry="LoadAsync" /> }
     @if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@error @if (previewFailed) { <button type="button" class="button-secondary" disabled="@(reviewing || creating || loading)" @onclick="RefreshPreviewAsync">@T("Retry")</button> }</div> }
     @if (!CanWrite) { <ResourceReadOnlyNotice Reason="ResourceReadOnlyReason.InsufficientPermissions" /> }
+    @if (CanWrite && CreationScope is not { Kind: ResourceScopeKind.Workspace })
+    {
+        <p class="form-alert" role="status">@T("Composer.pack_portable_workspace_required")</p>
+    }
         <section class="composer-summary" aria-label="@T("PackCompositionSummary")">
         <article><span>@T("Selected")</span><strong>@SelectedCount</strong><small>@T("ExplicitResources")</small></article>
         <article><span>@T("PackContents")</span><strong>@(PreviewCurrent ? preview!.Resources.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) : "—")</strong><small>@T("IncludingDependencies")</small></article>
@@ -69,7 +73,7 @@ else
                 <div class="composer-resource-list">
                     @foreach (var item in AvailableResources)
                     {
-                        var selectable = CanWrite && item.Availability == PackCompositionAvailability.Selectable;
+                        var selectable = CanWrite && Availability(item) == PackCompositionAvailability.Selectable;
                             <div class="composer-resource @(!selectable ? "unavailable" : null)" data-resource-kind="@item.Resource.Kind" data-resource-name="@item.Resource.Name">
                             <div class="composer-resource-main">
                                 <div class="composer-resource-heading"><CollectionIdentity DisplayName="@item.DisplayName" Namespace="@item.Resource.Namespace" Name="@item.Resource.Name" IconName="package" /><span class="composer-kind">@item.Resource.Kind</span></div>
@@ -108,7 +112,7 @@ else
             {
                 @if (preview is { Issues.Count: > 0 })
                 {
-                    <div class="composer-issues">@foreach (var issue in preview.Issues) { <p class="@(issue.Severity == PackCompositionIssueSeverity.Error ? "error" : "warning")"><strong>@issue.Code</strong> @issue.Message</p> }</div>
+                    <div class="composer-issues">@foreach (var issue in preview.Issues) { <p class="@(issue.Severity == PackCompositionIssueSeverity.Error ? "error" : "warning")">@IssueMessage(issue)</p> }</div>
                 }
                 @if (ExplicitPackResources.Count > 0)
                 {
@@ -191,7 +195,7 @@ else
         @if (preview is { } reviewed) {
             <h3>@T("SelectedContents")</h3><ul>@foreach (var item in reviewed.Resources) { <li>@item.Resource.Kind · @item.Resource.Namespace/@item.Resource.Name — @T(item.ExplicitlySelected ? "ExplicitSelection" : "RequiredDependency")</li> }</ul>
             <h3>@T("ExternalBindings")</h3>@if (reviewed.Bindings.Count == 0) { <p>@T("NoExternalBindingRequired")</p> } else { <ul>@foreach (var binding in reviewed.Bindings) { <li>@BindingLabel(binding.TargetKind) · @binding.Name — @T("UsedBy", binding.WorkspaceResource.Name, string.Join(", ", binding.UsedBy.Select(value => value.Name)))</li> }</ul> }
-            @foreach (var issue in reviewed.Issues) { <p class="form-alert @(issue.Severity == PackCompositionIssueSeverity.Error ? "form-alert-danger" : "form-alert-warning")">@issue.Code — @issue.Message</p> }
+            @foreach (var issue in reviewed.Issues) { <p class="form-alert @(issue.Severity == PackCompositionIssueSeverity.Error ? "form-alert-danger" : "form-alert-warning")">@IssueMessage(issue)</p> }
         }
     </FormSection>;
     private readonly CancellationTokenSource cancellation = new();
@@ -249,7 +253,7 @@ else
     private IReadOnlyList<PackCompositionCatalogItem> FilteredResources => resources.Where(item =>
         (string.IsNullOrWhiteSpace(search) || item.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase) || item.Resource.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || (item.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))
         && (kindFilter.Length == 0 || item.Resource.Kind == kindFilter)
-        && (availabilityFilter.Length == 0 || availabilityFilter == "selectable" && item.Availability == PackCompositionAvailability.Selectable || availabilityFilter == "binding" && item.Availability == PackCompositionAvailability.BindingOnly || availabilityFilter == "unsupported" && item.Availability == PackCompositionAvailability.Unsupported)).ToArray();
+        && (availabilityFilter.Length == 0 || availabilityFilter == "selectable" && Availability(item) == PackCompositionAvailability.Selectable || availabilityFilter == "binding" && Availability(item) == PackCompositionAvailability.BindingOnly || availabilityFilter == "unsupported" && Availability(item) == PackCompositionAvailability.Unsupported)).ToArray();
     private IReadOnlyList<PackCompositionCatalogItem> AvailableResources => FilteredResources.Where(item => !IsIncluded(item.Resource.Address)).ToArray();
     private IReadOnlyList<PackCompositionPreviewResource> DisplayedPackResources => preview?.Resources ?? resources.Where(IsSelected).Select(item => new PackCompositionPreviewResource(item.Resource, item.DisplayName, string.Empty, true, [])).ToArray();
     private IReadOnlyList<PackCompositionPreviewResource> ExplicitPackResources => DisplayedPackResources.Where(item => item.ExplicitlySelected).ToArray();
@@ -260,7 +264,7 @@ else
     private string ValidationDetail => reviewing ? T("UpdatingDependencies") : !PreviewCurrent ? T(SelectedCount == 0 ? "AddResource" : "Retry") : preview!.Issues.Count == 0 ? T("NoIssue") : T("IssueCount", preview.Issues.Count);
     private bool IsSelected(PackCompositionCatalogItem item) => selected.ContainsKey(item.Resource.Address);
     private bool IsIncluded(ResourceAddress address) => selected.ContainsKey(address) || preview?.Resources.Any(item => item.Resource.Address == address) == true;
-    private async Task AddAsync(PackCompositionCatalogItem item) { if (!CanWrite || creating || item.Availability != PackCompositionAvailability.Selectable || !selected.TryAdd(item.Resource.Address, item.Resource)) return; await RefreshPreviewAsync(); }
+    private async Task AddAsync(PackCompositionCatalogItem item) { if (!CanWrite || creating || Availability(item) != PackCompositionAvailability.Selectable || !selected.TryAdd(item.Resource.Address, item.Resource)) return; await RefreshPreviewAsync(); }
     private async Task RemoveAsync(ResourceAddress address) { if (!CanWrite || creating || !selected.Remove(address)) return; await RefreshPreviewAsync(); }
     private async Task PinAsync(PackCompositionPreviewResource resource) { if (!CanWrite || creating || !selected.TryAdd(resource.Resource.Address, resource.Resource)) return; await RefreshPreviewAsync(); }
     private async Task RefreshPreviewAsync()
@@ -269,7 +273,7 @@ else
         var token = previewCancellation.Token; var request = ++previewVersion; var key = loadedKey; var signature = SelectionSignature;
         if (SelectedCount == 0) { preview = null; previewSignature = null; reviewing = false; return; }
         reviewing = true; previewFailed = false; error = null;
-        try { var value = await Client.PreviewCompositionAsync(new(Selections()), token); if (!disposed && request == previewVersion && key == ContextKey && signature == SelectionSignature) { preview = value; previewSignature = signature; } }
+        try { var value = await Client.PreviewCompositionAsync(new(Selections()) { PortableProfile = true }, token); if (!disposed && request == previewVersion && key == ContextKey && signature == SelectionSignature) { preview = value; previewSignature = signature; } }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception exception) { if (!disposed && request == previewVersion && key == ContextKey) { if (FailureStatus(exception) == ResourceLoadStatus.Forbidden) { ResetDraft(); loadState = new(ResourceLoadStatus.Forbidden); } else { if (FailureStatus(exception) == ResourceLoadStatus.NotFound) { preview = null; previewSignature = null; } previewFailed = true; error = exception.Message; } } }
         finally { if (!disposed && request == previewVersion && key == ContextKey) reviewing = false; }
@@ -327,8 +331,16 @@ else
         return null;
     }
     private static string ResourceLabel(PackCompositionPreviewResource resource) => $"{resource.Resource.Kind} {resource.DisplayName}";
-    private string AvailabilityLabel(PackCompositionCatalogItem item) => item.Availability switch { PackCompositionAvailability.Selectable => T($"Status.{item.Status}"), PackCompositionAvailability.BindingOnly => T("BindingOnly"), _ => T("NotSupported") };
-    private static UiStatus AvailabilityTone(PackCompositionCatalogItem item) => item.Availability switch { PackCompositionAvailability.Selectable => UiStatus.Success, PackCompositionAvailability.BindingOnly => UiStatus.Info, _ => UiStatus.Neutral };
+    private PackCompositionAvailability Availability(PackCompositionCatalogItem item) =>
+        item.Availability == PackCompositionAvailability.Selectable && item.Owner is { } owner && owner != CreationScope
+            ? PackCompositionAvailability.BindingOnly : item.Availability;
+    private string AvailabilityLabel(PackCompositionCatalogItem item) => Availability(item) switch { PackCompositionAvailability.Selectable => T($"Status.{item.Status}"), PackCompositionAvailability.BindingOnly => T("BindingOnly"), _ => T("NotSupported") };
+    private UiStatus AvailabilityTone(PackCompositionCatalogItem item) => Availability(item) switch { PackCompositionAvailability.Selectable => UiStatus.Success, PackCompositionAvailability.BindingOnly => UiStatus.Info, _ => UiStatus.Neutral };
+    private string IssueMessage(PackCompositionIssue issue)
+    {
+        var localized = Localizer[$"Composer.{issue.Code}", issue.Resource?.Name ?? string.Empty];
+        return localized.ResourceNotFound ? issue.Message : localized.Value;
+    }
     private string BindingLabel(PackBindingTargetKind kind) => T($"Binding.{kind}");
 
     public void Dispose() { if (disposed) return; disposed = true; ++loadVersion; ++previewVersion; ContextState.Changed -= ContextChanged; previewCancellation?.Cancel(); previewCancellation?.Dispose(); cancellation.Cancel(); cancellation.Dispose(); }

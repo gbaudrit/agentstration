@@ -29,7 +29,8 @@ public sealed class BootstrapDeclarationHistoryTests
         var catalogue = new BootstrapAepCataloguePin(new("fixture.aep", "1.0.0", Guid.NewGuid(), new(registration, 1, "registered"),
             new(Guid.NewGuid(), 1, "enrolled")), "resource-fixtures", "1.0.0", digest);
         var unit = new BootstrapCatalogUnitPin(new(new("aep.fixture.aep", "resource-fixtures"),
-            new("Parameter", ResourceNamespace.Default, "caption", "1.0.0")), digest, digest, digest) { Aep = catalogue };
+            new("Parameter", ResourceNamespace.Default, "caption", "1.0.0")), digest, digest, digest)
+        { Aep = catalogue };
         var address = new ScopedResourceAddress(scope, ResourceNamespace.Default, "Parameter", "caption");
         BootstrapProfileRevisionEvidence[] profiles = withProfile
             ? [new("example", "1.0.0", digest, digest, null, [new(unit)])] : [];
@@ -41,7 +42,8 @@ public sealed class BootstrapDeclarationHistoryTests
         journal = BootstrapDeclarativeJournal.Claim(journal, "fixture", now, TimeSpan.FromSeconds(30));
         journal = BootstrapDeclarativeJournal.Begin(journal, journal.Lease!, action.Id, now);
         journal = BootstrapDeclarativeJournal.Commit(journal, journal.Lease!, action.Id,
-            new(journal.Steps[0].Key, address, new(uid, 1, "created", null)), now) with { Lease = null };
+            new(journal.Steps[0].Key, address, new(uid, 1, "created", null)), now) with
+        { Lease = null };
         var document = new BootstrapApplicationResource
         {
             Kind = BootstrapKinds.BootstrapApplication,
@@ -50,8 +52,11 @@ public sealed class BootstrapDeclarationHistoryTests
             Metadata = new() { Name = applicationId.ToString("N") },
             Definition = new()
             {
-                StartedAt = now, CompletedAt = now, ActorPrincipalId = actor,
-                Status = BootstrapApplicationStatus.Succeeded, DeclarativeExecution = journal
+                StartedAt = now,
+                CompletedAt = now,
+                ActorPrincipalId = actor,
+                Status = BootstrapApplicationStatus.Succeeded,
+                DeclarativeExecution = journal
             }
         };
         var stored = new StoredResource<BootstrapApplicationResource>(document, "journal", now);

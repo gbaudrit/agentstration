@@ -144,8 +144,11 @@ internal static class BootstrapResourceDependencyFamilies
                 requirements.Add(Requirement(path + ".source", "Knowledge queried by the Flow.", "KnowledgeBinding", path + ".source.resource",
                     Field(step, "source", "resource")));
         }
-        return new(requirements) { Publications = Field(definition, "publish").ValueKind == JsonValueKind.True
-            ? Publications(definition, "version") : [] };
+        return new(requirements)
+        {
+            Publications = Field(definition, "publish").ValueKind == JsonValueKind.True
+            ? Publications(definition, "version") : []
+        };
     }
 
     private static ResourceGraphRequirement Reference(JsonElement definition, string kind, params string[] path)

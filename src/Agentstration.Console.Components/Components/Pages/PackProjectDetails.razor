@@ -29,7 +29,7 @@
         <ResourceDefinitionForm @key="metadataContext" @ref="definitionForm" Id="@formId" EditContext="metadataContext" FieldLabels="FieldLabels" Sections="presentations" SectionState="sectionState" SectionContent="MetadataSection" SectionRequested="ShowSection"
             ReadOnly="@(!CanAuthor)" Busy="commandBusy" OnValidSubmit="SaveAsync" InvalidInputChanged="value => invalidMetadata = value" data-testid="pack-project-form" />
     </DefinitionContent>
-    <AdditionalContent Context="path">@if (path == "sources") { @SourcesPanel } else if (path == "builds") { @BuildsPanel } else if (path == "installation") { @InstallationPanel }</AdditionalContent>
+    <AdditionalContent Context="path">@if (path == "sources") { @SourcesPanel } else if (path == "builds") { @BuildsPanel } else if (path == "installation" && !IsPortable) { @InstallationPanel }</AdditionalContent>
     <DraftActions><button type="button" class="button-secondary" disabled="@busy" @onclick="DiscardMetadataAsync">@Shared["Discard"]</button><button type="submit" class="button-primary" form="@formId" disabled="@(busy || !CanAuthor)" data-testid="pack-project-save">@T("Save")</button></DraftActions>
 </ConsoleResourceDetailsTemplate>
 
@@ -69,14 +69,14 @@
         {
             <CollectionView TItem="PackProjectBuildResource" Items="builds" InformationLabels="@(new string[] { T("Revision"), T("Created"), T("Artifact") })" ItemAttributes="@((build) => new Dictionary<string, object> { ["class"] = selectedBuild?.Uid == build.Uid ? "selected-build" : string.Empty })" IdentityLabel="@T("Version")">
         <Identity Context="build">
-<CollectionIdentity DisplayName="@build.Definition.Version" Namespace="@build.Namespace.Value" Name="@build.Name" OnOpen="() => PreviewAsync(build)" IconName="package" ><IconBadges><ResourceScopeBadge ScopeRef="build.ScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(build.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
+<CollectionIdentity DisplayName="@build.Definition.Version" Namespace="@build.Namespace.Value" Name="@build.Name" OnOpen="@(build.Definition.PortableProfile ? default : EventCallback.Factory.Create(this, () => PreviewAsync(build)))" IconName="package" ><IconBadges><ResourceScopeBadge ScopeRef="build.ScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(build.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
         <Information Context="build">
             <CollectionValue Label="@T("Revision")">@build.Definition.ProjectRevision</CollectionValue>
             <CollectionValue Label="@T("Created")">@build.Definition.CreatedAt.ToLocalTime().ToString("g")</CollectionValue>
             <CollectionValue Label="@T("Artifact")"><code>@ShortHash(build.Definition.Artifact.Sha256)</code><br /><small>@FormatBytes(build.Definition.Artifact.Length)</small></CollectionValue>
         </Information>
         <Actions Context="build">
-<CollectionActions ResourceName="@(build.Definition.Version)"><div class="studio-actions"><button type="button" class="text-button" disabled="@busy" @onclick="() => PreviewAsync(build)">@T("Preview")</button><a class="text-button" href="@DownloadPath(build)">@T("Download")</a></div></CollectionActions></Actions>
+<CollectionActions ResourceName="@(build.Definition.Version)"><div class="studio-actions">@if (!build.Definition.PortableProfile) { <button type="button" class="text-button" disabled="@busy" @onclick="() => PreviewAsync(build)">@T("Preview")</button> }<a class="text-button" href="@DownloadPath(build)">@T("Download")</a></div></CollectionActions></Actions>
     </CollectionView>
         }
     </section></div>;

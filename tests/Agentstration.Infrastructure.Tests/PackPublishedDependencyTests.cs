@@ -31,6 +31,10 @@ public sealed class PackPublishedDependencyTests
     [DataRow("agent-suffixed")]
     [DataRow("selection-order")]
     [DataRow("version-conflict")]
+    [DataRow("portable-selection")]
+    [DataRow("portable-conflict")]
+    [DataRow("portable-stale-publication")]
+    [DataRow("portable-administrative-scope")]
     public async Task PackReviewsPublishedDependenciesBeforeExport(string scenario)
     {
         const bool useActive = true;
@@ -217,7 +221,7 @@ public sealed class PackPublishedDependencyTests
             repository.Setup(repo => repo.GetVersionExactAsync(owner, flow.FlowId, flow.Version, default))
                 .ReturnsAsync(new StoredFlowVersion(flow, "etag-v1", DateTimeOffset.UnixEpoch));
         var alternateKey = new PackCompositionResourceKey(FlowResourceKinds.Flow, "format-alternate");
-        if (scenario == "version-conflict")
+        if (scenario is "version-conflict" or "portable-conflict")
         {
             var alternate = draft with
             {
@@ -235,7 +239,7 @@ public sealed class PackPublishedDependencyTests
             repository.Setup(repo => repo.GetVersionExactAsync(owner, child.FlowId, "2.0.0", default))
                 .ReturnsAsync(new StoredFlowVersion(child with { Version = "2.0.0" }, "etag-v2", DateTimeOffset.UnixEpoch));
         }
-        var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object);
+        var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object, context);
         var projects = new Mock<IResourceStore>();
         projects.Setup(store => store.ListAllAsync<PackProjectResource>(PackAuthoringKinds.PackProject, default)).ReturnsAsync([]);
         projects.Setup(store => store.PutAsync(It.IsAny<PackProjectResource>(), null, true, default))
@@ -252,27 +256,61 @@ public sealed class PackPublishedDependencyTests
         var composer = new PackCompositionService(projects.Object, artifacts.Object, reader, catalog, TimeProvider.System);
         var parentKey = new PackCompositionResourceKey(FlowResourceKinds.Flow, draft.Name);
         var childKey = new PackCompositionResourceKey(FlowResourceKinds.Flow, childDraft.Name);
-        if (scenario == "selection-order")
+        if (scenario == "portable-administrative-scope")
+        {
+            using var admin = context.PushInstance(context.Current);
+            var reviewed = await composer.PreviewAsync(new([parentKey, childKey]) { PortableProfile = true }, default);
+            Assert.IsFalse(reviewed.CanCreate);
+            Assert.AreEqual("pack_portable_workspace_required", reviewed.Issues.Single().Code);
+            Assert.IsTrue(archived.IsEmpty);
+            return;
+        }
+        if (scenario is "selection-order" or "portable-selection")
         {
             foreach (var selection in new[] { new[] { parentKey, childKey }, [childKey, parentKey] })
             {
-                var reviewed = await composer.PreviewAsync(new(selection), default);
+                var reviewed = await composer.PreviewAsync(new(selection) { PortableProfile = scenario == "portable-selection" }, default);
                 Assert.IsTrue(reviewed.CanCreate, string.Join(", ", reviewed.Issues.Select(issue => issue.Code)));
                 var exact = reviewed.Resources.Single(value => value.Resource.Address == childKey.Address);
                 Assert.IsTrue(exact.ExplicitlySelected);
                 Assert.AreEqual(child.Version, exact.Resource.PublishedFlowVersion);
                 Assert.AreEqual(child.DefinitionHash, exact.Resource.PublishedFlowHash);
             }
+            if (scenario == "portable-selection")
+            {
+                await composer.CreateProjectAsync(new() { Publisher = "tests", Name = "flows", Version = "1.0.0", PortableProfile = true, Resources = [parentKey, childKey] }, default);
+                await using var portableZip = new MemoryStream(archived.ToArray());
+                var portableArchive = await reader.ReadAsync(portableZip, "flows.pack.zip", default);
+                var profile = portableArchive.ProfileContents.Single();
+                CollectionAssert.AreEqual(new[] { childKey.Name, parentKey.Name },
+                    profile.Pin.Resources.Select(pin => pin.Identity.Name).ToArray());
+                var call = profile.Resources[1].Manifest.GetProperty("definition").GetProperty("graph").GetProperty("steps")[1].GetProperty("flow");
+                Assert.AreEqual(child.Version, call.GetProperty("version").GetString());
+                Assert.IsFalse(call.TryGetProperty("scopeRef", out _));
+                Assert.IsFalse(call.TryGetProperty("definitionHash", out _));
+            }
             return;
         }
-        if (scenario == "version-conflict")
+        if (scenario is "version-conflict" or "portable-conflict")
         {
             foreach (var selection in new[] { new[] { parentKey, alternateKey, childKey }, [childKey, alternateKey, parentKey] })
             {
-                var reviewed = await composer.PreviewAsync(new(selection), default);
+                var reviewed = await composer.PreviewAsync(new(selection) { PortableProfile = scenario == "portable-conflict" }, default);
                 Assert.IsFalse(reviewed.CanCreate);
                 Assert.IsTrue(reviewed.Issues.Any(issue => issue.Code == "pack_composition_flow_version_conflict"));
             }
+            return;
+        }
+        if (scenario == "portable-stale-publication")
+        {
+            repository.SetupSequence(repo => repo.GetVersionExactAsync(owner, child.FlowId, child.Version, default))
+                .ReturnsAsync(new StoredFlowVersion(child, "etag-v1", DateTimeOffset.UnixEpoch))
+                .ReturnsAsync(new StoredFlowVersion(child, "etag-v1", DateTimeOffset.UnixEpoch))
+                .ReturnsAsync(new StoredFlowVersion(child with { DefinitionHash = "changed" }, "etag-v2", DateTimeOffset.UnixEpoch));
+            var reviewed = await composer.PreviewAsync(new([parentKey, childKey]) { PortableProfile = true }, default);
+            Assert.IsFalse(reviewed.CanCreate);
+            Assert.IsTrue(reviewed.Issues.Any(issue => issue.Resource?.Address == childKey.Address));
+            Assert.IsTrue(archived.IsEmpty);
             return;
         }
         var preview = await composer.PreviewAsync(new([key]), default);

@@ -105,7 +105,8 @@ public sealed partial class BootstrapVersionHistory
         var execution = definition.DeclarativeExecution!;
         var plan = execution.ApprovedPlan;
         var versions = plan.Profiles.Select(revision => new AppliedBootstrapVersion(DeclarativeProfileId(revision), revision.Version,
-            plan.Target.Scope, revision.ContentDigest, definition.StartedAt, revision.Source) { Composition = revision }).ToArray();
+            plan.Target.Scope, revision.ContentDigest, definition.StartedAt, revision.Source)
+        { Composition = revision }).ToArray();
         var effects = plan.Actions.Join(execution.Steps, action => action.Id, step => step.Id,
             (action, step) => new BootstrapDeclarationEffect(action, step.State, step.Receipt, step.Attempts, step.Code, step.CompletedAt),
             StringComparer.Ordinal).ToArray();
