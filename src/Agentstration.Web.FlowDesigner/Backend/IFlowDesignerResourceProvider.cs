@@ -38,6 +38,7 @@ public sealed record FlowDesignerTool(
     ResourceScopeRef ScopeRef)
 {
     public SchemaVersionReference? InputSchemaReference { get; init; }
+    public string? UpstreamAgentInstructions { get; init; }
 }
 public sealed record FlowDesignerSchemaVersion(
     string Name,

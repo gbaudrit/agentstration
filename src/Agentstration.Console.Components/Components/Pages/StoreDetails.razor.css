@@ -2,7 +2,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
     gap: 1rem;
-    margin: 0 0 1rem;
+    margin: 0;
 }
 
 .store-model-facts dt {
@@ -23,5 +23,82 @@
     display: flex;
     flex-wrap: wrap;
     gap: .5rem 1rem;
-    padding-inline-start: 1.25rem;
+    padding: 0;
+    list-style: none;
+    margin: .65rem 0 0;
+}
+
+.store-overview-sets {
+    border-top: 1px solid var(--border);
+    padding-block-start: var(--space-3);
+}
+
+.store-overview-sets li {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .5rem .75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-2);
+    border: 1px solid var(--border);
+    min-inline-size: 0;
+}
+
+.store-overview-sets code { overflow-wrap: anywhere; white-space: normal; }
+
+.store-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .625rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.store-icon {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border-radius: var(--radius-md);
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+.store-icon.lifecycle { color: var(--success); background: var(--success-soft); }
+
+.store-summaries, .store-model-picker {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+}
+
+.store-summaries > section { align-content: start; }
+.store-model-view ::deep .store-model-adoption > .panel-header {
+    flex-wrap: wrap;
+    margin: 0;
+    gap: var(--space-2);
+}
+.store-model-picker { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }
+
+.store-model-picker .store-model-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.store-model-picker ::deep .form-field-heading label,
+.store-model-picker dt {
+    font-size: .875rem;
+    color: var(--muted);
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.store-model-picker dd { margin-block-start: .625rem; }
+
+@media (min-width: 62rem) {
+    .store-model-picker .store-model-facts > div {
+        padding-inline-start: var(--space-4);
+        border-inline-start: 1px solid var(--border);
+    }
+}
+
+@media (max-width: 62rem) {
+    .store-summaries, .store-model-picker, .store-model-picker .store-model-facts { grid-template-columns: minmax(0, 1fr); }
 }

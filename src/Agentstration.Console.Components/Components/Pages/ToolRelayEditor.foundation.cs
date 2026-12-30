@@ -35,7 +35,7 @@ public partial class ToolRelayEditor
     private IReadOnlyDictionary<string, ResourceSectionPresentation> RelayPresentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.Namespace), nameof(model.DisplayName), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.SourceKey), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.SourceKey), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/bindings"] = new() { ReadOnly = !CanMutate, Fields = [nameof(model.Bindings), nameof(model.InputEnvelope)] },
         ["definition/contracts"] = new() { ReadOnly = !CanMutate },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
@@ -44,6 +44,7 @@ public partial class ToolRelayEditor
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
         [nameof(model.Version)] = T("RelayVersion"),
+        [nameof(model.UpstreamAgentInstructions)] = T("UpstreamAgentInstructions"),
         [nameof(model.ExecutionMode)] = T("ExecutionMode"),
         [nameof(model.Timeout)] = T("TimeoutSeconds"),
         [nameof(model.TotalTimeoutSeconds)] = T("TotalTimeoutSeconds")
@@ -79,7 +80,7 @@ public partial class ToolRelayEditor
     {
         snapshot = newerSnapshot = null; selected = null; baseline = null; rows.Clear(); tools = []; parameters = []; secrets = []; versions = []; usages = [];
         preview = ""; error = historyError = validationError = null; reviewing = sourceUpdateRequested = invalidInput = editorValidationInvalid = busy = refreshing = loading = false;
-        model.Name = model.Namespace = model.DisplayName = model.Version = model.Tags = model.SourceKey = ""; model.Description = model.InputEnvelope = null; model.Bindings = []; creators.Clear();
+        model.Name = model.Namespace = model.DisplayName = model.Version = model.Tags = model.SourceKey = ""; model.Description = model.InputEnvelope = model.UpstreamAgentInstructions = null; model.Bindings = []; creators.Clear();
         savedFingerprint = ""; editorKey++; historyLoaded = false;
     }
     private async Task InitializeAsync()
@@ -233,6 +234,7 @@ public partial class ToolRelayEditor
             {
                 DisplayName = model.DisplayName,
                 Description = model.Description,
+                UpstreamAgentInstructions = string.IsNullOrWhiteSpace(model.UpstreamAgentInstructions) ? null : model.UpstreamAgentInstructions,
                 Version = model.Version,
                 Enabled = snapshot?.Value.Definition.Enabled ?? model.Enabled,
                 RequiresApproval = model.RequiresApproval,

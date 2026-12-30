@@ -223,6 +223,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
     }
@@ -260,6 +261,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 TurnAttemptId = turn.AttemptId,
                 StepExecutionId = turn.StepExecutionId,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+                UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
@@ -322,6 +324,10 @@ public sealed partial class RuntimeWorkerExecutionService(
         PersistToolResponses = flow?.PersistToolResponses,
         PersistModelPrompt = flow?.PersistModelPrompt == true
     };
+
+    private static string? UpstreamInstructions(RuntimeExecutionMaterial material, string? stepName) =>
+        material is RuntimeRootFlowExecutionMaterial flow && stepName is not null
+            ? flow.UpstreamAgentInstructions.GetValueOrDefault(stepName) : null;
 
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
         stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;

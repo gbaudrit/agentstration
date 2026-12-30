@@ -1,4 +1,52 @@
-.bootstrap-source-viewer { min-width: 0; margin-block: .5rem; }
-.bootstrap-source-viewer p { overflow-wrap: anywhere; }
-.bootstrap-source-viewer ::deep .resource-yaml-editor, .bootstrap-source-viewer ::deep .form-field { min-width: 0; }
-.bootstrap-source-viewer ::deep textarea { box-sizing: border-box; max-width: 100%; white-space: pre; overflow: auto; }
+.bootstrap-source-viewer { min-width: 0; overflow-wrap: anywhere; }
+.bootstrap-source-header, .bootstrap-source-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.bootstrap-source-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    min-height: 2.25rem;
+    padding: var(--space-2) var(--space-3);
+    font: inherit;
+    font-size: .875rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.bootstrap-source-toggle:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--primary); background: var(--primary-soft); border-color: var(--primary); }
+.bootstrap-source-toggle ::deep svg, .bootstrap-source-note ::deep svg { width: 1rem; height: 1rem; flex: none; }
+.bootstrap-source-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+.bootstrap-source-content > .bootstrap-source-toolbar, .bootstrap-source-content ::deep .resource-yaml-editor { width: 100%; }
+.bootstrap-source-toolbar { align-items: flex-end; justify-content: flex-start; }
+.bootstrap-source-toolbar ::deep .form-field { flex: 1 1 20rem; min-width: 0; max-width: 32rem; }
+.bootstrap-source-toolbar .bootstrap-source-note { min-height: var(--field-height); }
+.bootstrap-source-note { display: flex; align-items: center; flex: 1 1 22rem; gap: var(--space-2); margin: 0; font-size: .875rem; line-height: 1.5; color: var(--muted); }
+.bootstrap-source-viewer ::deep .resource-yaml-editor .form-code-editor {
+    min-height: 7rem;
+    height: 14rem;
+    max-height: 55vh;
+    background: var(--surface-2);
+    font-size: .875rem;
+    line-height: 1.55;
+    tab-size: 2;
+}
+@supports (field-sizing: content) {
+    .bootstrap-source-viewer ::deep .resource-yaml-editor .form-code-editor { field-sizing: content; height: auto; }
+}

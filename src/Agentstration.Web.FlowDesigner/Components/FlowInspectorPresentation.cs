@@ -65,9 +65,9 @@ internal static class FlowInspectorPresentation
         : Localize(localizer, "ResourceOptionNamespaced", displayName, @namespace.Value, ScopeLabel(localizer, scopeRef));
 
     internal static string CollectionResourceLabel(IStringLocalizer<FlowDesignerStrings> localizer, ResourceReference resource,
-        ResourceScopeRef? fallbackScope, ResourceNamespace fallbackNamespace)
+        ResourceScopeRef? fallbackScope, ResourceNamespace? fallbackNamespace)
     {
-        var address = $"{(resource.Namespace ?? fallbackNamespace).Value}/{resource.Name}";
+        var address = (resource.Namespace ?? fallbackNamespace) is { } ns ? $"{ns.Value}/{resource.Name}" : resource.Name;
         if ((resource.ScopeRef ?? fallbackScope) is not { } scope) return address;
         var scopeLabel = ScopeLabel(localizer, scope);
         if (scope.TargetId is { } id) scopeLabel = $"{scopeLabel} ({id:D})";

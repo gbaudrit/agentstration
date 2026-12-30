@@ -7623,6 +7623,28 @@
       }
     },
     {
+      "id": "store-producer-freshness",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreProducersPanel.razor",
+      "line": 45,
+      "host": "console",
+      "routes": [
+        "/stores/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "StoreProducerStatus",
+      "identityLabel": "Store.Producer.Selection",
+      "scope": false,
+      "state": true,
+      "actions": true,
+      "informationKeys": [
+        "Store.Producer.Target",
+        "Store.Producer.Freshness",
+        "Store.Producer.Published"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1606
+    },
+    {
       "id": "store-model-properties",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreModelSchema.razor",
       "line": 13,
@@ -7752,30 +7774,6 @@
       "trackingIssue": 1201
     },
     {
-      "id": "agent-knowledge-selected-operations",
-      "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
-      "line": 68,
-      "host": "console",
-      "routes": [
-        "/agents/new",
-        "/agents/{Name}"
-      ],
-      "renderer": "CollectionView",
-      "itemType": "KnowledgeUnitToolOffer",
-      "identityLabel": "Operations",
-      "scope": false,
-      "state": false,
-      "actions": true,
-      "informationKeys": [],
-      "validation": "source-reviewed-current-validation-pending",
-      "trackingIssue": 1609,
-      "verification": {
-        "sourceReviewed": true,
-        "routeEvidence": [],
-        "interpretation": "Lists the operations already selected for the Agent and their removal controls. Browser coverage remains tracked in #1609."
-      }
-    },
-    {
       "id": "knowledge-definition-units",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "line": 36,
@@ -7824,82 +7822,6 @@
         "routeEvidence": [],
         "interpretation": "Lists operation requirements in the editable Knowledge unit. Browser coverage remains tracked in #1608."
       }
-    },
-    {
-      "id": "knowledge-definition-versions",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
-      "line": 12,
-      "host": "console",
-      "routes": [
-        "/knowledge/definitions/{Name}"
-      ],
-      "renderer": "CollectionView",
-      "itemType": "KnowledgeVersionResource",
-      "identityLabel": "Version",
-      "scope": false,
-      "state": false,
-      "actions": true,
-      "informationKeys": [
-        "PublishedAt",
-        "Units"
-      ],
-      "validation": "source-reviewed-current-validation-pending",
-      "trackingIssue": 1608,
-      "verification": {
-        "sourceReviewed": true,
-        "routeEvidence": [],
-        "interpretation": "Lists immutable Knowledge publications and expands exact publication facts. Browser coverage remains tracked in #1608."
-      }
-    },
-    {
-      "id": "knowledge-version-local-bindings",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
-      "line": 73,
-      "host": "console",
-      "routes": [
-        "/knowledge/definitions/{Name}"
-      ],
-      "renderer": "CollectionView",
-      "itemType": "KnowledgeBindingResource",
-      "identityLabel": "Bindings.Name",
-      "scope": false,
-      "state": false,
-      "actions": true,
-      "informationKeys": [
-        "Units"
-      ],
-      "validation": "source-reviewed-current-validation-pending",
-      "trackingIssue": 1611,
-      "verification": {
-        "sourceReviewed": true,
-        "routeEvidence": [],
-        "interpretation": "Lists local bindings of the selected exact Knowledge publication. Browser coverage remains tracked in #1611."
-      }
-    },
-    {
-      "id": "agent-bound-knowledge-tools",
-      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
-      "line": 26,
-      "host": "console",
-      "routes": [
-        "/agents/{Name}"
-      ],
-      "renderer": "CollectionView",
-      "itemType": "AgentKnowledgeToolPreview",
-      "identityLabel": "Knowledge.BoundToolName",
-      "scope": false,
-      "state": false,
-      "actions": false,
-      "informationKeys": [
-        "Description"
-      ],
-      "validation": "source-reviewed-current-validation-pending",
-      "trackingIssue": 1609,
-      "verification": {
-        "sourceReviewed": true,
-        "routeEvidence": [],
-        "interpretation": "Shows the preview of bound Knowledge Tools and their descriptions on the saved Agent. Browser coverage remains tracked in #1609."
-      }
     }
   ],
   "specialized": [
@@ -7947,6 +7869,17 @@
         "sourceReviewed": true,
         "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1642 under #1990 and awaits UX acceptance."
       }
+    },
+    {
+      "id": "execution-comparison-links",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonLinks.razor",
+      "host": "console",
+      "routes": [
+        "/execution-comparison"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists verified links between runs, with parent, child, link type and direct token counts. Filters and pagination operate on the verified links.",
+      "validation": "source-reviewed-current-validation-pending"
     },
     {
       "id": "entries-entry-catalog",
@@ -18635,17 +18568,6 @@
       "validation": "source-reviewed-current-validation-pending"
     },
     {
-      "id": "store-producer-freshness",
-      "source": "src/Agentstration.Console.Components/Components/Pages/StoreProducersPanel.razor",
-      "host": "console",
-      "routes": [
-        "/stores/{Name}"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Shows each producer's freshness, publication time and authorized refresh or edit actions. Browser coverage is tracked in #1606.",
-      "validation": "source-reviewed-current-validation-pending"
-    },
-    {
       "id": "knowledge-published-units",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "host": "console",
@@ -18669,7 +18591,7 @@
     },
     {
       "id": "knowledge-unit-tool-offers",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeToolOfferEditor.razor",
       "host": "console",
       "routes": [
         "/knowledge/definitions/{Name}"
@@ -18677,6 +18599,43 @@
       "renderer": "native-specialized",
       "adaptation": "Shows unavailable operations and Tool offers with published unit identities, input schemas and approval requirements. Browser coverage is tracked in #1612.",
       "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "knowledge-publication-summary",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgePublicationSummary.razor",
+      "host": "console",
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows the selected publication's unit-to-target mappings, active operations and published Tool names.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "agent-bound-knowledge-tools",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
+      "host": "console",
+      "routes": [
+        "/agents/new",
+        "/agents/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists effective Agent Tool access with origin filters, source links and expandable descriptions.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1609
+    },
+    {
+      "id": "agent-knowledge-selected-operations",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
+      "host": "console",
+      "routes": [
+        "/agents/new",
+        "/agents/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists a binding's offered operations with their selection controls, Tool details and release pinning for selected Snapshot operations.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1609
     },
     {
       "id": "agent-knowledge-tool-preview",
@@ -18854,6 +18813,36 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonSeries.razor",
       "classification": "inventoried",
       "reason": "The call chart, equivalent tables, causal links and prior preparation describe one execution path."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonLinks.razor",
+      "classification": "inventoried",
+      "reason": "The verified run links are a functional collection. Parent step and link kind options configure its filters."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
+      "classification": "inventoried",
+      "reason": "The access tab lists effective Tools and their assignment sources. The other tabs delegate to their own editors."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentMemoryDrawer.razor",
+      "classification": "non-collection-control",
+      "reason": "Knowledge association, Store profile, isolation and context options edit one memory binding."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgePublicationSummary.razor",
+      "classification": "inventoried",
+      "reason": "The summary displays unit mappings and Tool operations for the selected Knowledge publication."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
+      "classification": "non-collection-control",
+      "reason": "The version and local binding loops supply selectors for one publication summary and binding editor."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeToolOfferEditor.razor",
+      "classification": "inventoried",
+      "reason": "The editor lists available and unavailable operations when configuring a published Tool offer."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
@@ -20231,6 +20220,63 @@
     }
   ],
   "retiredSurfaces": [
+    {
+      "reason": "The version picker replaced the publications collection. The selected publication is displayed in the Knowledge versions panel.",
+      "surface": {
+        "id": "knowledge-definition-versions",
+        "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
+        "line": 12,
+        "host": "console",
+        "routes": [
+          "/knowledge/definitions/{Name}"
+        ],
+        "renderer": "CollectionView",
+        "itemType": "KnowledgeVersionResource",
+        "identityLabel": "Version",
+        "scope": false,
+        "state": false,
+        "actions": true,
+        "informationKeys": [
+          "PublishedAt",
+          "Units"
+        ],
+        "validation": "source-reviewed-current-validation-pending",
+        "trackingIssue": 1608,
+        "verification": {
+          "sourceReviewed": true,
+          "routeEvidence": [],
+          "interpretation": "Lists immutable Knowledge publications and expands exact publication facts. Browser coverage remains tracked in #1608."
+        }
+      }
+    },
+    {
+      "reason": "The local binding picker replaced the bindings collection for the selected Knowledge version.",
+      "surface": {
+        "id": "knowledge-version-local-bindings",
+        "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
+        "line": 73,
+        "host": "console",
+        "routes": [
+          "/knowledge/definitions/{Name}"
+        ],
+        "renderer": "CollectionView",
+        "itemType": "KnowledgeBindingResource",
+        "identityLabel": "Bindings.Name",
+        "scope": false,
+        "state": false,
+        "actions": true,
+        "informationKeys": [
+          "Units"
+        ],
+        "validation": "source-reviewed-current-validation-pending",
+        "trackingIssue": 1611,
+        "verification": {
+          "sourceReviewed": true,
+          "routeEvidence": [],
+          "interpretation": "Lists local bindings of the selected exact Knowledge publication. Browser coverage remains tracked in #1611."
+        }
+      }
+    },
     {
       "reason": "User requested removing the supplementary Storage type panel from /storages; header navigation now opens /storage-types. Historical entry retained as evidence only.",
       "surface": {

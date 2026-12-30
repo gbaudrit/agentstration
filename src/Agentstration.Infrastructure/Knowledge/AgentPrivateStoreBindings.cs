@@ -94,14 +94,8 @@ internal sealed class AgentPrivateStoreBindings(StoreProfileManagementService pr
         && (policy.ContextScope is null || Enum.IsDefined(policy.ContextScope.Value))
         && (!policy.RetireOnExpiry || policy.RetainUntil is not null && policy.MinimumRemoval != StoreDeletionGuarantee.None);
 
-    internal static string ToolAlias(string requirement, string? knowledge, string operation)
-    {
-        var qualified = knowledge is null ? requirement : $"{knowledge}_{requirement}";
-        return $"{qualified}_{Canonical(operation)}";
-    }
-
-    private static string Canonical(string value) => string.Concat(value.Select(character =>
-        char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
+    internal static string ToolAlias(string requirement, string? knowledge, string operation) =>
+        AgentPrivateStoreRequirement.ToolName(requirement, knowledge, operation);
 
     private static bool ValidName(string value) => value is { Length: > 0 and <= 64 } && char.IsAsciiLetter(value[0])
         && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');

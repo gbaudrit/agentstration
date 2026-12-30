@@ -24,7 +24,26 @@
         <MetricCard Label="@T("Members")" Value="@toolSet.Definition.Members.Count.ToString()" Detail="@T("GovernedIndividually")" Status="UiStatus.Neutral" />
         <MetricCard Label="@T("PublishedVersions")" Value="@versions.Count.ToString()" Detail="@T("Immutable")" Status="UiStatus.Success" />
     }</OverviewMetrics>
-    <OverviewSummary Context="identity">@if (toolSet is not null) { <ToolSetResourceSummary Resource="toolSet" Identity="identity" /> }</OverviewSummary>
+    <OverviewSummary Context="identity">
+        @if (toolSet is not null)
+        {
+            <ToolSetResourceSummary Resource="toolSet" Identity="identity">
+                <AdditionalContent>
+                    <section class="panel form-section toolset-versions" data-testid="toolset-current-tools">
+                        @if (versions.FirstOrDefault() is { } current)
+                        {
+                            @PublishedTools(current, CurrentToolsHeading(current))
+                        }
+                        else
+                        {
+                            <h2 class="toolset-heading">@T("CurrentTools")</h2>
+                            <p class="muted">@T("NoVersions")</p>
+                        }
+                    </section>
+                </AdditionalContent>
+            </ToolSetResourceSummary>
+        }
+    </OverviewSummary>
     <DefinitionContent Context="path"><ResourceDefinitionForm @key="model" EditContext="FormContext" FieldLabels="FieldLabels" Id="toolset-inspection-form" FormName="toolset-inspection"
         Sections="presentations" SectionState="sectionState" SectionContent="DefinitionSection" ReadOnly="true" /></DefinitionContent>
     <AdditionalContent Context="path">@Versions</AdditionalContent>
@@ -42,14 +61,13 @@
         "definition/configuration" => @<ToolSetResourceSummary Resource="toolSet!" ShowIdentity="false" ConfigurationInitiallyCollapsed="false" />,
         _ => throw new ArgumentOutOfRangeException(nameof(path))
     };
-    private RenderFragment Versions => @<div class="resource-editor-view toolset-versions">
-    <FormSection Title="@T("PublishedVersions")" Eyebrow="@T("Publication")" Description="@T("PinnedHelp")" TestId="toolset-versions"><ChildContent>
-        @if (versions.Count == 0) { <p class="muted">@T("NoVersions")</p> }
-        @foreach (var version in versions.OrderByDescending(value => value.PublishedAt))
-        {
-            <article class="panel" data-testid="toolset-version">
-                <div class="panel-header"><div><h3>@T("VersionLabel", version.Version)</h3><CopyableValue Value="@version.DefinitionHash" /></div><StatusBadge Text="@T("Immutable")" Status="UiStatus.Success" /></div>
-                <CollectionView TItem="PublishedToolSetMember" Items="version.Members" InformationLabels="@(new string[] { T("Capability"), T("Route"), T("Provider"), T("Generation"), T("Approval") })" IdentityLabel="@T("Tool")">
+    private RenderFragment CurrentToolsHeading(ToolSetVersionResource version) => @<h2 class="toolset-heading">
+        @T("CurrentTools")
+        <CollectionVersion Label="@T("Version")" Value="@version.Version" Compact />
+    </h2>;
+
+    private RenderFragment PublishedTools(ToolSetVersionResource version, RenderFragment? toolbar = null) =>
+        @<CollectionView TItem="PublishedToolSetMember" Toolbar="@toolbar" Items="version.Members" InformationLabels="@(new string[] { T("Capability"), T("Route"), T("Provider"), T("Generation"), T("Approval") })" IdentityLabel="@T("Tool")">
         <Identity Context="member"><CollectionIdentity DisplayName="@member.ToolName" Namespace="@member.ToolNamespace.Value" Name="@member.ToolName" Href="@ToolUrl(member)" IconName="wrench" ><IconBadges><ResourceScopeBadge ScopeRef="member.ToolScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(member.ToolScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
         <Information Context="member">
             <CollectionValue Label="@T("Capability")"><code>@member.Capability</code></CollectionValue>
@@ -58,8 +76,16 @@
             <CollectionValue Label="@T("Generation")">@member.ToolGeneration</CollectionValue>
             <CollectionValue Label="@T("Approval")">@T(member.RequiresApproval ? "Required" : "NotRequired")</CollectionValue>
         </Information>
-    <Actions Context="member"><CollectionActions ResourceName="@($"{member.ToolNamespace}/{member.ToolName}, {member.ToolScopeRef}")"><a href="@ToolUrl(member)">@T("Inspect")</a></CollectionActions></Actions>
-                </CollectionView>
+    </CollectionView>;
+
+    private RenderFragment Versions => @<div class="resource-editor-view toolset-versions">
+    <FormSection Title="@T("PublishedVersions")" Eyebrow="@T("Publication")" Description="@T("PinnedHelp")" TestId="toolset-versions"><ChildContent>
+        @if (versions.Count == 0) { <p class="muted">@T("NoVersions")</p> }
+        @foreach (var version in versions)
+        {
+            <article class="panel" data-testid="toolset-version">
+                <div class="panel-header"><div><h3>@T("VersionLabel", version.Version)</h3><CopyableValue Value="@version.DefinitionHash" /></div><StatusBadge Text="@T("Immutable")" Status="UiStatus.Success" /></div>
+                @PublishedTools(version)
             </article>
         }
     </ChildContent></FormSection>
@@ -103,6 +129,10 @@
         if (key == loadedKey) return Task.CompletedTask;
         loadedKey = key; return LoadAsync();
     }
+    private static ToolSetVersionResource[] Publications(ToolSetResource resource, IReadOnlyList<ToolSetVersionResource> history) =>
+        history.Where(version => version.ToolSetUid == resource.Uid)
+            .OrderByDescending(version => version.PublishedAt).ThenByDescending(version => version.Uid).ToArray();
+
     private void Clear() { toolSet = null; knowledgeSourceHref = null; model = new(); editContext = null; versions = []; etag = null; message = null; confirmDelete = false; }
     private void Apply(ResourceSnapshot<ToolSetResource> snapshot)
     {
@@ -126,7 +156,7 @@
             if (snapshot.Value.Name != requestedName || snapshot.Value.Namespace != ns || snapshot.Value.ScopeRef is not { } exact || scope is { } expected && exact != expected) throw new InvalidOperationException(T("ResourceIdentityMismatch"));
             var history = await Client.GetVersionsAsync(exact, ns, requestedName, cancellation.Token); if (request != loadVersion) return;
             var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
-            Apply(snapshot); versions = history; knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            Apply(snapshot); versions = Publications(snapshot.Value, history); knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (request == loadVersion) { Clear(); loadState = Failure(exception); } }
@@ -144,7 +174,7 @@
             if (next.Uid != current.Uid || next.Address != current.Address || next.ScopeRef != owner) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
             var history = await Client.GetVersionsAsync(owner, current.Namespace, current.Name, cancellation.Token); if (request != loadVersion) return;
             var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
-            Apply(snapshot); versions = history; knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            Apply(snapshot); versions = Publications(snapshot.Value, history); knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (request == loadVersion) { var failure = Failure(exception); if (failure.Status is ResourceLoadStatus.NotFound or ResourceLoadStatus.Forbidden) Clear(); loadState = failure with { HasContent = toolSet is not null }; } }

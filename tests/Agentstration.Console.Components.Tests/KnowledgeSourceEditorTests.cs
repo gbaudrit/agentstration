@@ -413,9 +413,9 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() =>
         {
             var tabs = rendered.FindAll(".resource-navigation-rail [data-resource-section]");
-            Assert.HasCount(10, tabs);
+            Assert.HasCount(11, tabs);
             CollectionAssert.AreEqual(
-                new[] { "Overview", "Identity", "Configuration", "Storage", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
+                new[] { "Overview", "Identity", "Configuration", "Storage", "Freshness and history", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
                 tabs.Select(tab => tab.TextContent).ToArray());
             Assert.AreEqual("page", rendered.Find(".resource-navigation-rail [data-resource-section='overview']").GetAttribute("aria-current"));
             Assert.HasCount(4, rendered.FindAll(".resource-overview-metrics .metric-card"));
@@ -659,7 +659,7 @@ public sealed partial class KnowledgeSourceEditorTests
             .Add(component => component.Name, "agentstration-documentation"));
 
 
-        rendered.WaitForAssertion(() => Assert.HasCount(10, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
+        rendered.WaitForAssertion(() => Assert.HasCount(11, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         rendered.WaitForAssertion(() =>

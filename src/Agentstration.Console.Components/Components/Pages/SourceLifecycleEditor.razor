@@ -1,22 +1,33 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 
-<section class="panel form-section" data-testid="source-lifecycle-editor">
-    <h2>@Title</h2>
-    <label class="checkbox-field resource-enabled-toggle"><FormCheckbox Value="@Enabled" ValueChanged="EnabledChanged" role="switch" data-testid="lifecycle-enable" /><span>@T("LifecycleEnable")</span></label>
-    @if (Enabled)
-    {
-        <FormGrid>
-            <FormField Label="@T("LifecycleTtl")" Help="@T("LifecycleTtlHelp")"><ClearableText UpdateOnInput="false" Value="@TimeToLiveText" ValueChanged="TimeToLiveTextChanged" placeholder="hh:mm:ss" inputmode="numeric" aria-invalid="@(!TtlValid ? "true" : null)" data-testid="lifecycle-ttl" /></FormField>
-            <label class="checkbox-field resource-enabled-toggle"><FormCheckbox Value="@KeepHistory" ValueChanged="KeepHistoryChanged" role="switch" data-testid="lifecycle-history" /><span>@T("LifecycleHistory")</span></label>
-            @if (KeepHistory)
-            {
-                <FormField Label="@T("LifecycleRetention")"><ClearableText UpdateOnInput="false" Value="@HistoryRetentionText" ValueChanged="HistoryRetentionTextChanged" placeholder="hh:mm:ss" inputmode="numeric" aria-invalid="@(!RetentionValid ? "true" : null)" data-testid="lifecycle-retention" /></FormField>
-            }
-        </FormGrid>
-        <p>@T("LifecycleHistoryHelp")</p>
-        @if (!Valid) { <p class="form-alert form-alert-danger" role="alert">@T("LifecycleDurationInvalid")</p> }
-    }
-</section>
+<div class="source-freshness">
+<FormSection Title="@Title" TestId="source-lifecycle-editor">
+    <Actions>
+        <ResourceActivationToggle Label="@T("LifecycleEnable")" Enabled="@Enabled" EnabledChanged="@EnabledChanged" TestId="lifecycle-enable" />
+    </Actions>
+    <ChildContent>
+        @if (Enabled)
+        {
+            <FormGrid>
+                <FormField Label="@T("LifecycleTtl")" Help="@T("LifecycleTtlHelp")">
+                    <ClearableText UpdateOnInput="false" Value="@TimeToLiveText" ValueChanged="TimeToLiveTextChanged" placeholder="hh:mm:ss" inputmode="numeric" aria-invalid="@(!TtlValid ? "true" : null)" data-testid="lifecycle-ttl" />
+                </FormField>
+                <div class="history-fields">
+                    <ResourceActivationToggle Label="@T("LifecycleHistory")" Enabled="@KeepHistory" EnabledChanged="@KeepHistoryChanged" TestId="lifecycle-history" />
+                    @if (KeepHistory)
+                    {
+                        <FormField Label="@T("LifecycleRetention")">
+                            <ClearableText UpdateOnInput="false" Value="@HistoryRetentionText" ValueChanged="HistoryRetentionTextChanged" placeholder="hh:mm:ss" inputmode="numeric" aria-invalid="@(!RetentionValid ? "true" : null)" data-testid="lifecycle-retention" />
+                        </FormField>
+                    }
+                    <small class="muted">@T("LifecycleHistoryHelp")</small>
+                </div>
+            </FormGrid>
+            @if (!Valid) { <p class="form-alert form-alert-danger" role="alert">@T("LifecycleDurationInvalid")</p> }
+        }
+    </ChildContent>
+</FormSection>
+</div>
 @code {
     [Parameter] public string Title { get; set; } = string.Empty;
     [Parameter] public bool Enabled { get; set; }

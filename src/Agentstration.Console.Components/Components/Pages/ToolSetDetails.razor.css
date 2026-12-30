@@ -1,3 +1,24 @@
+.toolset-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .625rem;
+    margin: 0;
+    color: var(--text);
+    font-size: 1rem;
+}
+
+.toolset-heading ::deep .collection-version {
+    padding: .125rem .5rem;
+    border-radius: var(--radius-md);
+    background-color: var(--primary-soft);
+    color: var(--primary);
+    font-size: .8125rem;
+}
+
+.toolset-versions ::deep .collection-toolbar { margin-block: 0 var(--space-3); }
+
+.toolset-versions.form-section,
 .toolset-versions ::deep .form-section {
     grid-template-columns: minmax(0, 1fr);
 }
@@ -5,4 +26,19 @@
 .toolset-versions ::deep .data-grid-wrap {
     contain: inline-size;
     overflow-x: auto;
+}
+
+.toolset-versions ::deep .data-grid { table-layout: fixed; }
+.toolset-versions ::deep .data-grid td { color: var(--text); font-size: .875rem; }
+.toolset-versions ::deep .data-grid th:first-child { width: auto; }
+.toolset-versions ::deep .data-grid th:nth-child(2) { width: 22%; }
+.toolset-versions ::deep .data-grid th:nth-child(3) { width: 10%; }
+.toolset-versions ::deep .data-grid th:nth-child(4) { width: 16%; }
+.toolset-versions ::deep .data-grid th:nth-child(5) { width: 8rem; }
+.toolset-versions ::deep .data-grid th:last-child { width: 8rem; }
+.toolset-versions ::deep .collection-identity-cell .collection-identity { width: 100%; }
+.toolset-versions ::deep .collection-identity .resource-name-link,
+.toolset-versions ::deep .collection-qualified-name code {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

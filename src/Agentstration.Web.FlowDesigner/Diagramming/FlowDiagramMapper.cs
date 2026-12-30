@@ -2,6 +2,8 @@ using Agentstration.Flows;
 using Agentstration.Web.FlowDesigner.State;
 using Blazor.Diagrams.Core.Geometry;
 using Blazor.Diagrams.Core.Models;
+using Blazor.Diagrams.Core.PathGenerators;
+using Blazor.Diagrams.Core.Routers;
 
 namespace Agentstration.Web.FlowDesigner.Diagramming;
 
@@ -74,11 +76,14 @@ public sealed record FlowDiagramProjection(
 
 public static class FlowDiagramMapper
 {
+    internal const double ProcessPadding = 88;
+
     public static FlowDiagramProjection Project(FlowDesignerDocument document)
     {
         var nodes = document.Nodes.Select(node => new FlowDiagramNode(node)).ToArray();
         var byName = nodes.ToDictionary(node => node.Source.Name, StringComparer.Ordinal);
         var links = new List<LinkModel>();
+        var hasProcesses = document.Links.Any(link => link.TargetInput == FlowProcessGraph.ProcessResultInput);
         foreach (var link in document.Links.Where(link => byName.ContainsKey(link.From) && byName.ContainsKey(link.To)))
         {
             var output = byName[link.From].Outputs.FirstOrDefault(port => port.EventName == link.Event);
@@ -94,9 +99,29 @@ public static class FlowDiagramMapper
             };
             if (input is null) continue;
             var model = new LinkModel(link.Id, output, input);
+            if (hasProcesses && IsLaneConnection(output, input))
+            {
+                // Use separate tracks for the forward path, shared failure and outer return.
+                model.Router = input == target.ProcessingResult
+                    ? new OrthogonalRouter(shapeMargin: 20, globalMargin: 44)
+                    : link.Event == "error"
+                        ? new OrthogonalRouter(shapeMargin: 16, globalMargin: 24)
+                        : new OrthogonalRouter(shapeMargin: 12, globalMargin: 12);
+                model.PathGenerator = new StraightPathGenerator(radius: 10);
+            }
             model.AddLabel(link.Event, offset: new Point(0, -14));
             links.Add(model);
         }
         return new(nodes, links, byName);
+    }
+
+    private static bool IsLaneConnection(FlowDiagramPort output, FlowDiagramPort input)
+    {
+        var from = output.Parent.Position;
+        var to = input.Parent.Position;
+        return (output.EventName == "error" && from.X > to.X)
+            || (from.X == to.X && Math.Abs(from.Y - to.Y) > FlowDiagramNode.RenderedHeight)
+            || (from.Y == to.Y && Math.Abs(from.X - to.X) > FlowDiagramNode.RenderedWidth
+                && (output.Alignment == PortAlignment.Bottom || input.Alignment == PortAlignment.Bottom));
     }
 }

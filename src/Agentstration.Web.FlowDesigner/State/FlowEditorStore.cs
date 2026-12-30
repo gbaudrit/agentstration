@@ -217,7 +217,7 @@ public sealed record ApplyAutoLayoutCommand(bool Vertical) : IFlowEditorCommand
     }
 }
 
-internal static class FlowGraphAutoLayout
+internal static partial class FlowGraphAutoLayout
 {
     private const double ColumnSpacing = FlowDiagramNode.RenderedWidth + 64;
     private const double RowSpacing = FlowDiagramNode.RenderedHeight + 78;
@@ -267,7 +267,7 @@ internal static class FlowGraphAutoLayout
         return candidate;
     }
 
-    public static IReadOnlyDictionary<string, FlowNodePosition> Arrange(FlowGraphDefinition definition, bool vertical)
+    private static IReadOnlyDictionary<string, FlowNodePosition> ArrangeLayers(FlowGraphDefinition definition, bool vertical)
     {
         if (definition.Steps.Count == 0)
             return new Dictionary<string, FlowNodePosition>(StringComparer.Ordinal);

@@ -494,8 +494,14 @@
 
 .knowledge-tools-view {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     min-width: 0;
+}
+
+.knowledge-tools-view ::deep .data-grid-wrap {
+    contain: inline-size;
+    overflow-x: auto;
 }
 
 .knowledge-tools-view ::deep .data-grid {
@@ -541,6 +547,7 @@
     color: var(--muted);
 }
 
+.knowledge-tool-identity,
 .knowledge-tools ::deep code {
     overflow-wrap: anywhere;
 }

@@ -80,6 +80,23 @@ public sealed class AgentToolSetConfigurationTests
         Assert.AreEqual("2.0.0", selected![0].Version);
     }
 
+    [TestMethod]
+    public async Task MemberSelectionPreservesCatalogNamespaceAndClearingLastMemberRevokesGrant()
+    {
+        using var context = CreateContext();
+        var version = Version("documentation", "1.2.0");
+        version = version with { Members = version.Members.Select(m => m with { ToolNamespace = ResourceNamespace.Parse("library") }).ToArray() };
+        IReadOnlyList<AgentToolSetSelection> selected = [new() { ToolSet = new ResourceReference("documentation"), Version = "1.2.0" }];
+        var cut = context.Render<AgentToolSetConfiguration>(p => p.Add(c => c.Versions, [version])
+            .Add(c => c.Selected, selected).Add(c => c.SelectedChanged, values => selected = values));
+        await cut.FindAll(".member input")[0].ChangeAsync(false);
+        Assert.AreEqual("library/documentation.read", selected.Single().Members.Single());
+        cut.Render(p => p.Add(c => c.Selected, selected));
+        Assert.AreEqual("mixed", cut.Find(".bulk").GetAttribute("aria-checked"));
+        await cut.FindAll(".member input")[1].ChangeAsync(false);
+        Assert.IsEmpty(selected);
+    }
+
     private static BunitContext CreateContext()
     {
         var context = new BunitContext().WithCollectionPresentation();
@@ -87,11 +104,12 @@ public sealed class AgentToolSetConfigurationTests
         return context;
     }
 
-    private static ToolSetVersionResource Version(string name, string version) => new()
+    internal static ToolSetVersionResource Version(string name, string version) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
         Kind = ToolResourceKinds.ToolSetVersion,
         Metadata = new ResourceMetadata { Name = $"{name}-{version}" },
+        Uid = Guid.NewGuid(),
         ToolSetUid = Guid.NewGuid(),
         ToolSetName = name,
         ToolSetGeneration = 1,

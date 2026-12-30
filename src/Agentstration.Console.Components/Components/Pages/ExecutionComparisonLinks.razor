@@ -1,0 +1,205 @@
+@using Agentstration.Api.Contracts
+@implements IDisposable
+@inject IExecutionComparisonApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionComparisonStrings> Localizer
+
+<div class="execution-links">
+    @if (showFilters || Filtered)
+    {
+        <div class="link-filters" role="group" aria-label="@T("VerifiedLinks")">
+            <FormField Label="@T("LinkSearch")">
+                <ClearableText Type="search" placeholder="@T("SearchId")" maxlength="64" @bind-Value="identifier" @bind-Value:after="SearchAsync" />
+            </FormField>
+            <FormField Label="@T("ParentStep")">
+                <ClearableSelect TValue="string" @bind-Value="parentStep" @bind-Value:after="FilterAsync">
+                    <option value="">@T("AllSteps")</option>
+                    @foreach (var step in steps) { <option value="@step">@step</option> }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("LinkKind")">
+                <ClearableSelect TValue="string" AllowClear="false" @bind-Value="kind" @bind-Value:after="FilterAsync">
+                    <option value="">@T("AllKinds")</option>
+                    @foreach (var type in Kinds) { <option value="@type">@T($"Edge.{type}")</option> }
+                </ClearableSelect>
+            </FormField>
+        </div>
+        @if (Filtered)
+        {
+            <div class="link-filter-actions">
+                @if (result?.FilteredTotal is { } matches && !ShowPager(result))
+                {
+                    <span role="status">@T(matches == 1 ? "OneMatch" : "MatchCount", matches)</span>
+                }
+                <button type="button" class="reset-links" @onclick="ResetAsync">@T("ResetFilters")</button>
+            </div>
+        }
+    }
+    @if (error)
+    {
+        <div class="link-error" role="alert">
+            @T("LinksError")
+            <button type="button" class="button-secondary" @onclick="() => LoadAsync(requestedPage)">@T("Retry")</button>
+        </div>
+    }
+    else if (result is not { } page)
+    {
+        <LoadingState Message="@T("LoadingLinks")" />
+    }
+    else
+    {
+        @if (page.Incomplete)
+        {
+            <p class="link-warning" role="status">@T("IncompleteLinks", page.ObservedFilteredCount, page.ObservedCount)</p>
+        }
+        @if (page.ObservedCount == 0)
+        {
+            @if (!page.Incomplete) { <p>@T("NoPath")</p> }
+        }
+        else
+        {
+            @if (page.Items.Count == 0) { <p role="status">@T("NoMatchingLinks")</p> }
+            else
+            {
+                var maximum = page.Items.Max(edge => edge.Direct.ProviderTotal.Value);
+                var showParent = page.Items.Any(edge => edge.Parent != Run);
+                <section class="link-group @(showParent ? "with-parent" : null)">
+                    <DataGrid TItem="ComparedDependency" Items="@(page.Items)" ScrollLabel="@T("ChildLinks", Run.RunId)">
+                        <Header>
+                            <tr>
+                                @if (showParent)
+                                {
+                                    <th scope="col">@T("LinkParent")</th>
+                                }
+                                <th scope="col">@T("LinkChild")</th>
+                                <th scope="col">@T("ParentStep")</th>
+                                <th scope="col">@T("LinkKind")</th>
+                                <th scope="col">@T("DirectTokens")</th>
+                            </tr>
+                        </Header>
+                        <Row Context="edge">
+                            <tr>
+                                @if (showParent)
+                                {
+                                    <td>@RunLink(edge.Parent)</td>
+                                }
+                                <th scope="row">@RunLink(edge.Child)</th>
+                                <td><code>@(edge.ParentStep ?? "—")</code></td>
+                                <td><span class="relationship">@T($"Edge.{edge.Kind}")</span></td>
+                                <td>
+                                    <div class="child-tokens">
+                                        @if (maximum is > 0 && edge.Direct.ProviderTotal.Value is { } count)
+                                        {
+                                            <meter min="0" max="@maximum.Value" value="@count" aria-hidden="true" title="@T("PageScale")"></meter>
+                                        }
+                                        <span>@Tokens(edge.Direct.ProviderTotal)</span>
+                                    </div>
+                                </td>
+                            </tr>
+                        </Row>
+                    </DataGrid>
+                </section>
+            }
+            @if (ShowPager(page))
+            {
+                <CollectionPager Page="@(page.Page)" PageSize="@(page.PageSize)" HasMore="@(page.HasMore)" Total="@(page.FilteredTotal)"
+                                 SupportsDirectNavigation PageSizes="@Sizes" PageChanged="ChangePageAsync" PageSizeChanged="ChangeSizeAsync" />
+            }
+            @if (page.Items.Count > 0)
+            {
+                <p class="link-help"><UiIcon Name="info-circle" /> @T("PathHelp")</p>
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ExecutionComparisonReference Run { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<ExecutionComparisonReference, string> DetailsHref { get; set; } = default!;
+
+    private static readonly int[] Sizes = [5, 10, 20, 50];
+    private static readonly string[] Kinds = ["ChildFlow", "ToolFlow", "KnowledgePreparation"];
+    private IReadOnlyList<string> steps = [];
+    private ExecutionLinkPage? result;
+    private CancellationTokenSource? active;
+    private ExecutionComparisonReference? currentRun;
+    private int size = 5;
+    private int requestedPage;
+    private bool error;
+    private bool showFilters;
+    private string? identifier;
+    private string parentStep = "";
+    private string kind = "";
+    private static bool ShowPager(ExecutionLinkPage page) => page.HasMore || page.Page > 1 || page.ObservedCount > 5;
+    private bool Filtered => !string.IsNullOrEmpty(identifier) || !string.IsNullOrEmpty(kind) || !string.IsNullOrEmpty(parentStep);
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+    private string Tokens(ComparedTokenMetric metric) => metric.Value is null || metric.Coverage == "Unavailable" ? T("Unmeasured")
+        : metric.Coverage == "Partial" ? T("PartialCount", metric.Value.Value) : metric.Value.Value.ToString("N0");
+
+    private RenderFragment RunLink(ExecutionComparisonReference reference) => @<span class="run-link">
+        <a class="resource-name-link" href="@DetailsHref(reference)" title="@reference.RunId" aria-label="@T("Inspect", reference.RunId)">@ExecutionComparisonSeries.CompactId(reference.RunId)</a>
+        <CopyableValue Value="@reference.RunId" HideValue />
+    </span>;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (currentRun == Run) return Task.CompletedTask;
+        currentRun = Run;
+        showFilters = false;
+        steps = [];
+        return ResetAsync();
+    }
+
+    private Task ResetAsync()
+    {
+        identifier = null;
+        parentStep = kind = "";
+        return FilterAsync();
+    }
+
+    private Task ChangeSizeAsync(int value)
+    {
+        size = value;
+        return FilterAsync();
+    }
+
+    private Task ChangePageAsync(int value) => LoadAsync(value);
+    private Task SearchAsync() => LoadAsync(1, delay: true);
+    private Task FilterAsync() => LoadAsync(1);
+
+    private async Task LoadAsync(int page, bool delay = false)
+    {
+        active?.Cancel();
+        using var request = new CancellationTokenSource();
+        active = request;
+        error = false;
+        result = null;
+        requestedPage = page;
+        var query = new ExecutionLinkQuery(Run, page, size, Filter(identifier?.Trim()), Filter(parentStep), Filter(kind));
+        try
+        {
+            if (delay) await Task.Delay(300, request.Token);
+            var response = await Client.QueryLinksAsync(query, request.Token);
+            if (request.IsCancellationRequested) return;
+            result = response;
+            steps = response.ParentSteps;
+            showFilters = response.ObservedCount > 1;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or OperationCanceledException)
+        {
+            if (!request.IsCancellationRequested)
+            {
+                error = true;
+                steps = [];
+            }
+        }
+        finally
+        {
+            if (active == request) active = null;
+        }
+
+        static string? Filter(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    public void Dispose() => active?.Cancel();
+}

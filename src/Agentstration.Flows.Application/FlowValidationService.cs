@@ -131,11 +131,12 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         foreach (var duplicate in definition.Steps.OfType<FlowCompositionPointStepDefinition>().GroupBy(point => point.Point, StringComparer.Ordinal).Where(group => group.Count() > 1))
             issues.Add(Error("flow_composition_point_duplicate", "Composition point names must be unique within a Flow.", duplicate.First().Name));
         var steps = new Dictionary<string, FlowStepDefinition>(StringComparer.Ordinal);
+        var toolInputs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var step in definition.Steps)
         {
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
-            await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
+            await ValidateStepAsync(step, definition.Transitions, context, toolInputs, issues, cancellationToken);
             if (step is AgentFlowStepDefinition { Constraints.Count: > 0 } agent)
                 await ValidateAgentConstraintsAsync(agent, context, issues, cancellationToken);
             if (context.ResolveResources && context.OwnerScopeRef is { } owner && context.OwnerFlowId is { } flow
@@ -150,6 +151,8 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                     step.Name,
                     property: "transitions"));
         }
+
+        await ValidateToolHandoffsAsync(definition, toolInputs, context, issues, cancellationToken);
 
         var expressionParser = new FlowExpressionParser();
         foreach (var output in definition.Steps.OfType<OutputFlowStepDefinition>())
@@ -246,6 +249,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         FlowStepDefinition step,
         IReadOnlyList<FlowTransitionDefinition> transitions,
         FlowValidationContext context,
+        Dictionary<string, JsonElement> toolInputs,
         List<FlowValidationIssue> issues,
         CancellationToken token)
     {
@@ -345,7 +349,8 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 await ValidateRepeatNextInputAsync(repeat, context, issues, token);
                 break;
             case ToolFlowStepDefinition tool:
-                await ValidateToolAsync(tool, context, issues, token);
+                if (await ValidateToolAsync(tool, context, issues, token) is { } schema)
+                    toolInputs[tool.Name] = schema;
                 break;
             case ToolRouteFlowStepDefinition route:
                 await ValidateToolRouteAsync(route, context, issues, token);
@@ -452,7 +457,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             resolved.InputSchema, "tool_route_argument", issues);
     }
 
-    private async Task ValidateToolAsync(
+    private async Task<JsonElement?> ValidateToolAsync(
         ToolFlowStepDefinition step,
         FlowValidationContext context,
         List<FlowValidationIssue> issues,
@@ -461,17 +466,20 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         if (string.IsNullOrWhiteSpace(step.Tool.ResourceId) || step.Tool.ResourceId.Contains('/', StringComparison.Ordinal))
         {
             issues.Add(Error("tool_reference_invalid", "Tool references must use a logical Tool name.", step.Name, property: "tool.resourceId"));
-            return;
+            return null;
         }
 
         ValidateJsonExpressions(step.ArgumentsMapping, issues, step.Name, "argumentsMapping");
-        if (!context.ResolveResources || context.WorkspaceId is null || context.OwnerFlowId is null) return;
+        if (step.UpstreamAgentInstructionsOverride?.Length > FlowDataContracts.MaximumUpstreamAgentInstructionsLength)
+            issues.Add(Error("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.",
+                step.Name, property: "upstreamAgentInstructionsOverride"));
+        if (!context.ResolveResources || context.WorkspaceId is null || context.OwnerFlowId is null) return step.Tool.InputSchema;
 
         var target = await resources.ResolveToolAsync(context.WorkspaceId.Value, context.OwnerFlowId.Value.Namespace, step.Tool, token);
         if (target is null)
         {
             issues.Add(Error("tool_resource_not_found", $"Tool '{step.Tool.ResourceId}' was not found.", step.Name, property: "tool"));
-            return;
+            return null;
         }
         if (!target.Enabled)
             issues.Add(Error("tool_disabled", $"Tool '{step.Tool.ResourceId}' is disabled.", step.Name, property: "tool"));
@@ -480,11 +488,51 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         if (!ValidContractSchema(target.InputSchema))
         {
             issues.Add(Error("tool_input_schema_invalid", "The selected Tool has an invalid or unsupported input schema.", step.Name, property: "tool.inputSchema"));
-            return;
+            return null;
         }
-        ValidateMappingAgainstSchema(step.Name, "argumentsMapping", step.ArgumentsMapping, target.InputSchema, "tool_argument", issues,
-            allowCompleteObjectReference: true);
+        if (step.ArgumentsMapping is not null || FlowDataContracts.ToolHandoffTarget(step, string.Empty, target.InputSchema) is null)
+            ValidateMappingAgainstSchema(step.Name, "argumentsMapping", step.ArgumentsMapping, target.InputSchema, "tool_argument", issues,
+                allowCompleteObjectReference: true);
+        return target.InputSchema;
     }
+
+    private async Task ValidateToolHandoffsAsync(FlowGraphDefinition graph, IReadOnlyDictionary<string, JsonElement> toolInputs,
+        FlowValidationContext context, List<FlowValidationIssue> issues, CancellationToken token)
+    {
+        if (toolInputs.Count == 0) return;
+        foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
+        {
+            if (FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is not ToolFlowStepDefinition tool
+                || !toolInputs.TryGetValue(tool.Name, out var schema)
+                || FlowDataContracts.ToolHandoffTarget(tool, agent.Name, schema) is not { } input) continue;
+
+            if (FlowDataContracts.HandoffAgent(graph, agent) is not { } reference) continue;
+            var output = reference.OutputSchema ?? reference.OutputContract?.Schema;
+            if (context.ResolveResources && constraintAgents is not null && context.OwnerScopeRef is { } owner
+                && context.OwnerFlowId is { } flow
+                && !issues.Any(issue => issue.StepId == agent.Name && issue.PropertyPath == "agent.resourceId"))
+            {
+                try
+                {
+                    output = await constraintAgents.PreviewOutputSchemaAsync(owner, flow.Namespace, reference, token);
+                }
+                catch (FlowValidationException error)
+                {
+                    issues.Add(Error(error.Code, error.Message, agent.Name, property: "agent.resourceId"));
+                    continue;
+                }
+            }
+            if (ToolHandoffIssue(agent, tool, output, input) is { } issue) issues.Add(issue);
+        }
+    }
+
+    internal static FlowValidationIssue? ToolHandoffIssue(AgentFlowStepDefinition agent, ToolFlowStepDefinition tool,
+        JsonElement? output, JsonElement input) =>
+        output is { } declared && FlowDataContracts.ToolHandoffIsIncompatible(tool, declared, input)
+            ? Error("flow_agent_tool_contract_incompatible",
+                $"The declared output contract for Agent step '{agent.Name}' does not guarantee the input contract for Tool step '{tool.Name}'.",
+                agent.Name, property: agent.Agent.OutputContract is null ? "agent.outputSchema" : "agent.outputContract")
+            : null;
 
     private async Task ValidateFlowCallAsync(
         FlowCallStepDefinition step,

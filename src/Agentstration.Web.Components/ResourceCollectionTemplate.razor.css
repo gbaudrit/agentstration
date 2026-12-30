@@ -13,6 +13,17 @@
 .resource-collection-page ::deep .form-field { margin: 0; min-width: 0; }
 .resource-collection-page ::deep .resource-toolbar input,.resource-collection-page ::deep .resource-toolbar select { height: 2.625rem; }
 .resource-collection-page ::deep .collection-view-switch { flex-wrap: wrap; }
+.resource-collection-page ::deep .collection-toolbar :is(.resource-toolbar-actions, .collection-view-switch) > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+}
+.resource-collection-page ::deep .collection-toolbar :is(.resource-toolbar-actions, .collection-view-switch) > button > .ui-icon {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+}
 .resource-collection-page ::deep .collection-advanced-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); padding: var(--space-4); margin-bottom: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .resource-collection-page ::deep [hidden] { display: none !important; }
 .resource-collection-page ::deep .collection-date-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); min-width: 0; margin: 0; border: 0; padding: 0; }

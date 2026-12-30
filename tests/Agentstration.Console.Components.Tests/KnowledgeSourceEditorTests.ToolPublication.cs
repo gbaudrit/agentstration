@@ -154,7 +154,9 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForElement("[data-testid=knowledge-tools-published-tab]").Click();
         Assert.IsNull(handler.RequestedTool);
         Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu"));
-        Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#overview']"));
+        Assert.IsEmpty(rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#overview']"));
+        var title = rendered.Find(".knowledge-tools a.resource-name-link[data-testid=knowledge-tool-link]");
+        Assert.Contains("/tools/" + tool.Name, title.GetAttribute("href")!);
         Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#execution']"));
 
         rendered.Find("[data-testid=knowledge-tool-preview]").Click();

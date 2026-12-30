@@ -27,7 +27,9 @@
             }
             <div class="topology-zoom-controls" role="group" aria-label="@Localizer["TopologyZoomControls"]">
                 <button type="button" @onclick="ZoomOut" aria-label="@Localizer["ZoomOut"]">−</button>
-                <span aria-live="polite">@ZoomPercent%</span>
+                <button type="button" class="zoom-value" @onclick="ActualSize" aria-label="@Localizer["TopologyActualSize"]" title="@Localizer["TopologyActualSize"]">
+                    <span aria-live="polite">@(fitToViewport && ZoomPercent == 100 ? Localizer["TopologyAutoFit"].Value : $"{ZoomPercent}%")</span>
+                </button>
                 <button type="button" @onclick="ZoomIn" aria-label="@Localizer["ZoomIn"]">+</button>
                 <button type="button" @onclick="Fit">@Localizer["Fit"]</button>
             </div>
@@ -87,7 +89,14 @@
                                     <span class="node-icon" aria-hidden="true"><UiIcon Name="@FlowStepIcons.Name(node.Node.Type)" /></span>
                                     <span class="node-copy"><strong>@Trim(FlowInspectorPresentation.StepDisplayLabel(Localizer, node.Node.Label), 22)</strong><small>@node.Node.Type</small></span>
                                     <span class="turn-badge">@(node.Node.TurnCount == 0 ? null : T(node.Node.TurnCount == 1 ? "TurnCount.One" : "TurnCount.Many", node.Node.TurnCount))</span>
-                                    <small class="node-subtitle">@(node.Node.Subtitle is null ? null : Trim(node.Node.Subtitle, 28))</small>
+                                    @if (node.Node.CollectionResource is { } resource && node.Node.Subtitle is { } unit)
+                                    {
+                                        <FlowCollectionCaption ResourceLabel="@resource.Name" Unit="@unit" Title="@SourceTitle(resource, unit)" Compact="true" />
+                                    }
+                                    else
+                                    {
+                                        <small class="node-subtitle">@(node.Node.Subtitle is null ? null : Trim(node.Node.Subtitle, 28))</small>
+                                    }
                                 </div>
                             </foreignObject>
                             <title>@NodeDescription(node.Node)</title>
@@ -106,14 +115,13 @@
     private IReadOnlyList<FlowTopologyPositionedEdge> Edges { get; set; } = [];
     private double CanvasWidth { get; set; } = 600;
     private double CanvasHeight { get; set; } = 260;
-    private double Zoom { get; set; } = 1;
+    private int ZoomPercent { get; set; } = 100;
     private bool expanded;
     private bool fitToViewport;
-    private int ZoomPercent => (int)Math.Round(Zoom * 100);
     private string ViewBox => FormattableString.Invariant($"0 0 {CanvasWidth} {CanvasHeight}");
     private string CanvasStyle => fitToViewport
-        ? "width:100%;min-width:0"
-        : $"width:{(CanvasWidth * Zoom).ToString(System.Globalization.CultureInfo.InvariantCulture)}px;min-width:{(CanvasWidth * Zoom).ToString(System.Globalization.CultureInfo.InvariantCulture)}px";
+        ? FormattableString.Invariant($"width:{ZoomPercent}%;min-width:0;max-width:{CanvasWidth * 1.3 * ZoomPercent / 100}px")
+        : FormattableString.Invariant($"width:{CanvasWidth * ZoomPercent / 100}px;min-width:{CanvasWidth * ZoomPercent / 100}px");
 
     [Parameter, EditorRequired] public FlowTopologyGraph Graph { get; set; } = new([], [], "horizontal", "Flow topology");
     [Parameter] public string? Title { get; set; }
@@ -152,21 +160,18 @@
 
     private Task SelectAsync(string key) => SelectedKeyChanged.InvokeAsync(key);
 
-    private void ZoomIn()
-    {
-        fitToViewport = false;
-        Zoom = Math.Min(2.5, Zoom + 0.15);
-    }
+    private void ZoomIn() => ZoomPercent = Math.Min(250, ZoomPercent + 15);
+    private void ZoomOut() => ZoomPercent = Math.Max(50, ZoomPercent - 15);
 
-    private void ZoomOut()
+    private void ActualSize()
     {
+        ZoomPercent = 100;
         fitToViewport = false;
-        Zoom = Math.Max(0.5, Zoom - 0.15);
     }
 
     private void Fit()
     {
-        Zoom = 1;
+        ZoomPercent = 100;
         fitToViewport = true;
     }
 
@@ -209,9 +214,13 @@
         return $"{node.Type.ToLowerInvariant()} status-{status}{(node.IsCoordinator ? " coordinator" : null)}{(node.IsInitial ? " initial" : null)}";
     }
 
+    private string SourceTitle(ResourceReference resource, string unit) =>
+        T("Foreach.ConnectedCollection", FlowInspectorPresentation.CollectionResourceLabel(Localizer, resource, null, null), unit);
+
     private string NodeDescription(FlowTopologyNode node)
     {
         var parts = new List<string> { FlowInspectorPresentation.StepDisplayLabel(Localizer, node.Label), node.Type };
+        if (node.CollectionResource is { } resource && node.Subtitle is { } unit) parts.Add(SourceTitle(resource, unit));
         if (node.IsInitial) parts.Add(T("InitialParticipant"));
         if (node.Status is not null) parts.Add(node.Status);
         if (node.TurnCount > 0) parts.Add(T(node.TurnCount == 1 ? "TurnCount.One" : "TurnCount.Many", node.TurnCount));

@@ -105,6 +105,24 @@ The existing `ResourceAccessPanel` puts permissions ahead of collapsible identit
 
 A selected target is a pending grant and enables Save without a separate add step. Saving includes the validated pending grant together with listed changes. “Add to list” optionally prepares a batch; “Cancel addition” clears the pending target and rights without discarding listed changes. Invalid pending targets block the entire save. See the [access save correction](acces-enregistrement/README.md).
 
+## Agent responses and operation previews
+
+The Run response tab uses `MarkdownViewer` with the original response as its value. Markdown and plain text share the same source, including in the expanded dialog. Copy uses the original string. Raw HTML is inert, images render as descriptions, and only absolute HTTP(S) links without embedded credentials are clickable. Responses longer than 262,144 UTF-16 code units use plain text. Stored responses and technical exports remain unchanged.
+
+The Tool execution form keeps parameter reset in its header and execution in the footer. Bootstrap preview groups each target with its ordered profile and read-only YAML viewer. Configuration checks belong to the inputs panel. The configuration list shows the resource, key and status without resolving protected values for display.
+
+Connected Service discovery keeps the operation title as the resource link. Show the recorded response status and full media type separately, removing only the exact corresponding suffix from the displayed title. Keep external identifiers accessible on demand and preserve operation identities and revisions.
+
+## Flow topology and automatic layout
+
+The Flow and run previews calculate display positions without updating the saved Designer coordinates. Process result transitions remain visible but do not advance the rank of their owner. In sequential workflows each linear process occupies its own lane, with the shared failure output between adjacent lanes. Branching and nested workflows use the general layered layout.
+
+The Designer uses the same placement rules when the author requests horizontal or vertical layout. Spacing accounts for the larger editable cards and their ports. The return link runs outside the process steps. Opening a draft preserves authored positions. Rearranging updates only the layout metadata and supports undo and redo.
+
+For a connected foreach step, the Designer and the preview show the collection unit and its source resource. Keep the full source address available in the accessible description and tooltip. The source caption stays clear of the output labels and omits query arguments.
+
+Fit adjusts the diagram to the viewport. The zoom indicator shows Auto at the fitted scale. Zoom controls then scale relative to that fit. Select the indicator to return to the diagram's intrinsic size and use the viewport to scroll.
+
 ## Incomplete label drafts and YAML
 
 `LabelsEditor` ignores entirely empty placeholder rows. Partial/duplicate entries remain local and mark the EditContext invalid without publishing an unserializable map into the resource binding. Publishing resumes only for a valid set of non-empty rows. Keep the inline row feedback; do not add a second field-level ValidationMessage beneath this editor.

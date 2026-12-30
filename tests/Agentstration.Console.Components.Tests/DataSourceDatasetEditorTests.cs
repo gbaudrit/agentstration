@@ -240,7 +240,11 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Configure(context);
         var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
         rendered.WaitForElement("[data-resource-section=overview]");
-        Assert.HasCount(10, rendered.FindAll("[data-resource-section]"));
+        var links = rendered.FindAll("[data-resource-section]");
+        Assert.HasCount(11, links);
+        CollectionAssert.AreEqual(new[] { "definition/storage", "definition/freshness", "definition/contracts" },
+            links.Skip(3).Take(3).Select(item => item.GetAttribute("data-resource-section")).ToArray());
+        Assert.AreEqual(cultureName == "fr-FR" ? "Fraîcheur et historique" : "Freshness and history", links[4].TextContent);
         Assert.AreEqual(overview, rendered.Find("[data-resource-section='overview']").TextContent);
         Assert.AreEqual(definition, rendered.Find(".resource-navigation-entry[aria-expanded]").TextContent.Trim());
         Assert.AreEqual(content, rendered.Find("[data-resource-section='content']").TextContent);

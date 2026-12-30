@@ -344,6 +344,35 @@
   <data name="Store.Binding.ReadOnly" xml:space="preserve"><value>You need write permission to provision or bind a Store.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have permission to provision this Store.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>The Store selection conflicts with the current configuration. Check your selection and retry.</value></data>
+  <data name="Store.Lifecycle" xml:space="preserve"><value>Lifecycle</value></data>
+  <data name="Store.Producers" xml:space="preserve"><value>Producers</value></data>
+  <data name="Store.OneProperty" xml:space="preserve"><value>{0} property</value></data>
+  <data name="Store.PropertyCount" xml:space="preserve"><value>{0} properties</value></data>
+  <data name="Store.Retirement.Check" xml:space="preserve"><value>Store retirement</value></data>
+  <data name="Store.Retirement.InspectHelp" xml:space="preserve"><value>Checking eligibility leaves the Store unchanged.</value></data>
+  <data name="Store.Retirement.Recheck" xml:space="preserve"><value>Check again</value></data>
+  <data name="Store.Retirement.Blocked" xml:space="preserve"><value>Retirement unavailable</value></data>
+  <data name="Store.Retirement.Allowed" xml:space="preserve"><value>Eligible for retirement</value></data>
+  <data name="Store.Retirement.Criterion" xml:space="preserve"><value>Criterion</value></data>
+  <data name="Store.Retirement.Result" xml:space="preserve"><value>Result</value></data>
+  <data name="Store.Retirement.NoDate" xml:space="preserve"><value>No date set</value></data>
+  <data name="Store.Producer.Checking" xml:space="preserve"><value>Checking freshness…</value></data>
+  <data name="Store.Producer.CheckFailed" xml:space="preserve"><value>Freshness unavailable</value></data>
+  <data name="Store.Producer.CheckHelp" xml:space="preserve"><value>Open Producers to check their freshness.</value></data>
+  <data name="Store.Producer.Empty" xml:space="preserve"><value>No producer bound</value></data>
+  <data name="Store.Producer.Unchecked" xml:space="preserve"><value>Freshness not checked</value></data>
+  <data name="Store.Producer.Count" xml:space="preserve"><value>Producers · {0}</value></data>
+  <data name="Store.Producer.Published" xml:space="preserve"><value>Last publication</value></data>
+  <data name="Store.Producer.Target" xml:space="preserve"><value>Target</value></data>
+  <data name="Store.Producer.Type" xml:space="preserve"><value>Type</value></data>
+  <data name="Store.Producer.UnknownTarget" xml:space="preserve"><value>Target unavailable</value></data>
+  <data name="Store.Producer.Unavailable" xml:space="preserve"><value>No matching producer is available.</value></data>
+  <data name="Store.Producer.Policy" xml:space="preserve"><value>Freshness policy</value></data>
+  <data name="Store.Producer.Freshness" xml:space="preserve"><value>Freshness</value></data>
+  <data name="Store.Producer.DataSource" xml:space="preserve"><value>Data Source</value></data>
+  <data name="Store.Producer.Projection" xml:space="preserve"><value>Data Projection</value></data>
+  <data name="Store.Producer.FallbackHelp" xml:space="preserve"><value>Maximum time a previous publication may be used. Leave blank to disable fallback.</value></data>
+  <data name="Store.Producer.InvalidAge" xml:space="preserve"><value>Enter a positive maximum age. The optional fallback age must be at least as long.</value></data>
   <data name="Store.Retirement.Title" xml:space="preserve"><value>Store lifecycle</value></data>
   <data name="Store.Retirement.Status" xml:space="preserve"><value>Status</value></data>
   <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Ownership</value></data>
@@ -378,14 +407,14 @@
   <data name="Store.Producer.Title" xml:space="preserve"><value>Store producers</value></data>
   <data name="Store.Producer.Fallback" xml:space="preserve"><value>A prior publication is still within the configured fallback age.</value></data>
   <data name="Store.Producer.Refresh" xml:space="preserve"><value>Refresh producer</value></data>
-  <data name="Store.Producer.Edit" xml:space="preserve"><value>Edit producer policy</value></data>
-  <data name="Store.Producer.Observe" xml:space="preserve"><value>Check producer freshness</value></data>
-  <data name="Store.Producer.Add" xml:space="preserve"><value>Add a producer binding</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Edit binding</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Check freshness</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Add binding</value></data>
   <data name="Store.Producer.Selection" xml:space="preserve"><value>Producer</value></data>
   <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Maximum age in minutes</value></data>
   <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Fallback age in minutes</value></data>
   <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Allow on-demand refresh</value></data>
-  <data name="Store.Producer.Save" xml:space="preserve"><value>Save producer binding</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Save binding</value></data>
   <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Entire Store</value></data>
   <data name="Store.Producer.Conflict" xml:space="preserve"><value>The write scope is already reserved or the binding changed.</value></data>
   <data name="Store.Producer.Error" xml:space="preserve"><value>The Store producer action could not complete.</value></data>

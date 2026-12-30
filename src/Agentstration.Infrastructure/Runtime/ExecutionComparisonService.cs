@@ -74,6 +74,52 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
             .Select(model => new ModelIdentity(model.Model, model.ProviderContribution, model.ModelProfile)).ToHashSet();
     }
 
+    public async Task<ExecutionLinkResult> QueryLinksAsync(ExecutionLinkQuery query, CancellationToken token)
+    {
+        if (!TryReference(query.Run, out var reference) || query.Page is < 1 or > 256 || query.PageSize is < 1 or > MaxEvidenceItems
+            || query.Kind is not (null or "ChildFlow" or "ToolFlow" or "KnowledgePreparation")
+            || !ValidFilter(query.Identifier, 64) || !ValidFilter(query.ParentStep, 256))
+            return new(null, ExecutionComparisonError.InvalidSelection);
+
+        var root = await ReadVisibleAsync(reference, token);
+        if (root is null) return new(null, ExecutionComparisonError.RunNotFound);
+        if (root.Direct.State != ExecutionMetricsState.Final) return new(null, ExecutionComparisonError.RunNotTerminal);
+
+        var scan = new ExecutionUsageRollup.DependencyScan(root);
+        while (await scan.ReadWindowAsync(ReadLinkAsync, allowContinuation: true, token))
+            token.ThrowIfCancellationRequested();
+
+        var scope = root.Direct.LogicalScope;
+        var steps = scan.Steps.Values.OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var matches = scan.Steps.Keys.Where(edge =>
+                (query.Kind is null || query.Kind == edge.Kind.ToString())
+                && (query.ParentStep is null || query.ParentStep == scan.Steps[edge])
+                && (query.Identifier is null || edge.Parent.RunId.Contains(query.Identifier, StringComparison.OrdinalIgnoreCase)
+                    || edge.Child.RunId.Contains(query.Identifier, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(edge => edge.Parent != root.Direct.Reference)
+            .ThenBy(edge => edge.Parent.RunId, StringComparer.Ordinal).ThenBy(edge => edge.Parent.Kind)
+            .ThenBy(edge => edge.Child.RunId, StringComparer.Ordinal).ThenBy(edge => edge.Kind).ToArray();
+        var skip = (query.Page - 1) * query.PageSize;
+        var items = matches.Skip(skip).Take(query.PageSize)
+            .Select(edge => new ComparedDependency(PublicReference(edge.Parent, scope), PublicReference(edge.Child, scope),
+                edge.Kind.ToString(), Tokens(scan.Included[edge.Child].Direct.Tokens)) { ParentStep = scan.Steps[edge] }).ToArray();
+        return new(new(ResourceApiVersions.CoreV1, query.Page, query.PageSize, skip + items.Length < matches.Length,
+            scan.HasIncompleteLinks(root.Direct.Reference), scan.Steps.Count, matches.Length, steps, items));
+
+        static bool ValidFilter(string? value, int limit) =>
+            value is null || value.Length <= limit && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
+
+        async Task<ExecutionUsageNode?> ReadLinkAsync(ExecutionRunReference child, CancellationToken cancellationToken)
+        {
+            var node = await ReadVisibleAsync(child, cancellationToken);
+            // Link pages need the measured counters, never full model or Tool timelines.
+            return node is null ? null : node with
+            {
+                Direct = node.Direct with { Models = [], ModelCalls = [], Tools = node.Direct.Tools with { Attempts = [] } }
+            };
+        }
+    }
+
     private async Task<ExecutionUsageNode?> ReadVisibleAsync(ExecutionRunReference reference, CancellationToken token)
     {
         try { return await reader.ReadAsync(reference, token); }

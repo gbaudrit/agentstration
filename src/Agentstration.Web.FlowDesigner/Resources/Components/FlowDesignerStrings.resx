@@ -270,6 +270,14 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>The text does not satisfy the declared input constraints.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>An incoming JSON object is serialized as JSON text. Select a text property explicitly when only its content is needed.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Input</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions for the preceding Agent</value></data>
+  <data name="InheritedUpstreamAgentInstructions" xml:space="preserve"><value>Inherited from the Tool</value></data>
+  <data name="CustomUpstreamAgentInstructions" xml:space="preserve"><value>Instructions for this step</value></data>
+  <data name="NoUpstreamAgentInstructions" xml:space="preserve"><value>No instructions configured.</value></data>
+  <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Customize instructions</value></data>
+  <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Restore Tool instructions</value></data>
+  <data name="ContractSource.RoutedAgent" xml:space="preserve"><value>Depends on the Agent selected by the Router</value></data>
+  <data name="ContractSource.NextTool" xml:space="preserve"><value>Inherited from the input of {0}</value></data>
   <data name="TransitionTargetInput" xml:space="preserve"><value>Target input</value></data>
   <data name="ConnectionChoosePort" xml:space="preserve"><value>Choose a connection port</value></data>
   <data name="ConnectionActivationInput" xml:space="preserve"><value>Activation (input)</value></data>
@@ -324,8 +332,12 @@
   <data name="Validation.CollectionArray" xml:space="preserve"><value>Choose an array declared by the collection source.</value></data>
   <data name="Validation.CollectionArguments" xml:space="preserve"><value>Check the collection arguments against the selected operation.</value></data>
   <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choose a bounded collection source and remove the item mapping and partition.</value></data>
+  <data name="Validation.AgentToolContract" xml:space="preserve"><value>The output contract for Agent step “{0}” is incompatible with the downstream Tool input.</value></data>
+  <data name="Validation.UpstreamInstructions" xml:space="preserve"><value>Upstream Agent instructions for Tool step “{0}” cannot exceed {1} characters.</value></data>
   <data name="Validation.TargetInput" xml:space="preserve"><value>Select an input available on the target step.</value></data>
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>
   <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Connect a collection source for {0}</value></data>
+  <data name="TopologyAutoFit" xml:space="preserve"><value>Auto</value></data>
+  <data name="TopologyActualSize" xml:space="preserve"><value>Show at actual size</value></data>
 </root>

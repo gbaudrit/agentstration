@@ -309,21 +309,13 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             resolvedAgents.Add(material);
         }
 
+        var participants = ContextParticipants(run, resolvedAgents);
         // Check every participant's ability to resume before provisioning the first information binding.
         for (var index = 0; index < resolvedAgents.Count; index++)
         {
             var material = resolvedAgents[index];
             material = await ResolveKnowledgeAsync(assignment, run.Id, operating.AccessScopeRef, material, run.VerifiedOrigin, cancellationToken);
-            ResolvedDataContract? responseContract = null;
-            try
-            {
-                responseContract = FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, material.ParticipantId, run.Id,
-                $"agent:{material.AgentNamespace}/{material.AgentName}@{material.Generation}/output", material.OutputSchema, material.OutputContract, run.ContractContext, material.InputSchema);
-            }
-            catch (DataContractException exception) when (exception.Code == "data_contract_unresolved")
-            { /* Resolve/fail at the selected Agent step, not while loading inactive branches. */ }
-            material = material with { Instructions = FlowDataContracts.AgentInstructions(material.Instructions, material.InputSchema, responseContract, run.ContractContext) };
-            resolvedAgents[index] = material;
+            resolvedAgents[index] = WithFlowInstructions(run, material, participants);
         }
 
         if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool =>
@@ -373,7 +365,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             VerifiedOrigin = run.VerifiedOrigin,
             LogicalScopeRef = run.Scope.LogicalScopeRef,
             CompletedGraphSteps = CompletedGraphSteps(assignment, run),
-            ContextParticipants = ContextParticipants(run, resolvedAgents),
+            ContextParticipants = participants,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
             DeferredWorkflowDeadline = deferredWorkflow
@@ -381,12 +373,48 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue),
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
+            UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
             HasSecretInputs = run.SecretInputs.Count > 0
         };
     }
+
+    internal static RuntimeExecutionAgentMaterial WithFlowInstructions(FlowRun run, RuntimeExecutionAgentMaterial material,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> participants)
+    {
+        string Instructions(string stepName)
+        {
+            ResolvedDataContract? responseContract = null;
+            try
+            {
+                responseContract = FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, stepName, run.Id,
+                    $"agent:{material.AgentNamespace}/{material.AgentName}@{material.Generation}/output",
+                    material.OutputSchema, material.OutputContract, run.ContractContext, material.InputSchema);
+            }
+            catch (DataContractException exception) when (exception.Code == "data_contract_unresolved")
+            { /* Resolve/fail at the selected Agent step, not while loading inactive branches. */ }
+            return FlowDataContracts.AgentInstructions(material.Instructions, material.InputSchema, responseContract, run.ContractContext);
+        }
+
+        // A routed participant can execute several graph steps, each with a different downstream contract.
+        if (run.DefinitionSnapshot.Graph is not null && material.ParticipantId.StartsWith("Agent:", StringComparison.Ordinal))
+            return material with
+            {
+                RoutedStepInstructions = participants
+                    .Where(pair => pair.Value.Contains(material.ParticipantId, StringComparer.Ordinal))
+                    .ToDictionary(pair => pair.Key, pair => Instructions(pair.Key), StringComparer.Ordinal)
+            };
+
+        return material with { Instructions = Instructions(material.ParticipantId) };
+    }
+
+    internal static IReadOnlyDictionary<string, string> UpstreamAgentInstructions(FlowGraphDefinition? graph) =>
+        graph is null ? new Dictionary<string, string>(StringComparer.Ordinal) : graph.Steps.OfType<AgentFlowStepDefinition>()
+            .Select(step => (step.Name, Instructions: FlowDataContracts.UpstreamAgentInstructions(graph, step.Name)))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Instructions))
+            .ToDictionary(item => item.Name, item => item.Instructions!, StringComparer.Ordinal);
 
     private static bool BelongsToAssignment(RuntimeWorkerAssignment assignment, FlowRun run) =>
         string.Equals(run.Id, assignment.TargetRunId, StringComparison.Ordinal)
@@ -439,9 +467,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 FlowTargetKind.Agent, target.ResourceId,
                 target.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture), target.Namespace, target.ScopeRef,
                 target.ResourceUid, target.RevisionUid, target.DefinitionHash)));
-        return staticAgents.Concat(routedAgents)
-            .GroupBy(value => new { value.Item2.Id, value.Item2.Version, value.Item2.Namespace, value.Item2.ScopeRef })
-            .Select(group => group.First());
+        return staticAgents.Concat(routedAgents);
     }
 
     private static IReadOnlyList<(string Name, string DisplayName, string Type)> ExecutionSteps(FlowVersion version)

@@ -2,185 +2,240 @@
 @using Agentstration.Api.Contracts
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionComparisonStrings> Localizer
 
-<article class="comparison-series" aria-label="@Label">
-    <h3>
-        <a href="@DetailsHref(Run.Reference)" aria-label="@T("Inspect", Label)">@Label</a>
-        @if (IsBaseline) { <span class="reference">@T("Baseline")</span> }
-        <ResourceScopeBadge ScopeRef="ResourceScopeRef.Parse(Run.Reference.ScopeRef)" JoinedName Compact />
-    </h3>
-    @if (Run.InclusiveState == "Collecting") { <p>@T("Collecting")</p> }
-    @if (Run.HasUnknownToolConsumption) { <p>@T("UnknownTools")</p> }
-    @if (Run.DependencyReadLimitReached || !Run.DirectEvidence.JournalFullyRead) { <p>@T("ReadLimit")</p> }
-    <div class="charts">
-        <figure>
-            <figcaption>@T("Total") · <strong>@Metric(Usage.ProviderTotal)</strong></figcaption>
-            @if (Usage.Input.Value.HasValue || Usage.Output.Value.HasValue)
+<article class="comparison-series" aria-label="@SeriesLabel" data-series="@(Index % 4)">
+    <header>
+        <h3>
+            <button type="button" class="run-toggle" aria-label="@T("RunDetails", SeriesLabel)" aria-controls="@bodyId"
+                    aria-expanded="@(Expanded ? "true" : "false")" @onclick="Toggle">
+                <UiIcon Name="@(Expanded ? "chevron-down" : "chevron-right")" />
+            </button>
+            <span class="comparison-marker">@((char)('A' + Index))</span>
+            <a class="resource-name-link" href="@DetailsHref(Run.Reference)" aria-label="@T("Inspect", SeriesLabel)">@Label</a>
+            @if (IsBaseline) { <span class="reference">@T("Baseline")</span> }
+            @if (Usage.ProviderTotal.Coverage == "Partial" || Usage.ModelCallCoverage == "Partial")
             {
-                <div class="token-stack" role="img" aria-label="@T("StackLabel", Metric(Usage.Input), Metric(Usage.Output))">
-                    @if (Usage.Input.Value is { } input) { <span class="input" style="width: @Length(input)"></span> }
-                    @if (Usage.Output.Value is { } output) { <span class="output" style="width: @Length(output)"></span> }
-                </div>
+                <span class="reference partial-badge">@T("Partial")</span>
             }
-            <p>@T("StackLabel", Metric(Usage.Input), Metric(Usage.Output))</p>
-            @if (Usage.ComponentsMatchTotal == false) { <p class="mismatch">@T("Mismatch")</p> }
-            @if (Usage.ProviderTotal.Provenance.Contains("RecordedAggregate")) { <p>@T("Aggregate")</p> }
-        </figure>
-        <figure>
-            <figcaption>@T("Cumulative")</figcaption>
-            @if (Calls.Items.Count == 0)
-            {
-                <p>@T(Usage.ModelCallCoverage == "Complete" && Usage.ObservedModelCalls == 0 ? "NoModels" : "NoModelsRecorded")</p>
-            }
-            else
-            {
-                <div class="call-chart" role="img" aria-label="@T("SeriesLabel", Label, Calls.Items.Count)">
-                    @for (var index = 0; index < Calls.Items.Count; index++)
-                    {
-                        var call = Calls.Items[index];
-                        var caption = T("Point", index + 1, Cumulative(call));
-                        <div class="call-point" title="@caption">
-                            @if (call.CumulativeProviderTotal is { } value)
-                            {
-                                <span class="@(call.CumulativeCoverage == "Partial" ? "partial" : null)" style="height: @Length(value)"></span>
-                            }
-                            else
-                            {
-                                <span class="missing"></span>
-                            }
+        </h3>
+        <dl>
+            <div><dt>@T("ReportedTokens")</dt><dd>@(Usage.ProviderTotal is { Value: { } total, Coverage: not "Unavailable" } ? T("TokenCount", total) : T("Unmeasured"))</dd></div>
+            <div><dt>@T("ModelCalls")</dt><dd>@(Usage.ModelCallCoverage == "Unavailable" ? T("Unmeasured") : T(Usage.ObservedModelCalls == 1 ? "OneCall" : "CallCount", Usage.ObservedModelCalls))</dd></div>
+            <div><dt>@T("Duration")</dt><dd>@(Run.DurationMilliseconds is { } elapsed ? T("Seconds", (elapsed / 1000).ToString(elapsed is > 0 and < 10 ? "0.#######" : "0.##")) : T("Unmeasured"))</dd></div>
+        </dl>
+    </header>
+    <div class="series-body" id="@bodyId" hidden="@(!Expanded)">
+        <div class="charts">
+            <figure>
+                <figcaption>@T("Distribution")</figcaption>
+                @if (Usage.Input.Value.HasValue || Usage.Output.Value.HasValue)
+                {
+                    <div class="chart-track">
+                        <div class="token-stack" role="img" aria-label="@T("StackLabel", Metric(Usage.Input), Metric(Usage.Output))">
+                            @if (Usage.Input.Value is { } input) { <span class="input" style="width: @Length(input)"></span> }
+                            @if (Usage.Output.Value is { } output) { <span class="output" style="width: @Length(output)"></span> }
                         </div>
-                    }
+                        @if (Scale is > 0 && Usage.Input.Value is { } incoming && Usage.Output.Value is { } outgoing)
+                        {
+                            <span>@(((incoming + (decimal)outgoing) / Scale.Value).ToString("P0"))</span>
+                        }
+                    </div>
+                    @Axis(Scale)
+                }
+                <div class="stack-values">
+                    <span><i class="input"></i>@T("InputCount", Metric(Usage.Input))</span>
+                    <span><i class="output"></i>@T("OutputCount", Metric(Usage.Output))</span>
                 </div>
-                <p>@T("Point", Calls.Items.Count, Cumulative(Calls.Items[^1]))</p>
-                @Truncation(Calls)
+                @if (Usage.ComponentsMatchTotal == false) { <p class="mismatch">@T("Mismatch")</p> }
+                @if (Usage.ProviderTotal.Provenance.Contains("RecordedAggregate")) { <p>@T("Aggregate")</p> }
+            </figure>
+            @if (Calls.Items.Count > 0)
+            {
+                var single = Calls.Items.Count == 1;
+                <figure>
+                    <figcaption>@T("Cumulative")</figcaption>
+                    <div class="chart-track">
+                    <div class="call-chart @(single ? "single" : null)" role="img" aria-label="@T("SeriesLabel", Label, Calls.Items.Count)">
+                        @for (var index = 0; index < Calls.Items.Count; index++)
+                        {
+                            var call = Calls.Items[index];
+                            var caption = T("Point", index + 1, Cumulative(call));
+                            <div class="call-point" title="@caption">
+                                @if (call.CumulativeProviderTotal is { } value)
+                                {
+                                    <span class="@(call.CumulativeCoverage == "Partial" ? "partial" : null)" style="@(single ? "width" : "height"): @Length(value)"></span>
+                                }
+                                else
+                                {
+                                    <span class="missing"></span>
+                                }
+                            </div>
+                        }
+                    </div>
+                    @if (single && Scale is > 0 && Calls.Items[0].CumulativeProviderTotal is { } firstTotal)
+                    {
+                        <span>@((firstTotal / Scale.Value).ToString("P0"))</span>
+                    }
+                    </div>
+                    @Axis(single ? Scale : Calls.Items.Count)
+                    <p>@T("Point", Calls.Items.Count, Cumulative(Calls.Items[^1]))</p>
+                    @Truncation(Calls)
+                </figure>
             }
-        </figure>
-    </div>
+        </div>
 
-    @if (Calls.Items.Count > 0)
-    {
-        <details class="call-table">
-            <summary>@T("CallTable")</summary>
-            <div class="scroll" tabindex="0" role="region" aria-label="@T("CallTable")">
-                <table>
-                    <caption>@T("SeriesLabel", Label, Calls.Items.Count)</caption>
-                    <thead>
+        @if (Run.InclusiveState == "Collecting" || Run.HasUnknownToolConsumption || Run.DependencyReadLimitReached || !Run.DirectEvidence.JournalFullyRead)
+        {
+            <details class="evidence-notes">
+                <summary><UiIcon Name="chevron-right" />@T("EvidenceNotes")</summary>
+                @if (Run.InclusiveState == "Collecting") { <p>@T("Collecting")</p> }
+                @if (Run.HasUnknownToolConsumption) { <p>@T("UnknownTools")</p> }
+                @if (Run.DependencyReadLimitReached || !Run.DirectEvidence.JournalFullyRead) { <p>@T("ReadLimit")</p> }
+            </details>
+        }
+        @if (Calls.Items.Count > 0)
+        {
+            <details class="call-table">
+                <summary><UiIcon Name="chevron-right" />@T("CallTable")</summary>
+                <DataGrid TItem="int" Items="@Enumerable.Range(0, Calls.Items.Count).ToArray()" ScrollLabel="@T("CallTable")">
+                    <Header>
                         <tr>
                             <th scope="col">@T("Call")</th>
                             <th scope="col">@T("Input")</th><th scope="col">@T("Output")</th>
                             <th scope="col">@T("Total")</th><th scope="col">@T("Cumulative")</th>
                         </tr>
-                    </thead>
-                    <tbody>
-                        @for (var index = 0; index < Calls.Items.Count; index++)
-                        {
-                            var call = Calls.Items[index];
-                            <tr @key="call.Id">
-                                <th scope="row">
-                                    <details>
-                                        <summary>@(index + 1) · @(call.Model ?? T("Unknown")) · @T(call.Succeeded ? "ToolOutcome.succeeded" : "ToolOutcome.failed")</summary>
-                                        <div>@RunLink(call.Source ?? Run.Reference)</div>
-                                        <div>@T("Interval", call.StartedAt.ToLocalTime(), call.CompletedAt.ToLocalTime())</div>
-                                        <div>@T("ModelId", call.Id)</div>
-                                        <div>@T("ModelSource", call.ProviderContribution ?? T("Unknown"), call.ModelProfile ?? T("Unknown"))</div>
-                                        <div>@T("Agent", call.AgentName) @call.AgentRevisionUid</div>
-                                        @if (call.ParticipantId is { } participant) { <div>@T("Participant", participant)</div> }
-                                        @if (call.StepName is not null || call.StepExecutionId.HasValue)
-                                        {
-                                            <div>@T("Step", call.StepName ?? T("Unknown")) @call.StepExecutionId</div>
-                                        }
-                                        @if (call.TurnId is { } turn) { <div>@T("Turn", turn)</div> }
-                                        @if (call.TurnAttemptId is { } attempt) { <div>@T("Attempt", attempt)</div> }
-                                        @if (call.ReceivedToolCallIds.Count > 0)
-                                        {
-                                            <div>@T("ReceivedTools", string.Join(", ", call.ReceivedToolCallIds))</div>
-                                        }
-                                        @if (call.ReceivedToolCallIdsTruncated) { <div>@T("ToolDetailsIncomplete")</div> }
-                                    </details>
-                                </th>
-                                <td>@Count(call.Tokens.Input)</td><td>@Count(call.Tokens.Output)</td>
-                                <td>
-                                    @Count(call.Tokens.Total)
-                                    @if (call.Tokens.ComponentsMatchTotal == false) { <p class="mismatch">@T("Mismatch")</p> }
-                                </td>
-                                <td>@Cumulative(call)</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-            @Truncation(Calls)
-        </details>
-    }
-    <details class="direct-breakdown">
-        <summary>@T("Breakdown")</summary>
-        @if (Run.DirectEvidence.Models.Items.Count + Run.DirectEvidence.Agents.Items.Count + Run.DirectEvidence.Steps.Items.Count == 0)
-        {
-            <p>@T("NoBreakdown")</p>
+                    </Header>
+                    <Row Context="index">
+                        @{ var call = Calls.Items[index]; }
+                        <tr @key="call.Id">
+                            <th scope="row">
+                                <details>
+                                    <summary><UiIcon Name="chevron-right" />@(index + 1) · @(call.Model ?? T("Unknown")) <span class="call-status @(call.Succeeded ? "success" : "failure")">@T(call.Succeeded ? "ToolOutcome.succeeded" : "ToolOutcome.failed")</span></summary>
+                                    <div>@RunLink(call.Source ?? Run.Reference)</div>
+                                    <div>@T("Interval", call.StartedAt.ToLocalTime(), call.CompletedAt.ToLocalTime())</div>
+                                    <div>@T("ModelId", call.Id)</div>
+                                    <div>@T("ModelSource", call.ProviderContribution ?? T("Unknown"), call.ModelProfile ?? T("Unknown"))</div>
+                                    <div>@T("Agent", call.AgentName) @call.AgentRevisionUid</div>
+                                    @if (call.ParticipantId is { } participant) { <div>@T("Participant", participant)</div> }
+                                    @if (call.StepName is not null || call.StepExecutionId.HasValue)
+                                    {
+                                        <div>@T("Step", call.StepName ?? T("Unknown")) @call.StepExecutionId</div>
+                                    }
+                                    @if (call.TurnId is { } turn) { <div>@T("Turn", turn)</div> }
+                                    @if (call.TurnAttemptId is { } attempt) { <div>@T("Attempt", attempt)</div> }
+                                    @if (call.ReceivedToolCallIds.Count > 0)
+                                    {
+                                        <div>@T("ReceivedTools", string.Join(", ", call.ReceivedToolCallIds))</div>
+                                    }
+                                    @if (call.ReceivedToolCallIdsTruncated) { <div>@T("ToolDetailsIncomplete")</div> }
+                                </details>
+                            </th>
+                            <td>@Count(call.Tokens.Input)</td><td>@Count(call.Tokens.Output)</td>
+                            <td>
+                                @Count(call.Tokens.Total)
+                                @if (call.Tokens.ComponentsMatchTotal == false) { <p class="mismatch">@T("Mismatch")</p> }
+                            </td>
+                            <td>@Cumulative(call)</td>
+                        </tr>
+                    </Row>
+                </DataGrid>
+                @Truncation(Calls)
+            </details>
         }
-        else
+        @{ var breakdown = Breakdown(); }
+        @if (breakdown.Length > 0)
         {
-            <div class="scroll" tabindex="0" role="region" aria-label="@T("Breakdown")">
-                <table>
-                    <thead>
+            <details class="direct-breakdown">
+                <summary><UiIcon Name="chevron-right" />@T("Breakdown")</summary>
+                <DataGrid TItem="BreakdownRow" Items="@breakdown" ScrollLabel="@T("Breakdown")">
+                    <Header>
                         <tr>
                             <th scope="col">@T("Group")</th><th scope="col">@T("ModelCalls")</th>
                             <th scope="col">@T("Input")</th><th scope="col">@T("Output")</th><th scope="col">@T("Total")</th>
                         </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var model in Run.DirectEvidence.Models.Items)
-                        {
-                            @Breakdown(T("Model", model.Model ?? T("Unknown")), T("ModelSource", model.ProviderContribution ?? T("Unknown"), model.ModelProfile ?? T("Unknown")), model.Tokens)
-                        }
-                        @foreach (var agent in Run.DirectEvidence.Agents.Items)
-                        {
-                            @Breakdown(T("Agent", agent.AgentName), agent.RevisionUid?.ToString(), agent.Tokens)
-                        }
-                        @foreach (var step in Run.DirectEvidence.Steps.Items)
-                        {
-                            @Breakdown(T("Step", step.StepName ?? T("Unknown")), step.StepExecutionId?.ToString(), step.Tokens)
-                        }
-                    </tbody>
-                </table>
-            </div>
-            @Truncation(Run.DirectEvidence.Models)
-            @Truncation(Run.DirectEvidence.Agents)
-            @Truncation(Run.DirectEvidence.Steps)
+                    </Header>
+                    <Row Context="group">
+                        <tr>
+                            <th scope="row">@group.Name <small>@group.Identity</small></th>
+                            <td>@Count(group.Tokens.ObservedModelCalls, group.Tokens.ModelCallCoverage)</td>
+                            <td>@Metric(group.Tokens.Input)</td><td>@Metric(group.Tokens.Output)</td><td>@Metric(group.Tokens.ProviderTotal)</td>
+                        </tr>
+                    </Row>
+                </DataGrid>
+                @Truncation(Run.DirectEvidence.Models)
+                @Truncation(Run.DirectEvidence.Agents)
+                @Truncation(Run.DirectEvidence.Steps)
+            </details>
         }
-    </details>
-    <details class="causal-path">
-        <summary>@T("Path")</summary>
-        <p>@RunLink(Run.Reference) · @Run.Definition.Namespace @Run.Definition.Id · @T("Version", Run.Definition.Version ?? T("Unknown"))</p>
-        @if (Run.Definition.RevisionUid is { } revision) { <p>@T("Revision", revision)</p> }
-        @if (Run.Definition.SnapshotId is { } snapshot) { <p>@T("Snapshot", snapshot)</p> }
-        @if (Run.HasIncompleteCausalEvidence) { <p>@T("CoverageWarning")</p> }
-        @if (Run.Dependencies.Items.Count > 0)
+        @if (HasLinkedExecutionDetails || HasPreparationDetails || Run.Preparation.Attributed.ProviderTotal.Value > 0)
         {
-            <p>@T("PathHelp")</p>
-            <ul>
-                @foreach (var edge in Run.Dependencies.Items)
+            <section class="causal-path">
+                @if (HasLinkedExecutionDetails)
                 {
-                    <li>
-                        @RunLink(edge.Parent) → @RunLink(edge.Child)
-                        · @T($"Edge.{edge.Kind}") · @T("Total") @Metric(edge.Direct.ProviderTotal)
-                    </li>
+                    <button type="button" class="path-toggle panel-disclosure" aria-expanded="@(linksOpen ? "true" : "false")"
+                            aria-controls="@linksId" @onclick="() => linksOpen = !linksOpen">
+                        <UiIcon Name="@(linksOpen ? "chevron-down" : "chevron-right")" /> @T("Path")
+                    </button>
+                    <div id="@linksId" hidden="@(!linksOpen)">
+                        @if (linksOpen)
+                        {
+                            <div class="run-identity">
+                                <span>@T("LinkParent")</span>
+                                <strong>@RunLink(Run.Reference)</strong>
+                                <span>@Run.Definition.Namespace · @T("Version", Run.Definition.Version ?? T("Unknown"))</span>
+                                <ResourceScopeBadge ScopeRef="ResourceScopeRef.Parse(Run.Reference.ScopeRef)" JoinedName Compact />
+                                @if (Run.Definition.RevisionUid is { } revision) { <span>@T("Revision", revision)</span> }
+                                @if (Run.Definition.SnapshotId is { } snapshot)
+                                {
+                                    <details class="snapshot">
+                                        <summary>@T("ViewSnapshot")</summary>
+                                        <CopyableValue Value="@snapshot" />
+                                    </details>
+                                }
+                            </div>
+                            @if (HasLinksOrIncompleteEvidence)
+                            {
+                                <ExecutionComparisonLinks Run="Run.Reference" DetailsHref="DetailsHref" />
+                            }
+                        }
+                    </div>
                 }
-            </ul>
-            @Truncation(Run.Dependencies)
+                @if (HasPreparationDetails)
+                {
+                    <details class="preparation">
+                        <summary><UiIcon Name="chevron-right" />@T("View.Preparation") <span class="reference">@T("Total") · @Metric(Run.Preparation.Attributed.ProviderTotal)</span></summary>
+                        @if (Run.Preparation.ObservedReusedPublication) { <p>@T("Reused")</p> }
+                        @if (Run.Preparation.ObservedSharedPreparation) { <p>@T("Shared")</p> }
+                        @if (PreparationIncomplete) { <p>@T("UnknownPreparation")</p> }
+                        @foreach (var prior in Run.Preparation.PriorObservations)
+                        {
+                            <p>@T($"Prior.{prior.Kind}") · @RunLink(prior.Reference) · @T("Total") @Metric(prior.ObservedDirect.ProviderTotal)</p>
+                        }
+                    </details>
+                }
+                else if (Run.Preparation.Attributed.ProviderTotal.Value > 0)
+                {
+                    <p class="preparation">@T("View.Preparation") · @T("Total") @Metric(Run.Preparation.Attributed.ProviderTotal)</p>
+                }
+            </section>
         }
-        else { <p>@T("NoPath")</p> }
-        <p><strong>@T("View.Preparation")</strong> · @T("Total") @Metric(Run.Preparation.Attributed.ProviderTotal)</p>
-        @if (Run.Preparation.ObservedReusedPublication) { <p>@T("Reused")</p> }
-        @if (Run.Preparation.ObservedSharedPreparation) { <p>@T("Shared")</p> }
-        @if (Run.Preparation.HasUnknownAttribution || Run.Preparation.EvidenceCoverage != "Complete") { <p>@T("UnknownPreparation")</p> }
-        @foreach (var prior in Run.Preparation.PriorObservations)
-        {
-            <p>@T($"Prior.{prior.Kind}") · @RunLink(prior.Reference) · @T("Total") @Metric(prior.ObservedDirect.ProviderTotal)</p>
-        }
-    </details>
+    </div>
 </article>
 
 @code {
+    private readonly string bodyId = $"series-{Guid.NewGuid():N}";
+    private readonly string linksId = $"links-{Guid.NewGuid():N}";
+    private bool linksOpen;
+    private bool HasLinksOrIncompleteEvidence => Run.Dependencies.ObservedCount > 0 || Run.HasIncompleteCausalEvidence
+        || Run.DependencyReadLimitReached;
+    private bool HasLinkedExecutionDetails => HasLinksOrIncompleteEvidence || Run.Definition.RevisionUid.HasValue
+        || !string.IsNullOrWhiteSpace(Run.Definition.SnapshotId);
+    private bool PreparationIncomplete => Run.Preparation.HasUnknownAttribution || Run.Preparation.EvidenceCoverage != "Complete";
+    private bool HasPreparationDetails => Run.Preparation.ObservedReusedPublication || Run.Preparation.ObservedSharedPreparation
+        || PreparationIncomplete || Run.Preparation.PriorObservations.Count > 0;
+    private string SeriesLabel => $"{(char)('A' + Index)} · {Label}";
+    [Parameter, EditorRequired] public int Index { get; set; }
+    [Parameter, EditorRequired] public bool Expanded { get; set; }
+    [Parameter, EditorRequired] public EventCallback Toggle { get; set; }
     [Parameter, EditorRequired] public ComparedExecution Run { get; set; } = default!;
     [Parameter, EditorRequired] public ExecutionComparisonTokens Usage { get; set; } = default!;
     [Parameter, EditorRequired] public ExecutionEvidencePage<ComparedModelCall> Calls { get; set; } = default!;
@@ -197,15 +252,28 @@
     private string Metric(ComparedTokenMetric metric) => Count(metric.Value, metric.Coverage);
     private string Cumulative(ComparedModelCall call) => Count(call.CumulativeProviderTotal, call.CumulativeCoverage);
     private RenderFragment RunLink(ExecutionComparisonReference reference) =>
-        @<a href="@DetailsHref(reference)">@T(reference.Kind) · @reference.RunId</a>;
+        @<span><a class="resource-name-link" href="@DetailsHref(reference)" title="@reference.RunId" aria-label="@T("Inspect", reference.RunId)">@CompactId(reference.RunId)</a><CopyableValue Value="@reference.RunId" HideValue /></span>;
+
+    internal static string CompactId(string id) => id.Length > 31 ? $"{id[..20]}…{id[^7..]}" : id;
+
+    private RenderFragment Axis(decimal? maximum) => @<text>
+        @if (maximum is > 0)
+        {
+            <div class="chart-axis" aria-hidden="true"><span>0</span><span>@maximum.Value.ToString("N0")</span></div>
+        }
+    </text>;
 
     private RenderFragment Truncation<TItem>(ExecutionEvidencePage<TItem> page) => @<text>
         @if (page.Items.Count < page.ObservedCount) { <p>@T("Truncated", page.Items.Count, page.ObservedCount)</p> }
     </text>;
 
-    private RenderFragment Breakdown(string name, string? identity, ExecutionComparisonTokens tokens) => @<tr>
-        <th scope="row">@name <small>@identity</small></th>
-        <td>@Count(tokens.ObservedModelCalls, tokens.ModelCallCoverage)</td>
-        <td>@Metric(tokens.Input)</td><td>@Metric(tokens.Output)</td><td>@Metric(tokens.ProviderTotal)</td>
-    </tr>;
+    private sealed record BreakdownRow(string Name, string? Identity, ExecutionComparisonTokens Tokens);
+
+    private BreakdownRow[] Breakdown() =>
+    [
+        .. Run.DirectEvidence.Models.Items.Select(model => new BreakdownRow(T("Model", model.Model ?? T("Unknown")),
+            T("ModelSource", model.ProviderContribution ?? T("Unknown"), model.ModelProfile ?? T("Unknown")), model.Tokens)),
+        .. Run.DirectEvidence.Agents.Items.Select(agent => new BreakdownRow(T("Agent", agent.AgentName), agent.RevisionUid?.ToString(), agent.Tokens)),
+        .. Run.DirectEvidence.Steps.Items.Select(step => new BreakdownRow(T("Step", step.StepName ?? T("Unknown")), step.StepExecutionId?.ToString(), step.Tokens))
+    ];
 }

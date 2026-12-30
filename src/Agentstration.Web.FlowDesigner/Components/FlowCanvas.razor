@@ -321,7 +321,8 @@
             // The measured diagram excludes the toolbar and the collection strip.
             // Center the entire document, even when a step or link is selected.
             if (diagram.Nodes.GetBounds() is not { } bounds) return;
-            const double padding = 32;
+            var padding = diagram.Links.Any(link => link.Router is Blazor.Diagrams.Core.Routers.OrthogonalRouter)
+                ? FlowDiagramMapper.ProcessPadding : 32;
             var zoom = Math.Min(1, Math.Min(container.Width / (bounds.Width + 2 * padding),
                 container.Height / (bounds.Height + 2 * padding)));
             diagram.SetZoom(zoom);

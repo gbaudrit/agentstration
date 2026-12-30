@@ -18,6 +18,10 @@ public sealed partial class DataSourceDatasetEditorTests
         using var context = await SetupAsync(http); DataSourceScreenTestSupport.Configure(context);
         var cut = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
         DataSourceScreenTestSupport.Select(cut, "definition/storage");
+        Assert.IsEmpty(cut.FindAll("[data-testid=source-lifecycle-editor]"));
+        DataSourceScreenTestSupport.Select(cut, "definition/freshness");
+        Assert.AreEqual("page", cut.Find("[data-resource-section='definition/freshness']").GetAttribute("aria-current"));
+        Assert.HasCount(1, cut.FindAll("[data-testid=source-lifecycle-editor]"));
         var form = cut.FindComponent<ResourceDefinitionForm>().Instance;
         var template = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
         Assert.AreSame(template.SectionState, form.SectionState); Assert.AreSame(template.SectionPresentations, form.Sections);

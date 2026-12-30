@@ -164,6 +164,37 @@ public sealed class ToolDetailsComponentTests
     }
 
     [TestMethod]
+    [DataRow("fr-FR", "Exécution réelle")]
+    [DataRow("en-US", "Real execution")]
+    public async Task RequiredInputsStayWithTheirLabelsWhenChangingExecutionMode(string locale, string label)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext(new ToolSchema
+        {
+            Input = JsonSerializer.Deserialize<JsonElement>("""
+                {"type":"object","properties":{
+                    "title":{"type":"string","minLength":1,"maxLength":120,"description":"Short notification heading."},
+                    "message":{"type":"string","minLength":1,"maxLength":4096,"description":"Notification body."},
+                    "actionUrl":{"type":"string","maxLength":1024,"description":"Optional local path."},
+                    "dryRun":{"type":"boolean","description":"Return a preview."}
+                },"required":["title","message"],"additionalProperties":false}
+                """)
+        });
+        var cut = context.Render<ToolDetails>(p => p.Add(page => page.Name, "create-notification"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("execution"));
+        const string execute = "[data-testid=tool-run-execute-mode]";
+        Assert.HasCount(2, cut.FindAll(".tool-run-input label .field-required"));
+        StringAssert.Contains(cut.Find(execute).TextContent, label);
+        Assert.AreEqual("false", cut.Find(execute).GetAttribute("aria-pressed"));
+        Assert.IsTrue(cut.Find("[data-testid=tool-run-submit]").HasAttribute("disabled"));
+        cut.Find(execute).Click();
+        Assert.AreEqual("true", cut.Find(execute).GetAttribute("aria-pressed"));
+        Assert.IsNotNull(cut.Find(".tool-run-mode-help.execution"));
+        Assert.IsTrue(cut.Find("[data-testid=tool-run-submit]").HasAttribute("disabled"));
+        Assert.IsEmpty(context.Services.GetRequiredService<ToolClient>().RunRequests);
+    }
+
+    [TestMethod]
     public async Task RealExecutionPutsToolOutputBeforeTechnicalDetails()
     {
         using var culture = new CultureScope("en-US");
@@ -282,7 +313,8 @@ public sealed class ToolDetailsComponentTests
         Assert.AreEqual("{ invalid json", cut.Find("textarea.runner-json").GetAttribute("value"));
         Assert.IsTrue(cut.Find("[data-testid=tool-run-submit]").HasAttribute("disabled"));
         Assert.IsNotNull(cut.Find(".resource-details-feedback .form-alert-warning"));
-        cut.Find(".resource-section-actions button").Click();
+        Assert.HasCount(1, cut.FindAll("[data-testid=tool-run-reset]"));
+        cut.Find(".tool-runner > .panel-header [data-testid=tool-run-reset]").Click();
         Assert.AreNotSame(editor, cut.FindComponent<JsonSchemaInputEditor>().Instance);
         Assert.AreEqual(newInput.GetRawText(), cut.FindComponent<JsonSchemaInputEditor>().Instance.Schema!.Value.GetRawText());
         Assert.IsEmpty(cut.FindAll(".resource-details-feedback .form-alert-warning"));

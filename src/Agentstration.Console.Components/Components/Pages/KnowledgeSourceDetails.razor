@@ -199,7 +199,7 @@
     private RenderFragment YamlActions => @<button class="button-secondary" type="button" @onclick="ApplyRawYamlAsync" disabled="@(busy || resourceRefreshing || DefinitionDirty || !CanEdit)">@T("ApplyToForm")</button>;
     private RenderFragment ReturnToDefinition => @<button class="button-secondary" type="button" @onclick='() => ShowSection("definition/identity")' >@T("Tab.Definition")</button>;
     private ResourceNavigationItem StorageNavigation => new("definition/storage", T("Tab.Storage"), "database");
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation];
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation, new("definition/freshness", T("Tab.Freshness"), "clock")];
     private IReadOnlyList<SourcePipeline.Stage> ProjectionStages =>
     [
         new("database", T("ProjectionInputs"), T(source!.Definition.DataSources.Count == 1 ? "InputCount.One" : "InputCount", source.Definition.DataSources.Count),
@@ -994,7 +994,7 @@
                 @if (selectedPublishedTool is { } published)
                 {
                     <ResourceQuickActions Title="@Shared["QuickActions"]">
-                        <a class="button-secondary" href="@ToolUrl(published)"><UiIcon Name="arrow-up-right" />@T("OpenPublishedTool")</a>
+                        <a class="button-secondary" href="@ToolUrl(published)">@T("OpenPublishedTool")</a>
                     </ResourceQuickActions>
                 }
                 <FormSection Title="@contract.DisplayName" Description="@contract.Description">
@@ -1050,7 +1050,14 @@
                 IdentityLabel="@T("Tool")" InformationLabels="@(new[] { T("ProposalChange") })" RowTestId="knowledge-proposed-tool">
                 <ContentState><p class="muted">@T(proposal.Tools.Count == 0 ? "NoProposedTools" : "NoMatchingTools")</p></ContentState>
                 <Identity Context="candidate">
-                    <div class="knowledge-tool-identity"><strong>@candidate.DisplayName</strong><small>@(candidate.Contribution?.BindingName ?? T("ToolScopeSource")) · <code>@candidate.Route</code></small></div>
+                    <div class="knowledge-tool-identity">
+                        @if (PublishedToolFor(candidate) is { } tool)
+                        {
+                            <a class="resource-name-link" href="@ToolUrl(tool)">@candidate.DisplayName</a>
+                        }
+                        else { <strong>@candidate.DisplayName</strong> }
+                        <small>@(candidate.Contribution?.BindingName ?? T("ToolScopeSource")) · <code>@candidate.Route</code></small>
+                    </div>
                 </Identity>
                 <Information Context="candidate">
                     <CollectionValue Label="@T("ProposalChange")">
@@ -1060,10 +1067,6 @@
                 </Information>
                 <Actions Context="candidate">
                     <CollectionActions ResourceName="@candidate.DisplayName">
-                        @if (PublishedToolFor(candidate) is { } publishedTool)
-                        {
-                            <a href="@ToolUrl(publishedTool)"><UiIcon Name="arrow-up-right" />@T("OpenPublishedTool")</a>
-                        }
                         <button type="button" data-testid="knowledge-tool-preview" @onclick="() => OpenProposedToolPreview(candidate)"><UiIcon Name="eye" />@Shared["Preview"]</button>
                     </CollectionActions>
                 </Actions>
@@ -1093,17 +1096,16 @@
                 </Information>
                 <Actions Context="operation">
                     @{ var hasAddress = operation.Tool.ScopeRef is not null; }
-                    <CollectionActions ResourceName="@(operation.Proposal?.DisplayName ?? operation.Tool.Name)">
-                        <a href="@(ToolUrl(operation.Tool) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
-                        @if (hasAddress && CanOpenToolExecution)
-                        {
-                            <a href="@(ToolUrl(operation.Tool) + "#execution")"><UiIcon Name="play-circle" />@ToolLabels["RunTool"]</a>
-                        }
-                        @if (hasAddress || operation.Proposal is not null)
-                        {
+                    @if (hasAddress || operation.Proposal is not null)
+                    {
+                        <CollectionActions ResourceName="@(operation.Proposal?.DisplayName ?? operation.Tool.Name)">
+                            @if (hasAddress && CanOpenToolExecution)
+                            {
+                                <a href="@(ToolUrl(operation.Tool) + "#execution")"><UiIcon Name="play-circle" />@ToolLabels["RunTool"]</a>
+                            }
                             <button type="button" data-testid="knowledge-tool-preview" @onclick="() => OpenPublishedToolPreview(operation)"><UiIcon Name="eye" />@Shared["Preview"]</button>
-                        }
-                    </CollectionActions>
+                        </CollectionActions>
+                    }
                 </Actions>
             </CollectionView>
             @ToolPager(pagination)

@@ -34,6 +34,36 @@
         </div>
         <p class="inspector-resource-id">@T("ToolId") <code>@Step.Tool.ResourceId</code></p>
     </div>
+    <section class="inspector-details-group">
+        <h3>@T("UpstreamAgentInstructions")</h3>
+        @if (Step.UpstreamAgentInstructionsOverride is not null && !ReadOnly)
+        {
+            <FormField Label="@T("CustomUpstreamAgentInstructions")">
+                <ClearableText @key="Step.Name" Multiline="true" rows="4" maxlength="@FlowDataContracts.MaximumUpstreamAgentInstructionsLength"
+                    UpdateOnInput="false" Value="@Step.UpstreamAgentInstructionsOverride" ValueChanged="SetInstructionsAsync"
+                    data-testid="flow-tool-upstream-instructions" />
+            </FormField>
+        }
+        else
+        {
+            <p class="muted">@T(Step.UpstreamAgentInstructionsOverride is null ? "InheritedUpstreamAgentInstructions" : "CustomUpstreamAgentInstructions")</p>
+            @if (string.IsNullOrWhiteSpace(EffectiveInstructions)) { <p>@T("NoUpstreamAgentInstructions")</p> }
+            else { <p style="white-space: pre-wrap; overflow-wrap: anywhere">@EffectiveInstructions</p> }
+        }
+        @if (!ReadOnly)
+        {
+            @if (Step.UpstreamAgentInstructionsOverride is null)
+            {
+                <button type="button" class="button-secondary" data-testid="flow-tool-customize-instructions"
+                    @onclick="() => SetInstructionsAsync(EffectiveInstructions ?? string.Empty)">@T("CustomizeUpstreamAgentInstructions")</button>
+            }
+            else
+            {
+                <button type="button" class="button-secondary" data-testid="flow-tool-reset-instructions"
+                    @onclick="() => SetInstructionsAsync(null)">@T("RestoreUpstreamAgentInstructions")</button>
+            }
+        }
+    </section>
     @if (SelectedTool is { } selectedTool)
     {
         @if (!selectedTool.Enabled || !selectedTool.Available || selectedTool.RequiresApproval)
@@ -100,6 +130,13 @@
     [Parameter] public EventCallback<FlowDesignerTool> SelectToolAsync { get; set; }
     [Parameter] public EventCallback<ChangeEventArgs> UpdateToolTransitionPassthroughAsync { get; set; }
     [Parameter, EditorRequired] public Func<string, ChangeEventArgs, Task> UpdateToolMappingAsync { get; set; } = default!;
+
+    [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }
+    private string? EffectiveInstructions => Step.UpstreamAgentInstructionsOverride
+        ?? (ReadOnly ? Step.Tool.UpstreamAgentInstructions : SelectedTool?.UpstreamAgentInstructions);
+
+    private Task SetInstructionsAsync(string? value) =>
+        Changed.InvokeAsync(Step with { UpstreamAgentInstructionsOverride = value });
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
 }

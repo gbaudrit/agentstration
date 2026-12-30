@@ -21,24 +21,71 @@
     @if (loading) { <LoadingState Message="@T("Discovery.Loading")" /> }
     else
     {
-        <h3>@T("Discovery.Operations")</h3>
-        <p>@T("Discovery.ActivationHelp")</p>
-        @if (operations.Count == 0) { <p data-testid="connected-service-no-operations">@T("Discovery.NoOperations")</p> }
-        else
-        {
-            <CollectionView TItem="ConnectedServiceOperationResource" Items="operations" IdentityLabel="@T("Discovery.Operation")" InformationLabels="@(new[] { T("Enabled"), T("Generation") })" RowTestId="connected-service-operation-row" ItemAttributes="OperationAttributes">
-                <Identity Context="operation"><CollectionIdentity DisplayName="@operation.Definition.DisplayName" Namespace="@operation.Namespace.Value" Name="@operation.Name" Href="@OperationUrl(operation)" IconName="puzzle" Domain="tools"><IconBadges><ResourceScopeBadge ScopeRef="operation.ScopeRef" IconOnly /><StatusBadge Text="@T($"Discovery.Availability.{operation.ObservedState.Availability}")" Status="@OperationColor(operation.ObservedState.Availability)" IconOnly /><ManagedResourceBadge IsManaged="@operation.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(operation.ScopeRef, Services))" IconOnly /></IconBadges><Badges><CopyableValue Value="@operation.Definition.ExternalId" /></Badges></CollectionIdentity></Identity>
-                <Information Context="operation"><CollectionValue Label="@T("Enabled")">@T(operation.Enabled ? "Yes" : "No")</CollectionValue><CollectionValue Label="@T("Generation")">@operation.Generation</CollectionValue></Information>
-                <Actions Context="operation">
-                    <CollectionActions ResourceName="@operation.Definition.DisplayName"><a href="@(OperationUrl(operation) + "#content-contract")" data-testid="operation-content-contract-link"><UiIcon Name="file-code" />@T("ContentContract.Title")</a><a href="@OperationUrl(operation)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a><button type="button" data-testid="connected-service-operation-preview" disabled="@(operation.ScopeRef is null)" @onclick="() => OpenPreview(operation)"><UiIcon Name="eye" />@Shared["Preview"]</button>
-                    @if (CanManage && ResourceOwnershipContext.CanManage(operation.ScopeRef, Services))
-                    { <button class="button-secondary" type="button" data-testid="connected-service-operation-enabled" disabled="@(busy || !interactive || !operation.Enabled && (!Service.Definition.Enabled || operation.ObservedState.Availability != ConnectedServiceOperationAvailability.Available || operation.Definition.Service.Generation != Service.Generation))" @onclick="() => ToggleAsync(operation)">@T(operation.Enabled ? "Discovery.DisableOperation" : "Discovery.EnableOperation")</button> }
-                    </CollectionActions>
-                    @if (operation.Definition.Definition.TryGetProperty("responseShape", out var shape) && shape.TryGetProperty("x-agentstration-response", out _))
-                    { <OperationSchemaCandidate Operation="operation" CanManage="@CanAuthorSchema" TargetScope="@ResourceOwnershipContext.TryGetCurrent(Services)" /> }
-                </Actions>
-            </CollectionView>
-        }
+        <div class="discovery-operations">
+            <h3>@T("Discovery.Operations") <span class="operation-count">@operations.Count</span></h3>
+            <p class="discovery-help">@T("Discovery.ActivationHelp")</p>
+            @if (operations.Count == 0) { <p data-testid="connected-service-no-operations">@T("Discovery.NoOperations")</p> }
+            else
+            {
+                var showResponses = operations.Any(operation => ResponseChoice(operation.Definition).HasCandidate);
+                string[] columns = showResponses ? [T("Discovery.Response"), T("Enabled"), T("Generation")] : [T("Enabled"), T("Generation")];
+                <CollectionView TItem="ConnectedServiceOperationResource" Items="operations" IdentityLabel="@T("Discovery.Operation")"
+                                InformationLabels="@columns" RowTestId="connected-service-operation-row" ItemAttributes="OperationAttributes">
+                    <Identity Context="operation">
+                        @{ var choice = ResponseChoice(operation.Definition); }
+                        <CollectionIdentity DisplayName="@choice.Title" Namespace="@operation.Namespace.Value" Name="@operation.Name"
+                                            Href="@OperationUrl(operation)" IconName="puzzle" Domain="tools">
+                            <IconBadges>
+                                <ResourceScopeBadge ScopeRef="operation.ScopeRef" IconOnly />
+                                <StatusBadge Text="@T($"Discovery.Availability.{operation.ObservedState.Availability}")" Status="@OperationColor(operation.ObservedState.Availability)" IconOnly />
+                                <ManagedResourceBadge IsManaged="@operation.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(operation.ScopeRef, Services))" IconOnly />
+                            </IconBadges>
+                            <Badges>
+                                <details class="operation-id">
+                                    <summary><UiIcon Name="chevron-right" />@T("OperationExternalId")</summary>
+                                    <CopyableValue Value="@operation.Definition.ExternalId" />
+                                </details>
+                            </Badges>
+                        </CollectionIdentity>
+                    </Identity>
+                    <Information Context="operation">
+                        @if (showResponses)
+                        {
+                            var response = ResponseChoice(operation.Definition);
+                            <CollectionValue Label="@T("Discovery.Response")">
+                                @if (response.HasCandidate)
+                                {
+                                    @if (response.Status is not null)
+                                    {
+                                        <div class="operation-metadata">
+                                            <span class="operation-status">@response.Status</span>
+                                            <code>@response.MediaType</code>
+                                        </div>
+                                    }
+                                    <OperationSchemaCandidate Operation="operation" CanManage="@CanAuthorSchema" TargetScope="@ResourceOwnershipContext.TryGetCurrent(Services)" />
+                                }
+                                else { <span>—</span> }
+                            </CollectionValue>
+                        }
+                        <CollectionValue Label="@T("Enabled")"><StatusBadge Text="@T(operation.Enabled ? "Yes" : "No")" Status="@(operation.Enabled ? UiStatus.Success : UiStatus.Neutral)" /></CollectionValue>
+                        <CollectionValue Label="@T("Generation")">@operation.Generation</CollectionValue>
+                    </Information>
+                    <Actions Context="operation">
+                        <CollectionActions ResourceName="@operation.Definition.DisplayName">
+                            <a href="@OperationUrl(operation, "content-contract")" data-testid="operation-content-contract-link"><UiIcon Name="file-code" />@T("ContentContract.Title")</a>
+                            <a href="@OperationUrl(operation)"><UiIcon Name="folder" />@Shared["OpenItem"]</a>
+                            <button type="button" data-testid="connected-service-operation-preview" disabled="@(operation.ScopeRef is null)" @onclick="() => OpenPreview(operation)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+                            @if (CanManage && ResourceOwnershipContext.CanManage(operation.ScopeRef, Services))
+                            {
+                                <button class="button-secondary" type="button" data-testid="connected-service-operation-enabled"
+                                        disabled="@(busy || !interactive || !operation.Enabled && (!Service.Definition.Enabled || operation.ObservedState.Availability != ConnectedServiceOperationAvailability.Available || operation.Definition.Service.Generation != Service.Generation))"
+                                        @onclick="() => ToggleAsync(operation)">@T(operation.Enabled ? "Discovery.DisableOperation" : "Discovery.EnableOperation")</button>
+                            }
+                        </CollectionActions>
+                    </Actions>
+                </CollectionView>
+            }
+        </div>
         <h3>@T("Discovery.History")</h3>
         @if (history.Count == 0) { <p>@T("Discovery.NoHistory")</p> }
         else
@@ -53,7 +100,27 @@
 
 @code {
     [Parameter] public EventCallback<ScopedResourceAddress> PreviewRequested { get; set; }
-    private string OperationUrl(ConnectedServiceOperationResource value) => ResourceOwnershipContext.Resource(Services, "/connected-service-operations", value.Name, value.Namespace, value.ScopeRef) + "#overview";
+    private string OperationUrl(ConnectedServiceOperationResource value, string section = "overview") =>
+        ResourceOwnershipContext.Resource(Services, "/connected-service-operations", value.Name, value.Namespace, value.ScopeRef) + "#" + section;
+
+    private static (string Title, bool HasCandidate, string? Status, string? MediaType) ResponseChoice(ConnectedServiceOperationProperties operation)
+    {
+        var title = operation.DisplayName;
+        if (operation.Definition.ValueKind != JsonValueKind.Object
+            || !operation.Definition.TryGetProperty("responseShape", out var shape) || shape.ValueKind != JsonValueKind.Object
+            || !shape.TryGetProperty("x-agentstration-response", out var candidate) || candidate.ValueKind != JsonValueKind.Object)
+            return (title, false, null, null);
+
+        if (!candidate.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String
+            || !candidate.TryGetProperty("mediaType", out var media) || media.ValueKind != JsonValueKind.String)
+            return (title, true, null, null);
+
+        // Only separate an exact, recorded choice. A summary can itself contain a middle dot.
+        var suffix = $" · {status.GetString()} {media.GetString()}";
+        if (title.Length > suffix.Length && title.EndsWith(suffix, StringComparison.Ordinal))
+            title = title[..^suffix.Length];
+        return (title, true, status.GetString(), media.GetString());
+    }
     private Task OpenPreview(ConnectedServiceOperationResource value) => value.ScopeRef is { } owner
         ? PreviewRequested.InvokeAsync(ScopedResourceAddress.Create(owner, value.Namespace, value.Kind, value.Name)) : Task.CompletedTask;
 

@@ -22,6 +22,10 @@ public sealed partial class KnowledgeSourceEditorTests
         DataSourceScreenTestSupport.Select(page, "definition/identity");
         page.Find("[data-testid=knowledge-source-display-name]").Input("Local definition");
         DataSourceScreenTestSupport.Select(page, "definition/storage");
+        Assert.IsEmpty(page.FindAll("[data-testid=source-lifecycle-editor]"));
+        DataSourceScreenTestSupport.Select(page, "definition/freshness");
+        Assert.AreEqual("page", page.Find("[data-resource-section='definition/freshness']").GetAttribute("aria-current"));
+        Assert.HasCount(1, page.FindAll("[data-testid=source-lifecycle-editor]"));
         page.Find("[data-testid=lifecycle-enable]").Change(true); page.Find("[data-testid=lifecycle-ttl]").Change("invalid duration");
         var form = page.FindComponent<ResourceDefinitionForm>().Instance.EditContext;
         client.ReadOverride = new(source with { Definition = source.Definition with { DisplayName = "Updated server source" } }, "\"server\"");
