@@ -20,7 +20,8 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
             !Enum.IsDefined(request.Field) || !Enum.IsDefined(request.Binding))
             throw new ReferencePolicyException("invalid_context");
         if (string.IsNullOrWhiteSpace(request.Input)) throw new ReferencePolicyException("empty_input");
-        if (request.Input.Length > ReferenceMatcher.MaximumLength) throw new ReferencePolicyException("input_limit");
+        var limits = effective.Limits;
+        if (request.Input.Length > limits.MaximumInputLength) throw new ReferencePolicyException("input_limit");
 
         var explanations = new HashSet<ReferenceExplanation>();
         var matches = new List<SimulatedReference>();
@@ -50,7 +51,8 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
             var enabled = new ReferenceDecision(true, null, "isolated");
             policy = hypothetical with
             {
-                Rules = [new(rule, request.Scope, enabled, Enum.GetValues<ReferenceOrigin>().ToDictionary(o => o, _ => enabled))]
+                Rules = [new(rule, request.Scope, enabled, Enum.GetValues<ReferenceOrigin>().ToDictionary(o => o, _ => enabled))],
+                Limits = limits
             };
             explanations.Add(new(rule.Id, saved?.Activation.Reason ?? "draft"));
             if (saved != null) explanations.Add(new(rule.Id, saved.Contexts[request.Origin].Reason));
@@ -62,8 +64,8 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
         string Rewrite(string input, string path)
         {
             ct.ThrowIfCancellationRequested();
-            if (++leaves > 2048) throw new ReferencePolicyException("input_limit");
-            if (elapsed.Elapsed > TimeSpan.FromSeconds(2)) throw new ReferencePolicyException("match_timeout");
+            if (++leaves > limits.MaximumSimulationLeaves) throw new ReferencePolicyException("input_limit");
+            if (elapsed.ElapsedMilliseconds >= limits.SimulationTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
             var selected = ReferenceMatcher.Analyze(input, policy, request.Origin,
                 isolated ? ReferencePresentation.Auto : request.Field,
                 isolated ? ReferencePresentation.Auto : request.Binding, request.Format,
@@ -73,7 +75,7 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
             var offset = 0;
             foreach (var span in selected)
             {
-                if (matches.Count >= ReferenceMatcher.MaximumMatches) throw new ReferencePolicyException("match_limit");
+                if (matches.Count >= limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
                 var handle = $"[[v:{(matches.Count + 1).ToString(CultureInfo.InvariantCulture)}]]";
                 matches.Add(new(path, span.Start, span.Length, span.RuleId, handle));
                 buffer.Append(input.AsSpan(offset, span.Start - offset)).Append(handle);
@@ -127,6 +129,7 @@ public sealed class ReferenceSimulator(ReferencePolicyEvaluator evaluator)
             catch (JsonException) { throw new ReferencePolicyException("invalid_json"); }
         }
         else output = Rewrite(request.Input, "");
+        if (elapsed.ElapsedMilliseconds >= limits.SimulationTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
         if (matches.Count == 0) explanations.Add(new(ReferencePolicyEvaluator.References, "no_match"));
         return new(effective.Revision, output, isolated, effective.IssuanceEnabled, matches,
             explanations.Where(x => x.Reason != "no_match" || !matches.Any(m => m.RuleId == x.RuleId)).ToArray());

@@ -49,25 +49,56 @@ public sealed class ReferencePolicyApiTests
     }
 
     [TestMethod]
-    public async Task SimulatesLongEscapedXmlThroughTheHttpEndpoint()
+    public async Task InstanceOverridesChangeTheHttpSimulationLimitWithoutRestart()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
+            builder.UseSetting($"{ReferenceProcessingOptions.SectionName}:Limits:MaximumInputLength", "65536");
+        });
         factory.UseKestrel(0);
         var ct = TestContext.CancellationToken;
         using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Agentstration-Context", ResourceScopeRef.Instance.Value);
         var snapshot = await client.GetFromJsonAsync<ReferencePolicySnapshot>(Path, ct);
         Assert.IsNotNull(snapshot);
+        Assert.AreEqual(ResourceScopeRef.Instance, snapshot.Scope);
+        Assert.AreEqual(65536, snapshot.Limits.MaximumInputLength);
         var body = new string('é', 138_000);
         var sample = new ReferenceSimulationRequest(snapshot.Scope,
             $"<item><link>https://example.test/</link><description>{body}</description></item>", ReferenceOrigin.ToolResults);
 
-        using var response = await client.PostAsJsonAsync(Path + "/simulate", sample, ct);
+        using var tooLarge = await client.PostAsJsonAsync(Path + "/simulate", sample, ct);
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        var overrides = new Dictionary<ReferenceProcessingLimit, int> { [ReferenceProcessingLimit.MaximumInputLength] = 200000 };
+        using var update = await client.PutAsJsonAsync(Path, new ReferencePolicyChange(snapshot.Scope, snapshot.Revision,
+            snapshot.Local with { LimitOverrides = overrides }), ct);
+        update.EnsureSuccessStatusCode();
+        var saved = await update.Content.ReadFromJsonAsync<ReferencePolicySnapshot>(ct);
+        Assert.IsNotNull(saved);
+        Assert.AreEqual(200000, saved.Limits.MaximumInputLength);
+        Assert.AreEqual(65536, saved.DeploymentLimits.MaximumInputLength);
 
+        using var response = await client.PostAsJsonAsync(Path + "/simulate", sample, ct);
         response.EnsureSuccessStatusCode();
         var report = await response.Content.ReadFromJsonAsync<ReferenceSimulationResult>(ct);
         Assert.IsNotNull(report);
         Assert.HasCount(1, report.Matches);
         Assert.AreEqual($"<item><link>[[v:1]]</link><description>{body}</description></item>", report.Output);
+
+        using var workspace = factory.CreateClient();
+        var inherited = await workspace.GetFromJsonAsync<ReferencePolicySnapshot>(Path, ct);
+        Assert.IsNotNull(inherited);
+        Assert.AreEqual(200000, inherited.Limits.MaximumInputLength);
+        using var denied = await workspace.PutAsJsonAsync(Path, new ReferencePolicyChange(inherited.Scope, inherited.Revision,
+            inherited.Local with { LimitOverrides = overrides }), ct);
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        using var reset = await client.PutAsJsonAsync(Path, new ReferencePolicyChange(saved.Scope, saved.Revision, snapshot.Local), ct);
+        reset.EnsureSuccessStatusCode();
+        using var exceedsResetLimit = await client.PostAsJsonAsync(Path + "/simulate", sample, ct);
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, exceedsResetLimit.StatusCode);
     }
 
     [TestMethod]

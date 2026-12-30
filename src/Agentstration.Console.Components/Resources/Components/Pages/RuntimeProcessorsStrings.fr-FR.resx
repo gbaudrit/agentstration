@@ -98,4 +98,17 @@
   <data name="IsolatedRule" xml:space="preserve"><value>Règle isolée</value></data>
   <data name="EffectiveRule" xml:space="preserve"><value>Règle avec les paramètres enregistrés</value></data>
   <data name="Execution" xml:space="preserve"><value>Exécution</value></data>
+  <data name="ProcessingLimits" xml:space="preserve"><value>Limites de traitement</value></data>
+  <data name="ProcessingLimitsHelp" xml:space="preserve"><value>Les modifications s’appliquent au prochain appel au modèle ou au prochain test. Videz un champ pour reprendre la valeur de déploiement affichée.</value></data>
+  <data name="InheritedLimitsHelp" xml:space="preserve"><value>Ces limites sont définies au niveau Instance.</value></data>
+  <data name="InvalidLimits" xml:space="preserve"><value>Saisissez un entier positif dans la plage autorisée pour chaque valeur personnalisée.</value></data>
+  <data name="Limit.MaximumInputLength" xml:space="preserve"><value>Longueur maximale du texte (unités UTF-16)</value></data>
+  <data name="Limit.MaximumMatches" xml:space="preserve"><value>Nombre maximal de correspondances</value></data>
+  <data name="Limit.MaximumEntriesPerRun" xml:space="preserve"><value>Nombre maximal de références par exécution</value></data>
+  <data name="Limit.MaximumValueBytes" xml:space="preserve"><value>Taille maximale d’une valeur référencée (octets)</value></data>
+  <data name="Limit.MaximumStoredValueBytesPerRun" xml:space="preserve"><value>Taille maximale des valeurs par exécution (octets)</value></data>
+  <data name="Limit.MaximumSimulationLeaves" xml:space="preserve"><value>Nombre maximal de champs texte par simulation</value></data>
+  <data name="Limit.RegexTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal d’une expression régulière (ms)</value></data>
+  <data name="Limit.MatchTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal de détection par valeur texte (ms)</value></data>
+  <data name="Limit.SimulationTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal d’une simulation (ms)</value></data>
 </root>

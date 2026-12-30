@@ -65,7 +65,28 @@ public sealed class RuntimeProcessorsTests
         var page = context.Render<RuntimeProcessors>();
         await page.FindAll("button").First(x => x.TextContent.Trim() == "Processor settings").ClickAsync();
         Assert.IsTrue(page.Find("[data-testid=reference-issuance]").HasAttribute("disabled"));
+        Assert.IsTrue(page.Find("[data-limit=MaximumInputLength]").HasAttribute("disabled"));
         Assert.Contains("builtin.url", page.Markup);
+    }
+
+    [TestMethod]
+    public async Task InstanceCanSaveAndClearOneLimitOverride()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new Client();
+        using var context = CreateContext(client, new());
+        var page = context.Render<RuntimeProcessors>();
+        await page.FindAll("button").First(button => button.TextContent.Trim() == "Processor settings").ClickAsync();
+        var limits = "[data-testid=reference-processing-limits]";
+        await page.Find(limits + " button.panel-disclosure").ClickAsync();
+        var field = limits + " [data-limit=MaximumInputLength]";
+        Assert.AreEqual(client.Snapshot.DeploymentLimits.MaximumInputLength.ToString(System.Globalization.CultureInfo.CurrentCulture), page.Find(field).GetAttribute("placeholder"));
+        await page.Find(field).ChangeAsync("200000");
+        await page.Find("dialog .form-actions .button-primary").ClickAsync();
+        Assert.AreEqual(200000, client.Snapshot.Local.LimitOverrides[ReferenceProcessingLimit.MaximumInputLength]);
+        await page.Find(field).ChangeAsync("");
+        await page.Find("dialog .form-actions .button-primary").ClickAsync();
+        Assert.IsEmpty(client.Snapshot.Local.LimitOverrides);
     }
 
     [TestMethod]

@@ -1,12 +1,8 @@
+using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using Agentstration.Resources;
 
 namespace Agentstration.Runtime.Abstractions;
-
-public static class ReferencePolicyLimits
-{
-    public const int MaximumInputLength = 512 * 1024;
-}
 
 [JsonConverter(typeof(JsonStringEnumConverter<ReferenceOrigin>))]
 public enum ReferenceOrigin { ToolResults, Knowledge, ContextProviders, FlowInputs, UserMessages, History }
@@ -29,6 +25,7 @@ public sealed record ReferencePolicyLayer
     public bool IssuanceEnabled { get; init; } = true;
     public bool BuiltinsDefaultEnabled { get; init; } = true;
     public bool? BuiltinsEnabled { get; init; }
+    public IReadOnlyDictionary<ReferenceProcessingLimit, int> LimitOverrides { get; init; } = ImmutableDictionary<ReferenceProcessingLimit, int>.Empty;
     public IReadOnlyList<ReferenceRuleDefinition> Rules { get; init; } = [];
     public IReadOnlyList<ReferenceRulePolicy> Policies { get; init; } = [];
     public IReadOnlyList<ReferenceProcessorPolicy> Processors { get; init; } = [];
@@ -48,6 +45,9 @@ public sealed record EffectiveReferenceProcessor(string Id, int Order, Reference
 public sealed record ReferencePolicySnapshot(ResourceScopeRef Scope, string Revision, ReferencePolicyLayer Local,
     bool IssuanceEnabled, IReadOnlyList<EffectiveReferenceRule> Rules, IReadOnlyList<EffectiveReferenceProcessor> Processors)
 {
+    public ReferenceProcessingLimits Limits { get; init; } = new();
+    public ReferenceProcessingLimits DeploymentLimits { get; init; } = new();
+
     // Private to trusted in-process callers preparing multi-document changes.
     [JsonIgnore] public IReadOnlySet<string> DescendantIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
     [JsonIgnore] public IReadOnlyList<ScopedReferencePolicy> Ancestors { get; init; } = [];

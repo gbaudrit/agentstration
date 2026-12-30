@@ -142,7 +142,7 @@ public sealed partial class RuntimeReferenceRegistry
             if (fields.Count == 0) continue;
             var grant = new GrantedDocument(index, document.GetProperty("id").GetString()!,
                 document.GetProperty("revision").GetString()!, Digest(content), fields.Select(f => f.Field).ToArray());
-            var handle = (await RegisterCoreAsync(run, [new(QueryDocument, location, JsonSerializer.Serialize(grant))], ct))[0];
+            var handle = (await RegisterCoreAsync(run, [new(QueryDocument, location, JsonSerializer.Serialize(grant))], ct, policy.Limits))[0];
             var alias = handle[4..^2];
             foreach (var group in fields.GroupBy(field => field.Field.Path, StringComparer.Ordinal))
             {

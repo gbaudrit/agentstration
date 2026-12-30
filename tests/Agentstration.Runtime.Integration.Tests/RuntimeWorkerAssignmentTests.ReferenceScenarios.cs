@@ -293,6 +293,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.DoesNotContain("https://", sent);
         Assert.HasCount(preview.Matches.Count, sent.Split("[[v:", StringSplitOptions.None).Skip(1).ToArray());
         var firstLink = XDocument.Parse(sent).Descendants("link").First().Value;
+        var reducedCapacity = policy.Limits with { MaximumEntriesPerRun = 1 };
+        var rejected = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            registry.RegisterAsync(run, [new("ToolResults", "another-result", "https://example.test/another")], default, reducedCapacity));
+        Assert.AreEqual("reference_limit", rejected.Code);
         Assert.AreEqual(url + "/0", await registry.ResolveAsync(run, firstLink[4..^2], default));
     }
 

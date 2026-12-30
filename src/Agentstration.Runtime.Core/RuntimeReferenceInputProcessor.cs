@@ -52,7 +52,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                     var user = message.Role == RuntimeMessageRole.User;
                     var schema = user ? context.Agent.InputSchema : null;
                     var origin = user ? context.UserMessageOrigin : ReferenceOrigin.History;
-                    if (TryReadStructuredInput(text.Text, schema) is { } inputValue)
+                    if (TryReadStructuredInput(text.Text, schema, policy!.Limits.MaximumInputLength) is { } inputValue)
                     {
                         var rewritten = await RuntimeReferenceJson.MapStringsAsync(inputValue, schema,
                             async (value, leaf, pointer, _) => await RewriteTextAsync(value, leaf, origin, pointer, location, (messageIndex, contentIndex)),
@@ -143,7 +143,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
             if (matches.Count == 0) return await EscapeLiteralAsync(value, origin);
             var handles = await registry.RegisterAsync(run!, matches.Select(match => new RuntimeReferenceValue(
                 origin.ToString(), $"{baseLocation}{pointer}/{match.Start}", value.Substring(match.Start, match.Length)))
-                .ToArray(), cancellationToken);
+                .ToArray(), cancellationToken, policy!.Limits);
             var rendered = new StringBuilder(value.Length);
             var start = 0;
             for (var index = 0; index < matches.Count; index++)
@@ -178,10 +178,10 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
         }
     }
 
-    private static JsonElement? TryReadStructuredInput(string text, JsonElement? schema)
+    private static JsonElement? TryReadStructuredInput(string text, JsonElement? schema, int maximumLength)
     {
         if (RuntimeReferenceJson.ReadString(schema, "type") is not ("object" or "array")
-            || text.Length > ReferenceMatcher.MaximumLength) return null;
+            || text.Length > maximumLength) return null;
         try
         {
             var value = JsonSerializer.Deserialize<JsonElement>(text);

@@ -157,6 +157,8 @@ internal static class StandaloneHostCompositionExtensions
             SourceRegistryTransport = sourceRegistryTransportOptions,
             RuntimeWorkerLease = runtimeWorkerLeaseOptions,
             RuntimeWorkerDispatch = runtimeWorkerDispatchOptions,
+            ReferenceProcessing = builder.Configuration.GetSection(ReferenceProcessingOptions.SectionName)
+                .Get<ReferenceProcessingOptions>() ?? new(),
             DeferredTools = builder.Configuration.GetSection(RuntimeDeferredToolOptions.SectionName).Get<RuntimeDeferredToolOptions>()
         });
         builder.Services.AddAgentstrationModelProviders(builder.Configuration, useManagedProfileResolver);

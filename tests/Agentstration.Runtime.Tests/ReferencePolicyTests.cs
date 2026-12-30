@@ -111,8 +111,32 @@ public sealed class ReferencePolicyTests
         Assert.ThrowsExactly<ReferencePolicyException>(() =>
             tester.Simulate(policy, sample with { Draft = Custom with { Pattern = "(" } }, ct));
         Assert.ThrowsExactly<ReferencePolicyException>(() =>
-            tester.Simulate(policy, sample with { Input = new string('a', ReferenceMatcher.MaximumLength + 1) }, ct));
+            tester.Simulate(policy, sample with { Input = new string('a', policy.Limits.MaximumInputLength + 1) }, ct));
         Assert.ThrowsExactly<OperationCanceledException>(() => tester.Simulate(policy, sample, new(true)));
+    }
+
+    [TestMethod]
+    public void InstanceLimitsOverrideDeploymentDefaultsForMatchingAndSimulation()
+    {
+        var configured = new ReferencePolicyEvaluator(options: new() { Limits = new() { MaximumInputLength = 256, MaximumMatches = 2 } });
+        var instance = configured.Resolve(ResourceScopeRef.Instance, "reviewed", new()
+        {
+            LimitOverrides = new Dictionary<ReferenceProcessingLimit, int> { [ReferenceProcessingLimit.MaximumInputLength] = 128 }
+        }, []);
+        var ancestors = new[] { new ScopedReferencePolicy(ResourceScopeRef.Instance, instance.Local) };
+        var workspace = configured.Resolve(Workspace, "reviewed", new(), ancestors);
+        Assert.AreEqual(128, workspace.Limits.MaximumInputLength);
+        Assert.AreEqual(256, workspace.DeploymentLimits.MaximumInputLength);
+        Assert.AreEqual(2, workspace.Limits.MaximumMatches);
+        var input = new string('a', 129);
+        var ct = TestContext.CancellationToken;
+        var simulator = new ReferenceSimulator(configured);
+        Assert.AreEqual("input_limit", Assert.ThrowsExactly<ReferencePolicyException>(() =>
+            ReferenceMatcher.Match(input, workspace, ReferenceOrigin.ToolResults)).Code);
+        Assert.AreEqual("input_limit", Assert.ThrowsExactly<ReferencePolicyException>(() =>
+            simulator.Simulate(workspace, new(Workspace, input, ReferenceOrigin.ToolResults, RuleId: "builtin.url"), ct)).Code);
+        Assert.AreEqual("instance_only", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(workspace, instance.Local)).Code);
+        Assert.AreEqual(256, configured.Validate(instance, new()).Limits.MaximumInputLength);
     }
 
     [TestMethod]

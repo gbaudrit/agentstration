@@ -31,7 +31,7 @@ public sealed partial class RuntimeWorkerExecutionService
             var bag = new RuntimeReferenceRun(assignment.ExecutionScopeRef, rootRun, assignment.Id,
                 material.PrincipalId, assignment.TransientPayloads);
             await AuthorizeSideEffectAsync(proof, token);
-            var handles = await registry.RegisterAsync(bag, values, token);
+            var handles = await registry.RegisterAsync(bag, values, token, effective.Limits);
             await AuthorizeSideEffectAsync(proof, token);
             return handles;
         }, cancellationToken);

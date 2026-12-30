@@ -154,12 +154,31 @@ else
                 </FormGrid>
             </FormSection>
         }
+        <FormSection Title="@T("ProcessingLimits")" Collapsible InitiallyCollapsed TestId="reference-processing-limits">
+            <p class="muted">@T(policy.Scope == ResourceScopeRef.Instance ? "ProcessingLimitsHelp" : "InheritedLimitsHelp")</p>
+            <FormGrid>
+                @foreach (var key in ProcessingLimits)
+                {
+                    var editable = policy.Scope == ResourceScopeRef.Instance && MayWrite;
+                    var value = editable ? GetLocalLimit(key) : policy.Limits.Get(key);
+                    <FormField Label="@T($"Limit.{key}")">
+                        <ClearableNumber TValue="int?" min="1" max="@(int.MaxValue - 1)" disabled="@(busy || !editable)"
+                                         Value="@value" ValueExpression="@(() => value)" ValueChanged="value => SetLocalLimit(key, value)"
+                                         placeholder="@policy.DeploymentLimits.Get(key).ToString(System.Globalization.CultureInfo.CurrentCulture)" data-limit="@key" />
+                    </FormField>
+                }
+            </FormGrid>
+            @if (!LimitsValid)
+            {
+                <p role="alert" class="validation-message">@T("InvalidLimits")</p>
+            }
+        </FormSection>
 
             @if (dirty)
             {
                 <FormActions>
                     <button type="button" class="button-secondary" disabled="@busy" @onclick="Discard">@T("Discard")</button>
-                    <button type="button" class="button-primary" disabled="@(busy || !MayWrite)" @onclick="SaveAsync">@T("Save")</button>
+                    <button type="button" class="button-primary" disabled="@(busy || !MayWrite || !LimitsValid)" @onclick="SaveAsync">@T("Save")</button>
                 </FormActions>
             }
         </div>

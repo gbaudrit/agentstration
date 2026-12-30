@@ -36,6 +36,7 @@ internal sealed class AgentstrationCompositionContext
         options.SourceRegistryTransport.Validate();
         options.RuntimeWorkerLease.Validate();
         options.RuntimeWorkerDispatch.Validate();
+        options.ReferenceProcessing.Validate();
         if (options.DeferredTools is { } deferredTools
             && (deferredTools.ApprovalTimeout <= TimeSpan.Zero || deferredTools.InitialDispatchDelay < TimeSpan.Zero))
             throw new ArgumentOutOfRangeException(nameof(options), "Deferred Tool approval timeout must be positive and dispatch delay cannot be negative.");

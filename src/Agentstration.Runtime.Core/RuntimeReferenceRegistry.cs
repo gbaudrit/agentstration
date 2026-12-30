@@ -27,36 +27,34 @@ public sealed record RuntimeReferenceValue(string Origin, string Location, strin
 public sealed partial class RuntimeReferenceRegistry(
     IRuntimeExecutionStateStore states, IRuntimeDeferredPayloadProtector protector, TimeProvider timeProvider,
     IRuntimeDocumentDisclosure? documents = null, IRuntimeRunExecutionScope? executionScopes = null,
-    IRuntimeDirectQueryAuthority? queryAuthority = null)
+    IRuntimeDirectQueryAuthority? queryAuthority = null, ReferenceProcessingOptions? options = null,
+    IRuntimeReferencePolicies? policies = null)
 {
     private const string StateType = "runtime-references";
     private const string StateId = "values";
-    private const int MaximumEntries = 1024;
-    private const int MaximumValueBytes = 8192;
-    private const int MaximumStoredValueBytes = 2 * 1024 * 1024;
-    private const int MaximumTransientRuns = 256;
-    private const int MaximumTransientBytes = 64 * 1024 * 1024;
-    private static readonly TimeSpan DurableLifetime = TimeSpan.FromDays(2);
-    private static readonly TimeSpan TransientLifetime = TimeSpan.FromMinutes(15);
+    private readonly ReferenceProcessingOptions registryOptions = options ?? new();
     private readonly object transientLock = new();
     private readonly Dictionary<(ResourceScopeRef Scope, string RootRunId), TransientBag> transient = [];
-    private int transientBytes;
+    private long transientBytes;
 
     public Task<IReadOnlyList<string>> RegisterAsync(
-        RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken)
+        RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken,
+        ReferenceProcessingLimits? limits = null)
     {
         if (values.Any(value => value.Origin.StartsWith('@'))) throw Unavailable();
-        return RegisterCoreAsync(run, values, cancellationToken);
+        return RegisterCoreAsync(run, values, cancellationToken, limits);
     }
 
     private async Task<IReadOnlyList<string>> RegisterCoreAsync(
-        RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken)
+        RuntimeReferenceRun run, IReadOnlyList<RuntimeReferenceValue> values, CancellationToken cancellationToken,
+        ReferenceProcessingLimits? limits = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Validate(run);
         if (values.Count == 0) return [];
-        if (values.Count > MaximumEntries || values.Any(value => value.Value.Length == 0
-            || Encoding.UTF8.GetByteCount(value.Value) > MaximumValueBytes
+        limits ??= policies is null ? registryOptions.Limits : (await policies.ReadAsync(run.Scope, cancellationToken)).Limits;
+        if (values.Count > limits.MaximumEntriesPerRun || values.Any(value => value.Value.Length == 0
+            || Encoding.UTF8.GetByteCount(value.Value) > limits.MaximumValueBytes
             || value.Origin.Length is 0 or > 64 || value.Location.Length is 0 or > 512))
             throw new RuntimeGovernedOperationException("reference_limit", "The values exceed the reference registry limits.");
 
@@ -70,12 +68,12 @@ public sealed partial class RuntimeReferenceRegistry(
                 var current = transient.GetValueOrDefault(key);
                 var bag = current?.Bag ?? NewBag(run);
                 VerifyOwner(run, bag);
-                var (updated, handles) = Register(bag, values);
+                var (updated, handles) = Register(bag, values, limits);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(updated).Length;
                 var after = transientBytes - (current?.Bytes ?? 0) + bytes;
-                if (after > MaximumTransientBytes || current is null && transient.Count >= MaximumTransientRuns)
+                if (after > registryOptions.MaximumTransientBytes || current is null && transient.Count >= registryOptions.MaximumTransientRuns)
                     throw Capacity();
-                transient[key] = new(updated, bytes, current?.ExpiresAt ?? now + TransientLifetime);
+                transient[key] = new(updated, bytes, current?.ExpiresAt ?? now + registryOptions.TransientLifetime);
                 transientBytes = after;
                 return handles;
             }
@@ -85,11 +83,11 @@ public sealed partial class RuntimeReferenceRegistry(
         {
             var now = timeProvider.GetUtcNow();
             var stored = await states.GetExactAsync(run.Scope, run.RootRunId, StateType, StateId, cancellationToken);
-            if (stored is { } record && record.CreatedAt + DurableLifetime <= now)
+            if (stored is { } record && record.CreatedAt <= now - registryOptions.DurableLifetime)
                 throw Unavailable();
             var bag = stored is null ? NewBag(run) : Read(run, stored);
             VerifyOwner(run, bag);
-            var (updated, handles) = Register(bag, values);
+            var (updated, handles) = Register(bag, values, limits);
             if (ReferenceEquals(bag, updated)) return handles;
             var payload = protector.Protect(run.Scope, run.AssignmentId, Purpose(run), JsonSerializer.SerializeToElement(updated));
             var state = new RuntimeExecutionState(run.Scope, run.RootRunId, StateType, StateId,
@@ -127,7 +125,7 @@ public sealed partial class RuntimeReferenceRegistry(
         else
         {
             var stored = await states.GetExactAsync(run.Scope, run.RootRunId, StateType, StateId, cancellationToken);
-            bag = stored is null || stored.CreatedAt + DurableLifetime <= now ? null : Read(run, stored);
+            bag = stored is null || stored.CreatedAt <= now - registryOptions.DurableLifetime ? null : Read(run, stored);
         }
 
         if (bag is null) return null;
@@ -139,7 +137,7 @@ public sealed partial class RuntimeReferenceRegistry(
     {
         var now = timeProvider.GetUtcNow();
         lock (transientLock) PurgeTransient(now);
-        await states.DeleteOlderThanAsync(StateType, now - DurableLifetime, cancellationToken);
+        await states.DeleteOlderThanAsync(StateType, now - registryOptions.DurableLifetime, cancellationToken);
     }
 
     public async Task DeleteAsync(ResourceScopeRef scope, string runId, CancellationToken cancellationToken)
@@ -153,7 +151,7 @@ public sealed partial class RuntimeReferenceRegistry(
     }
 
     private static (ReferenceBag Bag, IReadOnlyList<string> Handles) Register(
-        ReferenceBag bag, IReadOnlyList<RuntimeReferenceValue> values)
+        ReferenceBag bag, IReadOnlyList<RuntimeReferenceValue> values, ReferenceProcessingLimits limits)
     {
         var entries = bag.Entries.ToDictionary(entry => entry.Value);
         var handles = new string[values.Count];
@@ -162,14 +160,14 @@ public sealed partial class RuntimeReferenceRegistry(
             var value = values[index];
             if (!entries.TryGetValue(value, out var entry))
             {
-                if (entries.Count == MaximumEntries) throw Capacity();
+                if (entries.Count >= limits.MaximumEntriesPerRun) throw Capacity();
                 entry = new(Guid.NewGuid().ToString("N"), value);
                 entries.Add(value, entry);
             }
             handles[index] = $"[[v:{entry.Alias}]]";
         }
         if (entries.Count == bag.Entries.Length) return (bag, handles);
-        if (entries.Keys.Sum(value => Encoding.UTF8.GetByteCount(value.Value)) > MaximumStoredValueBytes) throw Capacity();
+        if (entries.Keys.Sum(value => (long)Encoding.UTF8.GetByteCount(value.Value)) > limits.MaximumStoredValueBytesPerRun) throw Capacity();
         return (bag with { Entries = entries.Values.ToArray() }, handles);
     }
 

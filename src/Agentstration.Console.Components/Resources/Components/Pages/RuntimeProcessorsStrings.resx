@@ -98,4 +98,17 @@
   <data name="IsolatedRule" xml:space="preserve"><value>Isolated rule</value></data>
   <data name="EffectiveRule" xml:space="preserve"><value>Rule with saved settings</value></data>
   <data name="Execution" xml:space="preserve"><value>Execution</value></data>
+  <data name="ProcessingLimits" xml:space="preserve"><value>Processing limits</value></data>
+  <data name="ProcessingLimitsHelp" xml:space="preserve"><value>Changes apply to the next model call or simulation. Clear a value to use the deployment default shown in the field.</value></data>
+  <data name="InheritedLimitsHelp" xml:space="preserve"><value>These limits are set at Instance level.</value></data>
+  <data name="InvalidLimits" xml:space="preserve"><value>Enter a positive integer within the supported range for each override.</value></data>
+  <data name="Limit.MaximumInputLength" xml:space="preserve"><value>Maximum text length (UTF-16 units)</value></data>
+  <data name="Limit.MaximumMatches" xml:space="preserve"><value>Maximum matches</value></data>
+  <data name="Limit.MaximumEntriesPerRun" xml:space="preserve"><value>Maximum references per run</value></data>
+  <data name="Limit.MaximumValueBytes" xml:space="preserve"><value>Maximum bytes per reference value</value></data>
+  <data name="Limit.MaximumStoredValueBytesPerRun" xml:space="preserve"><value>Maximum value bytes per run</value></data>
+  <data name="Limit.MaximumSimulationLeaves" xml:space="preserve"><value>Maximum text fields per simulation</value></data>
+  <data name="Limit.RegexTimeoutMilliseconds" xml:space="preserve"><value>Regular expression timeout (ms)</value></data>
+  <data name="Limit.MatchTimeoutMilliseconds" xml:space="preserve"><value>Matching timeout per text value (ms)</value></data>
+  <data name="Limit.SimulationTimeoutMilliseconds" xml:space="preserve"><value>Simulation timeout (ms)</value></data>
 </root>

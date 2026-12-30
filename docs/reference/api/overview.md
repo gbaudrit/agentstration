@@ -161,9 +161,32 @@ permit exceptions. Custom IDs are permanent. Use a display name for renames.
 Custom detectors use the .NET non-backtracking regular expression subset
 with at most 256 characters and cannot match the empty string.
 
-The Runtime evaluates string values up to 524,288 UTF-16 code units. A
-simulation accepts the same input length and up to 512 matches.
-Each run can hold up to 1,024 references and 2 MiB of UTF-8 reference values.
+The authoritative Web host reads the deployment defaults from
+`Agentstration:RuntimeProcessors:References` in `appsettings.json`. The `Limits`
+subsection sets the following defaults:
+
+| Setting | Default |
+| --- | ---: |
+| `MaximumInputLength` in UTF-16 code units | 524288 |
+| `MaximumMatches` per text value and per simulation | 512 |
+| `MaximumEntriesPerRun` | 1024 |
+| `MaximumValueBytes` in UTF-8 | 8192 |
+| `MaximumStoredValueBytesPerRun` in UTF-8 | 2097152 |
+| `MaximumSimulationLeaves` | 2048 |
+| `RegexTimeoutMilliseconds` | 100 |
+| `MatchTimeoutMilliseconds` per text value | 1000 |
+| `SimulationTimeoutMilliseconds` | 2000 |
+
+An Instance administrator can edit these limits under **Processor settings →
+Processing limits**. Leaving a field blank uses the deployment default. The API
+stores only the supplied `local.limitOverrides` keys at the Instance and applies
+changes at the next model call or simulation. Tenant and Workspace inherit the
+limits. A lower registry limit restricts new references while existing handles
+can still resolve within their retention period.
+
+`MaximumTransientRuns`, `MaximumTransientBytes`, `DurableLifetime` and
+`TransientLifetime` are host settings under `References`. The inspection capture
+length is controlled separately by `Agentstration:ToolExecution:MaximumResponseLength`.
 Use synthetic examples. The operation issues temporary display handles,
 creates no Run or registry entry, and omits the HTTP bodies from diagnostics.
 The live Instance switch takes effect at the next model call. Turning it off

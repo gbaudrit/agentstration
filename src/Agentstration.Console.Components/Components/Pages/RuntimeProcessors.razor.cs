@@ -41,6 +41,7 @@ public partial class RuntimeProcessors
     private string T(string key) => Localizer[key];
     private bool MayWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         && snapshot?.Scope.Value == Context.Current?.SelectedScopeRef;
+    private static readonly ReferenceProcessingLimit[] ProcessingLimits = Enum.GetValues<ReferenceProcessingLimit>();
     private bool HasDraft => selected is not null && dirty;
     private bool CanChangeDefinition => MayWrite && (creating || selected is { Rule.Retired: false } rule
         && local.Rules.Any(definition => definition.Id == rule.Rule.Id));
@@ -175,6 +176,7 @@ public partial class RuntimeProcessors
                     "invalid_json" => "InvalidJson",
                     "empty_input" => "EmptyInput",
                     "match_limit" or "input_limit" or "match_timeout" => "Limit",
+                    "invalid_limits" => "InvalidLimits",
                     _ when ex is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.RequestEntityTooLarge } => "Limit",
                     _ => "Error"
                 };
@@ -301,6 +303,20 @@ public partial class RuntimeProcessors
         }
     }
 
+    private int? GetLocalLimit(ReferenceProcessingLimit key) =>
+        local.LimitOverrides.TryGetValue(key, out var value) ? value : null;
+
+    private void SetLocalLimit(ReferenceProcessingLimit key, int? value)
+    {
+        var overrides = new Dictionary<ReferenceProcessingLimit, int>(local.LimitOverrides);
+        if (value is { } number) overrides[key] = number;
+        else overrides.Remove(key);
+        local = local with { LimitOverrides = overrides };
+        dirty = true;
+    }
+
+    private bool LimitsValid => local.LimitOverrides.All(pair => ReferenceProcessingLimits.IsValid(pair.Key, pair.Value));
+
     private Task SaveAsync() => SubmitAsync(local);
 
     // Issuance takes effect immediately, independently of unsaved settings in the dialog.
@@ -382,11 +398,12 @@ public partial class RuntimeProcessors
 
     private async Task<string?> ReadSampleAsync(CancellationToken ct)
     {
-        const long maxBytes = ReferencePolicyLimits.MaximumInputLength * 3L;
+        var maximumLength = snapshot!.Limits.MaximumInputLength;
+        var maxBytes = maximumLength * 3L;
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ct,
             "./_content/Agentstration.Console.Components/reference-simulation.js");
         var transfer = await module.InvokeAsync<SampleTransfer?>("readReferenceSample", ct,
-            sampleInput!.Element, ReferencePolicyLimits.MaximumInputLength);
+            sampleInput!.Element, maximumLength);
         if (transfer is null) return null;
         await using var sample = transfer.Content;
         if (sample is null || sample.Length == 0) return string.Empty;

@@ -17,9 +17,11 @@ public sealed partial class ReferencePolicyEvaluator
         new("builtin.uuid", "UUID / GUID", @"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", 20)
     ];
     private readonly ReferenceProcessorDefinition[] installed;
+    private readonly ReferenceProcessingLimits deploymentLimits;
 
-    public ReferencePolicyEvaluator(IEnumerable<ReferenceProcessorDefinition>? contributions = null)
+    public ReferencePolicyEvaluator(IEnumerable<ReferenceProcessorDefinition>? contributions = null, ReferenceProcessingOptions? options = null)
     {
+        deploymentLimits = (options ?? new()).Limits;
         installed = [new(References, 100, Origins), .. contributions ?? []];
         if (installed.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != installed.Length ||
             installed.Any(p => !IdPattern().IsMatch(p.Id) || p.Origins.Count == 0 ||
@@ -52,12 +54,18 @@ public sealed partial class ReferencePolicyEvaluator
             chain.Any(c => c.Layer == null) || chain.Select(c => c.Scope.Kind).Distinct().Count() != chain.Length)
             throw new ReferencePolicyException("scope_unavailable");
 
+        var root = chain[0].Layer;
+        if (root.LimitOverrides == null || root.LimitOverrides.Any(pair => !ReferenceProcessingLimits.IsValid(pair.Key, pair.Value)))
+            throw new ReferencePolicyException("invalid_limits");
+        var limits = deploymentLimits.Apply(root.LimitOverrides);
+
         var catalog = Builtins.ToDictionary(r => r.Id, r => (Rule: r, Owner: ResourceScopeRef.Instance), StringComparer.Ordinal);
         foreach (var level in chain)
         {
             var layer = level.Layer;
             if (level.Scope != ResourceScopeRef.Instance &&
-                (!layer.IssuanceEnabled || !layer.BuiltinsDefaultEnabled || layer.BuiltinsEnabled.HasValue))
+                (!layer.IssuanceEnabled || !layer.BuiltinsDefaultEnabled || layer.BuiltinsEnabled.HasValue ||
+                    layer.LimitOverrides is not { Count: 0 }))
                 throw new ReferencePolicyException("instance_only");
             if (layer.Rules == null || layer.Rules.Count > 64 || layer.Policies == null || layer.Policies.Count > 200 ||
                 layer.Processors == null || layer.Processors.Count > installed.Length)
@@ -71,7 +79,7 @@ public sealed partial class ReferencePolicyEvaluator
                     throw new ReferencePolicyException("invalid_definition");
                 if (!catalog.TryAdd(r.Id, (r, level.Scope)))
                     throw new ReferencePolicyException("duplicate_id", r.Id);
-                _ = ReferenceMatcher.Detector(r);
+                _ = ReferenceMatcher.Detector(r, limits.RegexTimeoutMilliseconds);
             }
             var decisions = new HashSet<string>(StringComparer.Ordinal);
             foreach (var p in layer.Policies)
@@ -137,7 +145,6 @@ public sealed partial class ReferencePolicyEvaluator
         }).OrderBy(p => p.Order).ThenBy(p => p.Id, StringComparer.Ordinal).ToArray();
 
         var processor = processors.Single(p => p.Id == References);
-        var root = chain[0].Layer;
         var rules = new List<EffectiveReferenceRule>();
         foreach (var (rule, owner) in catalog.Values.OrderBy(r => r.Rule.Priority).ThenBy(r => r.Rule.Id, StringComparer.Ordinal))
         {
@@ -161,7 +168,10 @@ public sealed partial class ReferencePolicyEvaluator
             rules.Add(new(rule, owner, activation, contexts));
         }
 
-        return new(scope, revision, local, root.IssuanceEnabled, rules, processors) { Ancestors = ancestors };
+        return new(scope, revision, local, root.IssuanceEnabled, rules, processors)
+        {
+            Ancestors = ancestors, Limits = limits, DeploymentLimits = deploymentLimits
+        };
     }
 
     private sealed record Choice(ResourceScopeRef Scope, bool? Enabled, IReadOnlyDictionary<ReferenceOrigin, bool>? Contexts)

@@ -10,30 +10,37 @@ public sealed record ReferenceMatch(int Start, int Length, string RuleId);
 /// <summary>Works on one authorized string leaf. Positions are UTF-16 offsets into the original value.</summary>
 public static partial class ReferenceMatcher
 {
-    public const int MaximumLength = ReferencePolicyLimits.MaximumInputLength;
-    public const int MaximumMatches = 512;
-    private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
+    private const RegexOptions Options = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
+    private static readonly DetectorCache Handles = new(@"\\?\[\[(?:d|p|s|v):[^\]\r\n]*\]\]");
+    private static readonly ConditionalWeakTable<ReferenceRuleDefinition, DetectorCache> Detectors = new();
 
-    [GeneratedRegex(@"\\?\[\[(?:d|p|s|v):[^\]\r\n]*\]\]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 100)]
-    private static partial Regex Handles();
-
-    private static readonly ConditionalWeakTable<ReferenceRuleDefinition, Regex> Detectors = new();
-
-    internal static Regex Detector(ReferenceRuleDefinition rule) => Detectors.GetValue(rule, CreateDetector);
-
-    private static Regex CreateDetector(ReferenceRuleDefinition rule)
+    internal static Regex Detector(ReferenceRuleDefinition rule, int timeoutMilliseconds)
     {
         if (string.IsNullOrWhiteSpace(rule.Pattern) || rule.Pattern.Length > 256)
             throw new ReferencePolicyException("invalid_pattern", rule.Id);
-        try
-        {
-            var regex = new Regex(rule.Pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, Timeout);
-            if (regex.IsMatch(string.Empty)) throw new ReferencePolicyException("empty_match", rule.Id);
-            return regex;
-        }
+        var cache = Detectors.GetValue(rule, static definition => new(definition.Pattern));
+        try { return cache.Get(timeoutMilliseconds, rule.Id); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or RegexMatchTimeoutException)
         {
             throw new ReferencePolicyException("invalid_pattern", rule.Id);
+        }
+    }
+
+    private sealed class DetectorCache(string pattern)
+    {
+        private readonly object gate = new();
+        private Regex? detector;
+
+        internal Regex Get(int timeoutMilliseconds, string? ruleId = null)
+        {
+            var timeout = TimeSpan.FromMilliseconds(timeoutMilliseconds);
+            lock (gate)
+            {
+                if (detector?.MatchTimeout == timeout) return detector;
+                var next = new Regex(pattern, Options, timeout);
+                if (ruleId is not null && next.IsMatch(string.Empty)) throw new ReferencePolicyException("empty_match", ruleId);
+                return detector = next;
+            }
         }
     }
 
@@ -51,7 +58,8 @@ public static partial class ReferenceMatcher
         cancellationToken.ThrowIfCancellationRequested();
         if (!Enum.IsDefined(origin) || !Enum.IsDefined(field) || !Enum.IsDefined(binding))
             throw new ReferencePolicyException("invalid_context");
-        if (text.Length > MaximumLength) throw new ReferencePolicyException("input_limit");
+        var limits = policy.Limits;
+        if (text.Length > limits.MaximumInputLength) throw new ReferencePolicyException("input_limit");
         if (!policy.IssuanceEnabled) return Skip("suspended");
         var processor = policy.Processors.Single(x => x.Id == ReferencePolicyEvaluator.References);
         if (!processor.Activation.Enabled || !processor.Contexts[origin].Enabled) return Skip("processor_disabled");
@@ -60,9 +68,14 @@ public static partial class ReferenceMatcher
         var preference = binding == ReferencePresentation.Auto ? field : binding;
         var candidates = new List<Candidate>();
         var timer = Stopwatch.StartNew();
-        var protectedSpans = Handles().Matches(text).Select(x => (x.Index, End: x.Index + x.Length))
-            .Take(MaximumMatches + 1).ToArray();
-        if (protectedSpans.Length > MaximumMatches) throw new ReferencePolicyException("match_limit");
+        (int Index, int End)[] protectedSpans;
+        try
+        {
+            protectedSpans = Handles.Get(limits.RegexTimeoutMilliseconds).Matches(text)
+                .Select(x => (x.Index, End: x.Index + x.Length)).Take(limits.MaximumMatches + 1).ToArray();
+        }
+        catch (RegexMatchTimeoutException) { throw new ReferencePolicyException("match_timeout"); }
+        if (protectedSpans.Length > limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
         if (preference == ReferencePresentation.Reference && protectedSpans.Length == 0)
             candidates.Add(new(new(0, text.Length, "presentation"), false, int.MinValue));
 
@@ -87,16 +100,17 @@ public static partial class ReferenceMatcher
                 if (rule.Id == "builtin.uuid" && format is "guid" or "uuid" &&
                     Guid.TryParse(text, out _) && protectedSpans.Length == 0)
                 {
+                    if (candidates.Count >= limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
                     candidates.Add(new(new(0, text.Length, rule.Id), required, rule.Priority));
                     continue;
                 }
-                var detector = Detector(rule);
+                var detector = Detector(rule, limits.RegexTimeoutMilliseconds);
                 var matched = false;
                 foreach (var match in detector.EnumerateMatches(text.AsSpan()))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (timer.Elapsed > TimeSpan.FromSeconds(1)) throw new ReferencePolicyException("match_timeout");
-                    if (candidates.Count >= MaximumMatches) throw new ReferencePolicyException("match_limit");
+                    if (timer.ElapsedMilliseconds >= limits.MatchTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
+                    if (candidates.Count >= limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
                     var start = match.Index;
                     var length = match.Length;
                     if (length == 0) throw new ReferencePolicyException("empty_match", rule.Id);
@@ -114,6 +128,7 @@ public static partial class ReferenceMatcher
                 throw new ReferencePolicyException("match_timeout", rule.Id);
             }
         }
+        if (timer.ElapsedMilliseconds >= limits.MatchTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
         return Select(candidates, explain, cancellationToken);
 
         ReferenceMatch[] Skip(string reason)
