@@ -1063,7 +1063,7 @@ public sealed partial class FlowDetailsDesignerTests
             var current = await GetFlowAsync(@namespace, flowId, cancellationToken);
             savedMetadata = patch.Apply(current.Metadata);
             metadataETag = "\"metadata-2\"";
-            storedDraft = storedDraft! with { Metadata = savedMetadata, MetadataETag = metadataETag };
+            if (storedDraft is not null) storedDraft = storedDraft with { Metadata = savedMetadata, MetadataETag = metadataETag };
             return current with { Metadata = savedMetadata, MetadataETag = metadataETag };
         }
         public Task<FlowValidationResponse> ValidateDraftAsync(string flowId, CancellationToken cancellationToken) => throw new NotSupportedException();

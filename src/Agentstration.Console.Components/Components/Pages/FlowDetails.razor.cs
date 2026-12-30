@@ -419,10 +419,17 @@ public partial class FlowDetails
     private async Task OrchestrationSavedAsync(string? identity, FlowResourceSnapshot value)
     {
         if (disposed || identity != CurrentRenderIdentity || loadedKey != ContextKey || snapshot is null || !SameIdentity(value.Value, snapshot.Value)) return;
+        if (value.Value.MetadataETag != snapshot.Value.MetadataETag)
+        {
+            ApplySavedMetadata(value.Value.Metadata, value.Value.MetadataETag);
+            if (value.ETag == snapshot.ETag && newerSnapshot is { } refreshed && refreshed.ETag != snapshot.ETag)
+            {
+                if (orchestrationEditor?.TryAdoptRefreshedConfiguration(refreshed) != true) return;
+                value = refreshed;
+            }
+        }
         var changedPublication = value.Value.ActiveVersion != snapshot.Value.ActiveVersion; var revision = loadVersion; var key = loadedKey;
-        var changedMetadata = value.Value.MetadataETag != snapshot.Value.MetadataETag;
         snapshot = value; flow = value.Value; newerSnapshot = null;
-        if (changedMetadata) ApplySavedMetadata(value.Value.Metadata, value.Value.MetadataETag);
         if (changedPublication)
         {
             try { await LoadHistoryAsync(revision, key); }

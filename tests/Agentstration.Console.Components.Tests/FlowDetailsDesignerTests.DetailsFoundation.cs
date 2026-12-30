@@ -13,15 +13,18 @@ namespace Agentstration.Web.Tests;
 
 public sealed partial class FlowDetailsDesignerTests
 {
-    private static (BunitContext Context, FlowClientStub Client, IRenderedComponent<FlowDetails> Page) DetailsFoundation()
+    private static (BunitContext Context, FlowClientStub Client, IRenderedComponent<FlowDetails> Page) DetailsFoundation(bool orchestration = false)
     {
         var context = FlowContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        var client = new FlowClientStub(); context.Services.AddSingleton<IFlowApiClient>(client); AddConsoleContext(context);
+        var client = new FlowClientStub(orchestration);
+        context.Services.AddSingleton<IFlowApiClient>(client);
+        if (orchestration) context.Services.AddSingleton<IManagementApiClient>(new ManagementClientStub());
+        AddConsoleContext(context);
         var page = context.Render<FlowDetails>(p => p.Add(value => value.FlowId, "sample"));
         page.WaitForElement("[data-testid=flow-identity-summary]");
         SelectFlowSection(context, "definition/identity");
-        page.WaitForElement("[data-testid=flow-definition-form]");
+        page.WaitForElement(orchestration ? "[data-testid=flow-orchestration-editor]" : "[data-testid=flow-definition-form]");
         return (context, client, page);
     }
 

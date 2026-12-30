@@ -117,6 +117,12 @@
         Namespace="@definitionModel.Namespace" NamespaceExpression="@(() => definitionModel.Namespace)" ScopeRef="flow?.ScopeRef"
         @bind-Description="definitionModel.Description" @bind-Labels="definitionModel.Tags" ReadOnly="@(!CanEditDefinition)" NamePolicy="ResourceNamePolicy.Flow"
         TestId="flow-identity-editor" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" NamespaceTestId="flow-definition-namespace" DescriptionTestId="flow-definition-description">
+        <LabelsValidation>
+            @foreach (var validation in definitionMessages![definitionContext!.Field(nameof(definitionModel.Tags))])
+            {
+                <p class="validation-message" role="alert">@validation</p>
+            }
+        </LabelsValidation>
         <AdditionalPanels><FlowAnnotationsEditor Model="definitionModel" ReadOnly="@(!CanEditDefinition)" /></AdditionalPanels>
     </ResourceIdentityEditor>;
     private RenderFragment ConfigurationFields => @<FormSection Title="@Shared["Configuration"]"><p>@T(CanEditDefinition ? "DefinitionDraftHelp" : "DefinitionPublishedHelp")</p></FormSection>;

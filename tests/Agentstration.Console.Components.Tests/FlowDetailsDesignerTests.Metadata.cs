@@ -179,6 +179,97 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
+    [DataRow(false, "en-US")]
+    [DataRow(true, "fr-FR")]
+    public async Task ReservedTagShowsTheLocalizedErrorAndCanBeCorrectedBeforeSaving(bool orchestration, string locale)
+    {
+        using var culture = new TestCultureScope(locale);
+        var (context, client, page) = DetailsFoundation(orchestration);
+        using (context)
+        {
+            var strings = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<FlowDetailsStrings>>();
+            var form = orchestration ? "[data-testid=flow-orchestration-editor]" : "[data-testid=flow-definition-form]";
+            page.Find("[data-testid=label-key]").Input(FlowMetadataKeys.Contract);
+            await page.Find(form).SubmitAsync();
+            Assert.AreEqual(strings["InvalidMetadata"].Value, page.Find(form + " .validation-message[role=alert]").TextContent.Trim());
+            Assert.IsEmpty(client.Writes);
+            Assert.IsNull(client.LastDefinitionUpdate);
+            Assert.AreEqual("platform", page.Find("[data-testid=label-value]").GetAttribute("value"));
+
+            page.Find("[data-testid=label-key]").Input("team");
+            Assert.IsEmpty(page.FindAll(form + " .validation-message"));
+            await page.Find(form).SubmitAsync();
+            CollectionAssert.AreEqual(new[] { "metadata" }, client.Writes);
+            Assert.AreEqual("platform", client.LastMetadataPatch?.Tags?["team"]);
+            Assert.IsNull(client.LastDefinitionUpdate);
+        }
+    }
+
+    [TestMethod]
+    public async Task OrchestrationMetadataSaveAdoptsRefreshedConfigurationAndKeepsPublicationInput()
+    {
+        var (context, client, page) = DetailsFoundation(orchestration: true);
+        using (context)
+        {
+            SelectFlowSection(context, "definition/configuration");
+            page.Find("[data-testid=flow-publish-version]").Input("9.0.0");
+            SelectFlowSection(context, "definition/identity");
+            EditFlowMetadata(page);
+            var prior = await client.GetFlowAsync("sample", CancellationToken.None);
+            client.SnapshotOverride = new(prior with { DisplayName = "Concurrent title" }, "\"newer-definition\"");
+            await page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
+            Assert.HasCount(1, page.FindAll("[data-testid=flow-refresh-conflict]"));
+            await page.Find("[data-testid=flow-orchestration-editor]").SubmitAsync();
+
+            CollectionAssert.AreEqual(new[] { "metadata" }, client.Writes);
+            Assert.IsNull(client.LastDefinitionUpdate);
+            Assert.IsEmpty(page.FindAll("[data-testid=flow-refresh-conflict]"));
+            var strings = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<FlowDetailsStrings>>();
+            Assert.AreEqual(strings["MetadataSaved"].Value, page.Find("[data-testid=flow-status-message]").TextContent.Trim());
+            Assert.AreEqual("Concurrent title", page.Find("[data-testid=flow-definition-display-name]").GetAttribute("value"));
+            Assert.AreEqual("9.0.0", page.Find("[data-testid=flow-publish-version]").GetAttribute("value"));
+            SelectFlowSection(context, "yaml");
+            var manifest = ResourceManifestSerializer.FromYaml<JsonElement>(page.FindComponent<ResourceYamlEditor>().Instance.Value);
+            Assert.AreEqual("Concurrent title", manifest.GetProperty("definition").GetProperty("displayName").GetString());
+            Assert.AreEqual("null", manifest.GetProperty("metadata").GetProperty("annotations").GetProperty("note").GetString());
+
+            SelectFlowSection(context, "definition/identity");
+            page.Find("[data-testid=flow-definition-display-name]").Input("Subsequent edit");
+            await page.Find("[data-testid=flow-orchestration-editor]").SubmitAsync();
+            Assert.AreEqual("\"newer-definition\"", client.LastDefinitionETag);
+            Assert.AreEqual("Subsequent edit", client.LastDefinitionUpdate?.DisplayName);
+        }
+    }
+
+    [TestMethod]
+    public async Task OrchestrationMetadataRetryPreservesTheNewLocalConfigurationAndBufferedRefresh()
+    {
+        var (context, client, page) = DetailsFoundation(orchestration: true);
+        using (context)
+        {
+            client.MetadataFailure = HttpStatusCode.ServiceUnavailable;
+            page.Find("[data-testid=flow-definition-display-name]").Input("First save");
+            EditFlowMetadata(page);
+            await page.Find("[data-testid=flow-orchestration-editor]").SubmitAsync();
+            Assert.HasCount(1, page.FindAll("[data-testid=flow-configuration-saved]"));
+            page.Find("[data-testid=flow-definition-display-name]").Input("Keep this local edit");
+            var prior = await client.GetFlowAsync("sample", CancellationToken.None);
+            client.SnapshotOverride = new(prior with { DisplayName = "Concurrent title" }, "\"newer-definition\"");
+            await page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
+            client.MetadataFailure = null;
+            await page.Find("[data-testid=flow-orchestration-editor]").SubmitAsync();
+
+            CollectionAssert.AreEqual(new[] { "metadata", "metadata" }, client.Writes);
+            Assert.AreEqual("First save", client.LastDefinitionUpdate?.DisplayName);
+            Assert.AreEqual("Keep this local edit", page.Find("[data-testid=flow-definition-display-name]").GetAttribute("value"));
+            Assert.HasCount(1, page.FindAll("[data-testid=flow-refresh-conflict]"));
+            await page.Find(".unsaved-changes-bar button[type=button]").ClickAsync();
+            Assert.AreEqual("Concurrent title", page.Find("[data-testid=flow-definition-display-name]").GetAttribute("value"));
+            Assert.AreEqual("reviewers", page.Find("[data-testid=label-value]").GetAttribute("value"));
+        }
+    }
+
+    [TestMethod]
     public async Task ProtectedAnnotationCannotBeInjectedDuringMixedSave()
     {
         var (context, client, page) = DetailsFoundation();

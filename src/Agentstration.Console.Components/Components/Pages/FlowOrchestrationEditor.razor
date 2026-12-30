@@ -38,6 +38,12 @@ else
         TechnicalName="@model.Name" TechnicalNameExpression="@(() => model.Name)" Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)"
         ScopeRef="selectedScope" @bind-Description="model.Description" @bind-Labels="model.Tags"
         ReadOnly="IsReadOnly" TestId="flow-orchestration-identity" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" DescriptionTestId="flow-definition-description">
+        <LabelsValidation>
+            @foreach (var validation in messages[formContext.Field(nameof(model.Tags))])
+            {
+                <p class="validation-message" role="alert">@validation</p>
+            }
+        </LabelsValidation>
         <AdditionalPanels><FlowAnnotationsEditor Model="model" ReadOnly="IsReadOnly" /></AdditionalPanels>
     </ResourceIdentityEditor>; } }
     private RenderFragment ConfigurationFields { get { var model = this.model!; return @<div class="resource-editor-view">
@@ -178,11 +184,16 @@ else
         }
         if (effective.Definition is not OrchestrationFlowDefinition) throw new InvalidOperationException(T("NotOrchestration", effective.Version));
         if (!Current(revision)) return;
-        isReadOnly = readOnly; original = snapshot; effectiveOriginal = effective; selectedScope = snapshot.Value.ScopeRef;
-        etag = snapshot.ETag; publishedVersion = activeVersion;
+        isReadOnly = readOnly; publishedVersion = activeVersion; error = message = null;
+        AdoptConfiguration(snapshot, effective);
+    }
+    private void AdoptConfiguration(FlowResourceSnapshot snapshot, FlowResponse effective)
+    {
+        original = snapshot; effectiveOriginal = effective; selectedScope = snapshot.Value.ScopeRef;
+        etag = snapshot.ETag;
         model = OrchestrationEditorModel.From(effective);
         model.PublishVersion = snapshot.Value.ActiveVersion is null ? snapshot.Value.Version : NextVersion(snapshot.Value.Version);
-        publicationBaseline = model.PublishVersion; invalidInput = false; error = message = null; NewContext(); baseline = Fingerprint;
+        publicationBaseline = model.PublishVersion; invalidInput = false; NewContext(); baseline = Fingerprint;
     }
     public async Task ApplySavedSnapshotAsync(FlowResourceSnapshot snapshot)
     {
@@ -190,6 +201,17 @@ else
         var revision = ++loadVersion;
         await AdoptSnapshotAsync(snapshot, revision);
         if (Current(revision)) StateHasChanged();
+    }
+    // A metadata-only save can finish after a refresh found a newer configuration.
+    // Keep an independent publication draft and leave a pending functional edit untouched.
+    internal bool TryAdoptRefreshedConfiguration(FlowResourceSnapshot refreshed)
+    {
+        if (disposed || original is null || model is null || IsDirty || !SameIdentity(refreshed.Value, original.Value)
+            || refreshed.Value.Definition is not OrchestrationFlowDefinition || !CanEdit(refreshed.Value)) return false;
+        var pendingVersion = model.PublishVersion != publicationBaseline ? model.PublishVersion : null;
+        AdoptConfiguration(refreshed, refreshed.Value);
+        if (pendingVersion is not null) model!.PublishVersion = pendingVersion;
+        return true;
     }
     private void NewContext()
     {
