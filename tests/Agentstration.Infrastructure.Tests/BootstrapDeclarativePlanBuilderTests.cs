@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
 
@@ -13,7 +14,7 @@ public sealed class BootstrapDeclarativePlanBuilderTests
     private static readonly ResourceScopeRef Workspace = ResourceScopeRef.Workspace(Guid.Parse("68d5bf90-07ce-4ea6-9d26-e3a54b7ee448"));
     private static readonly BootstrapDeclarativePlanTarget Target = new(BootstrapProfileScope.Workspace, Workspace, null);
     private static readonly BootstrapDeclarativePlanOptions Options = new(BootstrapDeclarativeSelectionMode.Explicit, 2);
-    private static readonly BootstrapCompositionDependencyRevision Revision = new(Guid.Parse("ea9ad408-fde9-4691-a5fa-38d3f8d61620"), 2, "current");
+    private static readonly BootstrapCompositionDependencyRevision Revision = new(Guid.Parse("ea9ad408-fde9-4691-a5fa-38d3f8d61620"), 2, "current", null);
 
     [TestMethod]
     public void EquivalentSelectionsReuseTheFingerprintAndPinTheEffectOrder()
