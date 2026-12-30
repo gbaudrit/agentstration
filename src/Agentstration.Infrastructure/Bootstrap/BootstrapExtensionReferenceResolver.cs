@@ -43,6 +43,15 @@ public sealed class BootstrapExtensionReferenceResolver(
         return resolved with { Fingerprint = $"{installationFingerprint}:{resolved.Fingerprint}" };
     }
 
+    internal async Task<(StoredResource<ExtensionRegistrationResource> Registration, StoredResource<AepEnrollmentRequestResource> Enrollment)>
+        ResolveInstallationAsync(BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
+    {
+        if (selector.InstanceId is null)
+            throw new BootstrapDependencyException("extension_selector_invalid", "Choose an exact enrolled extension installation.");
+        var (registration, enrollment) = await RegistrationAsync(selector, consumerScope, cancellationToken);
+        return (registration, enrollment!);
+    }
+
     private async Task<(StoredResource<ExtensionRegistrationResource> Registration, StoredResource<AepEnrollmentRequestResource>? Enrollment)> RegistrationAsync(
         BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
     {

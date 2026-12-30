@@ -1,3 +1,4 @@
+using Agentstration.Aep.Client;
 using Agentstration.Extensions.Aep;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Bootstrap;
@@ -23,7 +24,11 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.TryAddSingleton<AepEnrollmentPolicyOptions>();
         services.AddSingleton<ExtensionEnrollmentPolicyService>();
-        services.AddSingleton<IBootstrapExtensionReferenceResolver, BootstrapExtensionReferenceResolver>();
+        services.AddSingleton<BootstrapExtensionReferenceResolver>();
+        services.AddSingleton<IBootstrapExtensionReferenceResolver>(provider => provider.GetRequiredService<BootstrapExtensionReferenceResolver>());
+        services.AddScoped<AepDeclarativeCatalogueReader>();
+        services.AddHttpClient(AepDeclarativeCatalogueReader.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(provider => AepSecureHttpMessageHandler.Create(provider.GetRequiredService<AepTransportSecurityOptions>()));
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapToolContributionResolver>();
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapConnectedServiceTypeContributionResolver>();
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapStorageTypeContributionResolver>();

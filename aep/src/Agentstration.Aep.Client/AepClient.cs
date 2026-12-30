@@ -47,7 +47,7 @@ public sealed partial class AepClient(
         if (descriptorDiscovery is not null)
             return await descriptorDiscovery.DiscoverAsync(httpClient.BaseAddress, accessTokenProvider, transportOptions,
                 expectedExtensionId, cancellationToken);
-        using var response = await SendAsync(HttpMethod.Get, AepProtocol.DiscoveryPath, null, cancellationToken);
+        using var response = await SendAsync(HttpMethod.Get, AepProtocol.DiscoveryPath, null, cancellationToken, transportOptions.MaximumResponseBytes);
         var descriptor = await ReadAsync<AepManifest>(response, cancellationToken);
         if (!string.Equals(descriptor.ProtocolVersion, AepProtocol.Version, StringComparison.Ordinal))
             throw new AepProtocolException("protocol_incompatible", $"The extension uses AEP {descriptor.ProtocolVersion}; this client supports AEP {AepProtocol.Version}.", response.StatusCode);

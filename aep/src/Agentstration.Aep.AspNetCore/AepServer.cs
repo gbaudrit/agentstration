@@ -81,10 +81,11 @@ public static partial class AepServerExtensions
     public static IEndpointRouteBuilder MapAgentstrationAep(this IEndpointRouteBuilder endpoints)
     {
         var protocolEndpoints = new List<IEndpointConventionBuilder>();
+        var declarativeCatalogue = MapDeclarativeCatalogue(endpoints, protocolEndpoints);
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.DiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
-            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators), AepProtocol.JsonOptions)));
+            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.LegacyDiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
-            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators), AepProtocol.JsonOptions)));
+            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.HealthPath, () => Results.Json(new AepHealth("available"), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.ModelProvidersPath, (IEnumerable<IAepModelProvider> providers) =>
         {
@@ -210,7 +211,8 @@ public static partial class AepServerExtensions
         AepExtensionOptions options,
         IEnumerable<IAepModelProvider> providers,
         IEnumerable<IAepSourceProvider> sourceProviders,
-        IEnumerable<IAepOptionMigrator> migrators)
+        IEnumerable<IAepOptionMigrator> migrators,
+        bool declarativeCatalogue)
     {
         var modelProviders = providers.Select(value => value.Descriptor).ToArray();
         var sources = sourceProviders.Select(value => value.Descriptor).ToArray();
@@ -220,6 +222,9 @@ public static partial class AepServerExtensions
         {
             [AepCapabilityNames.Health] = new("1.0", AepProtocol.HealthPath)
         };
+        capabilities.Remove(AepDeclarativeCatalogueProtocol.Capability);
+        if (declarativeCatalogue)
+            capabilities[AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path);
         if (modelProviders.Length > 0) capabilities[AepCapabilityNames.ModelProvider] = new(AepProtocol.ModelProviderCapabilityVersion, AepProtocol.ModelProvidersPath);
         if (sources.Length > 0) capabilities[AepCapabilityNames.SourceProvider] = new("1.0", AepProtocol.SourceProvidersPath);
         if (options.Tools.Count > 0) capabilities[AepCapabilityNames.Tools] = new("1.0");

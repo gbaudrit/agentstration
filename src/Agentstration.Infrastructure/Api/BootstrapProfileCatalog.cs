@@ -194,6 +194,30 @@ public sealed class BootstrapProfileCatalog(
         return loaded;
     }
 
+    internal static LoadedBootstrapProfile ReadPinnedFiles(string profile, IReadOnlyDictionary<string, byte[]> files,
+        CancellationToken cancellationToken)
+    {
+        ValidateProfileName(profile);
+        if (files.Count > MaximumFilesPerProfile || files.Values.Sum(value => value.LongLength) > MaximumProfileBytes)
+            throw new DeclarativeBootstrapException("The selected Bootstrap profile exceeds its file or byte limit.");
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var manifests = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        long length = 0;
+        foreach (var (path, bytes) in files.OrderBy(value => value.Key, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            digest.AppendData(Encoding.UTF8.GetBytes(path));
+            digest.AppendData([0]);
+            digest.AppendData(bytes);
+            length += bytes.Length;
+            if (!IsManifest(path)) continue;
+            if (bytes.Length > MaximumManifestBytes)
+                throw new DeclarativeBootstrapException("A Bootstrap profile manifest exceeds its byte limit.");
+            manifests.Add(path, bytes);
+        }
+        return ReadProfile(new(profile, string.Empty, Convert.ToHexStringLower(digest.GetHashAndReset()), manifests, length), cancellationToken);
+    }
+
     internal Task<LoadedBootstrapProfile> LoadFromRootAsync(
         string rootPath,
         string profile,
