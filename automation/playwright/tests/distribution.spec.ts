@@ -5,6 +5,7 @@ import { importSource } from '../src/journeys/import-source.journey.js';
 import { ignoreCheckpoints } from '../src/journeys/journey.js';
 import { ProductPages } from '../src/pages/product.pages.js';
 import { expect, test } from '../src/fixtures/test.js';
+import { SupportedTestLocales } from '../src/locales/expected-text.js';
 
 test('local AEP extensions expose inventory and detail states @smoke', async ({ page, product }) => {
   const pages = new ProductPages(page);
@@ -102,10 +103,19 @@ test('Bootstrap catalog and resource ownership scopes render deterministic local
   const pages = new ProductPages(page);
   const context = { ...product, pages, checkpoint: ignoreCheckpoints };
   await authenticateConsole(context, {});
-  await pages.distribution.open(product.consoleUrl, '/settings/bootstrap', 'bootstrapProfiles');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await pages.distribution.inspectWorkspaceDestinationDialog('bootstrap-workspace-example');
-  await page.setViewportSize({ width: 1440, height: 900 });
+  try {
+    for (const locale of SupportedTestLocales) {
+      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, locale);
+      await pages.distribution.open(product.consoleUrl, '/settings/bootstrap', 'bootstrapProfiles');
+      for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        await pages.distribution.inspectWorkspaceDestinationDialog('bootstrap-workspace-example', locale);
+      }
+    }
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await pages.consoleAdministration.restoreLanguage(product.consoleUrl, 'en-US');
+  }
   await pages.distribution.open(product.consoleUrl, '/settings/resource-scopes', 'resourceScopes');
 });
 

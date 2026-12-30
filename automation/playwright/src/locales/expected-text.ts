@@ -1,6 +1,11 @@
 export const SupportedTestLocales = ['en-US', 'fr-FR'] as const;
 export type SupportedTestLocale = typeof SupportedTestLocales[number];
 
+export const WorkspaceDestinationTitleByLocale = {
+  'en-US': 'Prepare a new Workspace',
+  'fr-FR': 'Préparer un nouvel espace de travail',
+} satisfies Record<SupportedTestLocale, string>;
+
 export const ExecutionInspectionTextByLocale = {
   'en-US': { tokens: 'Tokens', toolCalls: 'Tool calls', openInGraph: 'Open in the graph', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses', retainModelPrompt: 'Retain model prompts' },
   'fr-FR': { tokens: 'Tokens', toolCalls: 'Appels d’outils', openInGraph: 'Ouvrir dans le graphe', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils', retainModelPrompt: 'Conserver les prompts du modèle' },

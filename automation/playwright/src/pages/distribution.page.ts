@@ -2,7 +2,7 @@ import { FlowCollectionPage } from './flow-collection.page.js';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
 import { fillAndCommit } from './controls.js';
-import { CollectionVersionTextByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
+import { CollectionVersionTextByLocale, WorkspaceDestinationTitleByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 
 type DistributionMarker = keyof Pick<typeof TestIds.distribution,
   'extensions' | 'extensionDetails' | 'sourceProviders' | 'sourceProviderDetails' |
@@ -29,14 +29,14 @@ export class DistributionPage {
     await this.page.getByTestId(TestIds.distribution[marker]).waitFor({ state: 'visible' });
   }
 
-  public async inspectWorkspaceDestinationDialog(profile: string): Promise<void> {
+  public async inspectWorkspaceDestinationDialog(profile: string, locale: SupportedTestLocale): Promise<void> {
     await this.page.locator(`[data-profile-name="${profile}"]`).check();
     const existing = this.page.locator(`[data-target-profile="${profile}"]`);
     await expect(existing).toHaveValue('');
     const destination = this.page.locator(`[data-bootstrap-profile="${profile}"]`);
     const prepare = destination.getByTestId(TestIds.distribution.workspaceDestinationOpen);
     await prepare.press('Enter');
-    const dialog = this.page.getByRole('dialog');
+    const dialog = this.page.getByRole('dialog', { name: WorkspaceDestinationTitleByLocale[locale] });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationTenant)).toHaveValue('');
     await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationCheck)).toBeDisabled();
