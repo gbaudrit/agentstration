@@ -884,6 +884,41 @@ public sealed class SourceTests
     }
 
     [TestMethod]
+    public async Task SnapshotHistoryContinuesAfterAnEarlierUnrelatedSnapshotIsDeletedAsync()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var system = fixture.Context.PushSystem();
+        await fixture.CreateSourceProviderAsync();
+        var scope = ResourceScopeRef.Instance;
+        var publisher = new ResourceNamespace("agentstration");
+        var imported = await fixture.Service.ImportYamlAsync(Manifest("1", "Published name", includeChannel: true), default);
+        await fixture.Bindings.ConfigureAsync(
+            publisher.Value, "official-samples", imported.Version.Uid, [Selection()], imported.Source.Configuration.ETag!, default);
+        var original = (await fixture.Snapshots.RefreshExactAsync(
+            scope, publisher.Value, "official-samples", imported.Version.Uid, "stable", default)).Snapshot;
+        var sourceUid = original.Definition.SourceUid;
+        var unrelated = await AddSnapshotAsync("other-source", publisher, Guid.NewGuid());
+        var second = await AddSnapshotAsync("snapshot-resources-01", publisher, sourceUid);
+        var last = await AddSnapshotAsync("snapshot-resources-02", publisher, sourceUid);
+        await AddSnapshotAsync("other-publisher", new ResourceNamespace("other"), sourceUid);
+
+        var firstPage = await fixture.SnapshotHistory.ReadPageAsync(scope, publisher, sourceUid, null, 2, default);
+        CollectionAssert.AreEqual(new[] { original.Uid, second.Value.Uid }, firstPage.Select(snapshot => snapshot.Uid).ToArray());
+        await fixture.Store.DeleteExactAsync(
+            ScopedResourceAddress.Create(scope, publisher, unrelated.Value.Kind, unrelated.Value.Name), unrelated.ETag, default);
+
+        var nextPage = await fixture.SnapshotHistory.ReadPageAsync(scope, publisher, sourceUid, firstPage[^1].Name, 2, default);
+        Assert.AreEqual(last.Value.Uid, nextPage.Single().Uid);
+
+        Task<StoredResource<SourceChannelSnapshotResource>> AddSnapshotAsync(string name, ResourceNamespace owner, Guid uid) =>
+            fixture.Store.CreateImmutableAsync(original with
+            {
+                Metadata = original.Metadata with { Name = name, Namespace = owner },
+                Definition = original.Definition with { SourceUid = uid }
+            }, default);
+    }
+
+    [TestMethod]
     public async Task MovedRevisionCreatesSnapshotAndFailureRetainsLastUsablePinAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -1657,6 +1692,7 @@ public sealed class SourceTests
         public IResourceStore Store => services.GetRequiredService<IResourceStore>();
         public SourceBindingManagementService Bindings => services.GetRequiredService<SourceBindingManagementService>();
         public SourceChannelSnapshotService Snapshots => services.GetRequiredService<SourceChannelSnapshotService>();
+        public ISourceChannelSnapshotHistory SnapshotHistory => services.GetRequiredService<ISourceChannelSnapshotHistory>();
         public SourceRefreshScheduler Scheduler => services.GetRequiredService<SourceRefreshScheduler>();
         public SourceCatalogService Catalogs => services.GetRequiredService<SourceCatalogService>();
         public SourceResourceManifestCatalog ResourceManifests => services.GetRequiredService<SourceResourceManifestCatalog>();

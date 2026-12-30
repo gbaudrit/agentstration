@@ -128,7 +128,7 @@ public sealed partial class PostgreSqlResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore, ISourceChannelSnapshotHistory
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -238,6 +238,28 @@ public sealed partial class PostgreSqlResourceStore(
 
     public Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource =>
         ListScopedAsync<T>(targetScopeRef, kind, skip, take, visible: true, cancellationToken);
+
+    public async Task<IReadOnlyList<SourceChannelSnapshotResource>> ReadPageAsync(
+        ResourceScopeRef scopeRef, ResourceNamespace @namespace, Guid sourceUid, string? afterName,
+        int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        take = Math.Min(take, 100);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
+        await EnsureCanReadInventoryAsync(context, scope, cancellationToken);
+        FormattableString sql = $"""
+            SELECT * FROM management."ControlPlaneResources"
+            WHERE "ScopeId" = {scope.Id}
+              AND "Namespace" = {@namespace.Value}
+              AND "Kind" = {SourceResourceKinds.SourceChannelSnapshot}
+              AND jsonb_extract_path_text("Payload"::jsonb, 'definition', 'sourceUid') = {sourceUid.ToString("D")}
+              AND "Name" > {afterName ?? string.Empty}
+            """;
+        var snapshots = await context.Documents.FromSqlInterpolated(sql).AsNoTracking()
+            .Include(value => value.Scope).OrderBy(value => value.Name).Take(take).ToArrayAsync(cancellationToken);
+        return snapshots.Select(DeserializeValue<SourceChannelSnapshotResource>).ToArray();
+    }
 
     public async Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
         ResourceScopeRef scopeRef,
@@ -900,6 +922,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.TryAddSingleton<ITriggerExecutionContext, TriggerExecutionContextAdapter>();
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "management").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
+        services.AddSingleton<ISourceChannelSnapshotHistory>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentToolSetAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolSetRelayAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());

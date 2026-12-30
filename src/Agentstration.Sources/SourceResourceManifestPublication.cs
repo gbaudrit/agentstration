@@ -6,7 +6,7 @@ namespace Agentstration.Sources;
 /// <summary>Validates an opted-in Source catalog before freezing its advertisement in a snapshot.</summary>
 public sealed class SourceResourceManifestPublication(
     ISourceSnapshotContentReader contentReader,
-    IResourceStore store,
+    ISourceChannelSnapshotHistory history,
     ResourceManifestCatalogReader reader)
 {
     private const int MaximumPublicationBytes = 32 * 1024 * 1024;
@@ -44,20 +44,20 @@ public sealed class SourceResourceManifestPublication(
             }
 
             var byIdentity = indices.ToDictionary(index => index.Pin.Identity);
-            for (var skip = 0; ; skip += PageSize)
+            string? afterName = null;
+            while (true)
             {
-                var snapshots = await store.ListExactAsync<SourceChannelSnapshotResource>(
-                    scope, SourceResourceKinds.SourceChannelSnapshot, skip, PageSize, cancellationToken);
+                var snapshots = await history.ReadPageAsync(scope, source.Namespace, source.Uid, afterName, PageSize, cancellationToken);
                 foreach (var snapshot in snapshots)
                 {
-                    if (snapshot.Value.Definition.SourceUid != source.Uid) continue;
-                    foreach (var previous in snapshot.Value.Definition.ResourceManifestCatalogs ?? [])
+                    foreach (var previous in snapshot.Definition.ResourceManifestCatalogs ?? [])
                     {
                         if (byIdentity.TryGetValue(previous.Pin.Identity, out var candidate))
                             ResourceManifestCatalogReader.ValidateRevision(previous, candidate);
                     }
                 }
                 if (snapshots.Count < PageSize) break;
+                afterName = snapshots[^1].Name;
             }
         }
         catch (ResourceValidationException exception)
