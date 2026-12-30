@@ -27,6 +27,15 @@ public sealed class RetryPolicyEditorTests
             .Add(value => value.ValueChanged, (RetryPolicy? value) => selected = value));
 
         StringAssert.Contains(editor.Find("output").TextContent, "2 s, 4 s, 7 s");
+        editor.FindAll("input")[0].Change("5");
+        Assert.AreEqual(5, selected!.MaximumRetries);
+        editor.FindAll("input")[1].Change("1.5");
+        Assert.AreEqual(TimeSpan.FromSeconds(1.5), selected!.InitialDelay);
+        editor.FindAll("input")[2].Change("");
+        Assert.IsNull(selected!.MaximumDelay);
+        editor.FindAll("select")[1].Change("Fixed");
+        Assert.AreEqual(RetryDelayProgression.Fixed, selected!.Progression);
+        Assert.IsNull(selected.MaximumDelay);
         editor.FindAll("select")[0].Change("inherit");
         Assert.IsNull(selected);
     }

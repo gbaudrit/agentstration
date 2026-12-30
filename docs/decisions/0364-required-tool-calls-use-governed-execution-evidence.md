@@ -26,18 +26,30 @@ step. A direct run uses its authorized turn attempts. A Flow uses the run,
 logical step and Agent revision so a durable resume can still observe effects
 from the same step. Each required Tool must have a successful invocation.
 
+Before publishing a successful child Run or completing the root assignment,
+the authority checks the completed path against the pinned Flow. It follows
+the graph from the entry step to a successful output, re-evaluating conditions
+and transition priority. The final assignment write checks the same execution
+coordinates and event count to detect concurrent updates.
+
 When the model proposes a final answer and evidence is missing, the authority
 reserves a correction from the affected Tool's model-correction policy for
 that execution or logical step. It returns the Tool identity, the missing or
 failed diagnostic code, and any stable cause code. The Worker continues the
 conversation after the configured delay. The authority persists reservations
 and their eligibility times across deferred suspension and replays the same
-reservation for a repeated review request. Once the budget is exhausted,
+reservation for a repeated review request. Each entry in the logical step's
+correction journal records the turn attempt, review identity, Tool, policy and
+response in a single insert. Concurrent reviewers contend for the same next
+entry even when the missing Tool changes. Once the budget is exhausted,
 missing and failed calls produce distinct terminal execution errors.
 
 The Tool's technical retry policy has a separate count and delay progression
 per logical invocation. It applies to transient invocation failures for which
-the authority can establish replay safety. A deferred technical retry schedules
+the authority can establish replay safety. Immediate attempts share one
+constraint admission. Each physical attempt runs the governance hooks and
+records its own lifecycle, including a refusal before invocation.
+A deferred technical retry schedules
 another physical attempt behind the same durable work item and deadline. A Tool
 can set either policy explicitly in its published execution settings or inherit
 the corresponding Runtime defaults.

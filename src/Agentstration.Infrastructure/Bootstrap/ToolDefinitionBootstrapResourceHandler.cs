@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -20,8 +21,8 @@ internal sealed class ToolDefinitionBootstrapResourceHandler(ToolDefinitionServi
     {
         var definition = Parse(resource, operation);
         var existing = await service.GetExactAsync(definition.Name, definition.Namespace, definition.ScopeRef!.Value, cancellationToken);
-        if (existing is not null && !await CanResumePublicationAsync(definition, existing.Value, cancellationToken))
-            return new(BootstrapResourceDisposition.Skip);
+        var disposition = await InspectAsync(definition, existing?.Value, cancellationToken);
+        if (disposition != BootstrapResourceDisposition.Create) return new(disposition);
 
         ToolDefinitionService.Validate(definition);
         if (definition.Definition.Publish)
@@ -35,11 +36,11 @@ internal sealed class ToolDefinitionBootstrapResourceHandler(ToolDefinitionServi
         var definition = Parse(resource, operation);
         var scope = definition.ScopeRef!.Value;
         var existing = await service.GetExactAsync(definition.Name, definition.Namespace, scope, cancellationToken);
+        var disposition = await InspectAsync(definition, existing?.Value, cancellationToken);
+        if (disposition == BootstrapResourceDisposition.Conflict) return BootstrapResourceApplyResult.Conflict;
+        if (disposition == BootstrapResourceDisposition.Skip) return BootstrapResourceApplyResult.Skipped;
         if (existing is not null)
         {
-            if (!await CanResumePublicationAsync(definition, existing.Value, cancellationToken))
-                return BootstrapResourceApplyResult.Skipped;
-
             await service.PublishAsync(scope, definition.Name, definition.Namespace, definition.Definition.Version,
                 cancellationToken, existing.ETag);
         }
@@ -51,19 +52,35 @@ internal sealed class ToolDefinitionBootstrapResourceHandler(ToolDefinitionServi
         return BootstrapResourceApplyResult.Created;
     }
 
-    private async Task<bool> CanResumePublicationAsync(ToolDefinitionResource desired, ToolDefinitionResource draft,
+    private async Task<BootstrapResourceDisposition> InspectAsync(ToolDefinitionResource desired, ToolDefinitionResource? draft,
         CancellationToken cancellationToken)
     {
-        if (!desired.Definition.Publish || !draft.Definition.Publish || draft.Generation != 1
-            || draft.Metadata.Annotations.GetValueOrDefault(DraftProvenance) != desired.Metadata.Annotations[DraftProvenance])
-            return false;
+        if (!desired.Definition.Publish)
+            return draft is null ? BootstrapResourceDisposition.Create : BootstrapResourceDisposition.Skip;
+        if (draft is not null && (!draft.Definition.Publish || draft.Generation != 1
+            || draft.Metadata.Annotations.GetValueOrDefault(DraftProvenance) != desired.Metadata.Annotations[DraftProvenance]))
+            return BootstrapResourceDisposition.Skip;
 
         var scope = desired.ScopeRef!.Value;
         var version = ToolDefinitionService.VersionName(desired.Name, desired.Definition.Version);
         var publication = await service.GetPublicationAsync(version, desired.Namespace, scope, cancellationToken);
         var tool = await store.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(scope, desired.Namespace,
             ToolResourceKinds.Tool, PublishedToolName(desired)), cancellationToken);
-        return publication is null || tool is null;
+        if (publication is null)
+            return tool is null ? BootstrapResourceDisposition.Create : BootstrapResourceDisposition.Conflict;
+        if (draft is null || publication.Value.DefinitionUid != draft.Uid || publication.Value.DefinitionName != draft.Name)
+            return BootstrapResourceDisposition.Conflict;
+        if (tool is null) return BootstrapResourceDisposition.Create;
+
+        var binding = tool.Value.Definition;
+        return binding.ExternalId == publication.Value.Name
+            && binding.Provider == new ResourceReference(AgentstrationToolProvider.Name, scope, desired.Namespace)
+            && Matches("agentstration.toolDefinitionUid", draft.Uid)
+            && Matches("agentstration.toolPublicationUid", publication.Value.Uid)
+            ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Conflict;
+
+        bool Matches(string key, Guid uid) => binding.Metadata.TryGetValue(key, out var value)
+            && value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var actual) && actual == uid;
     }
 
     private static string PublishedToolName(ToolDefinitionResource definition) =>

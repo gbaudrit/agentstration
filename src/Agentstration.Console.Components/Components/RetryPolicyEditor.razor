@@ -8,33 +8,37 @@
     <ChildContent>
         <FormGrid>
             <FormField Label="@Labels["Policy"]" Id="@FieldId("source")" Class="form-span-2">
-                <select id="@FieldId("source")" value="@(Value is null ? "inherit" : "custom")" disabled="@ReadOnly" @onchange="SetSourceAsync">
+                <ClearableSelect TValue="string" AllowClear="false" disabled="@ReadOnly"
+                    Value="@Source" ValueExpression="() => Source" ValueChanged="SetSourceAsync">
                     <option value="inherit">@Labels["Inherit"]</option>
                     <option value="custom">@Labels["Custom"]</option>
-                </select>
+                </ClearableSelect>
             </FormField>
             @if (Value is { } policy)
             {
                 <FormField Label="@Labels["MaximumRetries"]" Id="@FieldId("count")">
-                    <input id="@FieldId("count")" type="number" min="0" value="@policy.MaximumRetries" disabled="@ReadOnly"
-                        @onchange="args => SetNumberAsync(args, number => policy with { MaximumRetries = number })" />
+                    <ClearableNumber TValue="int" min="0" disabled="@ReadOnly"
+                        Value="@MaximumRetries" ValueExpression="() => MaximumRetries"
+                        ValueChanged="number => SetAsync(policy with { MaximumRetries = number })" />
                 </FormField>
                 <FormField Label="@Labels["InitialDelay"]" Id="@FieldId("initial")">
-                    <input id="@FieldId("initial")" type="number" min="0" step="any" value="@Seconds(policy.InitialDelay)" disabled="@ReadOnly"
-                        @onchange="args => SetDelayAsync(args, delay => policy with { InitialDelay = delay ?? TimeSpan.Zero })" />
+                    <ClearableNumber TValue="double" min="0" step="any" disabled="@ReadOnly"
+                        Value="@InitialSeconds" ValueExpression="() => InitialSeconds"
+                        ValueChanged="seconds => SetDelayAsync(seconds, delay => policy with { InitialDelay = delay ?? TimeSpan.Zero })" />
                 </FormField>
                 <FormField Label="@Labels["Progression"]" Id="@FieldId("progression")">
-                    <select id="@FieldId("progression")" value="@policy.Progression" disabled="@ReadOnly" @onchange="SetProgressionAsync">
+                    <ClearableSelect TValue="RetryDelayProgression" AllowClear="false" disabled="@ReadOnly"
+                        Value="@Progression" ValueExpression="() => Progression" ValueChanged="SetProgressionAsync">
                         @foreach (var progression in Enum.GetValues<RetryDelayProgression>())
                         {
                             <option value="@progression">@Labels[progression.ToString()]</option>
                         }
-                    </select>
+                    </ClearableSelect>
                 </FormField>
                 <FormField Label="@Labels["MaximumDelay"]" Id="@FieldId("maximum")">
-                    <input id="@FieldId("maximum")" type="number" min="0" step="any" value="@(policy.MaximumDelay is { } maximum ? Seconds(maximum) : null)"
-                        disabled="@(ReadOnly || policy.Progression == RetryDelayProgression.Fixed)"
-                        @onchange="args => SetDelayAsync(args, delay => policy with { MaximumDelay = delay })" />
+                    <ClearableNumber TValue="double?" min="0" step="any" disabled="@(ReadOnly || policy.Progression == RetryDelayProgression.Fixed)"
+                        Value="@MaximumSeconds" ValueExpression="() => MaximumSeconds"
+                        ValueChanged="seconds => SetDelayAsync(seconds, delay => policy with { MaximumDelay = delay })" />
                 </FormField>
                 @if (!policy.IsValid)
                 {
@@ -62,24 +66,24 @@
     private readonly string fieldPrefix = $"retry-{Guid.NewGuid():N}";
     private string FieldId(string name) => $"{fieldPrefix}-{name}";
 
-    private Task SetSourceAsync(ChangeEventArgs args) =>
-        SetAsync(args.Value?.ToString() == "custom" ? Value ?? new() : null);
+    private string Source => Value is null ? "inherit" : "custom";
+    private int MaximumRetries => Value?.MaximumRetries ?? 0;
+    private double InitialSeconds => Value?.InitialDelay.TotalSeconds ?? 0;
+    private double? MaximumSeconds => Value?.MaximumDelay?.TotalSeconds;
+    private RetryDelayProgression Progression => Value?.Progression ?? default;
 
-    private Task SetProgressionAsync(ChangeEventArgs args) =>
-        Value is { } policy && Enum.TryParse<RetryDelayProgression>(args.Value?.ToString(), out var progression)
+    private Task SetSourceAsync(string source) => SetAsync(source == "custom" ? Value ?? new() : null);
+
+    private Task SetProgressionAsync(RetryDelayProgression progression) =>
+        Value is { } policy
             ? SetAsync(policy with { Progression = progression, MaximumDelay = progression == RetryDelayProgression.Fixed ? null : policy.MaximumDelay })
             : Task.CompletedTask;
 
-    private Task SetNumberAsync(ChangeEventArgs args, Func<int, RetryPolicy> update) =>
-        int.TryParse(args.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
-            ? SetAsync(update(number)) : Task.CompletedTask;
-
-    private Task SetDelayAsync(ChangeEventArgs args, Func<TimeSpan?, RetryPolicy> update)
+    private Task SetDelayAsync(double? seconds, Func<TimeSpan?, RetryPolicy> update)
     {
-        if (string.IsNullOrEmpty(args.Value?.ToString())) return SetAsync(update(null));
-        return double.TryParse(args.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            && seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds
-            ? SetAsync(update(TimeSpan.FromSeconds(seconds))) : Task.CompletedTask;
+        if (seconds is null) return SetAsync(update(null));
+        return seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds
+            ? SetAsync(update(TimeSpan.FromSeconds(seconds.Value))) : Task.CompletedTask;
     }
 
     private async Task SetAsync(RetryPolicy? value)
@@ -88,8 +92,6 @@
         await ValueChanged.InvokeAsync(value);
         if (ValueExpression is not null) EditContext?.NotifyFieldChanged(FieldIdentifier.Create(ValueExpression));
     }
-
-    private static string Seconds(TimeSpan delay) => delay.TotalSeconds.ToString(CultureInfo.InvariantCulture);
 
     private string Preview(RetryPolicy policy) => string.Join(", ", Enumerable.Range(1, Math.Min(policy.MaximumRetries, 5))
         .Select(index => Labels["Seconds", policy.DelayForRetry(index).TotalSeconds.ToString("0.##", CultureInfo.CurrentCulture)].Value))

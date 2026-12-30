@@ -429,15 +429,25 @@ public sealed partial class RuntimeWorkerAssignmentService(
             var validated = command;
             if (command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded && validateSuccess is not null)
             {
-                var snapshot = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
-                if (snapshot?.Value.State == RuntimeAssignmentState.Assigned)
+                RuntimeAssignmentAuthorization authorization;
+                try
                 {
-                    var authorization = await AuthorizeAsync(proof, cancellationToken);
-                    if (!authorization.CancellationRequested)
-                        await validateSuccess(authorization.Assignment, cancellationToken);
-                    // The store verifies that the append-only coordinates do not change between validation and completion.
-                    validated = command with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
+                    authorization = await AuthorizeAsync(proof, cancellationToken);
                 }
+                catch (RuntimeAssignmentException error) when (error.Code == RuntimeAssignmentErrorCodes.NotOwned)
+                {
+                    // A concurrent completion may already have retired the active lease.
+                    // Only the terminal store can authenticate a replay against that lease.
+                    var snapshot = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+                    if (snapshot?.Value.State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled))
+                        throw;
+                    return await assignments.CompleteAsync(proof, digest, command, timeProvider.GetUtcNow(), cancellationToken);
+                }
+
+                if (!authorization.CancellationRequested)
+                    await validateSuccess(authorization.Assignment, cancellationToken);
+                // The store verifies that the append-only coordinates do not change between validation and completion.
+                validated = command with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
             }
             return await assignments.CompleteAsync(proof, digest, validated, timeProvider.GetUtcNow(), cancellationToken);
         }, cancellationToken);

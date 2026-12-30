@@ -245,10 +245,10 @@ public sealed record RuntimeAssignmentTerminalCommand(
     public RuntimeAssignmentExecutionFence? ValidatedExecution { get; init; }
 }
 
-public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns)
+public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns, int Events)
 {
     public static RuntimeAssignmentExecutionFence From(RuntimeWorkerAssignment assignment) =>
-        new(assignment.StepExecutions.Count, assignment.Turns.Count, assignment.ChildFlowRunIds.Count);
+        new(assignment.StepExecutions.Count, assignment.Turns.Count, assignment.ChildFlowRunIds.Count, assignment.ExecutionEvents.Count);
 }
 
 public static class RuntimeAssignmentErrorCodes

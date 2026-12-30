@@ -439,21 +439,24 @@ public sealed partial class RuntimeWorkerOperationGateway(
         execution = execution with { RunDeadline = deadline };
         if (execution.DispatchGate is { } gate)
         {
-            // Validate current access even if the gate returns a recorded result.
-            await toolExecution.ValidateAsync(execution, cancellationToken);
-            return (await gate.DispatchAsync(token =>
-                ExecuteAttemptsAsync(execution with { DispatchGate = null }, token), cancellationToken)).Output;
+            // The pipeline opens the first lifecycle and checks access before the gate,
+            // including on cached responses. Only physical retries re-enter the pipeline.
+            var retryGate = new RetryingDispatchGate(gate, ExecuteAttemptsAsync);
+            return (await toolExecution.ExecuteDetailedAsync(execution with { DispatchGate = retryGate }, cancellationToken)).Output;
         }
 
-        return (await ExecuteAttemptsAsync(execution, cancellationToken)).Output;
+        return (await ExecuteAttemptsAsync(token => toolExecution.ExecuteDetailedAsync(execution, token), cancellationToken)).Output;
 
-        async ValueTask<ToolInvocationResult> ExecuteAttemptsAsync(ToolExecutionContext context, CancellationToken token)
+        async ValueTask<ToolInvocationResult> ExecuteAttemptsAsync(
+            Func<CancellationToken, ValueTask<ToolInvocationResult>> first, CancellationToken token)
         {
+            var context = execution with { DispatchGate = null };
             for (var retry = 0; ; retry++)
             {
                 try
                 {
-                    var attempt = retry == 0 ? context : context with { InvocationId = $"{context.InvocationId}:retry:{retry}" };
+                    if (retry == 0) return await first(token);
+                    var attempt = context with { InvocationId = $"{context.InvocationId}:retry:{retry}" };
                     return await toolExecution.ExecuteDetailedAsync(attempt, token);
                 }
                 catch (Exception exception) when (retry < policy.MaximumRetries && !token.IsCancellationRequested
@@ -479,6 +482,14 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 }
             }
         }
+    }
+
+    private sealed class RetryingDispatchGate(IToolDispatchGate gate,
+        Func<Func<CancellationToken, ValueTask<ToolInvocationResult>>, CancellationToken, ValueTask<ToolInvocationResult>> attempts)
+        : IToolDispatchGate
+    {
+        public ValueTask<ToolInvocationResult> DispatchAsync(Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch,
+            CancellationToken ct) => gate.DispatchAsync(token => attempts(dispatch, token), ct);
     }
 
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)

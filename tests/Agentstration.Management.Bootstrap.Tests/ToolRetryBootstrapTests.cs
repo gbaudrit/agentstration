@@ -108,5 +108,29 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsNotNull(recovered);
         Assert.AreEqual(expected, recovered.Value.Definition.Execution.TechnicalRetry);
         Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(document, operation, default));
+
+        async Task AssertConflictAsync()
+        {
+            var conflict = await handler.PlanAsync(document, operation, new BootstrapPlanningContext(), default);
+            Assert.AreEqual(BootstrapResourceDisposition.Conflict, conflict.Disposition);
+            Assert.AreEqual(BootstrapResourceApplyResult.Conflict, await handler.ApplyAsync(document, operation, default));
+        }
+
+        var metadata = new Dictionary<string, System.Text.Json.JsonElement>(recovered.Value.Definition.Metadata)
+        {
+            ["agentstration.toolPublicationUid"] = System.Text.Json.JsonSerializer.SerializeToElement(Guid.NewGuid())
+        };
+        var foreign = await store.PutExactAsync(ResourceScopeRef.Instance, recovered.Value with
+        {
+            Definition = recovered.Value.Definition with { Metadata = metadata }
+        }, recovered.ETag, false, default);
+        await AssertConflictAsync();
+        await store.PutExactAsync(ResourceScopeRef.Instance, recovered.Value, foreign.ETag, false, default);
+
+        await service.DeleteAsync(ResourceScopeRef.Instance, draft.Value.Name, draft.Value.Namespace, draft.ETag, default);
+        await AssertConflictAsync();
+        Assert.IsNull(await service.GetExactAsync(draft.Value.Name, draft.Value.Namespace, ResourceScopeRef.Instance, default));
+        await store.PutExactAsync(ResourceScopeRef.Instance, draft.Value with { Uid = Guid.Empty, Governance = ResourceGovernance.User }, null, true, default);
+        await AssertConflictAsync();
     }
 }
