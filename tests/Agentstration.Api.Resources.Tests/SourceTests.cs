@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using Agentstration.Infrastructure.Api;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Extensions;
 using Agentstration.Identity;
@@ -176,6 +178,109 @@ public sealed class SourceTests
         Assert.AreEqual(refreshed.Snapshot.Uid, catalog.Provenance.SnapshotUid);
         Assert.AreEqual(refreshed.Snapshot.Definition.Artifact.Sha256, catalog.Provenance.SnapshotDigest);
         Assert.AreEqual("catalog.yaml", catalog.Provenance.CatalogPath);
+    }
+
+    [TestMethod]
+    public async Task UnitManifestCatalogPinsSourceSnapshotAndRejectsSameVersionSubstitutionAsync()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var system = fixture.Context.PushSystem();
+        await fixture.CreateSourceProviderAsync();
+        var (index, manifest) = UnitManifestPublication("initial");
+        fixture.Materializer.Content = CatalogArchive(
+            ("catalogs/resources.yaml", index), ("catalogs/definitions/caption.json", manifest),
+            ("unreferenced/invalid.yaml", "not: a resource"));
+        var sourceManifest = ManifestWithCatalog("1", SourceCatalogKinds.ResourceManifest, "catalogs/resources.yaml");
+        var imported = await fixture.Service.ImportYamlAsync(sourceManifest, default);
+        _ = await fixture.Bindings.ConfigureAsync(
+            "agentstration", "official-samples", imported.Version.Uid, [Selection()], imported.Source.Configuration.ETag!, default);
+        var published = await fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default);
+
+        var entries = await fixture.Catalogs.BrowseAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid,
+            "stable", published.Snapshot.Uid, "en-US", default);
+        var catalog = entries.Single();
+        Assert.IsNotNull(catalog.ManifestIndex);
+        var entry = catalog.ManifestIndex.Entries.Single();
+        Assert.AreEqual("fr-FR", entry.Identity.Locale);
+        var selection = new SourceCatalogContentSelection(ResourceScopeRef.Instance, "agentstration", "official-samples",
+            imported.Version.Uid, "stable", published.Snapshot.Uid, SourceCatalogKinds.ResourceManifest, "unit-resources");
+        var pinned = await fixture.ResourceManifests.GetAsync(selection, catalog.ManifestIndex.Pin.IndexDigest, entry.Identity, default);
+        Assert.AreEqual("initial", pinned.Resource.Manifest.GetProperty("definition").GetProperty("value").GetString());
+        Assert.AreEqual("catalogs/resources.yaml", pinned.Provenance.CatalogPath);
+        Assert.AreEqual(imported.Version.Uid, pinned.Provenance.SourceVersionUid);
+        Assert.AreEqual(published.Snapshot.Uid, pinned.Provenance.SnapshotUid);
+        Assert.AreEqual(published.Snapshot.Definition.Artifact.Sha256, pinned.Provenance.SnapshotDigest);
+
+        var (changedIndex, changedManifest) = UnitManifestPublication("changed");
+        fixture.Materializer.Revision = "changed";
+        fixture.Materializer.Content = CatalogArchive(
+            ("catalogs/resources.yaml", changedIndex), ("catalogs/definitions/caption.json", changedManifest));
+        var conflict = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default));
+        Assert.AreEqual("manifest_version_conflict", conflict.Code);
+        var unchanged = await fixture.ResourceManifests.GetAsync(selection, catalog.ManifestIndex.Pin.IndexDigest, entry.Identity, default);
+        Assert.AreEqual("initial", unchanged.Resource.Manifest.GetProperty("definition").GetProperty("value").GetString());
+        Assert.HasCount(1, await fixture.Snapshots.ListAsync(ResourceScopeRef.Instance, "agentstration", "official-samples",
+            imported.Version.Uid, "stable", default));
+    }
+
+    [TestMethod]
+    public async Task LocalUnitManifestCatalogReadsAnExplicitIndexAndRejectsSameVersionReplacementAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-unit-manifests-");
+        try
+        {
+            directory.CreateSubdirectory("definitions");
+            var indexPath = Path.Combine(directory.FullName, "catalog.yaml");
+            var manifestPath = Path.Combine(directory.FullName, "definitions", "caption.json");
+            var (index, manifest) = UnitManifestPublication("initial");
+            await File.WriteAllTextAsync(indexPath, index);
+            await File.WriteAllTextAsync(manifestPath, manifest);
+            var catalog = new LocalResourceManifestCatalog(new(), directory.FullName, "catalog.yaml");
+            var listing = await catalog.BrowseAsync(default);
+            var entry = listing.Entries.Single();
+            var verified = await catalog.GetAsync(listing.Pin, entry.Identity, default);
+            Assert.AreEqual("initial", verified.Manifest.GetProperty("definition").GetProperty("value").GetString());
+
+            var (changedIndex, changedManifest) = UnitManifestPublication("changed");
+            await File.WriteAllTextAsync(indexPath, changedIndex);
+            await File.WriteAllTextAsync(manifestPath, changedManifest);
+            var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(() => catalog.BrowseAsync(default));
+            Assert.AreEqual("manifest_version_conflict", error.Issues.Single().Code);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static (string Catalog, string Manifest) UnitManifestPublication(string value)
+    {
+        var manifest = $$$"""
+            {"apiVersion":"agentstration.io/v1","kind":"Parameter","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"string","value":"{{{value}}}"}}
+            """;
+        using var document = JsonDocument.Parse(manifest);
+        var catalog = $$"""
+            apiVersion: agentstration.io/v1
+            kind: ResourceManifestCatalog
+            metadata:
+              name: unit-resources
+            definition:
+              entries:
+                - identity:
+                    kind: Parameter
+                    namespace: default
+                    name: caption
+                    version: '1.0.0'
+                    locale: fr-FR
+                  path: definitions/caption.json
+                  contentDigest: {{ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(manifest))}}
+                  canonicalDigest: {{ResourceManifestCatalogReader.CanonicalDigest(document.RootElement)}}
+                  managementIntent: editable
+            """;
+        return (catalog, manifest);
     }
 
     [TestMethod]
@@ -1446,6 +1551,7 @@ public sealed class SourceTests
         public SourceChannelSnapshotService Snapshots => services.GetRequiredService<SourceChannelSnapshotService>();
         public SourceRefreshScheduler Scheduler => services.GetRequiredService<SourceRefreshScheduler>();
         public SourceCatalogService Catalogs => services.GetRequiredService<SourceCatalogService>();
+        public SourceResourceManifestCatalog ResourceManifests => services.GetRequiredService<SourceResourceManifestCatalog>();
         public PackSourceInstallationService SourcePacks => services.GetRequiredService<PackSourceInstallationService>();
         public ISourceSnapshotContentReader ContentReader => services.GetRequiredService<ISourceSnapshotContentReader>();
         public SourceVerificationService Verification => services.GetRequiredService<SourceVerificationService>();
@@ -1505,6 +1611,11 @@ public sealed class SourceTests
             collection.AddSingleton<SourceChannelSnapshotService>();
             collection.AddSingleton<SourceRefreshScheduler>();
             collection.AddSingleton<ISourceCatalogContentResolver, SourceCatalogContentResolver>();
+            collection.AddSingleton<ResourceManifestCatalogReader>();
+            collection.AddSingleton<IResourceManifestDefinitionValidator, Agentstration.Parameters.ParameterManifestDefinitionValidator>();
+            collection.AddSingleton<SourceResourceManifestPublication>();
+            collection.AddSingleton<SourceResourceManifestCatalog>();
+            collection.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<SourceResourceManifestCatalog>());
             collection.AddSingleton<PackSourceCatalogHandler>();
             collection.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
             collection.AddSingleton<SourceCatalogService>();

@@ -12,6 +12,17 @@ internal static class SourcesApiHttp
         try { return await action(); }
         catch (ResourceNotFoundException exception) { return Results.Problem(statusCode: 404, title: "resource_not_found", detail: exception.Message); }
         catch (ResourceConcurrencyException exception) { return Results.Problem(statusCode: 409, title: "resource-version-conflict", detail: exception.Message); }
+        catch (ResourceValidationException exception)
+        {
+            var failure = exception.Issues[0];
+            var status = failure.Code switch
+            {
+                "manifest_version_missing" => 404,
+                "manifest_catalog_pin_mismatch" or "manifest_version_conflict" => 409,
+                _ => 422
+            };
+            return Results.Problem(statusCode: status, title: failure.Code.Replace('_', '-'), detail: failure.Message);
+        }
         catch (ResourceReferenceOutsideScopeException exception) { return Results.Problem(statusCode: 400, title: "resource_reference_outside_scope", detail: exception.Message); }
         catch (ResourceReferenceAmbiguousException exception) { return Results.Problem(statusCode: 400, title: "resource_reference_ambiguous", detail: exception.Message); }
         catch (ResourceScopeAccessDeniedException exception) { return Results.Problem(statusCode: 403, title: "resource_scope_access_denied", detail: exception.Message); }

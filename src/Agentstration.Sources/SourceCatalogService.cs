@@ -49,7 +49,12 @@ public sealed class SourceCatalogService(
                     throw Invalid("source_catalog_name_duplicate", $"Catalog metadata.name '{parsed.Name}' is declared more than once in Source Version '{version.Definition.Version}'.");
                 var provenance = new SourceCatalogProvenance(
                     source.Uid, version.Uid, version.Definition.Version, channel, snapshot.Uid,
-                    snapshot.Definition.Artifact.Sha256, parsed.Kind, parsed.Name, catalogPath);
+                    snapshot.Definition.Artifact.Sha256, parsed.Kind, parsed.Name, catalogPath)
+                {
+                    LogicalManifestProvider = parsed.Kind == SourceCatalogKinds.ResourceManifest
+                        ? SourceResourceManifestCatalog.ProviderIdentity(source.Definition.Publisher, source.Name)
+                        : null
+                };
                 if (string.Equals(parsed.Kind, SourceCatalogKinds.Bootstrap, StringComparison.Ordinal))
                 {
                     results.Add(await BootstrapAsync(
@@ -60,8 +65,11 @@ public sealed class SourceCatalogService(
                 var handler = catalogHandlers.SingleOrDefault(candidate =>
                     string.Equals(candidate.Kind, parsed.Kind, StringComparison.Ordinal))
                     ?? throw Invalid("source_catalog_kind_unsupported", $"Catalog kind '{parsed.Kind}' is not supported.");
-                results.Add(await handler.BrowseAsync(
-                    parsed, content, provenance, catalogPath, requestedLocale, token));
+                var view = await handler.BrowseAsync(parsed, content, provenance, catalogPath, requestedLocale, token);
+                if (view.ManifestIndex is { } manifestIndex
+                    && snapshot.Definition.ResourceManifestCatalogs?.Any(index => index.Pin == manifestIndex.Pin) != true)
+                    throw Invalid("manifest_catalog_pin_mismatch", "The Source snapshot did not publish the selected manifest catalog pin.");
+                results.Add(view);
             }
             return results;
         }, cancellationToken);

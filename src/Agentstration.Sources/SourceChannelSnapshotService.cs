@@ -18,7 +18,8 @@ public sealed class SourceChannelSnapshotService(
     ISourceSnapshotArtifactStore artifacts,
     SourceMaterializationLimits limits,
     TimeProvider timeProvider,
-    ResourceScopeOperationService scopeOperations)
+    ResourceScopeOperationService scopeOperations,
+    SourceResourceManifestPublication? manifestPublication = null)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> refreshLocks = new(StringComparer.Ordinal);
 
@@ -175,7 +176,7 @@ public sealed class SourceChannelSnapshotService(
         CancellationToken cancellationToken)
     {
         var scopeRef = RequireScope(source);
-        var gate = refreshLocks.GetOrAdd($"{scopeRef}|{versionUid:N}|{channelName}", _ => new(1, 1));
+        var gate = refreshLocks.GetOrAdd($"{scopeRef}|{source.Uid:N}", _ => new(1, 1));
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -252,6 +253,11 @@ public sealed class SourceChannelSnapshotService(
             if (!string.Equals(materialized.Revision, resolved.Revision, StringComparison.Ordinal))
                 throw new SourceRetrievalException("source_revision_mismatch", "The Source Provider materialized a different revision than it resolved.");
             var artifact = await artifacts.SaveAsync(materialized, cancellationToken);
+            var manifestCatalogs = version.Definition.PublishedDefinition.Catalogs
+                .Where(declaration => declaration.Kind == SourceCatalogKinds.ResourceManifest).ToArray();
+            var verifiedManifests = manifestCatalogs.Length == 0 ? null
+                : await (manifestPublication ?? throw new InvalidOperationException("Resource manifest publication is unavailable."))
+                    .VerifyAsync(scopeRef, source, manifestCatalogs, artifact, cancellationToken);
             var snapshotName = SnapshotName(versionUid, channel.Name, provider.Value, resolved.Revision);
             SourceChannelSnapshotResource snapshot;
             try
@@ -273,7 +279,8 @@ public sealed class SourceChannelSnapshotService(
                         ResolvedIntegrity = resolved.Integrity,
                         Provider = Identity(provider.Value),
                         Artifact = artifact,
-                        MaterializedAt = now
+                        MaterializedAt = now,
+                        ResourceManifestCatalogs = verifiedManifests
                     }
                 }, cancellationToken)).Value;
             }

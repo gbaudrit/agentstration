@@ -32,6 +32,8 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<ResourceAccessPolicyService>();
         services.AddSingleton<IResourceAccessPolicyService>(provider => provider.GetRequiredService<ResourceAccessPolicyService>());
         services.AddSingleton<ParameterManagementService>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ParameterManifestDefinitionValidator>();
         services.AddSingleton<IParameterResolver>(provider => provider.GetRequiredService<ParameterManagementService>());
         services.AddSingleton<ConnectedServiceManagementService>();
         services.AddSingleton<ConnectedServiceTypeManagementService>();

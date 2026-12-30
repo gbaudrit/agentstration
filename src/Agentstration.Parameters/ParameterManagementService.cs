@@ -138,13 +138,18 @@ public sealed class ParameterManagementService(
         if (resource.Kind != ParameterResourceKinds.Parameter || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ParameterManagementException("Invalid Parameter resource envelope.");
         ValidateName(resource.Metadata.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ParameterManagementException($"Parameter display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ParameterManagementException($"Parameter descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        ValidateValue(resource.Definition.ValueType, resource.Definition.Value);
+        ValidateDefinition(resource.Definition);
         await useAuthorizer.ValidateAsync(RequireScope(resource), resource.Definition.UsePolicy, cancellationToken);
+    }
+
+    internal static void ValidateDefinition(ParameterProperties definition)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName)
+            || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ParameterManagementException($"Parameter display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ParameterManagementException($"Parameter descriptions cannot exceed {MaximumDescriptionLength} characters.");
+        ValidateValue(definition.ValueType, definition.Value);
     }
 
     private static void ValidateName(string name)

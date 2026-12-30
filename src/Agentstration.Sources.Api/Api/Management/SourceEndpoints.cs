@@ -1,5 +1,7 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
 using Agentstration.Web.Security;
@@ -35,6 +37,10 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/verification", GetChannelSnapshotVerificationAsync);
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/status", GetChannelStatusAsync);
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs", BrowseCatalogsAsync);
+        sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs/{catalogName}/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadManifestAsync);
+        var localManifests = group.MapGroup("/resource-manifest-catalog").RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        localManifests.MapGet("", BrowseLocalManifestCatalogAsync);
+        localManifests.MapGet("/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadLocalManifestAsync);
         sources.MapPut("/{publisher}/{name}/display-name", UpdateDisplayNameAsync);
     }
 
@@ -418,6 +424,49 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         if (request.ContentLength is > MaximumRequestBytes)
             throw new SourceValidationException("source_import_request_size_limit", $"Source import requests cannot exceed {MaximumRequestBytes} bytes.");
     }
+
+    private static Task<IResult> ReadManifestAsync(
+        string publisher,
+        string name,
+        Guid versionUid,
+        string channel,
+        Guid snapshotUid,
+        string catalogName,
+        string kind,
+        string resourceNamespace,
+        string resourceName,
+        string manifestVersion,
+        string indexDigest,
+        string? scopeRef,
+        string? locale,
+        SourceResourceManifestCatalog catalog,
+        SourceManagementService sources,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.GetAsync(
+            new(await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken), publisher, name, versionUid,
+                channel, snapshotUid, SourceCatalogKinds.ResourceManifest, catalogName),
+            indexDigest, new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral"),
+            cancellationToken)));
+
+    private static Task<IResult> BrowseLocalManifestCatalogAsync(
+        IResourceManifestCatalog catalog,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.BrowseAsync(cancellationToken)));
+
+    private static Task<IResult> ReadLocalManifestAsync(
+        string kind,
+        string resourceNamespace,
+        string resourceName,
+        string manifestVersion,
+        string catalogName,
+        string indexDigest,
+        string? locale,
+        IResourceManifestCatalog catalog,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.GetAsync(
+            new(new("local", catalogName), indexDigest),
+            new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral"),
+            cancellationToken)));
 
     private static Agentstration.Resources.ResourceScopeRef? Scope(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : Agentstration.Resources.ResourceScopeRef.Parse(value);

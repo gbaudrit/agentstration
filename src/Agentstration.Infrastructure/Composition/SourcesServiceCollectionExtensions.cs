@@ -1,5 +1,8 @@
+using Agentstration.Infrastructure.Api;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Sources;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Sources;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -47,6 +50,13 @@ internal static class SourcesServiceCollectionExtensions
         services.AddSingleton<SourceChannelSnapshotService>();
         services.AddSingleton<SourceRefreshScheduler>();
         services.AddSingleton<ISourceCatalogContentResolver, SourceCatalogContentResolver>();
+        services.AddSingleton<ResourceManifestCatalogReader>();
+        services.AddSingleton<SourceResourceManifestPublication>();
+        services.AddSingleton<IResourceManifestCatalog>(provider => new LocalResourceManifestCatalog(
+            provider.GetRequiredService<ResourceManifestCatalogReader>(),
+            Path.Combine(dataDirectory, "resource-manifests"), "catalog.yaml"));
+        services.AddSingleton<SourceResourceManifestCatalog>();
+        services.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<SourceResourceManifestCatalog>());
         services.AddSingleton<SourceCatalogService>();
         services.AddSingleton<ISourceRegistryIndexReader, SourceRegistryIndexReader>();
         services.AddSingleton<ISourceRegistryReader, SourceRegistryReader>();

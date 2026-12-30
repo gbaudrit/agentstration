@@ -398,6 +398,8 @@ public sealed record SourceChannelSnapshotProperties
     public required SourceProviderSnapshotIdentity Provider { get; init; }
     public required SourceSnapshotArtifactReference Artifact { get; init; }
     public required DateTimeOffset MaterializedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ResourceManifestCatalogIndex>? ResourceManifestCatalogs { get; init; }
 }
 
 public sealed record SourceChannelSnapshotResource : Resource
@@ -518,6 +520,7 @@ public interface ISourceSnapshotArtifactStore
 public static class SourceCatalogKinds
 {
     public const string Bootstrap = "BootstrapCatalog";
+    public const string ResourceManifest = ResourceManifestCatalogContract.Kind;
 }
 
 public static class SourceCatalogLimits
@@ -617,7 +620,10 @@ public sealed record SourceCatalogProvenance(
     string SnapshotDigest,
     string CatalogKind,
     string CatalogName,
-    string CatalogPath);
+    string CatalogPath)
+{
+    [JsonIgnore] public string? LogicalManifestProvider { get; init; }
+}
 
 public sealed record SourceBootstrapVariantView(string Locale, string Path);
 public sealed record SourceBootstrapEntryView(
@@ -633,7 +639,14 @@ public sealed record SourceCatalogView(
     string DisplayName,
     string? Description,
     IReadOnlyList<SourceBootstrapEntryView> BootstrapEntries,
-    IReadOnlyList<SourceCatalogEntryView> PackEntries);
+    IReadOnlyList<SourceCatalogEntryView> PackEntries)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceManifestCatalogIndex? ManifestIndex { get; init; }
+}
+
+public sealed record SourceCatalogResourceManifest(
+    SourceCatalogProvenance Provenance, CatalogResourceManifest Resource);
 
 public interface ISourceCatalogHandler
 {
