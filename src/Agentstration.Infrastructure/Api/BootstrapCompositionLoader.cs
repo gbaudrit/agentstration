@@ -199,7 +199,8 @@ public sealed class BootstrapCompositionLoader
                 pin.Reference.Manifest.Kind, pin.Reference.Manifest.Name));
             foreach (var profile in profiles)
                 foreach (var source in profile.Resources)
-                    inspected.Add(new(source.Resource, new(Digest(source.Resource), null, null, null), profile.Summary.Name));
+                    inspected.Add(new(source.Resource, new(Digest(source.Resource), null, null, null, Pack: profile.CompositionRevision?.Pack),
+                        profile.Summary.Name));
             foreach (var pin in allPins.Distinct())
                 inspected.Add(await InspectAsync(pin, cancellationToken));
             return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())

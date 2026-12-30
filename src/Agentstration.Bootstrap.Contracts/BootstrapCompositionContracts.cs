@@ -88,7 +88,7 @@ public sealed record BootstrapCompositionDependencyEdge(ScopedResourceAddress Co
     public ScopedResourceAddress? TargetAddress { get; init; }
 }
 
-public sealed record BootstrapCompositionDependencyRevision(Guid Uid, long Generation, string? ETag, string? Version);
+public sealed record BootstrapCompositionDependencyRevision(Guid Uid, long? Generation, string? ETag, string? Version);
 
 public sealed record BootstrapCompositionDependencyIssue(ScopedResourceAddress Resource, string Requirement,
     string SourceField, string TargetKind, string Code);

@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -47,7 +48,7 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_plan_native_resource_unresolved", id));
                 continue;
             }
-            var current = await store.GetExactAsync<PlanResourceMetadata>(address, cancellationToken);
+            var current = await ReadPlanResourceAsync(address, cancellationToken);
             if (row.Disposition == BootstrapResourceDisposition.Create && current is not null
                 || row.Disposition == BootstrapResourceDisposition.Skip && current is null)
             {
@@ -63,10 +64,13 @@ public sealed partial class BootstrapProfileManagementService
                 .Select(profile => "profile:" + profile.Profile));
             var prerequisites = dependency.Edges.Where(edge => edge.Consumer == address && edge.OrdersApplication && edge.TargetAddress is not null)
                 .Select(edge => NativeGraph.Id(edge.TargetAddress!.Value)).ToArray();
-            var revision = current is null ? null : new BootstrapCompositionDependencyRevision(current.Value.Uid, current.Value.Generation, current.ETag, null);
             var kind = row.Disposition == BootstrapResourceDisposition.Skip ? BootstrapDeclarativeActionKind.Retain : BootstrapDeclarativeActionKind.Create;
-            actions.Add(new(id, kind, address.Address, address.ScopeRef, pin, revision,
-                current?.Value.Governance ?? ResourceGovernance.User, prerequisites, reasons, row.ValidationDeferred));
+            var pack = pin.Catalog is null ? proof.Profiles.SingleOrDefault(profile => profile.Profile == row.Profile)?.Pack : null;
+            if (pack is not null && preview.Scope != BootstrapProfileScope.Workspace)
+                issues.Add(new("bootstrap_plan_pack_workspace_required", id));
+            actions.Add(new(id, kind, address.Address, address.ScopeRef, pin, current?.Revision,
+                current?.Governance ?? (pack is null ? ResourceGovernance.User : null), prerequisites, reasons, row.ValidationDeferred)
+            { ExpectedPack = pack });
         }
 
         foreach (var borrowed in dependency.Edges.Where(edge => edge.State == "Persisted" && edge.TargetAddress is { } address
@@ -75,15 +79,15 @@ public sealed partial class BootstrapProfileManagementService
             var address = borrowed.Key;
             var id = NativeGraph.Id(address);
             var revisions = borrowed.Select(edge => edge.Revision).Distinct().ToArray();
-            var current = await store.GetExactAsync<PlanResourceMetadata>(address, cancellationToken);
+            var current = await ReadPlanResourceAsync(address, cancellationToken);
             if (current is null || revisions.Length != 1 || revisions[0] is not { } revision
-                || revision.Uid != current.Value.Uid || revision.Generation != current.Value.Generation || revision.ETag != current.ETag)
+                || revision.Uid != current.Revision.Uid || revision.Generation != current.Revision.Generation || revision.ETag != current.Revision.ETag)
             {
                 issues.Add(new("bootstrap_plan_borrowed_revision_changed", id));
                 continue;
             }
             actions.Add(new(id, BootstrapDeclarativeActionKind.Retain, address.Address, address.ScopeRef, null,
-                revision, current.Value.Governance, [], borrowed.Select(ReasonFor).ToArray()));
+                revision, current.Governance, [], borrowed.Select(ReasonFor).ToArray()));
         }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
             proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest);
@@ -93,5 +97,17 @@ public sealed partial class BootstrapProfileManagementService
     private static string ReasonFor(BootstrapCompositionDependencyEdge edge) =>
         NativeGraph.Id(edge.Consumer) + "/" + edge.Requirement;
 
+    private async Task<PlanResourceRevision?> ReadPlanResourceAsync(ScopedResourceAddress address, CancellationToken cancellationToken)
+    {
+        if (address.Kind == FlowResourceKinds.Flow && planFlows is not null)
+        {
+            var flow = await planFlows.GetExactAsync(address.ScopeRef, new(address.Name, address.Namespace), cancellationToken);
+            return flow is null ? null : new(new(flow.Value.Uid, null, flow.ETag, flow.Value.Version), flow.Value.Governance);
+        }
+        var native = await store.GetExactAsync<PlanResourceMetadata>(address, cancellationToken);
+        return native is null ? null : new(new(native.Value.Uid, native.Value.Generation, native.ETag, null), native.Value.Governance);
+    }
+
+    private sealed record PlanResourceRevision(BootstrapCompositionDependencyRevision Revision, ResourceGovernance Governance);
     private sealed record PlanResourceMetadata : Resource;
 }

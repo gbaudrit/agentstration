@@ -37,10 +37,12 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     IReadOnlyList<string> DependsOn, IReadOnlyList<string> Reasons, bool Deferred = false)
 {
     public BootstrapSymbolicPublication? UnboundPublication { get; init; }
+    public BootstrapPackProfilePin? ExpectedPack { get; init; }
 }
 
 public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,
-    SourceCatalogProvenance? Source, string? BindingDigest, ResourceManifestManagementIntent? ManagementIntent = null);
+    SourceCatalogProvenance? Source, string? BindingDigest, ResourceManifestManagementIntent? ManagementIntent = null,
+    BootstrapPackProfilePin? Pack = null);
 
 public sealed record BootstrapDeclarativePlanIssue(string Code, string? ActionId = null, bool BlocksApproval = true);
 
