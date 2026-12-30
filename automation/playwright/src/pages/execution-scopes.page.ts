@@ -282,6 +282,27 @@ export class ExecutionScopesPage {
     await expect(this.agentRunDefinitionScope).toContainText('Instance');
   }
 
+  public async expectLastAgentEventAboveMobileNavigation(): Promise<void> {
+    await selectResourceSection(this.page, 'execution/activity');
+    const activity = this.page.locator('.flow-timeline-list:visible');
+    await expect(activity).toBeVisible();
+    await expect.poll(() => activity.evaluate(list => list.scrollHeight > list.clientHeight)).toBe(true);
+
+    // Use real Tab navigation. Focusing through a locator can scroll the list into view first.
+    for (let step = 0; step < 12 && !await activity.evaluate(list => list === document.activeElement); step++) {
+      await this.page.keyboard.press('Tab');
+    }
+    await expect(activity).toBeFocused();
+    await this.page.keyboard.press('End');
+    await expect.poll(() => activity.evaluate(list => {
+      const last = list.lastElementChild;
+      if (!last || list.scrollHeight - list.clientHeight - list.scrollTop > 1) return false;
+      const { left, width, bottom } = last.getBoundingClientRect();
+      return last.contains(document.elementFromPoint(left + width / 2, bottom - 2));
+    }), 'The last event clears the fixed navigation after one End keypress').toBe(true);
+    await expect(activity).toBeFocused();
+  }
+
   public async openFlowRun(consoleUrl: string, evidence: ScopedExecutionEvidence): Promise<void> {
     await this.open(
       `${consoleUrl}/flow-runs/${encodeURIComponent(evidence.flowRunId)}?scopeRef=${encodeURIComponent(evidence.scopeRef)}`,

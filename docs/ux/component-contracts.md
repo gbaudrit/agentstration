@@ -207,3 +207,7 @@ ConsoleResourceDetailsTemplate.DefinitionContextScope optionally supplies a fami
 ## Console notification reader
 
 Left and Right follow the active filter. Keep focus on the current control when it survives a change of notification. If a focused link disappears and the browser drops focus to the page, focus the new notification’s labelled, scrollable content at the top. Do not move focus if another control has received it. Escape returns focus to the title that opened the reader.
+
+## Agent and Flow execution timelines
+
+When keyboard focus enters a scrolling activity, handoff or raw event list on mobile, keep its lower edge above the fixed navigation. One press of End reveals the last rendered event without moving focus out of the list. Use the shell navigation height and safe area as scroll clearance. Keep the list height and native keyboard scrolling unchanged.
