@@ -17,29 +17,22 @@ public sealed partial class RuntimeWorkerExecutionService
 
         return await WithMaterialLeaseAsync(proof, authorization, async token =>
         {
-            var material = await ResolveAssignedMaterialAsync(proof, assignment, token);
-            if (material.TenantId != tenantId)
+            // The batch protocol does not identify a participant or Turn. A Flow must issue
+            // through the governed pipeline, where the actual (possibly nested) step is known.
+            if (await ResolveAssignedMaterialAsync(proof, assignment, token) is not RuntimeDirectAgentExecutionMaterial direct
+                || direct.TenantId != tenantId)
                 throw NotOwned();
-            var flow = material as RuntimeRootFlowExecutionMaterial;
-            var options = material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution : FlowModelOptions(flow);
             var effective = (await RuntimeModelInputPipeline.ReadEffectivePolicyAsync(policies,
-                material.LogicalScopeRef ?? assignment.ExecutionScopeRef, options.ModelInputOverrides, token))!;
+                direct.LogicalScopeRef ?? assignment.ExecutionScopeRef, direct.Execution.ModelInputOverrides, token))!;
             var processor = effective.Processors.Single(value => value.Id == ReferencePolicyEvaluator.References);
-            // The private request has origins but neither participant nor rule provenance.
-            // Every possible participant must allow issuance, and a rule exclusion needs the governed pipeline.
-            var compatible = material switch
-            {
-                RuntimeDirectAgentExecutionMaterial directAgent => CanIssueModelReferences(null, directAgent.Agent),
-                RuntimeRootFlowExecutionMaterial { Agents.Count: > 0 } root => root.Agents.All(agent => CanIssueModelReferences(root, agent)),
-                _ => false
-            };
-            if (!compatible || !effective.IssuanceEnabled || !processor.Activation.Enabled
+            // Rule exclusions also require the governed pipeline because the batch declares only origins.
+            if (!CanIssueModelReferences(null, direct.Agent) || !effective.IssuanceEnabled || !processor.Activation.Enabled
                 || effective.Rules.Any(rule => rule.Activation.Reason == "run_override")
                 || values.Any(value => !Enum.TryParse<ReferenceOrigin>(value.Origin, out var origin)
                     || !processor.Contexts.TryGetValue(origin, out var decision) || !decision.Enabled))
                 throw new RuntimeGovernedOperationException("reference_issuance_disabled", "Reference issuance is disabled for this input.");
 
-            var bag = RuntimeReferenceRun.Authorized(assignment, material);
+            var bag = RuntimeReferenceRun.Authorized(assignment, direct);
             await AuthorizeSideEffectAsync(proof, token);
             var handles = await registry.RegisterAsync(bag, values, token, effective.Limits);
             await AuthorizeSideEffectAsync(proof, token);
