@@ -21,3 +21,9 @@ Provisioning needs to discover independently versioned native resource definitio
 ## Consequences
 
 Catalog enumeration and retrieval are provider-neutral and explicit. Source snapshots retain the published index metadata alongside the immutable artifact with no management storage migration. A publisher can release updated definitions by changing manifest versions independently of the Bootstrap or extension version. AEP transport, references between installed resources, composition and application are delivered by their own work.
+
+## Native materialization evidence
+
+#1617 carries the verified catalogue reference and concrete origin into the owning family’s write. The family records its receipt in the same transaction as the native resource or publication. Parameter receipts pin the Workspace, UID, generation and ETag. Flow receipts pin the exact published version, its ETag and definition hash separately from the editable Flow definition. Replay uses the recorded identity and verifies current authorization. An unrelated resource with the same name cannot satisfy a receipt.
+
+An explicit AEP installation selection pins the scoped registration and available enrollment at their observed native revisions. A managed unit requires a verified Core authority at the approved target. An advertised extension version alone supplies no authority or content proof. #1625 owns authenticated catalogue and descriptor evidence. Existing fixed-profile selection continues through the established Bootstrap path. [Origin, management authority and application provenance](0181-managed-resources-record-origin-and-management-authority.md)
