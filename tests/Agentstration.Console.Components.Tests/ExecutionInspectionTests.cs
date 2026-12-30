@@ -618,6 +618,45 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
+    public void LongFieldKeepsItsValuesAndPagesReferencesAndFullPartChanges()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var aliases = Enumerable.Range(1, 373).Select(index => FormattableString.Invariant($"[[v:{index:x32}]]")).ToArray();
+        var before = string.Join('\n', aliases.Select(alias => "https://example.test/" + new string('a', 250) + "/" + alias[4..^2]));
+        var sent = string.Join('\n', aliases);
+        var changes = aliases.Select(alias => new ModelInputChange("/content", "builtin.url", alias)).ToArray();
+        var part = new ModelInputComparisonPart(2, 0, "tool", "call-1",
+            JsonSerializer.Serialize(new { content = before }), JsonSerializer.Serialize(new { content = sent }), changes);
+        var rendered = context.Render<ModelComparisonDetail>(parameters => parameters
+            .Add(value => value.Comparison, new(Guid.NewGuid(), null, true, "v1", true, false, false, [part])));
+
+        var panes = rendered.FindAll(".comparison-field-table [data-comparison-pair] [data-comparison-pane]");
+        Assert.AreEqual(before, panes[0].TextContent);
+        Assert.AreEqual(sent, panes[1].TextContent);
+        Assert.IsEmpty(rendered.FindAll(".reference-marker"));
+        Assert.IsEmpty(rendered.FindAll(".comparison-change-table"));
+        var toggle = rendered.Find(".comparison-reference-toggle");
+        Assert.Contains("373", toggle.TextContent);
+        toggle.Click();
+        Assert.HasCount(12, rendered.FindAll(".comparison-reference-panel .reference-marker"));
+        rendered.Find(".comparison-reference-panel button[aria-label='Page 32']").Click();
+        Assert.AreEqual(aliases[^1], rendered.Find(".comparison-reference-panel .reference-marker code").TextContent);
+        rendered.Find(".comparison-reference-toggle").Click();
+        Assert.IsEmpty(rendered.FindAll(".comparison-reference-panel"));
+
+        rendered.Find("details.comparison-disclosure summary").Click();
+        Assert.HasCount(8, rendered.FindAll(".comparison-change-table tbody tr"));
+        rendered.Find("details.comparison-disclosure button[aria-label='Page 47']").Click();
+        Assert.HasCount(5, rendered.FindAll(".comparison-change-table tbody tr"));
+        Assert.AreEqual(aliases[^1], rendered.FindAll(".comparison-change-table .reference-marker code")[^1].TextContent);
+        rendered.FindAll("[role=tab]")[1].Click();
+        Assert.HasCount(5, rendered.FindAll(".comparison-change-table tbody tr"));
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void CaptureKeepsItsDefaultAndOnlyShowsOriginalsFromTheMatchingLane(bool prompt)

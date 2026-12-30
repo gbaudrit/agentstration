@@ -60,7 +60,9 @@
             }
             @foreach (var group in groups)
             {
-                <section class="comparison-section">
+                var partKey = (group.Part.MessageIndex, group.Part.ContentIndex);
+                var fullPartOpen = openParts.Contains(partKey);
+                <section class="comparison-section" @key="partKey">
                     @PartHeading(group.Part)
                     <table class="comparison-field-table">
                         <thead>
@@ -72,12 +74,16 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var field in group.Fields)
+                            @for (var index = 0; index < group.Fields.Count; index++)
                             {
-                                <tr>
+                                var field = group.Fields[index];
+                                var fieldKey = (partKey.MessageIndex, partKey.ContentIndex, index);
+                                var referencesOpen = openReferenceField == fieldKey;
+                                var referencesPanelId = $"{tabId}-references-{fieldKey.MessageIndex}-{fieldKey.ContentIndex}-{index}";
+                                <tr data-comparison-pair>
                                     <th scope="row"><code>@Location(field.Path)</code></th>
                                     <td><span class="comparison-mobile-label">@T("CompareBefore")</span>
-                                        @Value(field.Before)
+                                        @Value(field.Before, "CompareBefore")
                                     </td>
                                     <td><span class="comparison-mobile-label">@T("CompareSent")</span>
                                         @if (field.References.Count == 1 && field.Sent == field.References[0])
@@ -86,15 +92,20 @@
                                         }
                                         else
                                         {
-                                            @Value(field.Sent)
-                                            @if (field.References.Count > 0)
+                                            @Value(field.Sent, "CompareSent")
+                                            @if (field.References.Count > InlineReferenceLimit)
                                             {
-                                                <ul class="comparison-aliases" aria-label="@T("ReferencedValues")">
-                                                    @foreach (var alias in field.References)
-                                                    {
-                                                        <li><ModelInputReferenceBadge Value="@alias" /></li>
-                                                    }
-                                                </ul>
+                                                <button class="button-secondary comparison-reference-toggle" type="button"
+                                                        aria-expanded="@referencesOpen.ToString().ToLowerInvariant()"
+                                                        aria-controls="@(referencesOpen ? referencesPanelId : null)"
+                                                        @onclick="() => ToggleReferences(fieldKey)">
+                                                    <TablerIcon Name="@(referencesOpen ? "chevron-down" : "chevron-right")" />
+                                                    @T("ReferencedValuesCount", field.References.Count)
+                                                </button>
+                                            }
+                                            else if (field.References.Count > 0)
+                                            {
+                                                @ReferenceList(field.References)
                                             }
                                         }
                                     </td>
@@ -103,13 +114,26 @@
                                         <span class="comparison-delta-badge">@(field.LengthChange is { } delta ? Signed(delta) : "—")</span>
                                     </td>
                                 </tr>
+                                @if (referencesOpen)
+                                {
+                                    <tr class="comparison-reference-row">
+                                        <td colspan="4">
+                                            <div id="@referencesPanelId" class="comparison-reference-panel">
+                                                @ReferenceList(field.References.Skip((referencePage - 1) * ReferencePageSize).Take(ReferencePageSize))
+                                                <CollectionPager Page="referencePage" PageSize="ReferencePageSize" Total="field.References.Count"
+                                                                 HasMore="@(referencePage * ReferencePageSize < field.References.Count)"
+                                                                 SupportsDirectNavigation="true" PageChanged="page => referencePage = page" />
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
                             }
                         </tbody>
                     </table>
                     @if (group.Part.ChangedAfterReplacement) { <p class="muted">@T("CompareLater")</p> }
-                    <details class="comparison-disclosure">
-                        <summary><TablerIcon Name="chevron-right" />@T("CompareFullPart")</summary>
-                        @FullPart(group.Part)
+                    <details class="comparison-disclosure" open="@fullPartOpen">
+                        <summary @onclick="() => TogglePart(partKey)" @onclick:preventDefault><TablerIcon Name="chevron-right" />@T("CompareFullPart")</summary>
+                        @if (fullPartOpen) { @FullPart(group.Part) }
                     </details>
                 </section>
             }
@@ -147,6 +171,14 @@
     private string PanelId => $"{tabId}-panel";
     private const string ChangedFieldsView = "changes";
     private const string AllMessagesView = "messages";
+    private const int InlineReferenceLimit = 3;
+    private const int ReferencePageSize = 12;
+    private const int ChangePageSize = 8;
+    private readonly HashSet<(int Message, int Content)> openParts = [];
+    private readonly Dictionary<(int Message, int Content), int> changePages = [];
+    private (int Message, int Content, int Field)? openReferenceField;
+    private int referencePage = 1;
+    private Guid? displayedCallId;
     private string comparisonView = ChangedFieldsView;
     private IReadOnlyList<ResourcePageTab> ComparisonTabs =>
         [new(ChangedFieldsView, T("CompareChangedFields")), new(AllMessagesView, T("CompareAllMessages"))];
@@ -165,6 +197,14 @@
 
     protected override void OnParametersSet()
     {
+        if (displayedCallId != Comparison.ModelCallId)
+        {
+            displayedCallId = Comparison.ModelCallId;
+            openParts.Clear();
+            changePages.Clear();
+            openReferenceField = null;
+            referencePage = 1;
+        }
         groups = Comparison.Parts.Where(part => part.Changes.Count > 0)
             .Select(part => (part, ModelInputInspection.ChangedFields(part))).ToArray();
         var comparable = groups.SelectMany(group => group.Fields)
@@ -186,8 +226,28 @@
         }
     </header>;
 
+    private void TogglePart((int Message, int Content) part)
+    {
+        if (!openParts.Add(part)) openParts.Remove(part);
+    }
+
+    private void ToggleReferences((int Message, int Content, int Field) field)
+    {
+        openReferenceField = openReferenceField == field ? null : field;
+        referencePage = 1;
+    }
+
+    private RenderFragment ReferenceList(IEnumerable<string> references) => @<ul class="comparison-aliases" aria-label="@T("ReferencedValues")">
+        @foreach (var alias in references)
+        {
+            <li @key="alias"><ModelInputReferenceBadge Value="@alias" /></li>
+        }
+    </ul>;
+
     private RenderFragment FullPart(ModelInputComparisonPart part)
     {
+        var partKey = (part.MessageIndex, part.ContentIndex);
+        var page = changePages.GetValueOrDefault(partKey, 1);
         var structured = part.ToolCallId is not null || part.Changes.Any(change => change.Path.Length != 0);
         return @<text>
             <div class="comparison-values" data-comparison-pair>
@@ -206,7 +266,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var change in part.Changes)
+                        @foreach (var change in part.Changes.Skip((page - 1) * ChangePageSize).Take(ChangePageSize))
                         {
                             <tr>
                                 <th scope="row"><code>@Location(change.Path)</code></th>
@@ -222,13 +282,19 @@
                         }
                     </tbody>
                 </table>
+                @if (part.Changes.Count > ChangePageSize)
+                {
+                    <CollectionPager Page="page" PageSize="ChangePageSize" Total="part.Changes.Count"
+                                     HasMore="@(page * ChangePageSize < part.Changes.Count)"
+                                     SupportsDirectNavigation="true" PageChanged="number => changePages[partKey] = number" />
+                }
             }
         </text>;
     }
 
-    private RenderFragment Value(string? value) => @<text>
+    private RenderFragment Value(string? value, string label) => @<text>
         @if (value is null) { <span class="comparison-unavailable"><TablerIcon Name="eye-off" />@T("CompareValueUnavailable")</span> }
-        else { <pre tabindex="0">@value</pre> }
+        else { <pre tabindex="0" aria-label="@T(label)" data-comparison-pane>@value</pre> }
     </text>;
 
     private string FormatCaptureLimit(ModelInputCaptureLimit limit) => T(limit.Kind switch

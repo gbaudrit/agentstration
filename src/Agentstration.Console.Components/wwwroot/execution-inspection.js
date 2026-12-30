@@ -27,7 +27,9 @@ export function linkComparisonScroll(root) {
         if (target.scrollTop === reflected) return;
 
         const pair = target.closest("[data-comparison-pair]");
+        if (!pair) return;
         const other = Array.from(pair.querySelectorAll("[data-comparison-pane]")).find(pane => pane !== target);
+        if (!other) return;
         const sourceRange = target.scrollHeight - target.clientHeight;
         const otherRange = other.scrollHeight - other.clientHeight;
         if (sourceRange <= 0 || otherRange <= 0) return;
