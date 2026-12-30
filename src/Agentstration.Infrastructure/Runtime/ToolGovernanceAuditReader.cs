@@ -4,6 +4,7 @@ using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 
 namespace Agentstration.Infrastructure.Runtime;
 
@@ -12,7 +13,9 @@ public sealed class ToolGovernanceAuditReader(
     IFlowRepository flowRuns,
     ICurrentRequestContext requestContext,
     IRuntimeRunExecutionScope runtimeExecutionScope,
-    ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
+    ToolResponseCaptures? captures = null,
+    RuntimeReferenceRegistry? references = null,
+    IRuntimeWorkerAssignmentStore? assignments = null) : IToolGovernanceAuditReader
 {
     public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
     {
@@ -52,7 +55,61 @@ public sealed class ToolGovernanceAuditReader(
                 return comparison with { Parts = permitted, Partial = true };
             }
         }
-        return comparison;
+        var disclosed = new List<ModelInputComparisonPart>();
+        foreach (var part in comparison.Parts)
+        {
+            if (part.QueryReceipt is { } receipt)
+            {
+                if (await CanReadQueryComparisonAsync(scoped, receipt, cancellationToken))
+                    disclosed.Add(part with { QueryReceipt = null });
+            }
+            else if (!WasUntrackedQuery(part))
+            {
+                disclosed.Add(part);
+            }
+        }
+        return comparison with { Parts = disclosed, Partial = comparison.Partial || disclosed.Count != comparison.Parts.Count };
+    }
+
+    private async Task<bool> CanReadQueryComparisonAsync(ToolGovernanceAuditQuery query, ModelInputQueryReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        if (references is null || assignments is null) return false;
+        var kind = query.OwnerKind == ToolExecutionOwnerKind.FlowRun ? RuntimeAssignmentTargetKind.FlowRun : RuntimeAssignmentTargetKind.RuntimeRun;
+        var principal = requestContext.Current.PrincipalId;
+        if (kind == RuntimeAssignmentTargetKind.FlowRun)
+        {
+            var run = await flowRuns.GetRunExactAsync(query.ScopeRef, query.RunId, cancellationToken);
+            if (run?.Value is not { } flow || flow.Scope.PrincipalId != principal || flow.Status == FlowRunStatus.Cancelled
+                || (receipt.RunId != flow.Id && receipt.RunId != flow.RootFlowRunId)) return false;
+        }
+        else
+        {
+            if (receipt.RunId != query.RunId) return false;
+            var run = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
+            if (run?.Value is not { } runtime || runtime.Scope.PrincipalId != principal || runtime.Status.State == RuntimeRunState.Cancelled)
+                return false;
+        }
+        var assigned = await assignments.GetByTargetExactAsync(query.ScopeRef, kind, receipt.RunId, cancellationToken);
+        if (assigned is null || !RuntimeReferenceDelivery.CanDisclose(assigned.Value)) return false;
+        return await references.CanReadQueryCaptureAsync(new(query.ScopeRef, receipt.RunId, assigned.Value.Id, principal,
+            assigned.Value.TransientPayloads), receipt.Location, cancellationToken);
+    }
+
+    private static bool WasUntrackedQuery(ModelInputComparisonPart part)
+    {
+        if (part.ToolCallId is null) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(part.Before);
+            var result = document.RootElement;
+            return RuntimeReferenceJson.Property(result, "queryVersionUid") is not null
+                && RuntimeReferenceJson.Property(RuntimeReferenceJson.Property(result, "result"), "acquisitionUid") is not null;
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
     }
 
     private async Task<ToolResponseCapture?> ReadModelCaptureAsync(ToolGovernanceAuditQuery query, Guid modelCallId,

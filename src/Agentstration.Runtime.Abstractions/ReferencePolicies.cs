@@ -47,6 +47,7 @@ public sealed record ReferencePolicySnapshot(ResourceScopeRef Scope, string Revi
 {
     public ReferenceProcessingLimits Limits { get; init; } = new();
     public ReferenceProcessingLimits DeploymentLimits { get; init; } = new();
+    public ReferenceProcessingLimits MaximumLimits { get; init; } = new ReferenceProcessingOptions().MaximumLimits;
 
     // Private to trusted in-process callers preparing multi-document changes.
     [JsonIgnore] public IReadOnlySet<string> DescendantIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);

@@ -112,7 +112,7 @@ public sealed partial class RuntimeReferenceRegistry
         var policy = context.Policy;
         var processor = policy?.Processors.SingleOrDefault(p => p.Id == ReferencePolicyEvaluator.References);
         const ReferenceOrigin origin = ReferenceOrigin.Knowledge;
-        var enabled = policy?.IssuanceEnabled == true && processor?.Activation.Enabled == true && processor.Contexts[origin].Enabled;
+        var enabled = context.CanIssueReferences && policy?.IssuanceEnabled == true && processor?.Activation.Enabled == true && processor.Contexts[origin].Enabled;
         return await RuntimeReferenceJson.MapStringsAsync(result.Result, tool.OutputSchema, async (text, _, pointer, token) =>
         {
             var matches = reads.Where(read => read.JsonPointer == pointer).ToArray();

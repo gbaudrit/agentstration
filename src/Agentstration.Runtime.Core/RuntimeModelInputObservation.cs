@@ -72,6 +72,12 @@ public sealed class RuntimeModelInputObservation(RuntimeExecutionOptions options
         matches.Add(new(path, ruleId, alias));
     }
 
+    internal void RequireQueryReceipt(int messageIndex, int contentIndex, ModelInputQueryReceipt receipt)
+    {
+        var key = (messageIndex, contentIndex);
+        if (entries.TryGetValue(key, out var entry)) entries[key] = entry with { QueryReceipt = receipt };
+    }
+
     public void Exclude(int messageIndex, int contentIndex)
     {
         entries.Remove((messageIndex, contentIndex));

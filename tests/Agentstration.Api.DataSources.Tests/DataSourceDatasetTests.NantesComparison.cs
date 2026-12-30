@@ -20,6 +20,7 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.AI;
@@ -161,6 +162,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(modelInputComparison);
         var compared = modelInputComparison.Parts.Single();
         Assert.IsNotNull(compared.ToolCallId);
+        Assert.IsNull(compared.QueryReceipt);
         Assert.Contains("https://example.test/tram", compared.Before);
         Assert.DoesNotContain("https://example.test/", compared.Sent);
         Assert.DoesNotContain("materializedPageEvidence", compared.Before);
@@ -199,6 +201,13 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(Owner, acquisition.Scope.AccessScopeRef);
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
+
+        await services.GetRequiredService<RuntimeReferenceRegistry>().DeleteAsync(cold.ExecutionScopeRef, cold.Id, ct);
+        var withoutReceipt = await client.GetFromJsonAsync<ModelInputComparison>(
+            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
+        Assert.IsNotNull(withoutReceipt);
+        Assert.IsTrue(withoutReceipt.Partial);
+        Assert.IsEmpty(withoutReceipt.Parts);
 
         async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
         {

@@ -65,6 +65,27 @@ public sealed class ReferencePolicyTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void WorkspaceInheritsEffectiveTenantProcessorWhenAnInstanceRequirementChanges(bool disableProcessor)
+    {
+        var tenant = new ReferencePolicyLayer
+        {
+            Processors = disableProcessor ? [new("references", false)] :
+                [new("references", Contexts: new Dictionary<ReferenceOrigin, bool> { [ReferenceOrigin.ToolResults] = false })]
+        };
+        var instance = new ReferencePolicyLayer
+        {
+            Policies = [new("builtin.url", Contexts: new Dictionary<ReferenceOrigin, bool> { [ReferenceOrigin.ToolResults] = true })]
+        };
+
+        Assert.IsEmpty(ReferenceMatcher.Match(Url, Resolve(new(), tenant), ReferenceOrigin.ToolResults));
+        Assert.AreEqual("builtin.url", ReferenceMatcher.Match(Url, Resolve(instance, tenant), ReferenceOrigin.ToolResults,
+            binding: ReferencePresentation.Value).Single().RuleId);
+        Assert.IsEmpty(ReferenceMatcher.Match(Url, Resolve(new(), tenant), ReferenceOrigin.ToolResults));
+    }
+
+    [TestMethod]
     public void ImmutableIdentitiesRetirePermanentlyAndCannotShadowAnotherScope()
     {
         var catalog = Resolve(new(), workspace: new() { Rules = [Custom], Policies = [new(Custom.Id, false)] });
@@ -137,6 +158,11 @@ public sealed class ReferencePolicyTests
             simulator.Simulate(workspace, new(Workspace, input, ReferenceOrigin.ToolResults, RuleId: "builtin.url"), ct)).Code);
         Assert.AreEqual("instance_only", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(workspace, instance.Local)).Code);
         Assert.AreEqual(256, configured.Validate(instance, new()).Limits.MaximumInputLength);
+        var maximum = instance.MaximumLimits.MaximumInputLength;
+        Assert.AreEqual("invalid_limits", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(instance, new()
+        {
+            LimitOverrides = new Dictionary<ReferenceProcessingLimit, int> { [ReferenceProcessingLimit.MaximumInputLength] = maximum + 1 }
+        })).Code);
     }
 
     [TestMethod]

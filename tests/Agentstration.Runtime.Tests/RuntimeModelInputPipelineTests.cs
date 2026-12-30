@@ -84,6 +84,27 @@ public sealed class RuntimeModelInputPipelineTests
     }
 
     [TestMethod]
+    public async Task RequiredInputRuleStopsDispatchWhenReferencesAreIncompatibleWithTheOutputContract()
+    {
+        var scope = ResourceScopeRef.Instance;
+        const string url = "https://example.test/record";
+        var policy = new ReferencePolicyEvaluator().Resolve(scope, "required", new()
+        {
+            Policies = [new("builtin.url", Contexts: new Dictionary<ReferenceOrigin, bool> { [ReferenceOrigin.UserMessages] = true })]
+        }, []);
+        var context = CreateContext() with { Scope = scope, Policy = policy };
+        var input = new RuntimeModelInput([new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(url)])], []);
+        var processor = new RuntimeReferenceInputProcessor(null!);
+        var failure = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(async () =>
+            await processor.ProcessAsync(input, context, TestContext.CancellationToken));
+        Assert.AreEqual("required_reference_unavailable", failure.Code);
+
+        var suspended = await processor.ProcessAsync(input, context with { Policy = policy with { IssuanceEnabled = false } },
+            TestContext.CancellationToken);
+        Assert.AreEqual(url, ((RuntimeGovernedModelText)suspended.Messages.Single().Contents.Single()).Text);
+    }
+
+    [TestMethod]
     public async Task EmptyPipelinePreservesInput()
     {
         var input = new RuntimeModelInput([], []);

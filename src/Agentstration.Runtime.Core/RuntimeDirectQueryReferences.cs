@@ -74,35 +74,58 @@ public sealed partial class RuntimeReferenceRegistry
         catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
     }
 
-    internal async Task<(JsonElement Result, bool CanCompare)?> TryQualifyQueryAsync(RuntimeModelInputContext context,
+    public async Task<bool> CanReadQueryCaptureAsync(RuntimeReferenceRun run, string location, CancellationToken ct)
+    {
+        try
+        {
+            var bag = await ReadBagAsync(run, ct);
+            return bag is not null && await ReadQueryAsync(run, bag, location, ct) is not null;
+        }
+        catch (RuntimeGovernedOperationException exception) when (exception.Code == "reference_unavailable")
+        {
+            return false;
+        }
+    }
+
+    internal async Task<(JsonElement Result, ModelInputQueryReceipt? Receipt)?> TryQualifyQueryAsync(RuntimeModelInputContext context,
         RuntimeExecutionToolMaterial tool, RuntimeGovernedModelToolResult result, int messageIndex, int contentIndex, CancellationToken ct)
     {
         var body = RuntimeReferenceJson.Property(result.Result, "result");
         if (RuntimeReferenceJson.Property(RuntimeReferenceJson.Property(body, "page"), "documents")
             is not { ValueKind: JsonValueKind.Array } documentsInResult) return null;
         // A look-alike envelope has no document authority. Do not feed its cursors or IDs to the ordinary matcher.
-        (JsonElement Result, bool CanCompare)? unchanged = RuntimeReferenceJson.Property(body, "acquisitionUid") is not null &&
-            RuntimeReferenceJson.Property(result.Result, "queryVersionUid") is not null ? (result.Result, false) : null;
-        if (context.ReferenceRun is not { } run) return unchanged;
+        (JsonElement Result, ModelInputQueryReceipt? Receipt)? unchanged = RuntimeReferenceJson.Property(body, "acquisitionUid") is not null &&
+            RuntimeReferenceJson.Property(result.Result, "queryVersionUid") is not null ? (result.Result, null) : null;
+        const ReferenceOrigin origin = ReferenceOrigin.ToolResults;
+        var policy = context.Policy;
+        var enabled = policy?.IssuanceEnabled == true && policy.Processors.Any(processor =>
+            processor.Id == ReferencePolicyEvaluator.References && processor.Activation.Enabled && processor.Contexts[origin].Enabled);
+        var required = enabled && policy!.Rules.Any(rule =>
+            rule.Activation.Enabled && rule.Contexts[origin].Enabled && (rule.Activation.Locked || rule.Contexts[origin].Locked));
+        bool canIssue = enabled && context.CanIssueReferences && context.ReferenceRun is not null;
+        (JsonElement Result, ModelInputQueryReceipt? Receipt)? WithoutReceipt()
+        {
+            if (unchanged is not null && required && documentsInResult.GetArrayLength() > 0) throw Unavailable();
+            return unchanged;
+        }
+        if (context.ReferenceRun is not { } run) return WithoutReceipt();
         var bag = await ReadBagAsync(run, ct);
-        if (bag is null) return unchanged;
+        if (bag is null) return WithoutReceipt();
         var callId = RuntimeToolCallIdentity.FromModelCallId(result.CallId);
         var location = RuntimeDocumentReadCapture.Location(context.Agent, tool, context.StepExecutionId, callId, result.Result);
         if (!HasReceipt(location))
         {
             // A resumed sequential step has a new execution ID. Only a completed call from its
             // durable batch can identify the old step, and its result still has to match the receipt.
-            if (context.ResumedQueryStep?.Invoke(tool, result.CallId) is not { } originalStep) return unchanged;
+            if (context.ResumedQueryStep?.Invoke(tool, result.CallId) is not { } originalStep) return WithoutReceipt();
             location = RuntimeDocumentReadCapture.Location(context.Agent, tool, originalStep, callId, result.Result);
-            if (!HasReceipt(location)) return unchanged;
+            if (!HasReceipt(location)) return WithoutReceipt();
         }
         var current = await ReadQueryAsync(run, bag, location, ct);
         if (current is null || !JsonElement.DeepEquals(current.Documents, documentsInResult))
             throw Unavailable();
-        if (context.Policy is not { IssuanceEnabled: true } policy ||
-            !policy.Processors.Any(processor => processor.Id == ReferencePolicyEvaluator.References &&
-                processor.Activation.Enabled && processor.Contexts[ReferenceOrigin.ToolResults].Enabled))
-            return (result.Result, true);
+        var receipt = new ModelInputQueryReceipt(run.RootRunId, location);
+        if (!canIssue && !required) return (result.Result, receipt);
 
         var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var index = 0; index < documentsInResult.GetArrayLength(); index++)
@@ -120,10 +143,13 @@ public sealed partial class RuntimeReferenceRegistry
                 IReadOnlyList<ReferenceMatch> matches;
                 try
                 {
-                    matches = ReferenceMatcher.Match(text, policy, ReferenceOrigin.ToolResults, Presentation(field),
-                        Presentation(hints.Binding), format: RuntimeReferenceJson.ReadString(schema, "format"), cancellationToken: token);
+                    matches = ReferenceMatcher.Analyze(text, policy!, origin, Presentation(field),
+                        canIssue ? Presentation(hints.Binding) : ReferencePresentation.Value,
+                        RuntimeReferenceJson.ReadString(schema, "format"), null, context.ReferenceBudget, token);
                 }
                 catch (ReferencePolicyException) { throw Unavailable(); }
+                if (!canIssue && matches.Count != 0) throw RuntimeReferenceInputProcessor.RequiredReferenceUnavailable();
+                if (!canIssue) return ValueTask.FromResult(text);
                 foreach (var match in matches)
                 {
                     if (fields.Count == 64) throw Capacity();
@@ -142,7 +168,7 @@ public sealed partial class RuntimeReferenceRegistry
             if (fields.Count == 0) continue;
             var grant = new GrantedDocument(index, document.GetProperty("id").GetString()!,
                 document.GetProperty("revision").GetString()!, Digest(content), fields.Select(f => f.Field).ToArray());
-            var handle = (await RegisterCoreAsync(run, [new(QueryDocument, location, JsonSerializer.Serialize(grant))], ct, policy.Limits))[0];
+            var handle = (await RegisterCoreAsync(run, [new(QueryDocument, location, JsonSerializer.Serialize(grant))], ct, policy!.Limits))[0];
             var alias = handle[4..^2];
             foreach (var group in fields.GroupBy(field => field.Field.Path, StringComparer.Ordinal))
             {
@@ -160,9 +186,10 @@ public sealed partial class RuntimeReferenceRegistry
                 replacements.Add(prefix + group.Key, text.Append(RuntimeReferenceStream.EscapeLiteral(raw[position..])).ToString());
             }
         }
+        if (replacements.Count == 0) return (result.Result, receipt);
         var transformed = await RuntimeReferenceJson.MapStringsAsync(result.Result, null,
             (text, _, path, _) => ValueTask.FromResult(replacements.GetValueOrDefault(path, text)), ct);
-        return (transformed, true);
+        return (transformed, receipt);
 
         bool HasReceipt(string at) => bag.Entries.Any(e => e.Value.Location == at && e.Value.Origin == QueryRead);
     }

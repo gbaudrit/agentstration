@@ -81,13 +81,18 @@ public sealed class RootFlowSubmissionTests
     {
         var selection = withOverrides ? new ModelInputOverrides { DisabledRules = ["builtin.url"] } : null;
         await using var fixture = await Fixture.CreateAsync(overrideAdmission: new ApprovingOverrideAdmission());
-        var command = Command("compare", JsonSerializer.SerializeToElement(new { })) with { ModelInputOverrides = selection };
+        var command = Command("compare", JsonSerializer.SerializeToElement(new { })) with
+        {
+            ModelInputOverrides = selection,
+            PersistModelInputBeforeReplacement = withOverrides
+        };
         fixture.Execution.OnConfirmedAsync = async (request, token) =>
         {
             var runId = request.Metadata[RootFlowSubmissionService.RootRunIdMetadata];
             var metadata = new Dictionary<string, string>(request.Metadata)
             {
-                ["flowInvocation.modelInputOverrides"] = JsonSerializer.Serialize(new ModelInputOverrides { DisabledRules = ["builtin.uuid"] })
+                ["flowInvocation.modelInputOverrides"] = JsonSerializer.Serialize(new ModelInputOverrides { DisabledRules = ["builtin.uuid"] }),
+                ["flowInvocation.persistModelInputBeforeReplacement"] = (!withOverrides).ToString()
             };
             await fixture.Submissions.EnsureQueuedRunAsync(request with { Metadata = metadata }, runId,
                 request.Inputs[0].Structured!.Value, token);
@@ -96,6 +101,7 @@ public sealed class RootFlowSubmissionTests
         await fixture.Submissions.SubmitAsync(command, default);
         Assert.HasCount(2, fixture.Runs.Requests);
         Assert.IsTrue(fixture.Runs.Requests.All(request => request.ModelInputOverrides == selection));
+        Assert.IsTrue(fixture.Runs.Requests.All(request => request.PersistModelInputBeforeReplacement == withOverrides));
     }
 
     [TestMethod]

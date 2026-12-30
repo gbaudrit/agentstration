@@ -20,16 +20,20 @@ public sealed partial class RuntimeWorkerExecutionService
             var material = await ResolveAssignedMaterialAsync(proof, assignment, token);
             if (material.TenantId != tenantId)
                 throw NotOwned();
-            var effective = await policies.ReadAsync(assignment.ExecutionScopeRef, token);
+            var flow = material as RuntimeRootFlowExecutionMaterial;
+            var options = material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution : FlowModelOptions(flow);
+            var effective = (await RuntimeModelInputPipeline.ReadEffectivePolicyAsync(policies,
+                material.LogicalScopeRef ?? assignment.ExecutionScopeRef, options.ModelInputOverrides, token))!;
             var processor = effective.Processors.Single(value => value.Id == ReferencePolicyEvaluator.References);
+            // The private request has origins but no rule provenance. If a rule is excluded,
+            // only the governed model pipeline can attest that a value qualifies under the remaining rules.
             if (!effective.IssuanceEnabled || !processor.Activation.Enabled
+                || effective.Rules.Any(rule => rule.Activation.Reason == "run_override")
                 || values.Any(value => !Enum.TryParse<ReferenceOrigin>(value.Origin, out var origin)
                     || !processor.Contexts.TryGetValue(origin, out var decision) || !decision.Enabled))
                 throw new RuntimeGovernedOperationException("reference_issuance_disabled", "Reference issuance is disabled for this input.");
 
-            var rootRun = (material as RuntimeRootFlowExecutionMaterial)?.RootFlowRunId ?? material.RunId;
-            var bag = new RuntimeReferenceRun(assignment.ExecutionScopeRef, rootRun, assignment.Id,
-                material.PrincipalId, assignment.TransientPayloads);
+            var bag = RuntimeReferenceRun.Authorized(assignment, material);
             await AuthorizeSideEffectAsync(proof, token);
             var handles = await registry.RegisterAsync(bag, values, token, effective.Limits);
             await AuthorizeSideEffectAsync(proof, token);

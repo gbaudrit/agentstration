@@ -55,13 +55,8 @@ public sealed class RuntimeModelInputPipeline
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var policy = policies == null ? null : await policies.ReadAsync(context.Scope, cancellationToken);
-        if (context.Overrides is { HasExclusions: true } overrides)
-        {
-            if (policy is null)
-                throw new RuntimeGovernedOperationException("model_input_override_invalid", "The current processor policy is unavailable.");
-            policy = ModelInputOverridePolicy.Apply(policy, overrides);
-        }
+        var policy = await ReadEffectivePolicyAsync(policies, context.Scope, context.Overrides, cancellationToken)
+            ?? context.Policy;
         var order = policy?.Processors.ToDictionary(p => p.Id, StringComparer.Ordinal);
         if (policy != null) context = context with { Policy = policy };
         foreach (var processor in processors.OrderBy(p => order?.GetValueOrDefault(p.Id)?.Order ?? p.Order)
@@ -75,5 +70,15 @@ public sealed class RuntimeModelInputPipeline
         }
 
         return input;
+    }
+
+    internal static async Task<ReferencePolicySnapshot?> ReadEffectivePolicyAsync(IRuntimeReferencePolicies? policies,
+        ResourceScopeRef scope, ModelInputOverrides? overrides, CancellationToken cancellationToken)
+    {
+        var policy = policies is null ? null : await policies.ReadAsync(scope, cancellationToken);
+        if (overrides is not { HasExclusions: true }) return policy;
+        if (policy is null)
+            throw new RuntimeGovernedOperationException("model_input_override_invalid", "The current processor policy is unavailable.");
+        return ModelInputOverridePolicy.Apply(policy, overrides);
     }
 }

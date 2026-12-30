@@ -105,6 +105,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(2, live.Reads);
         Assert.AreEqual(text, model.Inputs[1]);
         Assert.AreEqual(link, await Reader(principal).ReadAsync(aliases[0], true, default));
+        await fixture.Service.RequestCancellationAsync(Workspace, assignment.Id, default);
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, await Reader(principal).ReadAsync(aliases[0], true, default));
         var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
         var calls = events.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
         Assert.HasCount(2, calls);

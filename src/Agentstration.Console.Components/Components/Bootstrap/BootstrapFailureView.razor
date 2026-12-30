@@ -5,7 +5,7 @@
     <UiIcon Name="alert-triangle" />
     <div>
         <strong>@Localizer["FailureTitle"]@if (!string.IsNullOrWhiteSpace(ResourceTitle)) { <span> — @ResourceTitle</span> }</strong>
-        <p>@Localizer[Failure is null ? "FailureLegacy" : DescriptionKey]</p>
+        <p>@Description</p>
         @if (Failure is not null)
         {
             <dl><dt>@Localizer["FailureCode"]</dt><dd><code>@Failure.Code</code></dd><dt>@Localizer["DiagnosticId"]</dt><dd><code>@Failure.DiagnosticId</code></dd></dl>
@@ -16,6 +16,16 @@
 @code {
     [Parameter] public string? ResourceTitle { get; set; }
     [Parameter] public BootstrapFailure? Failure { get; set; }
+    private string Description
+    {
+        get
+        {
+            if (Failure is null) return Localizer["FailureLegacy"];
+            var description = Localizer[DescriptionKey];
+            return description.ResourceNotFound ? Localizer["Failure_" + Category] : description;
+        }
+    }
+
     private string DescriptionKey => Failure?.Code switch
     {
         "bootstrap_discovery_actor_required" => "FailureDiscoveryActorRequired",

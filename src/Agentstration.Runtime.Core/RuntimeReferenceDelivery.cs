@@ -23,9 +23,12 @@ public interface IRuntimeReferenceReadTransport
 
 /// <summary>Renders ordinary references into a recipient-specific response copy.</summary>
 public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, IRuntimeWorkerAssignmentStore assignments,
-    IRuntimeReferenceReadTransport? transport = null)
+    IRuntimeReferenceReadTransport? transport = null, IRuntimeRunStore? runs = null)
 {
     public const string UnavailableValue = "[unavailable]";
+
+    public static bool CanDisclose(RuntimeWorkerAssignment assignment) =>
+        assignment.CancellationRequestedAt is null && assignment.State != RuntimeAssignmentState.Cancelled;
 
     public static bool MayContainMarker(string serialized) => serialized.Contains("[[", StringComparison.Ordinal)
         || serialized.Contains("\\u005B", StringComparison.OrdinalIgnoreCase);
@@ -40,17 +43,23 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         async Task<string?> ResolveAsync(string alias, bool document, CancellationToken cancellationToken)
         {
             if (issuer != recipient) return null;
-            await authorizeRead(cancellationToken);
-            if (transport?.IsConfigured == true)
-            {
-                var handle = document ? $"[[d:{alias}]]" : $"[[v:{alias}]]";
-                var response = await transport.ResolveAsync(scope, targetKind, rootRunId, recipient, [handle], cancellationToken);
-                return response is [var value] ? value : null;
-            }
-            var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
-            if (stored is null) return null;
             try
             {
+                await authorizeRead(cancellationToken);
+                if (transport?.IsConfigured == true)
+                {
+                    var handle = document ? $"[[d:{alias}]]" : $"[[v:{alias}]]";
+                    var response = await transport.ResolveAsync(scope, targetKind, rootRunId, recipient, [handle], cancellationToken);
+                    return response is [var value] ? value : null;
+                }
+                var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
+                if (stored is null || !CanDisclose(stored.Value)) return null;
+                if (targetKind == RuntimeAssignmentTargetKind.RuntimeRun && runs is not null)
+                {
+                    var current = await runs.GetExactAsync(scope, rootRunId, cancellationToken);
+                    if (current?.Value is not { } target || target.Scope.PrincipalId != recipient ||
+                        target.Status.State == RuntimeRunState.Cancelled) return null;
+                }
                 var run = new RuntimeReferenceRun(scope, rootRunId, stored.Value.Id, issuer, stored.Value.TransientPayloads);
                 return document
                     ? await registry.ResolveDocumentAsync(run, alias, recipient, null, cancellationToken)
@@ -104,16 +113,24 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
 
         async Task<string?> NextAsync(string handle, CancellationToken ct)
         {
-            await authorizeRead(ct);
+            var authorized = true;
+            try { await authorizeRead(ct); }
+            catch (RuntimeGovernedOperationException failure) when (failure.Code == "reference_unavailable")
+            {
+                authorized = false;
+            }
             if (index == values.Count)
             {
                 if (!batches!.MoveNext()) throw Unavailable();
-                values = await transport!.ResolveAsync(scope, targetKind, rootRunId, recipient, batches.Current, ct);
+                values = authorized
+                    ? await transport!.ResolveAsync(scope, targetKind, rootRunId, recipient, batches.Current, ct)
+                    : new string?[batches.Current.Length];
                 if (values.Count != batches.Current.Length) throw Unavailable();
                 index = 0;
             }
             if (batches!.Current[index] != handle) throw Unavailable();
-            return values[index++];
+            var value = values[index++];
+            return authorized ? value : null;
         }
 
         static RuntimeGovernedOperationException Unavailable() =>

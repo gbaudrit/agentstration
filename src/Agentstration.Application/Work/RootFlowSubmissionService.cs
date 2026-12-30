@@ -126,7 +126,7 @@ public sealed class RootFlowSubmissionService(
 
     internal const string ModelInputOverridesMetadata = "flowInvocation.modelInputOverrides";
 
-    private const string PersistModelInputBeforeReplacementMetadata = "flowInvocation.persistModelInputBeforeReplacement";
+    internal const string PersistModelInputBeforeReplacementMetadata = "flowInvocation.persistModelInputBeforeReplacement";
 
     private static bool ReadBeforeReplacementRetention(IReadOnlyDictionary<string, string> metadata) =>
         bool.TryParse(metadata.GetValueOrDefault(PersistModelInputBeforeReplacementMetadata), out var retain) && retain;
@@ -233,10 +233,6 @@ public sealed class RootFlowSubmissionService(
         metadata.Remove(PersistModelPromptMetadata);
         if (command.PersistModelPrompt)
             metadata[PersistModelPromptMetadata] = bool.TrueString;
-        metadata.Remove(PersistModelInputBeforeReplacementMetadata);
-        if (command.PersistModelInputBeforeReplacement)
-            metadata[PersistModelInputBeforeReplacementMetadata] = bool.TrueString;
-        metadata[RootRunIdMetadata] = runId;
         metadata[OriginMetadata] = command.Origin.ToString();
         metadata[TriggerMetadata] = command.Trigger.ToString();
         metadata[CallerMetadata] = command.CallerId;
@@ -265,6 +261,8 @@ public sealed class RootFlowSubmissionService(
             RootToolInvocationOwner = command.ToolInvocationOwner,
             RootToolExecutionDeadline = command.ToolExecutionDeadline,
             ModelInputOverrides = command.ModelInputOverrides,
+            AdmittedRootFlowRunId = runId,
+            PersistModelInputBeforeReplacement = command.PersistModelInputBeforeReplacement,
             VerifiedOrigin = verified
         };
 
@@ -290,6 +288,8 @@ public sealed class RootFlowSubmissionService(
     {
         var scope = request.ExecutionScope
             ?? throw new WorkValidationException("work_execution_scope_required", "Work execution requires a durable exact scope.");
+        if (request.AdmittedRootFlowRunId is not { } admitted || admitted != rootRunId)
+            throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no admitted root Flow target.");
         var flow = request.Flow
             ?? throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no root Flow target.");
         var origin = Enum.TryParse<FlowInvocationOrigin>(request.Metadata.GetValueOrDefault(OriginMetadata), out var parsedOrigin)
@@ -324,7 +324,7 @@ public sealed class RootFlowSubmissionService(
             PersistToolResponses = ReadToolResponseRetention(request.Metadata),
             PersistModelPrompt = ReadModelPromptRetention(request.Metadata),
             ModelInputOverrides = request.ModelInputOverrides,
-            PersistModelInputBeforeReplacement = ReadBeforeReplacementRetention(request.Metadata)
+            PersistModelInputBeforeReplacement = request.PersistModelInputBeforeReplacement
         }, cancellationToken);
     }
 

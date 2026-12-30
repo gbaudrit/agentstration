@@ -65,6 +65,18 @@ public sealed record ReferenceProcessingOptions
 {
     public const string SectionName = "Agentstration:RuntimeProcessors:References";
     public ReferenceProcessingLimits Limits { get; init; } = new();
+    public ReferenceProcessingLimits MaximumLimits { get; init; } = new()
+    {
+        MaximumInputLength = 4 * 1024 * 1024,
+        MaximumMatches = 4096,
+        MaximumEntriesPerRun = 8192,
+        MaximumValueBytes = 256 * 1024,
+        MaximumStoredValueBytesPerRun = 16 * 1024 * 1024,
+        MaximumSimulationLeaves = 8192,
+        RegexTimeoutMilliseconds = 500,
+        MatchTimeoutMilliseconds = 5000,
+        SimulationTimeoutMilliseconds = 10000
+    };
     public int MaximumTransientRuns { get; init; } = 256;
     public long MaximumTransientBytes { get; init; } = 64 * 1024 * 1024;
     public TimeSpan DurableLifetime { get; init; } = TimeSpan.FromDays(2);
@@ -72,7 +84,10 @@ public sealed record ReferenceProcessingOptions
 
     public void Validate()
     {
-        if (Enum.GetValues<ReferenceProcessingLimit>().Any(key => !ReferenceProcessingLimits.IsValid(key, Limits.Get(key))) ||
+        if (Limits is null || MaximumLimits is null ||
+            Enum.GetValues<ReferenceProcessingLimit>().Any(key =>
+                !ReferenceProcessingLimits.IsValid(key, MaximumLimits.Get(key)) ||
+                !ReferenceProcessingLimits.IsValid(key, Limits.Get(key)) || Limits.Get(key) > MaximumLimits.Get(key)) ||
             MaximumTransientRuns <= 0 || MaximumTransientBytes <= 0 ||
             DurableLifetime <= TimeSpan.Zero || TransientLifetime <= TimeSpan.Zero ||
             DurableLifetime > DateTimeOffset.UtcNow - DateTimeOffset.MinValue ||

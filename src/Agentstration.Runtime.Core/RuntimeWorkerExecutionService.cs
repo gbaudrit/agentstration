@@ -276,10 +276,10 @@ public sealed partial class RuntimeWorkerExecutionService(
                 Comparison = comparison,
                 Overrides = options.ModelInputOverrides,
                 ReferenceRun = flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
-                    && (agent.OutputSchema is null && agent.OutputContract is null
-                        || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true))
                     ? RuntimeReferenceRun.Authorized(assignment, material)
                     : null,
+                CanIssueReferences = (agent.OutputSchema is null && agent.OutputContract is null)
+                    || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true),
                 ResumedQueryStep = assignment.DeferredBatch is { PreparationKey: null, Next: null }
                     ? (tool, callId) => ResolveDeferredQueryStep(assignment, turn, tool, callId) : null,
                 UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs

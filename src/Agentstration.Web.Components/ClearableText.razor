@@ -25,6 +25,7 @@
     [Parameter] public bool Multiline { get; set; }
     /// <summary>Keeps multiline edits in the browser for callers that read the value through <see cref="Element"/>.</summary>
     [Parameter] public bool BrowserManaged { get; set; }
+    [Parameter] public EventCallback OnBrowserValueCleared { get; set; }
     [Parameter] public bool AllowClear { get; set; } = true;
     [Parameter] public bool UpdateOnInput { get; set; } = true;
     [Parameter] public string Type { get; set; } = "text";
@@ -73,6 +74,7 @@
         {
             browserValueVersion++;
             focusAfterClear = true;
+            await OnBrowserValueCleared.InvokeAsync();
             return;
         }
         await control.FocusAsync();

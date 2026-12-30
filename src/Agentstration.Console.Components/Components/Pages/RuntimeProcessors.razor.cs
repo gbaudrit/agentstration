@@ -31,6 +31,8 @@ public partial class RuntimeProcessors
     private string id = "", name = "", pattern = "", testId = "";
     private ClearableText? sampleInput;
     private int sampleVersion;
+    private int resultVersion;
+    private DotNetObjectReference<RuntimeProcessors>? sampleObserver;
     private int priority;
     private ReferenceOrigin origin = ReferenceOrigin.ToolResults;
     private ReferencePresentation fieldPresentation, binding;
@@ -315,7 +317,8 @@ public partial class RuntimeProcessors
         dirty = true;
     }
 
-    private bool LimitsValid => local.LimitOverrides.All(pair => ReferenceProcessingLimits.IsValid(pair.Key, pair.Value));
+    private bool LimitsValid => snapshot is { } policy && local.LimitOverrides.All(pair =>
+        ReferenceProcessingLimits.IsValid(pair.Key, pair.Value) && pair.Value <= policy.MaximumLimits.Get(pair.Key));
 
     private Task SaveAsync() => SubmitAsync(local);
 
@@ -344,7 +347,19 @@ public partial class RuntimeProcessors
 
     private bool IsEffectiveTest => testId is "" or SelectionKey or EffectiveRuleKey;
 
-    private void ClearResult() => result = null;
+    private void ClearResult()
+    {
+        resultVersion++;
+        result = null;
+    }
+
+    [JSInvokable]
+    public Task InvalidateSimulationAsync(int version) => InvokeAsync(() =>
+    {
+        if (version != resultVersion) return;
+        ClearResult();
+        StateHasChanged();
+    });
 
     private void OpenTest()
     {
@@ -372,9 +387,10 @@ public partial class RuntimeProcessors
     {
         ClearResult();
         var route = RuleId;
-        var sample = await ReadSampleAsync(ct);
+        var version = resultVersion;
+        var sample = await ReadSampleAsync(version, ct);
         ct.ThrowIfCancellationRequested();
-        if (RuleId != route) return;
+        if (RuleId != route || version != resultVersion) return;
         if (sample is null) { notice = "Limit"; return; }
         if (string.IsNullOrWhiteSpace(sample)) { notice = "EmptyInput"; return; }
         var request = new ReferenceSimulationRequest(snapshot!.Scope, sample, origin, json,
@@ -389,21 +405,21 @@ public partial class RuntimeProcessors
         };
         var report = await Client.SimulateAsync(request, ct);
         ct.ThrowIfCancellationRequested();
-        if (RuleId != route) return;
+        if (RuleId != route || version != resultVersion) return;
         if (report.Revision != snapshot.Revision) { notice = "Conflict"; return; }
         result = report;
     });
 
     internal sealed record SampleTransfer(IJSStreamReference? Content);
 
-    private async Task<string?> ReadSampleAsync(CancellationToken ct)
+    private async Task<string?> ReadSampleAsync(int version, CancellationToken ct)
     {
         var maximumLength = snapshot!.Limits.MaximumInputLength;
         var maxBytes = maximumLength * 3L;
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ct,
             "./_content/Agentstration.Console.Components/reference-simulation.js");
         var transfer = await module.InvokeAsync<SampleTransfer?>("readReferenceSample", ct,
-            sampleInput!.Element, maximumLength);
+            sampleInput!.Element, maximumLength, sampleObserver ??= DotNetObjectReference.Create(this), version);
         if (transfer is null) return null;
         await using var sample = transfer.Content;
         if (sample is null || sample.Length == 0) return string.Empty;
@@ -434,6 +450,7 @@ public partial class RuntimeProcessors
     public void Dispose()
     {
         Context.Changed -= Changed;
+        sampleObserver?.Dispose();
         GC.SuppressFinalize(this);
         lifetime.Cancel();
         lifetime.Dispose();

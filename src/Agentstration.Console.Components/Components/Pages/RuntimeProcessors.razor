@@ -162,7 +162,7 @@ else
                     var editable = policy.Scope == ResourceScopeRef.Instance && MayWrite;
                     var value = editable ? GetLocalLimit(key) : policy.Limits.Get(key);
                     <FormField Label="@T($"Limit.{key}")">
-                        <ClearableNumber TValue="int?" min="1" max="@(int.MaxValue - 1)" disabled="@(busy || !editable)"
+                        <ClearableNumber TValue="int?" min="1" max="@policy.MaximumLimits.Get(key)" disabled="@(busy || !editable)"
                                          Value="@value" ValueExpression="@(() => value)" ValueChanged="value => SetLocalLimit(key, value)"
                                          placeholder="@policy.DeploymentLimits.Get(key).ToString(System.Globalization.CultureInfo.CurrentCulture)" data-limit="@key" />
                     </FormField>
@@ -308,7 +308,7 @@ else
             else { <strong>@T("Hypothetical")</strong> }
             <FormGrid>
                 <FormField Label="@T("Before")">
-                    <ClearableText @key="sampleVersion" @ref="sampleInput" Multiline BrowserManaged rows="7" spellcheck="false" />
+                    <ClearableText @key="sampleVersion" @ref="sampleInput" Multiline BrowserManaged OnBrowserValueCleared="ClearResult" rows="7" spellcheck="false" />
                 </FormField>
                 <FormField Label="@T("After")">
                     <ClearableText Multiline ReadOnly rows="7" Value="@result?.Output" />

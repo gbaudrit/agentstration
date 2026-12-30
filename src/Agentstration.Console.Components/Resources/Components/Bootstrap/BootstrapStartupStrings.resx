@@ -254,4 +254,5 @@
   <data name="Diagnostic.bootstrap_reference_rule_unknown" xml:space="preserve"><value>The referenced rule is unavailable at the selected scope.</value></data>
   <data name="Diagnostic.bootstrap_reference_target_invalid" xml:space="preserve"><value>The selected reference policy scope is unavailable.</value></data>
   <data name="Diagnostic.bootstrap_reference_revision_changed" xml:space="preserve"><value>The reference policy changed during application. Preview it again.</value></data>
+  <data name="Diagnostic.bootstrap_reference_kind_invalid" xml:space="preserve"><value>The referenced resource kind is incompatible with this field.</value></data>
 </root>

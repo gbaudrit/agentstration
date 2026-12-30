@@ -101,7 +101,7 @@ public sealed class LocalWorkExecutionWorker(
             Guid.NewGuid(), execution.Request.WorkspaceId, execution.Request.WorkItemId, execution.Accepted.ExecutionId,
             timeProvider.GetUtcNow(), selectedAgent)
         { ExecutionScopeRef = execution.Request.ExecutionScope!.ScopeRef }, cancellationToken);
-        var input = execution.Request.Metadata.ContainsKey(RootFlowSubmissionService.RootRunIdMetadata)
+        var input = execution.Request.AdmittedRootFlowRunId is not null
             && execution.Request.Inputs.FirstOrDefault()?.Structured is { } rootInput
                 ? rootInput
                 : JsonSerializer.SerializeToElement(new
@@ -111,7 +111,7 @@ public sealed class LocalWorkExecutionWorker(
                 });
         var scope = execution.Request.ExecutionScope!;
         FlowRun created;
-        if (execution.Request.Metadata.TryGetValue(RootFlowSubmissionService.RootRunIdMetadata, out var rootRunId))
+        if (execution.Request.AdmittedRootFlowRunId is { } rootRunId)
         {
             var ensured = await rootFlows.EnsureQueuedRunAsync(execution.Request, rootRunId, input, cancellationToken);
             created = ensured.Run;

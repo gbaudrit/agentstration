@@ -19,6 +19,8 @@ public sealed record WorkExecutionRequest(
     public ToolInvocationOwner? RootToolInvocationOwner { get; init; }
     public DateTimeOffset? RootToolExecutionDeadline { get; init; }
     public ModelInputOverrides? ModelInputOverrides { get; init; }
+    public string? AdmittedRootFlowRunId { get; init; }
+    public bool PersistModelInputBeforeReplacement { get; init; }
     public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 

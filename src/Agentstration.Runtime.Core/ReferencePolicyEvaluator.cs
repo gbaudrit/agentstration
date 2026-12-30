@@ -18,10 +18,13 @@ public sealed partial class ReferencePolicyEvaluator
     ];
     private readonly ReferenceProcessorDefinition[] installed;
     private readonly ReferenceProcessingLimits deploymentLimits;
+    private readonly ReferenceProcessingLimits maximumLimits;
 
     public ReferencePolicyEvaluator(IEnumerable<ReferenceProcessorDefinition>? contributions = null, ReferenceProcessingOptions? options = null)
     {
-        deploymentLimits = (options ?? new()).Limits;
+        var settings = options ?? new();
+        deploymentLimits = settings.Limits;
+        maximumLimits = settings.MaximumLimits;
         installed = [new(References, 100, Origins), .. contributions ?? []];
         if (installed.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != installed.Length ||
             installed.Any(p => !IdPattern().IsMatch(p.Id) || p.Origins.Count == 0 ||
@@ -55,7 +58,8 @@ public sealed partial class ReferencePolicyEvaluator
             throw new ReferencePolicyException("scope_unavailable");
 
         var root = chain[0].Layer;
-        if (root.LimitOverrides == null || root.LimitOverrides.Any(pair => !ReferenceProcessingLimits.IsValid(pair.Key, pair.Value)))
+        if (root.LimitOverrides == null || root.LimitOverrides.Any(pair =>
+                !ReferenceProcessingLimits.IsValid(pair.Key, pair.Value) || pair.Value > maximumLimits.Get(pair.Key)))
             throw new ReferencePolicyException("invalid_limits");
         var limits = deploymentLimits.Apply(root.LimitOverrides);
 
@@ -135,6 +139,21 @@ public sealed partial class ReferencePolicyEvaluator
                 }
                 entries[^1] = (scope, current with { Contexts = allowed });
             }
+            if (parent?.Processors.Single(item => item.Id == p.Id) is { } inherited)
+            {
+                // Inherit only the decisions that survived evaluation at the parent scope.
+                for (var index = 0; index < entries.Length - 1; index++)
+                {
+                    var (owner, saved) = entries[index];
+                    if (saved is null) continue;
+                    entries[index] = (owner, saved with
+                    {
+                        Enabled = inherited.Activation.Owner == owner ? inherited.Activation.Enabled : null,
+                        Contexts = inherited.Contexts.Where(pair => pair.Value.Owner == owner)
+                            .ToDictionary(pair => pair.Key, pair => pair.Value.Enabled)
+                    });
+                }
+            }
             var order = entries.FirstOrDefault(e => e.Policy?.Order != null);
             if (before != null && order.Policy != null && order.Scope != scope && entries[^1].Policy?.Order is { } v && v != old?.Order)
                 throw new ReferencePolicyException("locked_order", p.Id, order.Scope);
@@ -170,7 +189,7 @@ public sealed partial class ReferencePolicyEvaluator
 
         return new(scope, revision, local, root.IssuanceEnabled, rules, processors)
         {
-            Ancestors = ancestors, Limits = limits, DeploymentLimits = deploymentLimits
+            Ancestors = ancestors, Limits = limits, DeploymentLimits = deploymentLimits, MaximumLimits = maximumLimits
         };
     }
 

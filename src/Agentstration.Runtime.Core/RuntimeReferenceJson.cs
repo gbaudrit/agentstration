@@ -10,7 +10,7 @@ public static class RuntimeReferenceJson
 
     public static async Task<JsonElement> MapStringsAsync(JsonElement source, JsonElement? schema,
         Func<string, JsonElement?, string, CancellationToken, ValueTask<string>> convert,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<string, bool>? protectPropertyName = null)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
@@ -29,6 +29,12 @@ public static class RuntimeReferenceJson
             switch (value.ValueKind)
             {
                 case JsonValueKind.Object:
+                    // Renaming a protected key can collide with another key and change its meaning.
+                    if (protectPropertyName is not null && value.EnumerateObject().Any(item => protectPropertyName(item.Name)))
+                    {
+                        writer.WriteStringValue(RuntimeReferenceDelivery.UnavailableValue);
+                        break;
+                    }
                     writer.WriteStartObject();
                     var properties = Property(contract, "properties");
                     foreach (var item in value.EnumerateObject())

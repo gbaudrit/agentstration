@@ -107,6 +107,7 @@ public sealed class RuntimeToolResolvedInput
                     text = text.Replace(resolved, RuntimeReferenceDelivery.UnavailableValue, StringComparison.Ordinal);
                 }
                 return ValueTask.FromResult(text);
-            }, cancellationToken);
+            }, cancellationToken, propertyName => resolvedValues.Any(
+                resolved => propertyName.Contains(resolved, StringComparison.Ordinal)));
     }
 }

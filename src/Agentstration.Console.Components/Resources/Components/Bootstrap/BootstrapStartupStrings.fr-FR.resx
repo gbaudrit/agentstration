@@ -254,4 +254,5 @@
   <data name="Diagnostic.bootstrap_reference_rule_unknown" xml:space="preserve"><value>La règle référencée est indisponible dans le périmètre sélectionné.</value></data>
   <data name="Diagnostic.bootstrap_reference_target_invalid" xml:space="preserve"><value>Le périmètre de la politique de référence sélectionné est indisponible.</value></data>
   <data name="Diagnostic.bootstrap_reference_revision_changed" xml:space="preserve"><value>La politique de référence a changé pendant l’application. Prévisualisez-la de nouveau.</value></data>
+  <data name="Diagnostic.bootstrap_reference_kind_invalid" xml:space="preserve"><value>Le type de ressource référencée est incompatible avec ce champ.</value></data>
 </root>

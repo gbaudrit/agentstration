@@ -5,7 +5,14 @@ public sealed record ModelInputChange(string Path, string RuleId, string Alias);
 
 public sealed record ModelInputComparisonPart(
     int MessageIndex, int ContentIndex, string Role, string? ToolCallId,
-    string Before, string Sent, IReadOnlyList<ModelInputChange> Changes, bool ChangedAfterReplacement = false);
+    string Before, string Sent, IReadOnlyList<ModelInputChange> Changes, bool ChangedAfterReplacement = false)
+{
+    // Stored with the capture and removed by the audit reader before returning it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputQueryReceipt? QueryReceipt { get; init; }
+}
+
+public sealed record ModelInputQueryReceipt(string RunId, string Location);
 
 public enum ModelInputCaptureLimitKind { ObservationLength, ObservedPartCount, ComparisonLength }
 

@@ -29,7 +29,8 @@ public sealed class SecretInputTests
         {
             exact = "synthetic-value",
             embedded = "prefix synthetic-value suffix",
-            unaffected = "other"
+            unaffected = "other",
+            fields = new Dictionary<string, string> { ["synthetic-value"] = "sample" }
         }))!.Value;
         Assert.IsFalse(output.GetRawText().Contains("synthetic-value", StringComparison.Ordinal));
         Assert.IsFalse(JsonSerializer.Serialize(resolved).Contains("synthetic-value", StringComparison.Ordinal));
@@ -38,5 +39,6 @@ public sealed class SecretInputTests
         Assert.AreEqual("binding", id);
         Assert.AreEqual("prefix [REDACTED] suffix", output.GetProperty("embedded").GetString());
         Assert.AreEqual("other", output.GetProperty("unaffected").GetString());
+        Assert.AreEqual("[REDACTED]", output.GetProperty("fields").GetString());
     }
 }

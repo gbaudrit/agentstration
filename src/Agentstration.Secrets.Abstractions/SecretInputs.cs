@@ -78,16 +78,26 @@ public sealed class ResolvedSecretInputs(JsonElement value, IReadOnlyDictionary<
     public override string ToString() => "[REDACTED]";
     public bool IsSensitive => values.Count != 0;
 
-    public JsonElement? Protect(JsonElement? output) => output is null ? null : !IsSensitive ? output.Value.Clone() : SecretInputs.Rewrite(output.Value, item =>
+    public JsonElement? Protect(JsonElement? output)
     {
-        if (item.ValueKind != JsonValueKind.String) return null;
-        var text = item.GetString()!;
-        foreach (var entry in values)
-            if (text == entry.Value) return SecretInputs.Marker(entry.Key);
-        foreach (var entry in values.OrderByDescending(entry => entry.Value.Length))
-            if (entry.Value.Length != 0) text = text.Replace(entry.Value, "[REDACTED]", StringComparison.Ordinal);
-        return JsonSerializer.SerializeToElement(text);
-    });
+        if (output is not { } value) return null;
+        if (!IsSensitive) return value.Clone();
+        var fragments = values.Values.Where(text => text.Length > 0).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(text => text.Length).ToArray();
+        return SecretInputs.Rewrite(value, item =>
+        {
+            if (item.ValueKind == JsonValueKind.Object && item.EnumerateObject().Any(
+                property => fragments.Any(fragment => property.Name.Contains(fragment, StringComparison.Ordinal))))
+                return JsonSerializer.SerializeToElement("[REDACTED]");
+            if (item.ValueKind != JsonValueKind.String) return null;
+            var text = item.GetString()!;
+            foreach (var entry in values)
+                if (text == entry.Value) return SecretInputs.Marker(entry.Key);
+            foreach (var fragment in fragments)
+                text = text.Replace(fragment, "[REDACTED]", StringComparison.Ordinal);
+            return JsonSerializer.SerializeToElement(text);
+        });
+    }
 
     public void Dispose()
     {

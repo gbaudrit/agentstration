@@ -8,6 +8,8 @@ namespace Agentstration.Runtime.Core;
 public sealed partial record RuntimeModelInputContext
 {
     public RuntimeReferenceRun? ReferenceRun { get; init; }
+    internal bool CanIssueReferences { get; init; } = true;
+    internal ReferenceMatchBudget? ReferenceBudget { get; init; }
     internal Func<RuntimeExecutionToolMaterial, string, Guid?>? ResumedQueryStep { get; init; }
     public ReferenceOrigin UserMessageOrigin { get; init; } = ReferenceOrigin.UserMessages;
 }
@@ -25,10 +27,19 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
     {
         var policy = context.Policy;
         var run = context.ReferenceRun;
-        var enabled = policy?.IssuanceEnabled == true && run is not null &&
-            policy.Processors.Any(p => p.Id == Id && p.Activation.Enabled);
+        var processor = policy?.Processors.Single(item => item.Id == Id);
+        var active = policy?.IssuanceEnabled == true && processor?.Activation.Enabled == true;
+        var canIssue = active && run is not null && context.CanIssueReferences;
+        var required = active ? policy!.Rules.Where(ModelInputOverridePolicy.IsRequired)
+            .SelectMany(rule => rule.Contexts.Where(pair => pair.Value.Enabled && (rule.Activation.Locked || pair.Value.Locked))
+                .Select(pair => pair.Key)).ToHashSet() : [];
+        var budget = active ? new ReferenceMatchBudget(policy!.Limits.MatchTimeoutMilliseconds, cancellationToken) : null;
+        context = context with { ReferenceBudget = budget };
         var observation = context.Comparison;
-        observation?.Begin(input, enabled, policy?.Revision ?? "");
+        observation?.Begin(input, canIssue, policy?.Revision ?? "");
+
+        bool ShouldMatch(ReferenceOrigin origin) => active && processor!.Contexts[origin].Enabled
+            && (canIssue || required.Contains(origin));
         var toolNames = context.Agent.Tools.ToLookup(tool => tool.Name, StringComparer.Ordinal);
         var calls = new Dictionary<string, RuntimeExecutionToolMaterial?>(StringComparer.Ordinal);
         var messages = input.Messages.ToArray();
@@ -46,12 +57,13 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                     var candidates = toolNames[call.Name];
                     calls[call.CallId] = candidates.Count() == 1 && !calls.ContainsKey(call.CallId) ? candidates.First() : null;
                 }
-                else if (content is RuntimeGovernedModelText text && enabled && run is not null
+                else if (content is RuntimeGovernedModelText text
                     && message.Role is RuntimeMessageRole.User or RuntimeMessageRole.Assistant)
                 {
                     var user = message.Role == RuntimeMessageRole.User;
                     var schema = user ? context.Agent.InputSchema : null;
                     var origin = user ? context.UserMessageOrigin : ReferenceOrigin.History;
+                    if (!ShouldMatch(origin)) continue;
                     if (TryReadStructuredInput(text.Text, schema, policy!.Limits.MaximumInputLength) is { } inputValue)
                     {
                         var rewritten = await RuntimeReferenceJson.MapStringsAsync(inputValue, schema,
@@ -70,7 +82,8 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                     if (content is RuntimeGovernedModelToolResult direct && calls.GetValueOrDefault(direct.CallId) is { } directSource &&
                         await registry.TryQualifyQueryAsync(context, directSource, direct, messageIndex, contentIndex, cancellationToken) is { } transformed)
                     {
-                        if (!transformed.CanCompare) observation?.Exclude(messageIndex, contentIndex);
+                        if (transformed.Receipt is { } receipt) observation?.RequireQueryReceipt(messageIndex, contentIndex, receipt);
+                        else observation?.Exclude(messageIndex, contentIndex);
                         contents[contentIndex] = direct with { Result = transformed.Result };
                         continue;
                     }
@@ -87,7 +100,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                         observation?.Exclude(messageIndex, contentIndex);
                         continue;
                     }
-                    if (!enabled || run is null) continue;
+                    if (!ShouldMatch(ReferenceOrigin.ToolResults)) continue;
                     var value = await RuntimeReferenceJson.MapStringsAsync(result.Result, tool!.OutputSchema,
                         async (textValue, schema, pointer, _) => await RewriteTextAsync(textValue, schema,
                             ReferenceOrigin.ToolResults, pointer, $"{location}/{result.CallId}", (messageIndex, contentIndex), tool), cancellationToken);
@@ -98,7 +111,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
         }
 
         var prepared = input.PreparedContext.ToArray();
-        if (enabled)
+        if (ShouldMatch(ReferenceOrigin.ContextProviders))
         {
             for (var index = 0; index < prepared.Length && index < context.Agent.ContextPreparations.Count; index++)
             {
@@ -125,13 +138,12 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
             IReadOnlyList<ReferenceMatch> matches;
             try
             {
-                matches = ReferenceMatcher.Match(value, policy!, origin, presentation, binding,
-                    format: format, cancellationToken: cancellationToken);
+                matches = ReferenceMatcher.Analyze(value, policy!, origin, presentation,
+                    canIssue ? binding : ReferencePresentation.Value, format, null, budget, cancellationToken);
             }
             catch (ReferencePolicyException) when (binding != ReferencePresentation.Reference
                 && (binding == ReferencePresentation.Value || presentation != ReferencePresentation.Reference)
-                && !policy!.Rules.Any(rule => rule.Activation.Enabled && rule.Contexts[origin].Enabled
-                    && (rule.Activation.Locked || rule.Contexts[origin].Locked)))
+                && !required.Contains(origin))
             {
                 if (point is { } excluded) observation?.Exclude(excluded.Message, excluded.Content);
                 return await EscapeLiteralAsync(value, origin);
@@ -140,7 +152,8 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
             {
                 throw new RuntimeGovernedOperationException(failure.Code, "The model input could not be processed safely.");
             }
-            if (matches.Count == 0) return await EscapeLiteralAsync(value, origin);
+            if (!canIssue && matches.Count != 0) throw RequiredReferenceUnavailable();
+            if (matches.Count == 0) return canIssue ? await EscapeLiteralAsync(value, origin) : value;
             var handles = await registry.RegisterAsync(run!, matches.Select(match => new RuntimeReferenceValue(
                 origin.ToString(), $"{baseLocation}{pointer}/{match.Start}", value.Substring(match.Start, match.Length)))
                 .ToArray(), cancellationToken, policy!.Limits);
@@ -177,6 +190,9 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                 : result.Append(RuntimeReferenceStream.EscapeLiteral(value[start..])).ToString();
         }
     }
+
+    internal static RuntimeGovernedOperationException RequiredReferenceUnavailable() =>
+        new("required_reference_unavailable", "The model input could not be processed safely with the current output contract.");
 
     private static JsonElement? TryReadStructuredInput(string text, JsonElement? schema, int maximumLength)
     {

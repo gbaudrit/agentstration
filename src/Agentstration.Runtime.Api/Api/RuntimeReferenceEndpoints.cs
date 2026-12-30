@@ -55,7 +55,7 @@ internal static class RuntimeReferenceEndpoints
                 return Problem(StatusCodes.Status401Unauthorized, "reference_authentication_required");
 
             var assigned = await assignments.GetByTargetExactAsync(request.Scope, request.TargetKind, request.RootRunId, token);
-            if (assigned is not { Value.CancellationRequestedAt: null, Value.State: not RuntimeAssignmentState.Cancelled })
+            if (assigned is null || !RuntimeReferenceDelivery.CanDisclose(assigned.Value))
                 return Problem(StatusCodes.Status404NotFound, "reference_unavailable");
             var run = new RuntimeReferenceRun(request.Scope, request.RootRunId, assigned.Value.Id,
                 request.RecipientId, assigned.Value.TransientPayloads);

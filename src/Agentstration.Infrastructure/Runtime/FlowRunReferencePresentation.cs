@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 
@@ -8,7 +9,7 @@ namespace Agentstration.Infrastructure.Runtime;
 
 internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery delivery,
     RuntimeReferenceRegistry registry, IFlowRunExecutionScope executionScopes,
-    RuntimeOutputPipeline? outputPipeline = null) : IFlowRunOutputPresentation
+    RuntimeOutputPipeline? outputPipeline = null, IFlowRepository? runs = null) : IFlowRunOutputPresentation
 {
     public IReadOnlyList<string>? FullResponseProcessorIds => outputPipeline?.Plan(RuntimeAssignmentTargetKind.FlowRun);
 
@@ -28,7 +29,7 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
     {
         if (value is not { } payload) return null;
         var root = run.RootFlowRunId ?? run.Id;
-        ValueTask AuthorizeAsync(CancellationToken token) => executionScopes.ValidateReadAsync(reader, token);
+        ValueTask AuthorizeAsync(CancellationToken token) => AuthorizeReferenceReadAsync(run, root, reader, token);
         return RuntimeFlowReferenceOutputContracts.HasOutputContract(run)
             ? await delivery.RenderContractAsync(payload, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
                 root, run.Scope.PrincipalId, reader.PrincipalId, AuthorizeAsync, ct)
@@ -70,7 +71,7 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
                         if (!active.TryGetValue(key, out var stream))
                         {
                             stream = delivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, root,
-                                run.Scope.PrincipalId, reader.PrincipalId, token => executionScopes.ValidateReadAsync(reader, token));
+                                run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReferenceReadAsync(run, root, reader, token));
                             active.Add(key, stream);
                         }
                         var text = await stream.ReadAsync(content.GetString()!, final: false, cancellationToken);
@@ -92,6 +93,17 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
         }
 
         return output;
+    }
+
+    private async ValueTask AuthorizeReferenceReadAsync(FlowRun run, string root, FlowRunScope reader, CancellationToken token)
+    {
+        await executionScopes.ValidateReadAsync(reader, token);
+        if (run.Status == FlowRunStatus.Cancelled)
+            throw new RuntimeGovernedOperationException("reference_unavailable", "The reference is unavailable.");
+        if (runs is null) return;
+        var current = await runs.GetRunExactAsync(run.ExecutionScopeRef, root, token);
+        if (current?.Value is not { } target || target.Status == FlowRunStatus.Cancelled || target.Scope.PrincipalId != reader.PrincipalId)
+            throw new RuntimeGovernedOperationException("reference_unavailable", "The reference is unavailable.");
     }
 
     public Task DeleteAsync(FlowRun run, CancellationToken cancellationToken) =>

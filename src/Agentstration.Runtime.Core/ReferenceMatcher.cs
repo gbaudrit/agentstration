@@ -51,7 +51,12 @@ public static partial class ReferenceMatcher
 
     public static IReadOnlyList<ReferenceMatch> Analyze(string text, ReferencePolicySnapshot policy, ReferenceOrigin origin,
         ReferencePresentation field, ReferencePresentation binding, string? format,
-        Action<string, string>? explain, CancellationToken cancellationToken)
+        Action<string, string>? explain, CancellationToken cancellationToken) =>
+        Analyze(text, policy, origin, field, binding, format, explain, null, cancellationToken);
+
+    internal static IReadOnlyList<ReferenceMatch> Analyze(string text, ReferencePolicySnapshot policy, ReferenceOrigin origin,
+        ReferencePresentation field, ReferencePresentation binding, string? format,
+        Action<string, string>? explain, ReferenceMatchBudget? budget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(policy);
@@ -67,21 +72,26 @@ public static partial class ReferenceMatcher
 
         var preference = binding == ReferencePresentation.Auto ? field : binding;
         var candidates = new List<Candidate>();
-        var timer = Stopwatch.StartNew();
+        using var work = (budget ?? new ReferenceMatchBudget(limits.MatchTimeoutMilliseconds, cancellationToken)).Begin();
         (int Index, int End)[] protectedSpans;
         try
         {
-            protectedSpans = Handles.Get(limits.RegexTimeoutMilliseconds).Matches(text)
-                .Select(x => (x.Index, End: x.Index + x.Length)).Take(limits.MaximumMatches + 1).ToArray();
+            var spans = new List<(int Index, int End)>();
+            foreach (var span in Handles.Get(work.RegexTimeout(limits.RegexTimeoutMilliseconds)).EnumerateMatches(text.AsSpan()))
+            {
+                work.Check();
+                if (spans.Count >= limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
+                spans.Add((span.Index, span.Index + span.Length));
+            }
+            protectedSpans = spans.ToArray();
         }
         catch (RegexMatchTimeoutException) { throw new ReferencePolicyException("match_timeout"); }
-        if (protectedSpans.Length > limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
         if (preference == ReferencePresentation.Reference && protectedSpans.Length == 0)
             candidates.Add(new(new(0, text.Length, "presentation"), false, int.MinValue));
 
         foreach (var item in policy.Rules)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            work.Check();
             var rule = item.Rule;
             var context = item.Contexts[origin];
             if (!item.Activation.Enabled || !context.Enabled)
@@ -104,12 +114,11 @@ public static partial class ReferenceMatcher
                     candidates.Add(new(new(0, text.Length, rule.Id), required, rule.Priority));
                     continue;
                 }
-                var detector = Detector(rule, limits.RegexTimeoutMilliseconds);
+                var detector = Detector(rule, work.RegexTimeout(limits.RegexTimeoutMilliseconds));
                 var matched = false;
                 foreach (var match in detector.EnumerateMatches(text.AsSpan()))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (timer.ElapsedMilliseconds >= limits.MatchTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
+                    work.Check();
                     if (candidates.Count >= limits.MaximumMatches) throw new ReferencePolicyException("match_limit");
                     var start = match.Index;
                     var length = match.Length;
@@ -128,8 +137,9 @@ public static partial class ReferenceMatcher
                 throw new ReferencePolicyException("match_timeout", rule.Id);
             }
         }
-        if (timer.ElapsedMilliseconds >= limits.MatchTimeoutMilliseconds) throw new ReferencePolicyException("match_timeout");
-        return Select(candidates, explain, cancellationToken);
+        var selected = Select(candidates, explain, work);
+        work.Check();
+        return selected;
 
         ReferenceMatch[] Skip(string reason)
         {
@@ -150,7 +160,7 @@ public static partial class ReferenceMatcher
     }
 
     private static IReadOnlyList<ReferenceMatch> Select(List<Candidate> candidates,
-        Action<string, string>? explain, CancellationToken ct)
+        Action<string, string>? explain, ReferenceMatchBudget.Measurement work)
     {
         var selected = new List<ReferenceMatch>();
         var required = candidates.Where(c => c.Mandatory).Select(c => c.Match).ToArray();
@@ -158,11 +168,16 @@ public static partial class ReferenceMatcher
             a.Start <= b.Start && a.Start + a.Length >= b.Start + b.Length;
         static bool Overlaps(ReferenceMatch a, ReferenceMatch b) =>
             a.Start < b.Start + b.Length && b.Start < a.Start + a.Length;
-        foreach (var c in candidates.OrderByDescending(c => required.Any(r => Covers(c.Match, r)))
+        bool CoversRequirement(Candidate candidate)
+        {
+            work.Check();
+            return required.Any(match => Covers(candidate.Match, match));
+        }
+        foreach (var c in candidates.OrderByDescending(CoversRequirement)
             .ThenByDescending(c => c.Match.Length).ThenBy(c => c.Priority)
             .ThenBy(c => c.Match.RuleId, StringComparer.Ordinal).ThenBy(c => c.Match.Start))
         {
-            ct.ThrowIfCancellationRequested();
+            work.Check();
             if (selected.Any(m => Overlaps(m, c.Match)) ||
                 required.Any(r => Overlaps(c.Match, r) && !Covers(c.Match, r)))
             {
@@ -171,8 +186,12 @@ public static partial class ReferenceMatcher
             }
             selected.Add(c.Match);
         }
-        if (required.Any(r => !selected.Any(s => Covers(s, r))))
-            throw new ReferencePolicyException("incompatible_requirements");
+        foreach (var requirement in required)
+        {
+            work.Check();
+            if (!selected.Any(match => Covers(match, requirement)))
+                throw new ReferencePolicyException("incompatible_requirements");
+        }
         return selected.OrderBy(m => m.Start).ToArray();
     }
 
