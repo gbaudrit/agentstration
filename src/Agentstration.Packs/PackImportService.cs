@@ -119,6 +119,7 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
     private static ImportCandidate CreateCandidate(PackArchive archive, PackProfileSourcePin? source)
     {
         var index = PackProfileCatalog.ReadIndex(archive);
+        PackAuthoringService.ValidateCoordinate(index.Identity.Publisher, index.Identity.Name, index.Version);
         var localFileName = source is null ? archive.Source : null;
         return new(index, new(new(index.Identity, index.Version, index.ArchiveDigest), source), localFileName);
     }

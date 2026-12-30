@@ -71,6 +71,24 @@ public sealed class PackImportPersistenceTests
     }
 
     [TestMethod]
+    public async Task LegacyArchiveWithAnInvalidPackCoordinateCreatesNoArtifact()
+    {
+        await using var fixture = new Fixture();
+        using var archive = CreateZip(new Dictionary<string, string>
+        {
+            ["pack.yaml"] = """
+                apiVersion: agentstration.io/v1
+                kind: Pack
+                metadata: { name: example, publisher: Fixture, version: 1.0.0 }
+                definition: { resources: [] }
+                """
+        });
+        var error = await Assert.ThrowsExactlyAsync<PackValidationException>(() => fixture.PreviewAsync(archive));
+        Assert.AreEqual("pack_project_identity_invalid", error.Code);
+        Assert.AreEqual(0, fixture.ArtifactCount);
+    }
+
+    [TestMethod]
     [DataRow("identical")]
     [DataRow("same-version-divergent")]
     [DataRow("new-version-profile-divergent")]
