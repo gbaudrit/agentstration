@@ -3,7 +3,7 @@ import { TestIds } from '../contracts/test-ids.js';
 import { selectResourceSection } from './resource-sections.js';
 
 interface DraftWire {
-  value: { displayName: string; description?: string; tags?: Record<string, string> };
+  value: { displayName: string; description?: string; configuration?: Record<string, string> };
   eTag: string;
 }
 
@@ -228,7 +228,7 @@ export class SchemaDrivenFlowInputsPage {
     const response = await this.page.request.put(`${consoleUrl}/api/flows/${encodeURIComponent(flowName)}/draft`, {
       headers: { 'If-Match': draft.eTag },
       data: {
-        displayName: draft.value.displayName, description: draft.value.description, tags: draft.value.tags,
+        displayName: draft.value.displayName, description: draft.value.description, configuration: draft.value.configuration,
         definition: graph(schema),
       },
     });

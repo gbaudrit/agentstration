@@ -6,8 +6,16 @@ using Agentstration.Security.Contracts;
 
 namespace Agentstration.Flows.Application;
 
-public sealed record CreateFlowCommand(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null);
-public sealed record UpdateFlowCommand(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null);
+public sealed record CreateFlowCommand(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null)
+{
+    public FlowMetadataPatch? DescriptiveMetadata { get; init; }
+}
+
+public sealed record UpdateFlowCommand(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null)
+{
+    public FlowMetadataPatch? DescriptiveMetadata { get; init; }
+    public string? ExpectedMetadataETag { get; init; }
+}
 
 public interface IFlowDeletionGuard
 {
@@ -174,6 +182,8 @@ public sealed partial class FlowService(
             Governance = ResourceGovernanceEnforcement.PrepareCreate(ResourceGovernance.User, effectiveGovernanceContext.Current,
                 effectiveGovernanceContext.GetBootstrapApplication(FlowResourceKinds.Flow, @namespace, command.Name))
         };
+        if (command.DescriptiveMetadata is { } patch)
+            resource = resource with { ResourceMetadata = patch.Apply(resource.ResourceMetadata) };
         FlowValidator.Validate(resource);
         var created = await repository.CreateAsync(resource, cancellationToken);
         if (created.Value.Governance.AppliedBy is not null)
@@ -283,6 +293,10 @@ public sealed partial class FlowService(
         var current = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
         await EnsureManagerAsync(current.Value.Governance, cancellationToken);
         if (!string.Equals(current.ETag, expectedETag, StringComparison.Ordinal)) throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
+        if (command.ExpectedMetadataETag is not null || command.DescriptiveMetadata is { IsEmpty: false })
+            RequireMetadataRevision(current.Value, command.ExpectedMetadataETag);
+        var descriptive = command.DescriptiveMetadata is { IsEmpty: false } patch
+            ? patch.Apply(current.Value.ResourceMetadata) : null;
         var published = await repository.GetVersionExactAsync(scopeRef, id, command.Version, cancellationToken);
         if (published is not null
             && (JsonSerializer.Serialize(current.Value.Definition, JsonOptions) != JsonSerializer.Serialize(command.Definition, JsonOptions)
@@ -294,7 +308,7 @@ public sealed partial class FlowService(
             Version = command.Version,
             Enabled = command.Enabled,
             Definition = command.Definition,
-            Metadata = Copy(command.Metadata),
+            Metadata = Copy(command.Metadata ?? current.Value.Metadata),
             Graph = command.Graph,
             DisplayName = command.DisplayName ?? current.Value.DisplayName,
             UpdatedAt = timeProvider.GetUtcNow(),
@@ -304,7 +318,12 @@ public sealed partial class FlowService(
                 effectiveGovernanceContext.Current)
         };
         FlowValidator.Validate(updated);
-        var stored = await repository.UpdateAsync(updated, expectedETag, cancellationToken);
+        // An import of an unchanged definition must not advance the functional revision.
+        var metadataOnly = descriptive is not null && SameConfiguration(current.Value, updated);
+        var stored = metadataOnly ? current : await repository.UpdateAsync(updated, expectedETag, cancellationToken);
+        if (descriptive is not null)
+            stored = await repository.UpdateMetadataAsync(stored.Value with { ResourceMetadata = descriptive },
+                command.ExpectedMetadataETag!, cancellationToken);
         await AuditReconciliationAsync(updated.Governance, cancellationToken);
         return stored;
     }

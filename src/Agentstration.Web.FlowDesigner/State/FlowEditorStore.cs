@@ -447,7 +447,7 @@ public sealed class FlowEditorStore
     public bool AcknowledgeSave(FlowDraftResponse response, FlowEditorSaveSnapshot snapshot)
     {
         if (!IsCurrent(snapshot)) return false;
-        State = State with { ETag = response.ETag, Resource = State.Resource! with { DraftRevision = response.Value.Revision } };
+        State = State with { ETag = response.ETag, Resource = State.Resource! with { DraftRevision = response.Value.Revision, Metadata = response.Metadata } };
         Changed();
         return true;
     }
@@ -464,10 +464,10 @@ public sealed class FlowEditorStore
         var dirty = editRevision != snapshot.EditRevision;
         State = State with
         {
-            Resource = !applySourceGraph ? State.Resource! with { DraftRevision = response.Value.Revision }
-                : new(response.Value.FlowId, response.Value.DisplayName, response.Value.Description, response.Value.Tags,
+            Resource = !applySourceGraph ? State.Resource! with { DraftRevision = response.Value.Revision, Metadata = response.Metadata }
+                : new(response.Value.FlowId, response.Value.DisplayName, response.Value.Description, response.Value.Configuration,
                     response.Value.Definition, response.Value.Revision)
-                { ScopeRef = response.Value.ScopeRef },
+                { ScopeRef = response.Value.ScopeRef, Metadata = response.Metadata },
             Diagram = applySourceGraph ? FlowDesignerDocument.From(response.Value.Definition, flowCallOutputs) : State.Diagram,
             ETag = response.ETag,
             LocalRevision = applySourceGraph ? State.LocalRevision + 1 : State.LocalRevision,

@@ -1,0 +1,20 @@
+.flow-annotation-fields {
+    container-type: inline-size;
+    display: grid;
+    gap: var(--form-gap);
+    min-width: 0;
+}
+.flow-annotation-fields ::deep .form-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+    align-items: start;
+}
+.flow-annotation-fields ::deep :is(.form-field, .clearable-field, input, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.annotation-remove { margin-block-start: 1.8rem; }
+@container (max-width: 36rem) {
+    .flow-annotation-fields ::deep .form-grid { grid-template-columns: minmax(0, 1fr) auto; }
+    .flow-annotation-fields ::deep .form-field:first-child { grid-column: 1 / -1; }
+}

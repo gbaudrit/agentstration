@@ -29,6 +29,7 @@ public interface IFlowRepository
     Task<FlowPage> ListExactAsync(ResourceScopeRef scopeRef, int skip, int take, CancellationToken cancellationToken);
     Task<FlowPage> ListExactAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, int skip, int take, CancellationToken cancellationToken);
     Task<StoredFlow> UpdateAsync(FlowResource resource, string expectedETag, CancellationToken cancellationToken);
+    Task<StoredFlow> UpdateMetadataAsync(FlowResource resource, string expectedMetadataETag, CancellationToken cancellationToken);
     Task DeleteExactAsync(ResourceScopeRef scopeRef, FlowId id, string? expectedETag, CancellationToken cancellationToken);
     Task<StoredFlowVersion> CreateVersionAsync(FlowVersion version, CancellationToken cancellationToken);
     bool SupportsAgentAdoption => false;

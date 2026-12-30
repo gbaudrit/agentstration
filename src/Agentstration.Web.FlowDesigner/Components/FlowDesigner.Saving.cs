@@ -72,7 +72,7 @@ public partial class FlowDesigner
                 var resource = snapshot.Resource;
                 var saved = snapshot.HasSourceChanges
                     ? await Backend.ReplaceSourceAsync(target, new(snapshot.Source), snapshot.ETag, token)
-                    : await Backend.SaveDraftAsync(target, new(resource.DisplayName, resource.Description, resource.Tags, resource.Definition), snapshot.ETag, token);
+                    : await Backend.SaveDraftAsync(target, new(resource.DisplayName, resource.Description, resource.Configuration, resource.Definition), snapshot.ETag, token);
                 token.ThrowIfCancellationRequested();
                 if (!Editor.AcknowledgeSave(saved, snapshot)) return false;
                 // Retain the acknowledged ETag even if the following source read fails.

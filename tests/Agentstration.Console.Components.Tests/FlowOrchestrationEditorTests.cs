@@ -38,7 +38,7 @@ public sealed class FlowOrchestrationEditorTests
         rendered.WaitForAssertion(() => Assert.IsNotNull(handler.Updated));
         Assert.AreEqual("Pending display identity", handler.Updated!.DisplayName);
         Assert.IsFalse(handler.Updated.Enabled);
-        Assert.AreEqual("preserved-tag", handler.Updated.Metadata!["tag"]);
+        Assert.AreEqual("review/v1", handler.Updated.Configuration![FlowMetadataKeys.Contract]);
         Assert.AreEqual("\"activation-etag\"", handler.WriteETag);
         CollectionAssert.AreEqual(new[] { "agent-a", "agent-b" }, ((OrchestrationFlowDefinition)handler.Updated.Definition).Participants.Select(value => value.Id).ToArray());
         rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Instance.IsDirty));
@@ -98,6 +98,7 @@ public sealed class FlowOrchestrationEditorTests
         Assert.IsFalse(rendered.Instance.CanSubmit);
         Assert.IsTrue(rendered.Find("fieldset.resource-definition-fields").HasAttribute("disabled"));
         Assert.IsEmpty(rendered.FindAll("[data-testid=flow-publish-and-activate]"));
+        Assert.IsEmpty(rendered.FindAll("[data-testid=label-add], [data-testid=flow-annotation-add]"));
         Assert.AreEqual(managed ? 1 : 0, handler.VersionReads);
         Assert.AreEqual(managed ? "Published description" : "Saved description", rendered.Find("[data-testid=flow-definition-description]").GetAttribute("value"));
         rendered.Find("form").Submit();
@@ -148,6 +149,24 @@ public sealed class FlowOrchestrationEditorTests
         public Task DeleteAgentAsync(string name, string etag, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ManagementSummary> GetSummaryAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
+    [TestMethod]
+    public async Task ScopedOrchestrationWritesConfigurationBeforeCurrentMetadataAndPreservesFunctionalSettings()
+    {
+        using var handler = new FlowHandler();
+        using var context = Context(handler);
+        var rendered = Render(context);
+        rendered.WaitForElement("[data-testid=flow-definition-display-name]").Input("Updated");
+        rendered.Find("[data-testid=flow-annotation-add]").Click();
+        rendered.Find("[data-testid=flow-annotation-key]").Input("note");
+        rendered.Find("[data-testid=flow-annotation-value]").Input("012");
+        await rendered.Find("form").SubmitAsync();
+        CollectionAssert.AreEqual(new[] { "save", "metadata" }, handler.Commands);
+        Assert.AreEqual("\"metadata-1\"", handler.Updated?.ExpectedMetadataETag);
+        Assert.AreEqual("012", handler.Resource.Metadata.Annotations["note"]);
+        Assert.AreEqual("review/v1", handler.Resource.Configuration[FlowMetadataKeys.Contract]);
+        Assert.IsFalse(rendered.Instance.IsDirty);
+    }
+
     private sealed class FlowHandler : HttpMessageHandler
     {
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -164,30 +183,43 @@ public sealed class FlowOrchestrationEditorTests
         {
             Resource = new("review", "review", "Saved description", "1.0.0", true, "1.0.0",
                 new OrchestrationFlowDefinition([new(FlowTargetKind.Agent, "agent-a"), new(FlowTargetKind.Agent, "agent-b")], new SequentialOrchestrationPattern(true)),
-                new Dictionary<string, string> { ["tag"] = "preserved-tag" }, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
-            { Uid = Uid, ScopeRef = Owner, Namespace = new("team"), DisplayName = "Review team" };
+                new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "review/v1" }, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
+            {
+                Uid = Uid, ScopeRef = Owner, Namespace = new("team"), DisplayName = "Review team",
+                Metadata = new() { Name = "review", Namespace = new("team") }, MetadataETag = "\"metadata-1\""
+            };
         }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
             var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
             Assert.AreEqual(Owner.Value, query["scopeRef"].ToString());
+            if (request.Method == HttpMethod.Put && path == "/api/namespaces/team/flows/review/metadata")
+            {
+                Commands.Add("metadata");
+                Assert.AreEqual(Resource.MetadataETag, request.Headers.IfMatch.Single().Tag);
+                var patch = await request.Content!.ReadFromJsonAsync<FlowMetadataPatch>(Json, cancellationToken);
+                Assert.IsNotNull(patch);
+                Assert.IsNull(patch.Tags);
+                Resource = Resource with { Metadata = patch.Apply(Resource.Metadata), MetadataETag = "\"metadata-2\"" };
+                return Ok(Resource);
+            }
             if (request.Method == HttpMethod.Get && path.EndsWith("/versions/1.0.0", StringComparison.Ordinal))
             {
                 VersionReads++;
-                return Ok(new FlowVersionResponse("review", "1.0.0", "Published description", Resource.Definition, Resource.Metadata, DateTimeOffset.UnixEpoch) { ScopeRef = Owner, Namespace = new("team") });
+                return Ok(new FlowVersionResponse("review", "1.0.0", "Published description", Resource.Definition, Resource.Configuration, DateTimeOffset.UnixEpoch) { ScopeRef = Owner, Namespace = new("team") });
             }
             if (request.Method == HttpMethod.Post && path.EndsWith("/versions", StringComparison.Ordinal))
             {
                 Commands.Add("publish"); Published = await request.Content!.ReadFromJsonAsync<CreateFlowVersionRequest>(Json, cancellationToken);
                 Assert.AreEqual(Resource.Version, Published!.Version, "Publication must match the persisted definition version.");
                 Resource = Resource with { ActiveVersion = Published!.Version };
-                return Ok(new FlowVersionResponse("review", Published.Version, Resource.Description, Resource.Definition, Resource.Metadata, DateTimeOffset.UnixEpoch) { ScopeRef = Owner, Namespace = new("team") });
+                return Ok(new FlowVersionResponse("review", Published.Version, Resource.Description, Resource.Definition, Resource.Configuration, DateTimeOffset.UnixEpoch) { ScopeRef = Owner, Namespace = new("team") });
             }
             if (request.Method == HttpMethod.Put)
             {
                 Commands.Add("save"); Updated = await request.Content!.ReadFromJsonAsync<UpdateFlowRequest>(Json, cancellationToken); WriteETag = request.Headers.IfMatch.Single().Tag;
-                Resource = Resource with { Description = Updated!.Description, DisplayName = Updated.DisplayName, Definition = Updated.Definition, Enabled = Updated.Enabled, Version = Updated.Version, Metadata = Updated.Metadata! };
+                Resource = Resource with { Description = Updated!.Description, DisplayName = Updated.DisplayName, Definition = Updated.Definition, Enabled = Updated.Enabled, Version = Updated.Version, Configuration = Updated.Configuration! };
                 ETag = "\"saved-etag\""; return Ok(Resource);
             }
             if (request.Method == HttpMethod.Get)

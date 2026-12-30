@@ -110,13 +110,23 @@ public sealed class ResourcePlanMaterializationService(
                 diagnostics.Add(new("planning_retirement_target_missing", $"retirements[{candidate.LogicalId}]", "The resource to retire does not exist in this Workspace."));
                 continue;
             }
-            var proposedDigest = Digest(candidate.Resource);
+            // Workflow intents do not author descriptive fields. Compare the proposed
+            // executable against the current owner without manufacturing label changes.
+            var proposed = candidate.Resource;
+            if (proposed.Kind == FlowResourceKinds.Flow && current?.Document.ValueKind == JsonValueKind.Object
+                && current.Document.TryGetProperty("metadata", out var envelope))
+            {
+                var metadata = envelope.Deserialize<ResourceMetadata>(JsonOptions);
+                if (metadata is not null && metadata.Name == proposed.Metadata.Name && metadata.Namespace == proposed.Metadata.Namespace)
+                    proposed = proposed with { Metadata = metadata };
+            }
+            var proposedDigest = Digest(proposed);
             var operation = candidate.IsRetirement ? ResourcePlanProposedOperation.Delete : current is null
                 ? ResourcePlanProposedOperation.Create
                 : string.Equals(current.Digest, proposedDigest, StringComparison.Ordinal)
                     ? ResourcePlanProposedOperation.NoOp
                     : ResourcePlanProposedOperation.Update;
-            proposals.Add(new(candidate.LogicalId, candidate.Resource, operation, current, candidate.DependsOn, proposedDigest));
+            proposals.Add(new(candidate.LogicalId, proposed, operation, current, candidate.DependsOn, proposedDigest));
         }
         var ordered = TopologicalOrder(proposals, diagnostics);
         var digest = Digest(new
@@ -399,7 +409,7 @@ public sealed class ManagementResourcePlanningStateReader(
             if (current is null) return null;
             var published = await flows.GetVersionAsync(new WorkspaceId(resource.ScopeRef.TargetId!.Value), new FlowId(resource.Metadata.Name, resource.Metadata.Namespace), current.Value.Version, cancellationToken);
             var definition = new { displayName = current.Value.DisplayName ?? current.Value.Name, description = current.Value.Description ?? string.Empty, version = current.Value.Version, enabled = current.Value.Enabled, spec = current.Value.Definition, publish = published is not null, activate = current.Value.ActiveVersion == current.Value.Version };
-            return Evidence(null, 0, current.ETag, resource with { Definition = JsonSerializer.SerializeToElement(definition, JsonOptions) });
+            return Evidence(current.Value.Uid, 0, current.ETag, resource with { Metadata = current.Value.ResourceMetadata, Definition = JsonSerializer.SerializeToElement(definition, JsonOptions) });
         }
         if (resource.Kind == EntryResourceKinds.Entry)
         {

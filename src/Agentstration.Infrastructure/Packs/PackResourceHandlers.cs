@@ -7,6 +7,7 @@ using Agentstration.Extensions;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Declarative;
@@ -232,6 +233,7 @@ public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinition
     public int InstallOrder => 50;
     public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken)
     {
+        _ = ReadMaps(resource).Apply(new ResourceMetadata());
         var value = Parse(resource); var now = timeProvider.GetUtcNow();
         FlowValidator.Validate(new(Scope, new(resource.Name, plan.Namespace), resource.Name, value.Definition.Description, value.Definition.Version, value.Definition.Enabled, null, value.Definition.Spec, value.Definition.Metadata, now, now, value.Definition.DisplayName, value.Definition.Graph));
         if (value.Definition.Graph is not null)
@@ -246,7 +248,10 @@ public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinition
     {
         var value = Parse(resource); var definition = value.Definition;
         var scope = Scope;
-        var stored = await service.CreateExactAsync(scope, new(resource.Name, definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), @namespace, cancellationToken);
+        var stored = await service.CreateExactAsync(scope, new(resource.Name, definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName)
+        {
+            DescriptiveMetadata = ReadMaps(resource)
+        }, @namespace, cancellationToken);
         var flowId = new FlowId(resource.Name, @namespace);
         if (definition.Publish) { _ = await service.PublishVersionExactAsync(scope, flowId, definition.Version, definition.Activate, cancellationToken); stored = (await service.GetExactAsync(scope, flowId, cancellationToken))!; }
         return new() { Namespace = @namespace, Kind = resource.Kind, Name = resource.Name, Path = resource.Path, VersionToken = stored.ETag };
@@ -254,7 +259,12 @@ public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinition
     public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken)
     {
         var value = Parse(resource); var definition = value.Definition; var scope = Scope; var flowId = new FlowId(current.Name, current.Namespace);
-        var stored = await service.UpdateExactAsync(scope, flowId, new(definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), current.VersionToken, cancellationToken);
+        var owner = await service.GetExactAsync(scope, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
+        var stored = await service.UpdateExactAsync(scope, flowId, new(definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName)
+        {
+            DescriptiveMetadata = ReadMaps(resource),
+            ExpectedMetadataETag = owner.Value.MetadataETag
+        }, current.VersionToken, cancellationToken);
         if (definition.Publish && await service.GetVersionExactAsync(scope, flowId, definition.Version, cancellationToken) is null)
         {
             _ = await service.PublishVersionExactAsync(scope, flowId, definition.Version, definition.Activate, cancellationToken);
@@ -265,6 +275,11 @@ public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinition
     public async Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => (await service.GetExactAsync(Scope, new(name, @namespace), cancellationToken))?.ETag;
     public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) => service.DeleteExactAsync(Scope, new(resource.Name, resource.Namespace), resource.VersionToken, false, cancellationToken);
     private ResourceScopeRef Scope => scopes.DefaultScopeRef(Kind);
+    private static FlowMetadataPatch ReadMaps(PackResourceDocument resource) =>
+        resource.Manifest.TryGetProperty("metadata", out var envelope)
+            ? FlowMetadataPatch.FromEnvelope(envelope)
+            : throw new FlowValidationException("pack_flow_metadata_missing", "A Flow requires a metadata envelope.");
+
     internal static DeclarativeResourceEnvelope<DeclarativeFlowDefinition> Parse(PackResourceDocument resource) => ResourceManifestSerializer.FromJson<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(resource.Manifest.GetRawText());
 }
 

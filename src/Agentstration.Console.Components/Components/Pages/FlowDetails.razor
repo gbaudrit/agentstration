@@ -37,11 +37,15 @@
             @if (error is not null && !showRun) { <p class="error-panel" role="alert">@error</p> }
             @if (HasNewerSnapshot) { <div class="form-alert form-alert-warning" role="status" data-testid="flow-refresh-conflict">@T("RefreshDraftConflict")</div> }
             @if (definitionError is not null) { <p class="error-panel" role="alert">@definitionError</p> }
-            @if (definitionSaved && !DefinitionDirty) { <p class="flow-definition-success" role="status">@T("DefinitionSaved")</p> }
+            @if (!definitionSaving && definitionModel.PendingMetadataRetry && definitionModel.HasMetadataChanges)
+            {
+                <p class="form-alert form-alert-warning" role="status" data-testid="flow-configuration-saved">@T("ConfigurationSaved")</p>
+            }
+            @if (definitionSaved && !DefinitionDirty) { <p class="flow-definition-success" role="status">@T(definitionSuccess)</p> }
         </Feedback>
         <DraftActions>
             <button type="button" class="button-secondary" disabled="@Busy" @onclick="DiscardDefinitionAsync">@Shared["Discard"]</button>
-            <button class="button-primary" type="submit" form="@(IsOrchestration ? orchestrationEditor?.FormId : "flow-definition-form")" disabled="@(Busy || (IsOrchestration ? orchestrationEditor?.CanSubmit != true : !CanEditDefinition))">@T("SaveDefinition")</button>
+            <button class="button-primary" type="submit" form="@(IsOrchestration ? orchestrationEditor?.FormId : "flow-definition-form")" disabled="@(Busy || (IsOrchestration ? orchestrationEditor?.CanSubmit != true : !CanEditDefinition))">@T(PendingMetadataRetry ? "RetryMetadata" : "SaveDefinition")</button>
         </DraftActions>
         <OverviewMetrics>
             @if (flow is not null)
@@ -112,7 +116,9 @@
         TechnicalName="@definitionModel.Name" TechnicalNameChanged="value => definitionModel.Name = value" TechnicalNameExpression="@(() => definitionModel.Name)"
         Namespace="@definitionModel.Namespace" NamespaceExpression="@(() => definitionModel.Namespace)" ScopeRef="flow?.ScopeRef"
         @bind-Description="definitionModel.Description" @bind-Labels="definitionModel.Tags" ReadOnly="@(!CanEditDefinition)" NamePolicy="ResourceNamePolicy.Flow"
-        TestId="flow-identity-editor" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" NamespaceTestId="flow-definition-namespace" DescriptionTestId="flow-definition-description" />;
+        TestId="flow-identity-editor" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" NamespaceTestId="flow-definition-namespace" DescriptionTestId="flow-definition-description">
+        <AdditionalPanels><FlowAnnotationsEditor Model="definitionModel" ReadOnly="@(!CanEditDefinition)" /></AdditionalPanels>
+    </ResourceIdentityEditor>;
     private RenderFragment ConfigurationFields => @<FormSection Title="@Shared["Configuration"]"><p>@T(CanEditDefinition ? "DefinitionDraftHelp" : "DefinitionPublishedHelp")</p></FormSection>;
     private RenderFragment<string> DefinitionSectionContent => path => path == "definition/identity" ? IdentityFields : ConfigurationFields;
     private RenderFragment? DesignerAction => flow is null || !IsEditable || IsOrchestration ? null : @<a class="button-primary" href="@EditorUrl" data-enhance-nav="false">@T(sectionState.Is("yaml") ? "OpenYamlEditor" : "OpenFlowDesigner")</a>;
@@ -125,7 +131,7 @@
                 ? new Dictionary<string, ResourceSectionPresentation>(FlowOrchestrationEditor.CreateSectionPresentations(!IsEditable), StringComparer.Ordinal)
                 : new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
                 {
-                    ["definition/identity"] = new() { HasRequiredFields = true, Fields = [nameof(definitionModel.Name), nameof(definitionModel.Namespace), nameof(definitionModel.DisplayName), nameof(definitionModel.Description), nameof(definitionModel.Tags)], ReadOnly = !CanEditDefinition, ReadOnlyActions = DiscardAction },
+                    ["definition/identity"] = new() { HasRequiredFields = true, Fields = [nameof(definitionModel.Name), nameof(definitionModel.Namespace), nameof(definitionModel.DisplayName), nameof(definitionModel.Description), nameof(definitionModel.Tags), nameof(definitionModel.Annotations)], ReadOnly = !CanEditDefinition, ReadOnlyActions = DiscardAction },
                     ["definition/configuration"] = new() { Actions = DesignerAction, ReadOnlyActions = DesignerAction ?? DiscardAction }
                 };
             if (IsOrchestration && HasDefinitionDraft)
@@ -140,6 +146,6 @@
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [nameof(definitionModel.Name)] = IdentityLocalizer["TechnicalName"], [nameof(definitionModel.Namespace)] = Shared["Namespace"],
-        [nameof(definitionModel.DisplayName)] = T("DisplayName"), [nameof(definitionModel.Description)] = Shared["Description"], [nameof(definitionModel.Tags)] = Shared["Labels"]
+        [nameof(definitionModel.DisplayName)] = T("DisplayName"), [nameof(definitionModel.Description)] = Shared["Description"], [nameof(definitionModel.Tags)] = Shared["Labels"], [nameof(definitionModel.Annotations)] = T("Annotations")
     };
 }

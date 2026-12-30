@@ -42,7 +42,7 @@
   <data name="DefinitionIdentityTitle"><value>Flow details</value></data>
   <data name="DefinitionIdentityHelp"><value>Update the Flow’s details here. Open the Designer to edit its steps and connections.</value></data>
   <data name="DefinitionIdentitySection"><value>Identity and description</value></data>
-  <data name="DefinitionDraftHelp"><value>Changes saved here remain in the draft until it is published.</value></data>
+  <data name="DefinitionDraftHelp"><value>The configuration stays in the draft until publication. Tags and annotations apply to all versions when saved.</value></data>
   <data name="DefinitionPublishedHelp"><value>This inherited Flow is published and read-only in this workspace.</value></data>
   <data name="DefinitionIdentityFixedHelp"><value>Fixed when the Flow is created.</value></data>
   <data name="DefinitionDraftUnavailable"><value>No editable draft is available for this Flow. Open the Designer to inspect its definition.</value></data>
@@ -99,4 +99,19 @@
   <data name="OpenFlowEditor" xml:space="preserve"><value>Open Flow editor</value></data>
   <data name="RefreshDraftConflict"><value>The saved Flow or its metadata draft changed elsewhere. Your inputs are retained; discard them to load the newer snapshot.</value></data>
   <data name="HistoryUnavailable"><value>Published versions or recent runs could not be read. Refresh to try again.</value></data>
+  <data name="Annotations"><value>Descriptive annotations</value></data>
+  <data name="AnnotationsHelp"><value>Tags and annotations apply immediately to all versions of this Flow without publishing.</value></data>
+  <data name="AnnotationKey"><value>Annotation key</value></data>
+  <data name="AnnotationValue"><value>Annotation value</value></data>
+  <data name="AddAnnotation"><value>Add annotation</value></data>
+  <data name="NoAnnotations"><value>No annotations.</value></data>
+  <data name="RemoveAnnotation"><value>Remove annotation {0}</value></data>
+  <data name="InvalidMetadata"><value>Provide a distinct, non-reserved key for each entry.</value></data>
+  <data name="MetadataSaved"><value>Tags and annotations saved for all versions.</value></data>
+  <data name="MetadataConflict"><value>Tags or annotations have changed elsewhere. Your edits are retained. Refresh to check the latest values.</value></data>
+  <data name="MetadataFailed"><value>Could not save tags and annotations. Your edits are retained.</value></data>
+  <data name="MetadataDenied"><value>You can no longer edit this Flow. Your changes were not sent again.</value></data>
+  <data name="ConfigurationSaved"><value>Configuration saved. Tags and annotations are still pending.</value></data>
+  <data name="RetryMetadata"><value>Retry tags and annotations only</value></data>
+  <data name="MixedSaved"><value>Configuration saved. Tags and annotations saved for all versions.</value></data>
 </root>

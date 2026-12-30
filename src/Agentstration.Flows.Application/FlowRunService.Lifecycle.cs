@@ -151,7 +151,8 @@ public sealed partial class FlowRunService
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
             throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
-        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition), draft.Tags,
+        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition),
+            new Dictionary<string, string>(draft.Configuration, StringComparer.Ordinal),
             timeProvider.GetUtcNow(), draft.Definition, draft.DefinitionHash);
         FlowCompositionReceipt? composition = null;
         if (flowDefinitions is not null)

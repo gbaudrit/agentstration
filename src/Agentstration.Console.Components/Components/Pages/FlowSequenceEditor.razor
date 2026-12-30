@@ -413,7 +413,7 @@
                         var point = version.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().SingleOrDefault(value => value.Point == TemplatePoint);
                         templateInput = point?.InputSchema.Clone(); templateOutput = point?.OutputSchema.Clone();
                     }
-                    if (flow.Metadata.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
+                    if (flow.Configuration.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
                     if (version.Graph?.ResolveInputSchema() is { } input && version.Graph.ResolveSingleSuccessOutputSchema(out _) is not null)
                     {
                         var parameters = !version.Graph.ContentTransformation && input.TryGetProperty("properties", out var properties) && properties.TryGetProperty("value", out _)

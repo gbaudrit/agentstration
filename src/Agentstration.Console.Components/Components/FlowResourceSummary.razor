@@ -14,7 +14,7 @@
     else
     {
     <ResourceIdentitySummary DisplayName="@(Resource.DisplayName ?? Resource.Name)" TechnicalName="@Resource.Id" Namespace="@Resource.Namespace.Value"
-        Description="@Resource.Description" ResourceUid="Resource.Uid" Labels="Resource.Metadata" HeaderOwnsIdentity="HeaderOwnsIdentity" CopyFacts="@(!HeaderOwnsIdentity)" Collapsible="true" InitiallyCollapsed="HeaderOwnsIdentity"
+        Description="@Resource.Description" ResourceUid="Resource.Uid" Labels="Resource.Metadata.Tags" HeaderOwnsIdentity="HeaderOwnsIdentity" CopyFacts="@(!HeaderOwnsIdentity)" Collapsible="true" InitiallyCollapsed="HeaderOwnsIdentity"
         Version="@(HeaderOwnsIdentity ? null : EffectivePublishedVersion)" VersionDescription="@T("PublishedVersion")" TestId="flow-identity-summary">
         <Badges><ManagedResourceBadge IsManaged="Resource.Governance.IsManaged" IsReadOnly="ReadOnly" /></Badges>
         <Scope><ResourceScopeBadge ScopeRef="Resource.ScopeRef" /></Scope>
@@ -22,6 +22,12 @@
             <BootstrapResourceProvenance AppliedBy="Resource.Governance.AppliedBy" Origin="Resource.Governance.Origin" />
         </AdditionalContent>
     </ResourceIdentitySummary>
+    }
+    @if (Annotations is { Count: > 0 } annotations)
+    {
+        <FormSection Title="@T("Annotations")" Collapsible InitiallyCollapsed TestId="flow-annotations-summary">
+            <LabelsSummary Values="annotations" />
+        </FormSection>
     }
     <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" Collapsible InitiallyCollapsed="ConfigurationInitiallyCollapsed" TestId="flow-configuration-summary">
         <CollectionView TItem="SavedSetting" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })" ShowViewSwitch="ShowConfigurationViewSwitch">
@@ -44,6 +50,8 @@
     [Parameter] public bool ShowLastPublication { get; set; } = true;
     private string? EffectivePublishedVersion => PublishedVersion ?? Resource.ActiveVersion;
     private string T(string key) => Localizer[key];
+    private IReadOnlyDictionary<string, string> Annotations => Resource.Metadata.Annotations
+        .Where(pair => !FlowMetadataPatch.IsProtected(pair.Key)).ToDictionary(StringComparer.Ordinal);
     private sealed record SavedSetting(string Label, string Value);
     private IReadOnlyList<SavedSetting> SavedConfiguration =>
     [

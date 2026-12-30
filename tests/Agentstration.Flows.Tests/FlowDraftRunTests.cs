@@ -17,7 +17,8 @@ public sealed class FlowDraftRunTests
     [TestMethod]
     public async Task AcceptedDraftRunCarriesItsRevisionGraphAndCaptureOptions()
     {
-        var draft = RoutingDraft();
+        var configuration = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "datasource.acquisition/v1" };
+        var draft = RoutingDraft() with { Configuration = configuration };
         var repository = new Mock<IFlowRepository>(MockBehavior.Loose);
         repository.Setup(store => store.CreateRunAsync(It.IsAny<FlowRun>(), CancellationToken.None))
             .ReturnsAsync((FlowRun created, CancellationToken _) => new StoredFlowRun(created, "etag", created.CreatedAt));
@@ -38,6 +39,8 @@ public sealed class FlowDraftRunTests
         Assert.AreEqual(draft.FlowId, run.DefinitionSnapshot.FlowId);
         Assert.AreEqual(Scope.ScopeRef, run.DefinitionSnapshot.ScopeRef);
         Assert.IsNotNull(run.DefinitionSnapshot.Graph);
+        configuration.Clear();
+        Assert.AreEqual("datasource.acquisition/v1", run.DefinitionSnapshot.Metadata[FlowMetadataKeys.Contract]);
         Assert.AreEqual(draft.DefinitionHash, FlowDefinitionHash.Compute(run.DefinitionSnapshot.Graph));
         Assert.AreEqual(draft.DefinitionHash, run.DefinitionHash);
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionSnapshotId));
