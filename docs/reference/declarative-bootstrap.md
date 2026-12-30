@@ -138,6 +138,10 @@ A Platform administrator has instance-wide access to every active Tenant and Wor
 
 After initialization, a Platform administrator can open **System → Bootstrap profiles** to compose profiles in lexical dependency order, choose an explicit Tenant or Workspace target, resolve profile bindings, preview the complete application, and apply it. Preview is side-effect free and its digest covers the ordered profile contents, scope, target, and binding selections. The retained application history records the actor, target, selections, outcomes, and partial failures.
 
+The Workspace selector starts without a target and lists only active ordinary Workspaces in active ordinary Tenants. **Prepare a new Workspace** checks a Tenant, technical name and display name through the read-only `POST /api/bootstrap/workspace-destination/preview` operation. The operation requires a Platform administrator with Workspace creation and resource read access for the selected Tenant. A name already used in that Tenant returns HTTP 409, including names of inactive Workspaces. The response carries a symbolic Tenant and Workspace name without allocating a Workspace identifier or reserving the name.
+
+The destination review shows up to 20 visible candidates per kind for model providers, runtime profiles and connected services. Their owner remains Instance or the selected Tenant. The final Workspace access and binding checks require the created Workspace identity. The destination draft can be cleared or replaced and is separate from application preview. An existing Workspace or a Workspace declared by an earlier profile can still be selected for application.
+
 Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml

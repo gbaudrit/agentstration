@@ -20,6 +20,8 @@ public interface IBootstrapProfilesApiClient
     Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken);
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken);
     Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken);
+    Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(BootstrapWorkspaceDestinationRequest request,
+        CancellationToken cancellationToken);
     Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null);
     Task<BootstrapApplicationResource> CancelAsync(string applicationId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, CancellationToken cancellationToken);
@@ -75,6 +77,13 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
             new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source, selection.Applications, selection.Inputs),
             cancellationToken);
         return await ReadAsync<BootstrapCompositionPreview>(response, "Bootstrap preview", cancellationToken);
+    }
+
+    public async Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(
+        BootstrapWorkspaceDestinationRequest request, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/bootstrap/workspace-destination/preview", request, cancellationToken);
+        return await ReadAsync<BootstrapWorkspaceDestination>(response, "Bootstrap Workspace destination", cancellationToken);
     }
 
     public async Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null)

@@ -153,15 +153,8 @@ public sealed class IdentityAdministrationService(
         var tenant = await store.GetTenantAsync(tenantId, cancellationToken);
         if (tenant is not { Kind: TenantKind.Standard, Status: TenantStatus.Active })
             throw new ArgumentException("An active ordinary Tenant is required.", nameof(tenantId));
-        ArgumentNullException.ThrowIfNull(name);
-        ArgumentNullException.ThrowIfNull(displayName);
-        name = name.Trim().ToLowerInvariant();
-        displayName = displayName.Trim();
-        if (name.Length is < 2 or > 64 || name.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '-')))
-            throw new ArgumentException("Workspace names must contain 2-64 lowercase letters, digits, or hyphens.", nameof(name));
-        if (displayName.Length is < 2 or > 120) throw new ArgumentException("Workspace display names must contain 2-120 characters.", nameof(displayName));
-        if (OperationalTopologyIdentities.IsReservedWorkspaceName(name))
-            throw new ArgumentException("The Workspace name is reserved for Agentstration operations.", nameof(name));
+        name = WorkspaceCreationValidation.NormalizeName(name);
+        displayName = WorkspaceCreationValidation.NormalizeDisplayName(displayName);
         if (await store.FindWorkspaceByNameAsync(tenantId, name, cancellationToken) is not null)
             throw new ResourceConcurrencyException($"Workspace '{name}' already exists in the current tenant.");
         var now = timeProvider.GetUtcNow();

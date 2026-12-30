@@ -29,6 +29,25 @@ export class DistributionPage {
     await this.page.getByTestId(TestIds.distribution[marker]).waitFor({ state: 'visible' });
   }
 
+  public async inspectWorkspaceDestinationDialog(profile: string): Promise<void> {
+    await this.page.locator(`[data-profile-name="${profile}"]`).check();
+    const existing = this.page.locator(`[data-target-profile="${profile}"]`);
+    await expect(existing).toHaveValue('');
+    const destination = this.page.locator(`[data-bootstrap-profile="${profile}"]`);
+    const prepare = destination.getByTestId(TestIds.distribution.workspaceDestinationOpen);
+    await prepare.press('Enter');
+    const dialog = this.page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationTenant)).toHaveValue('');
+    await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationCheck)).toBeDisabled();
+    const overflow = await dialog.evaluate(element => element.scrollWidth > element.clientWidth + 1);
+    expect(overflow).toBe(false);
+    await this.page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(prepare).toBeFocused();
+    await expect(existing).toHaveValue('');
+  }
+
   public async inspectVersionPlacement(consoleUrl: string, route: string, locale: SupportedTestLocale): Promise<void> {
     const response = await this.page.goto(`${consoleUrl}${route}`, { waitUntil: 'domcontentloaded' });
     expect(response?.ok()).toBe(true);

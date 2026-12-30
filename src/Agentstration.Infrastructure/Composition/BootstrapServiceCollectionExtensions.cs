@@ -14,6 +14,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<Agentstration.Web.Hosting.BootstrapVersionHistory>();
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapVersionHistory>(provider =>
             provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapVersionHistory>());
+        services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapWorkspaceDestinationService,
+            Agentstration.Web.Hosting.BootstrapWorkspaceDestinationService>();
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.TryAddSingleton<AepEnrollmentPolicyOptions>();
         services.AddSingleton<ExtensionEnrollmentPolicyService>();

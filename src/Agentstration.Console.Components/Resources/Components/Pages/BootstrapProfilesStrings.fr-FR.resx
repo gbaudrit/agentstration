@@ -135,4 +135,25 @@
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Chargement des fichiers du profil…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Fichier du profil</value></data>
   <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Service connecté</value></data>
+  <data name="WorkspaceDestinationPrepare" xml:space="preserve"><value>Préparer un nouvel espace de travail</value></data>
+  <data name="WorkspaceDestinationEdit" xml:space="preserve"><value>Modifier l’espace de travail prévu</value></data>
+  <data name="WorkspaceDestinationClear" xml:space="preserve"><value>Effacer l’espace de travail prévu</value></data>
+  <data name="WorkspaceDestinationHelp" xml:space="preserve"><value>Choisissez un tenant et renseignez l’identité de l’espace de travail. Cette vérification ne crée ni ne réserve l’espace.</value></data>
+  <data name="WorkspaceDestinationName" xml:space="preserve"><value>Nom de l’espace de travail</value></data>
+  <data name="WorkspaceDestinationNameHelp" xml:space="preserve"><value>Utilisez de 2 à 64 lettres, chiffres ou tirets.</value></data>
+  <data name="WorkspaceDestinationDisplayName" xml:space="preserve"><value>Nom affiché de l’espace de travail</value></data>
+  <data name="WorkspaceDestinationCheck" xml:space="preserve"><value>Vérifier la destination</value></data>
+  <data name="WorkspaceDestinationChecking" xml:space="preserve"><value>Vérification de la destination…</value></data>
+  <data name="WorkspaceDestinationSummary" xml:space="preserve"><value>Destination prévue : {0} / {1} ({2})</value></data>
+  <data name="WorkspaceDestinationDeferred" xml:space="preserve"><value>Les droits de création et la disponibilité du nom doivent être revérifiés à la confirmation. Les accès et les liaisons qui dépendent de l’identité du nouvel espace sont vérifiés après sa création.</value></data>
+  <data name="WorkspaceDestinationInherited" xml:space="preserve"><value>Ressources candidates à l’héritage</value></data>
+  <data name="WorkspaceDestinationNoInherited" xml:space="preserve"><value>Aucun fournisseur de modèles, profil d’exécution ou service connecté n’est visible depuis ce tenant.</value></data>
+  <data name="WorkspaceDestinationNoTenant" xml:space="preserve"><value>Aucun tenant actif n’est disponible pour un nouvel espace de travail.</value></data>
+  <data name="WorkspaceDestinationNoExisting" xml:space="preserve"><value>Aucun espace de travail existant n’est disponible pour ce profil.</value></data>
+  <data name="WorkspaceDestinationInvalidTenant" xml:space="preserve"><value>Choisissez un tenant actif.</value></data>
+  <data name="WorkspaceDestinationInvalidName" xml:space="preserve"><value>Saisissez un nom de 2 à 64 lettres, chiffres ou tirets. Les noms réservés sont interdits.</value></data>
+  <data name="WorkspaceDestinationInvalidDisplayName" xml:space="preserve"><value>Saisissez un nom affiché de 2 à 120 caractères.</value></data>
+  <data name="WorkspaceDestinationConflict" xml:space="preserve"><value>Ce nom est déjà utilisé dans le tenant sélectionné.</value></data>
+  <data name="WorkspaceDestinationForbidden" xml:space="preserve"><value>Vous n’avez pas l’autorisation de préparer cet espace de travail.</value></data>
+  <data name="WorkspaceDestinationError" xml:space="preserve"><value>Impossible de vérifier la destination. Réessayez.</value></data>
 </root>

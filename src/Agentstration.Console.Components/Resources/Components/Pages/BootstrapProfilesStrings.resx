@@ -135,4 +135,25 @@
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Loading profile files…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Profile file</value></data>
   <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Connected Service</value></data>
+  <data name="WorkspaceDestinationPrepare" xml:space="preserve"><value>Prepare a new Workspace</value></data>
+  <data name="WorkspaceDestinationEdit" xml:space="preserve"><value>Edit planned Workspace</value></data>
+  <data name="WorkspaceDestinationClear" xml:space="preserve"><value>Clear planned Workspace</value></data>
+  <data name="WorkspaceDestinationHelp" xml:space="preserve"><value>Choose a Tenant and enter the Workspace identity. Checking the destination does not create or reserve it.</value></data>
+  <data name="WorkspaceDestinationName" xml:space="preserve"><value>Workspace name</value></data>
+  <data name="WorkspaceDestinationNameHelp" xml:space="preserve"><value>Use 2–64 letters, digits or hyphens.</value></data>
+  <data name="WorkspaceDestinationDisplayName" xml:space="preserve"><value>Workspace display name</value></data>
+  <data name="WorkspaceDestinationCheck" xml:space="preserve"><value>Check destination</value></data>
+  <data name="WorkspaceDestinationChecking" xml:space="preserve"><value>Checking destination…</value></data>
+  <data name="WorkspaceDestinationSummary" xml:space="preserve"><value>Planned destination: {0} / {1} ({2})</value></data>
+  <data name="WorkspaceDestinationDeferred" xml:space="preserve"><value>Creation rights and name availability must be checked again at confirmation. Resource access and bindings that require the new Workspace identity are checked after creation.</value></data>
+  <data name="WorkspaceDestinationInherited" xml:space="preserve"><value>Potential inherited resources</value></data>
+  <data name="WorkspaceDestinationNoInherited" xml:space="preserve"><value>No model provider, runtime profile or connected service is visible from this Tenant.</value></data>
+  <data name="WorkspaceDestinationNoTenant" xml:space="preserve"><value>No active Tenant is available for a new Workspace.</value></data>
+  <data name="WorkspaceDestinationNoExisting" xml:space="preserve"><value>No existing Workspace is available for this profile.</value></data>
+  <data name="WorkspaceDestinationInvalidTenant" xml:space="preserve"><value>Choose an active Tenant.</value></data>
+  <data name="WorkspaceDestinationInvalidName" xml:space="preserve"><value>Choose a non-reserved name with 2–64 letters, digits or hyphens.</value></data>
+  <data name="WorkspaceDestinationInvalidDisplayName" xml:space="preserve"><value>Enter a display name of 2–120 characters.</value></data>
+  <data name="WorkspaceDestinationConflict" xml:space="preserve"><value>This name is already in use in the selected Tenant.</value></data>
+  <data name="WorkspaceDestinationForbidden" xml:space="preserve"><value>You do not have permission to prepare this Workspace.</value></data>
+  <data name="WorkspaceDestinationError" xml:space="preserve"><value>The destination check could not be completed. Try again.</value></data>
 </root>

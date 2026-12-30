@@ -82,6 +82,9 @@ public static class BootstrapProfileEndpoints
         group.MapPost("/source-profile", GetSourceProfileAsync);
         group.MapPost("/binding-targets", GetBindingTargetsAsync);
         group.MapPost("/profiles/preview", PreviewAsync);
+        group.MapPost("/workspace-destination/preview", PreviewWorkspaceDestinationAsync)
+            .Produces<BootstrapWorkspaceDestination>().ProducesProblem(400).ProducesProblem(403).ProducesProblem(409)
+            .WithSummary("Preview a symbolic Workspace destination without creating or reserving it");
         group.MapPost("/applications", ApplyAsync);
         group.MapGet("/applications/{applicationId}", GetApplicationAsync);
         group.MapPost("/applications/{applicationId}/cancel", CancelAsync);
@@ -142,6 +145,32 @@ public static class BootstrapProfileEndpoints
             new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs),
             requestContext.Current.PrincipalId,
             cancellationToken)));
+
+    private static async Task<IResult> PreviewWorkspaceDestinationAsync(
+        BootstrapWorkspaceDestinationRequest request,
+        IBootstrapWorkspaceDestinationService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return await ExecuteAsync(async () =>
+        {
+            try { return Results.Ok(await service.PreviewAsync(request, cancellationToken)); }
+            catch (BootstrapWorkspaceDestinationException exception)
+            {
+                var (status, code) = exception.Error switch
+                {
+                    BootstrapWorkspaceDestinationError.InvalidTenant => (400, "bootstrap_workspace_tenant_invalid"),
+                    BootstrapWorkspaceDestinationError.InvalidName => (400, "bootstrap_workspace_name_invalid"),
+                    BootstrapWorkspaceDestinationError.InvalidDisplayName => (400, "bootstrap_workspace_display_name_invalid"),
+                    BootstrapWorkspaceDestinationError.NameConflict => (409, "bootstrap_workspace_name_conflict"),
+                    _ => throw new InvalidOperationException("Unknown Workspace destination error.")
+                };
+                return Results.Problem(statusCode: status, title: code,
+                    extensions: new Dictionary<string, object?> { ["code"] = code });
+            }
+        });
+    }
 
     private static async Task<IResult> GetApplicationAsync(
         string applicationId,

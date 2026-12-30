@@ -103,6 +103,9 @@ test('Bootstrap catalog and resource ownership scopes render deterministic local
   const context = { ...product, pages, checkpoint: ignoreCheckpoints };
   await authenticateConsole(context, {});
   await pages.distribution.open(product.consoleUrl, '/settings/bootstrap', 'bootstrapProfiles');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pages.distribution.inspectWorkspaceDestinationDialog('bootstrap-workspace-example');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await pages.distribution.open(product.consoleUrl, '/settings/resource-scopes', 'resourceScopes');
 });
 

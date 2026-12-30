@@ -57,7 +57,7 @@ else
                     {
                         var profile = Profile(name);
                         var index = selectedProfiles.IndexOf(name);
-                        <li data-bootstrap-profile="@name">
+                        <li @key="name" data-bootstrap-profile="@name">
                             <div><strong>@profile.DisplayName</strong><small><code>@name</code></small></div>
                             @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
                             else
@@ -68,6 +68,18 @@ else
                                         @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
                                     </ClearableSelect>
                                 </FormField>
+                                @if (profile.Scope == BootstrapProfileScope.Workspace)
+                                {
+                                    <div class="bootstrap-workspace-destination">
+                                        @if (!TargetOptions(name).Any())
+                                        {
+                                            <p class="muted">@T("WorkspaceDestinationNoExisting")</p>
+                                        }
+                                        <BootstrapWorkspaceDestinationPicker Tenants="@view.Tenants"
+                                            Destination="@workspaceDestinations.GetValueOrDefault(name)"
+                                            DestinationChanged="destination => SetWorkspaceDestination(name, destination)" Disabled="@busy" />
+                                    </div>
+                                }
                             }
                             <span class="bootstrap-order-actions">
                                 <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
@@ -284,6 +296,7 @@ else
     private readonly Dictionary<string, BindingInput> bindingTargets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<BootstrapBindingTargetOption>> bindingOptions = [];
     private readonly Dictionary<string, string> targetChoices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BootstrapWorkspaceDestination> workspaceDestinations = new(StringComparer.Ordinal);
     private BootstrapScreen screen;
     private bool configurationOpen;
     private BootstrapProfileSelection? previewSelection;
@@ -343,6 +356,7 @@ else
                 sourceSelection = selection;
                 sourceProfile = await Client.GetSourceProfileAsync(selection, lifetime.Token);
                 selectedProfiles.Clear();
+                workspaceDestinations.Clear();
                 selectedProfiles.Add(sourceProfile.Name);
                 SyncBindings();
                 await LoadBindingOptionsAsync();
@@ -356,14 +370,19 @@ else
     private void Deny()
     {
         denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; preview = null;
-        selectedProfiles.Clear(); targetChoices.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
+        selectedProfiles.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
     }
 
     private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         if (args.Value is true && !selectedProfiles.Contains(profile.Name)) selectedProfiles.Add(profile.Name);
-        else if (args.Value is not true) { selectedProfiles.Remove(profile.Name); targetChoices.Remove(profile.Name); }
+        else if (args.Value is not true)
+        {
+            selectedProfiles.Remove(profile.Name);
+            targetChoices.Remove(profile.Name);
+            workspaceDestinations.Remove(profile.Name);
+        }
         var ordered = selectedProfiles.OrderBy(name => Profile(name).Scope).ToArray();
         selectedProfiles.Clear(); selectedProfiles.AddRange(ordered);
         SyncBindings(); bindingOptions.Clear(); preview = null; previewSelection = null;
@@ -411,12 +430,21 @@ else
     }
     private async Task SelectProfileTargetAsync(string profile, string value)
     {
+        workspaceDestinations.Remove(profile);
         targetChoices[profile] = value; preview = null; previewSelection = null; error = null;
         bindingOptions.Clear();
         foreach (var input in bindingTargets.Values.Where(input => input.TargetProfile is not null)) { input.Name = string.Empty; input.ScopeRef = null; input.TargetProfile = null; }
         foreach (var item in SelectedBindings.Where(item => item.Profile == profile))
             bindingTargets[BindingKey(profile, item.Binding.Name)] = new(item.Binding.DefaultTarget?.Name ?? string.Empty, item.Binding.DefaultTarget?.Namespace?.Value ?? "default", item.Binding.DefaultTarget?.ScopeRef);
         await LoadBindingOptionsAsync();
+    }
+
+    private async Task SetWorkspaceDestination(string profile, BootstrapWorkspaceDestination? destination)
+    {
+        // The draft has no Workspace ID or approved creation action. Keep it separate from
+        // the existing executable targets and topology already supplied by selected profiles.
+        await SelectProfileTargetAsync(profile, string.Empty);
+        if (destination is not null) workspaceDestinations[profile] = destination;
     }
     private async Task LoadBindingOptionsAsync()
     {

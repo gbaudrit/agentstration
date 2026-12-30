@@ -478,6 +478,69 @@ public sealed class BootstrapProgressComponentTests
         return context;
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Planned destination", "Cancel", "already in use")]
+    [DataRow("fr-FR", "Destination prévue", "Annuler", "déjà utilisé")]
+    public void WorkspaceDestinationIsExplicitAndAConflictOrCancellationDoesNotSelectIt(
+        string locale, string summary, string cancel, string conflict)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new StubClient { MixedCatalog = true, DestinationConflict = true };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='workspace']").Change(true);
+
+        const string prefix = "[data-testid='bootstrap-workspace-destination-";
+        const string target = "[data-target-profile='workspace']";
+        Assert.AreEqual(string.Empty, cut.Find(target).GetAttribute("value") ?? string.Empty);
+        cut.Find(prefix + "open']").Click();
+        var tenant = cut.Find(prefix + "tenant']");
+        cut.Find(prefix + "name']").Input("future");
+        cut.Find(prefix + "display-name']").Input("Future Workspace");
+        Assert.IsTrue(cut.Find(prefix + "check']").HasAttribute("disabled"));
+        tenant.Change(StubClient.TenantId.ToString("D"));
+        cut.Find(prefix + "check']").Click();
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Find("dialog [role='alert']").TextContent, conflict));
+        Assert.HasCount(0, cut.FindAll(prefix + "summary']"));
+        cut.FindAll("dialog button").Single(button => button.TextContent.Trim() == cancel).Click();
+        Assert.HasCount(0, cut.FindAll("dialog"));
+
+        client.DestinationConflict = false;
+        cut.Find(prefix + "open']").Click();
+        cut.Find(prefix + "tenant']").Change(StubClient.TenantId.ToString("D"));
+        cut.Find(prefix + "name']").Input("future");
+        cut.Find(prefix + "display-name']").Input("Future Workspace");
+        cut.Find(prefix + "check']").Click();
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Find(prefix + "summary']").TextContent, summary));
+        StringAssert.Contains(cut.Find(prefix + "summary']").TextContent, "Future Workspace");
+        StringAssert.Contains(cut.Find("[data-testid='bootstrap-workspace-destination']").TextContent, "Managed PostgreSQL");
+        Assert.AreEqual(0, client.Previews);
+        Assert.AreEqual(0, client.Submissions);
+
+        cut.Find(target).Change(StubClient.WorkspaceId.ToString());
+        Assert.HasCount(0, cut.FindAll(prefix + "summary']"));
+        Assert.AreEqual(2, client.DestinationChecks);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void EmptyWorkspaceListOnlyAllowsPlanningWhenATenantIsAvailable(bool hasTenant)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new StubClient { MixedCatalog = true, EmptyWorkspaces = true, EmptyTenants = !hasTenant };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='workspace']").Change(true);
+
+        Assert.HasCount(1, cut.FindAll("[data-target-profile='workspace'] option"));
+        StringAssert.Contains(cut.Find("[data-bootstrap-profile='workspace']").TextContent, "No existing Workspace");
+        Assert.HasCount(hasTenant ? 1 : 0, cut.FindAll("[data-testid='bootstrap-workspace-destination-open']"));
+        if (!hasTenant)
+            StringAssert.Contains(cut.Find("[data-bootstrap-profile='workspace']").TextContent, "No active Tenant");
+        Assert.AreEqual(0, client.DestinationChecks);
+    }
+
     private sealed class StubClient : IBootstrapProfilesApiClient
     {
         public int FileReads { get; private set; }
@@ -507,6 +570,10 @@ public sealed class BootstrapProgressComponentTests
         };
         public bool ExposeCatalog { get; init; }
         public bool MixedCatalog { get; init; }
+        public bool EmptyWorkspaces { get; init; }
+        public bool EmptyTenants { get; init; }
+        public bool DestinationConflict { get; set; }
+        public int DestinationChecks { get; private set; }
         public IReadOnlyList<AppliedBootstrapProfile> AppliedProfiles { get; init; } = [];
         public IReadOnlyList<AppliedBootstrapVersion> AppliedVersions { get; init; } = [];
         public IReadOnlyList<ScopedBootstrapApplication> AppliedHistory { get; init; } = [];
@@ -537,7 +604,10 @@ public sealed class BootstrapProgressComponentTests
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
         public Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
-            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []), MixedCatalog ? [new(TenantId, "current", "Current Tenant")] : [], MixedCatalog ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [], IncludeNewerApplication ? [Newer, application] : [application]));
+            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []),
+                MixedCatalog && !EmptyTenants ? [new(TenantId, "current", "Current Tenant")] : [],
+                MixedCatalog && !EmptyWorkspaces ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [],
+                IncludeNewerApplication ? [Newer, application] : [application]));
         public Task<IReadOnlyList<AppliedBootstrapProfile>> ListAppliedProfilesAsync(CancellationToken cancellationToken) => Task.FromResult(AppliedProfiles);
         public Task<IReadOnlyList<AppliedBootstrapVersion>> ListVersionsAsync(string profileId, CancellationToken cancellationToken) => Task.FromResult(AppliedVersions);
         public Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(string profileId, string version, ResourceScopeRef scope, CancellationToken cancellationToken)
@@ -594,6 +664,17 @@ public sealed class BootstrapProgressComponentTests
                 { Applications = applications.Select(item => new BootstrapProfileApplicationPreview(item.Profile, MixedProfiles.Single(profile => profile.Name == item.Profile).Scope, item.PlannedTarget?.TenantName ?? item.Target?.TenantId?.ToString() ?? "/instance", item.PlannedTarget is not null)).ToArray() });
             return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
                 [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
+        }
+        public Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(
+            BootstrapWorkspaceDestinationRequest request, CancellationToken cancellationToken)
+        {
+            DestinationChecks++;
+            Assert.AreEqual(TenantId, request.TenantId);
+            if (DestinationConflict)
+                throw new AgentstrationApiException("private-transport-sentinel", "fixture", System.Net.HttpStatusCode.Conflict)
+                { ProblemCode = "bootstrap_workspace_name_conflict" };
+            return Task.FromResult(new BootstrapWorkspaceDestination(request.TenantId, "Current Tenant", new("current", request.Name),
+                request.DisplayName, [new("ConnectedService", "default", "postgresql", "Managed PostgreSQL", ResourceScopeKind.Instance)]));
         }
     }
 }

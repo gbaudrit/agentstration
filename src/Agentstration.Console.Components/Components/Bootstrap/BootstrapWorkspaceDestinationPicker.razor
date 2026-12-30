@@ -1,0 +1,165 @@
+@implements IDisposable
+@using Agentstration.Web.Components.Pages
+@inject IBootstrapProfilesApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
+
+<div class="workspace-destination" data-testid="bootstrap-workspace-destination">
+    @if (Tenants.Count == 0)
+    {
+        <p class="muted">@T("WorkspaceDestinationNoTenant")</p>
+    }
+    else
+    {
+        <button type="button" class="button-secondary" disabled="@Disabled" @onclick="Open" @ref="prepareButton"
+                data-testid="bootstrap-workspace-destination-open">
+            @T(Destination is null ? "WorkspaceDestinationPrepare" : "WorkspaceDestinationEdit")
+        </button>
+    }
+    @if (Destination is { } destination)
+    {
+        <div class="workspace-destination-summary" data-testid="bootstrap-workspace-destination-summary">
+            <p role="status">@T("WorkspaceDestinationSummary", destination.TenantDisplayName, destination.DisplayName, destination.Target.WorkspaceName!)</p>
+            <p class="muted">@T("WorkspaceDestinationDeferred")</p>
+            <details>
+                <summary>@T("WorkspaceDestinationInherited")</summary>
+                @if (destination.InheritedCandidates.Count == 0)
+                {
+                    <p class="muted">@T("WorkspaceDestinationNoInherited")</p>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var resource in destination.InheritedCandidates)
+                        {
+                            <li>@resource.DisplayName <small>@T(resource.Owner == ResourceScopeKind.Instance ? "Instance" : "Tenant") · @ResourceKindLabel(resource.Kind) · <code>@resource.Namespace/@resource.Name</code></small></li>
+                        }
+                    </ul>
+                }
+            </details>
+            <button type="button" class="button-secondary" disabled="@Disabled" @onclick="ClearAsync"
+                    data-testid="bootstrap-workspace-destination-clear">@T("WorkspaceDestinationClear")</button>
+        </div>
+    }
+</div>
+
+<ModalFrame IsOpen="@editing" Busy="@checking" TitleId="@titleId" DescriptionId="@descriptionId" OnClose="Close">
+    <h2 id="@titleId">@T("WorkspaceDestinationPrepare")</h2>
+    <p id="@descriptionId">@T("WorkspaceDestinationHelp")</p>
+    <div class="workspace-destination-fields">
+        <FormField Label="@T("Tenant")" Required>
+            <ClearableSelect TValue="string" @bind-Value="tenant" disabled="@checking" data-testid="bootstrap-workspace-destination-tenant">
+                <option value="">@T("SelectTenant")</option>
+                @foreach (var item in Tenants)
+                {
+                    <option value="@item.Id.ToString("D")">@item.DisplayName — @item.Name</option>
+                }
+            </ClearableSelect>
+        </FormField>
+        <FormField Label="@T("WorkspaceDestinationName")" Help="@T("WorkspaceDestinationNameHelp")" Required>
+            <ClearableText @bind-Value="name" Disabled="@checking" maxlength="64" autocomplete="off" data-testid="bootstrap-workspace-destination-name" />
+        </FormField>
+        <FormField Label="@T("WorkspaceDestinationDisplayName")" Required>
+            <ClearableText @bind-Value="displayName" Disabled="@checking" maxlength="120" data-testid="bootstrap-workspace-destination-display-name" />
+        </FormField>
+    </div>
+    @if (error is not null)
+    {
+        <p class="error-panel" role="alert">@error</p>
+    }
+    <FormActions Class="dialog-actions">
+        <button type="button" class="button-secondary" disabled="@checking" @onclick="Close">@T("Cancel")</button>
+        <button type="button" class="button-primary" disabled="@(!CanCheck || checking)" @onclick="CheckAsync"
+                data-testid="bootstrap-workspace-destination-check">
+            @T(checking ? "WorkspaceDestinationChecking" : "WorkspaceDestinationCheck")
+        </button>
+    </FormActions>
+</ModalFrame>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BootstrapTargetTenant> Tenants { get; set; } = [];
+    [Parameter] public BootstrapWorkspaceDestination? Destination { get; set; }
+    [Parameter] public EventCallback<BootstrapWorkspaceDestination?> DestinationChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly string titleId = $"workspace-destination-title-{Guid.NewGuid():N}";
+    private readonly string descriptionId = $"workspace-destination-description-{Guid.NewGuid():N}";
+    private bool editing;
+    private bool checking;
+    private ElementReference prepareButton;
+    private string tenant = string.Empty;
+    private string? name;
+    private string? displayName;
+    private string? error;
+
+    private bool CanCheck => Guid.TryParse(tenant, out var id) && Tenants.Any(item => item.Id == id)
+        && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName);
+
+    private void Open()
+    {
+        tenant = Destination?.TenantId.ToString("D") ?? string.Empty;
+        name = Destination?.Target.WorkspaceName;
+        displayName = Destination?.DisplayName;
+        error = null;
+        editing = true;
+    }
+
+    private void Close()
+    {
+        editing = false;
+        error = null;
+    }
+
+    private async Task ClearAsync()
+    {
+        await DestinationChanged.InvokeAsync(null);
+        await prepareButton.FocusAsync(preventScroll: true);
+    }
+
+    private async Task CheckAsync()
+    {
+        if (!CanCheck || checking) return;
+        checking = true;
+        error = null;
+        try
+        {
+            var destination = await Client.PreviewWorkspaceDestinationAsync(new(Guid.Parse(tenant), name!, displayName!), lifetime.Token);
+            await DestinationChanged.InvokeAsync(destination);
+            Close();
+        }
+        catch (AgentstrationApiException exception)
+        {
+            error = T(exception.ProblemCode switch
+            {
+                "bootstrap_workspace_tenant_invalid" => "WorkspaceDestinationInvalidTenant",
+                "bootstrap_workspace_name_invalid" => "WorkspaceDestinationInvalidName",
+                "bootstrap_workspace_display_name_invalid" => "WorkspaceDestinationInvalidDisplayName",
+                "bootstrap_workspace_name_conflict" => "WorkspaceDestinationConflict",
+                _ when exception.StatusCode == System.Net.HttpStatusCode.Forbidden => "WorkspaceDestinationForbidden",
+                _ => "WorkspaceDestinationError"
+            });
+        }
+        catch (HttpRequestException)
+        {
+            error = T("WorkspaceDestinationError");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        finally { checking = false; }
+    }
+
+    private string ResourceKindLabel(string kind) => kind switch
+    {
+        "ModelProvider" or "RuntimeProfile" or "ConnectedService" => T($"BindingTargetKind.{kind}"),
+        _ => kind
+    };
+
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}
