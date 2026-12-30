@@ -11,6 +11,7 @@ public static class PacksApiModule
     {
         PackEndpoints.Map(endpoints.MapGroup("/api").RequireAuthorization(AgentstrationPolicies.Authenticated));
         PackSourceEndpoints.Map(endpoints);
+        PackImportEndpoints.Map(endpoints);
         return endpoints;
     }
 }

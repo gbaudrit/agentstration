@@ -49,7 +49,7 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
         return Select(archive, selection);
     }
 
-    private async Task<(PackArchive Archive, PackProfileSourcePin Source)> ReadSourceAsync(SourcePackSelection selection,
+    internal async Task<(PackArchive Archive, PackProfileSourcePin Source)> ReadSourceAsync(SourcePackSelection selection,
         CancellationToken cancellationToken)
     {
         var resolved = await sourceArchives.ResolveAsync(selection, verifySnapshotArtifact: true, cancellationToken);
@@ -75,6 +75,8 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
         return new(selection, content, archive.ProfileIndex is null ? archive.Manifest.Definition : null);
     }
 
+    internal static PackProfileIndex ReadIndex(PackArchive archive) => ReadProfiles(archive).Index;
+
     private static (PackProfileIndex Index, IReadOnlyList<PackProfileContent> Contents) ReadProfiles(PackArchive archive)
     {
         if (archive.ProfileIndex is { } index)
@@ -82,7 +84,7 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
 
         var manifest = archive.Manifest;
         if (manifest.ApiVersion != ResourceApiVersions.CoreV1 || manifest.Kind != PackKinds.Pack
-            || string.IsNullOrWhiteSpace(manifest.Metadata.Publisher) || string.IsNullOrWhiteSpace(manifest.Metadata.Name)
+            || manifest.Metadata is null || string.IsNullOrWhiteSpace(manifest.Metadata.Publisher) || string.IsNullOrWhiteSpace(manifest.Metadata.Name)
             || !SourceSemanticVersion.TryParse(manifest.Metadata.Version, out _) || !Enum.IsDefined(manifest.Definition.TargetScope)
             || archive.ManifestPin is not { } descriptor || archive.LegacyResourceFiles.Count != archive.Resources.Count)
             throw Invalid("pack_profile_legacy_invalid", "A legacy Pack needs a verified native manifest and a flat resource inventory.");

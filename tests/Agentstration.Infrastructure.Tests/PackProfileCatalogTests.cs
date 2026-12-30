@@ -26,6 +26,45 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class PackProfileCatalogTests
 {
     [TestMethod]
+    public async Task PackImportKeepsTheFirstVerifiedSourceProofWhenTheSameArchiveIsUploadedAgain()
+    {
+        using var pack = ExplicitPack();
+        var fixture = new Fixture(pack.ToArray());
+        var context = new CurrentRequestContext();
+        var history = new MemoryResourceStore(context);
+        var folder = Directory.CreateTempSubdirectory("pack-source-import-");
+        try
+        {
+            var import = new PackImportService(new ZipPackArchiveReader(), fixture.Catalog,
+                new FileSystemPackArtifactStore(folder.FullName), history, context, TimeProvider.System);
+            var source = await import.PreviewSourceAsync(fixture.Selection, default);
+            Assert.AreEqual(PackImportValidation.Ready, source.Validation);
+            Assert.AreEqual(fixture.SnapshotDigest, source.Proof.Source?.SnapshotDigest);
+            Assert.IsNull(source.LocalFileName);
+            Assert.AreEqual(0, history.Writes);
+            var badProof = source.Proof with { Source = source.Proof.Source! with { SnapshotDigest = new string('b', 64) } };
+            var stale = await Assert.ThrowsExactlyAsync<PackValidationException>(() => import.ImportSourceAsync(badProof, default));
+            Assert.AreEqual("pack_import_preview_changed", stale.Code);
+            Assert.AreEqual(0, history.Writes);
+            Assert.AreEqual(0, folder.GetFiles().Length);
+
+            var imported = await import.ImportSourceAsync(source.Proof, default);
+            Assert.AreEqual(source.Proof, imported.Proof);
+            var upload = await import.PreviewArchiveAsync(pack, "local.zip", default);
+            Assert.AreEqual(PackImportValidation.AlreadyImported, upload.Validation);
+            Assert.IsNull(upload.Proof.Source);
+            Assert.AreEqual("local.zip", upload.LocalFileName);
+            pack.Position = 0;
+            var replay = await import.ImportArchiveAsync(pack, "local.zip", upload.Proof.Archive.ArchiveDigest, default);
+            Assert.AreEqual(imported with { AlreadyImported = true }, replay);
+            Assert.AreEqual(1, history.Writes);
+            Assert.AreEqual(1, folder.GetFiles().Length);
+            fixture.VerifyReadOnly();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public async Task BootstrapResolvesAnAuthorizedExactBuildAndThePublishedSourceWithoutChangingResources()
     {
         using var pack = ExplicitPack();

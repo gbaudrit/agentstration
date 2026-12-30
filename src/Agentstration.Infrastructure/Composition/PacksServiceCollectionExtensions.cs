@@ -34,6 +34,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<PackSourceCatalogHandler>();
         services.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
         services.AddSingleton<PackProfileCatalog>();
+        services.AddSingleton<PackImportService>();
         services.AddSingleton<PackSourceInstallationService>();
         return services;
     }

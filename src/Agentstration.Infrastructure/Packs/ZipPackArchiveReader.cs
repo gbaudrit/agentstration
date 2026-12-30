@@ -47,6 +47,8 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
         var hasProfiles = definition.EnumerateObject().Any(property => property.Name.Equals("profiles", StringComparison.OrdinalIgnoreCase));
         var manifest = hasProfiles ? PackProfileIndexReader.ReadManifest(manifestBytes, manifestEntry.FullName)
             : Parse<PackManifest>(manifestEntry, manifestText);
+        if (manifest.Definition.Resources is null)
+            throw new PackValidationException("pack_resource_list_invalid", "The Pack resource list must be an array.");
         var (profileIndex, profileContents) = hasProfiles
             ? await PackProfileIndexReader.ReadAsync(manifest, content, archiveFiles.ReadClaimAsync, cancellationToken)
             : ((PackProfileIndex?)null, Array.Empty<PackProfileContent>());

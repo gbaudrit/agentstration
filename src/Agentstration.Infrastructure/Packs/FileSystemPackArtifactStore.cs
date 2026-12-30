@@ -14,8 +14,17 @@ public sealed class FileSystemPackArtifactStore(string rootPath) : IPackArtifact
         var path = Resolve(key);
         if (!File.Exists(path))
         {
-            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await stream.WriteAsync(content, cancellationToken);
+            var pending = Path.Combine(root, $"{Guid.NewGuid():N}.pending-pack");
+            try
+            {
+                await using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan))
+                    await stream.WriteAsync(content, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                try { File.Move(pending, path, overwrite: false); }
+                catch (IOException) when (File.Exists(path)) { }
+            }
+            finally { File.Delete(pending); }
         }
         return new(key, hash, content.Length, SafeName(fileName));
     }
