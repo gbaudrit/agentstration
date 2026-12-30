@@ -309,6 +309,7 @@ public sealed partial class DataSourceDatasetTests
         public int DecisionsToUseTool => Volatile.Read(ref decisionsToUseTool);
         public string? ToolOutput { get; private set; }
         public int Results { get; private set; }
+        private int firstPageValue;
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) => ValueTask.FromResult<IChatClient>(this);
 
@@ -324,10 +325,11 @@ public sealed partial class DataSourceDatasetTests
             if (scenario is "unused" or "rejected" or "uncertain") return Final("Summary without lookup");
             var history = messages.ToArray();
             Assert.Contains("retained draft", history.First(message => message.Role == ChatRole.User).Text);
-            var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+            var responses = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>();
+            var result = scenario == "pages" ? responses.LastOrDefault() : responses.SingleOrDefault();
             if (result is not null)
             {
-                Assert.AreEqual("verify-draft-call", result.CallId);
+                Assert.AreEqual(Results == 0 ? "verify-draft-call" : "read-next", result.CallId);
                 Results++;
                 var value = JsonSerializer.SerializeToElement(result.Result);
                 if (value.TryGetProperty("code", out var error))
@@ -336,13 +338,24 @@ public sealed partial class DataSourceDatasetTests
                     Assert.AreEqual("error", value.GetProperty("state").GetString());
                     return Final(scenario == "partial" ? "Partial summary" : "Handled declined tool");
                 }
+                if (scenario == "pages")
+                {
+                    Assert.AreEqual("ready", value.GetProperty("state").GetString());
+                    if (Results == 2) return Final($"Sum {firstPageValue + DocumentValue(value)}");
+                    firstPageValue = DocumentValue(value);
+                    var cursor = value.GetProperty("nextCursor").GetString();
+                    Assert.IsFalse(string.IsNullOrWhiteSpace(cursor));
+                    Interlocked.Increment(ref decisionsToUseTool);
+                    var next = new FunctionCallContent("read-next", calls.Single().Name, new Dictionary<string, object?> { ["cursor"] = cursor });
+                    return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [next])) { FinishReason = ChatFinishReason.ToolCalls });
+                }
                 if (scenario == "knowledge") return Final($"Value {DocumentValue(value)}");
                 ToolOutput = value.GetProperty("message").GetString();
                 return Final("Verified " + ToolOutput);
             }
             Interlocked.Increment(ref decisionsToUseTool);
-            var arguments = scenario is "knowledge" or "partial"
-                ? new Dictionary<string, object?> { ["query"] = new { }, ["pageSize"] = 10 }
+            var arguments = scenario is "knowledge" or "partial" or "pages"
+                ? new Dictionary<string, object?> { ["query"] = new { }, ["pageSize"] = scenario == "pages" ? 1 : 10 }
                 : new Dictionary<string, object?> { ["message"] = "retained draft" };
             if (scenario == "partial") arguments.Add("snapshotId", "missing-snapshot");
             var call = new FunctionCallContent("verify-draft-call", calls.Single().Name, arguments);

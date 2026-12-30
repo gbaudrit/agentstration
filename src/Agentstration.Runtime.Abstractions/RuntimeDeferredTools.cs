@@ -159,9 +159,14 @@ public sealed record RuntimeDeferredToolResult(string CallId, JsonElement Result
 public sealed record RuntimeGraphToolPin(string StepName, string ToolName, Guid ToolUid, long ToolGeneration,
     Guid ProviderUid, long ProviderGeneration, RuntimeToolExecutionPolicy Policy, bool RequiresApproval);
 
+public sealed record RuntimeGraphAgentToolPin(Guid ToolUid, long ToolGeneration,
+    ResourceScopeRef ProviderScope, Guid ProviderUid, long ProviderGeneration);
+
 public sealed record RuntimeGraphAdmission(IReadOnlyDictionary<string, Guid> AgentRevisions,
     IReadOnlyList<RuntimeGraphToolPin> Tools, string? UnsupportedStep = null)
 {
+    public IReadOnlyDictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>> AgentPublications { get; init; }
+        = new Dictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>>(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, IReadOnlyList<RuntimeToolReference>> AgentTools { get; init; }
         = new Dictionary<string, IReadOnlyList<RuntimeToolReference>>(StringComparer.Ordinal);
 }

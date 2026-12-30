@@ -21,6 +21,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
+    public Task DeferredGraphResumesTheSameAgentForTheNextPage() =>
+        DeferredGraphDispatchesOnlyTheSelectedPathAndNeverRepeatsAnEffect("pages");
+
+    [TestMethod]
     [DataRow("knowledge")]
     [DataRow("partial")]
     [DataRow("unused")]
@@ -36,7 +40,7 @@ public sealed partial class DataSourceDatasetTests
         using var probe = new DeferredKnowledgeProbe();
         using var model = new DeferredWorkflowModel(scenario);
         var explicitOnly = scenario is "explicit" or "skipped";
-        var knowledge = scenario is "knowledge" or "partial";
+        var knowledge = scenario is "knowledge" or "partial" or "pages";
         var transportFault = scenario is "rejected" or "uncertain";
         var notification = new Mock<IFlowToolExecutor>(MockBehavior.Strict);
         if (transportFault)
@@ -71,7 +75,9 @@ public sealed partial class DataSourceDatasetTests
             ResourceReference offer;
             if (storage is not null)
             {
-                var source = await CreateUnpreparedKnowledgeSourceAsync(factory.Services, fixture, storage, ct);
+                var source = scenario == "pages"
+                    ? (await CreateDeferredKnowledgeSourceAsync(factory.Services, fixture, storage, ct, paginated: true)).Id
+                    : await CreateUnpreparedKnowledgeSourceAsync(factory.Services, fixture, storage, ct);
                 var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>()
                     .PublishAsync(source, "1.0.0", false, ct);
                 offer = exposure.Value.Operations.Single(value => value.Operation == KnowledgeSourceOperation.StructuredQuery).Tool;
@@ -99,8 +105,10 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraph, execution.ExecutionMaterialVersion);
         Assert.AreEqual(transportFault || scenario == "agent-error" ? FlowRunStatus.Failed : FlowRunStatus.Succeeded,
             run.Status, JsonSerializer.Serialize(run.Error));
-        Assert.AreEqual(knowledge ? 1 : 0, model.DecisionsToUseTool);
-        Assert.AreEqual(knowledge ? 1 : 0, model.Results);
+        var calls = scenario == "pages" ? 2 : knowledge ? 1 : 0;
+        Assert.AreEqual(calls, model.DecisionsToUseTool);
+        Assert.AreEqual(calls, model.Results);
+        CollectionAssert.AllItemsAreUnique(execution.StepExecutions.Select(step => step.StepDefinitionId).ToArray());
         var events = await factory.Services.GetRequiredService<IFlowRepository>()
             .ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, ct);
         var completed = events.Where(item => item.Type == FlowRunEventType.StepRunCompleted).Select(item => item.StepId).ToArray();
@@ -149,6 +157,10 @@ public sealed partial class DataSourceDatasetTests
             {
                 Assert.IsNotNull(run.Error);
                 Assert.AreEqual("deferred_tool_outcome_uncertain", run.Error.Code);
+                Assert.AreEqual(RuntimeAssignmentState.Failed, execution.State);
+                Assert.AreEqual(run.Error.Code, execution.TerminationErrorCode);
+                Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, execution.CurrentAttempt?.State,
+                    "The authority must stop an uncertain delivery without readmitting a worker.");
                 Assert.AreEqual(work.Id, run.Error.InvocationId);
                 Assert.AreEqual(work.ExecutionId, run.Error.AttemptId);
                 Assert.AreEqual("deliver", run.Error.Origin?.StepName);
@@ -170,6 +182,7 @@ public sealed partial class DataSourceDatasetTests
         var expected = scenario switch
         {
             "knowledge" => "Value 42",
+            "pages" => "Sum 85",
             "partial" => "Partial summary",
             "explicit" => "retained draft",
             _ => "Summary without lookup"

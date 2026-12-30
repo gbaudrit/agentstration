@@ -20,6 +20,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
         var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
         var revisions = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var agentTools = new Dictionary<string, IReadOnlyList<RuntimeToolReference>>(StringComparer.Ordinal);
+        var agents = new Dictionary<string, ResolvedRuntimeAgent>(StringComparer.Ordinal);
         var pins = new List<RuntimeGraphToolPin>();
         string? requiresDispatch = null;
         string? missing = null;
@@ -33,6 +34,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 var resolved = binding is null ? await ResolveAgentAsync(target, ct)
                     : await ResolveAgentAsync(AgentReference(binding), ct);
                 await ValidateAgentUseAsync(resolved, operating.AccessScopeRef, ct);
+                agents.Add(participant, resolved);
                 revisions.Add(participant, resolved.RevisionUid);
                 agentTools[participant] = await ResolveDeferredToolsAsync(resolved, ct);
                 if (agentTools[participant].Count > 0)
@@ -60,7 +62,31 @@ public sealed partial class RuntimeExecutionMaterialResolver
         if (run.TransientPayloads || run.SecretInputs.Count != 0 || run.RuntimeState is not null
             || run.ArtifactProcessing is not null || run.ToolInvocationOwner is not null)
             unsupported ??= requiresDispatch;
-        return new(revisions, pins, unsupported) { AgentTools = agentTools };
+        var publications = new Dictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>>(StringComparer.Ordinal);
+        using var admission = flowScopes.Enter(operating);
+        foreach (var (participant, agent) in agents)
+        {
+            // Pin Immediate siblings too. A Tool revision alone does not pin its provider.
+            var offers = new List<RuntimeGraphAgentToolPin>();
+            foreach (var reference in agent.Definition.ToolReferences.DistinctBy(value => value.Uid))
+            {
+                var tool = await resources.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(reference.ScopeRef,
+                    reference.Namespace, ToolResourceKinds.Tool, ToolResourceIdentity.ParseCatalogId(reference.Id).Name), ct);
+                if (tool?.Value is not { Definition.Provider: { } source } exact || exact.Uid != reference.Uid
+                    || exact.Generation != reference.Generation) break;
+                var ns = source.Namespace ?? exact.Namespace;
+                var provider = source.ScopeRef is { } scope
+                    ? await resources.GetExactAsync<ToolProviderResource>(
+                        ScopedResourceAddress.Create(scope, ns, ToolResourceKinds.ToolProvider, source.Name), ct)
+                    : await resources.GetAsync<ToolProviderResource>(new ResourceKey(ToolResourceKinds.ToolProvider, source.Name, ns), ct);
+                if (provider?.Value.ScopeRef is not { } providerScope) break;
+                offers.Add(new(exact.Uid, exact.Generation, providerScope, provider.Value.Uid, provider.Value.Generation));
+            }
+            if (offers.Count != agent.Definition.ToolReferences.DistinctBy(value => value.Uid).Count())
+                unsupported ??= participant;
+            publications.Add(participant, offers);
+        }
+        return new(revisions, pins, unsupported) { AgentTools = agentTools, AgentPublications = publications };
     }
 
     internal static string? UnsupportedGraphStep(FlowGraphDefinition graph) =>

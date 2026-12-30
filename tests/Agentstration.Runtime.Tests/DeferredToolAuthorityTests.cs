@@ -305,10 +305,23 @@ public sealed class DeferredToolAuthorityTests
         Assert.AreEqual(settled.Id, owner.ToolCallId);
         Assert.AreEqual(settled.ExecutionId, owner.AttemptId);
         Assert.AreEqual(lost ? "deferred_tool_outcome_uncertain" : null, settled.OutcomeCode);
-        Assert.IsTrue(fixture.Assignment.CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
+        Assert.AreEqual(lost ? RuntimeAssignmentState.Failed : RuntimeAssignmentState.Pending, fixture.Assignment.State);
+        Assert.AreEqual(settled.OutcomeCode, fixture.Assignment.TerminationErrorCode);
+        Assert.AreEqual(!lost, fixture.Assignment.CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
         Assert.IsFalse((fixture.Assignment with { CancellationRequestedAt = fixture.Clock.GetUtcNow() })
             .CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
         Assert.IsFalse(fixture.Assignment.CanRecoverGraphTool(fixture.Assignment.RunDeadline!.Value));
+
+        var inFlight = settled with { ProtectedResult = null, OutcomeCode = null, LeaseExpiresAt = fixture.Assignment.RunDeadline };
+        var expired = (fixture.Assignment with
+        {
+            State = RuntimeAssignmentState.Failed,
+            TerminationErrorCode = "flow_run_timed_out",
+            DeferredBatch = fixture.Assignment.DeferredBatch.Replace(inFlight)
+        }).WithoutTerminalDeferredToolPayloads();
+        Assert.AreEqual("deferred_tool_outcome_uncertain", expired.TerminationErrorCode);
+        Assert.AreEqual(owner.AttemptId, expired.DeferredBatch!.Calls.Single().ExecutionId);
+        Assert.IsNull(expired.DeferredBatch.Calls.Single().ProtectedArguments);
     }
 
     private sealed class Fixture : IDisposable
@@ -541,10 +554,7 @@ public sealed class DeferredToolAuthorityTests
                     var batch = Assignment.DeferredBatch!;
                     Assert.IsTrue(batch.Next!.CanUpdate(call, state, now));
                     var updated = batch.Replace(call);
-                    Revise(Assignment.WithDeferredToolBatch(updated, now) with
-                    {
-                        State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool
-                    });
+                    Revise(Assignment.WithDeferredToolProgress(updated, now).WithoutTerminalDeferredToolPayloads());
                     return true;
                 });
             return store.Object;

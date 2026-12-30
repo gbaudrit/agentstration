@@ -174,7 +174,7 @@ public sealed class AwpAssignmentProjectionTests
             var projection = new AwpAssignmentProjection(null!, repository, new NullFlowRunEventSink(),
                 TimeProvider.System, Options.Create(new FlowRunExecutionOptions()));
 
-            await projection.ProjectEventsAsync(assignment,
+            RuntimeAssignmentExecutionEvent[] completions =
             [
                 new RuntimeAssignmentExecutionEvent
                 {
@@ -205,7 +205,12 @@ public sealed class AwpAssignmentProjectionTests
                         usage = new { inputTokens = 12, outputTokens = 4, totalTokens = 16 }
                     })
                 }
-            ], default);
+            ];
+            await projection.ProjectEventsAsync(assignment, completions, default);
+            var durable = assignment with { GraphAdmission = new(new Dictionary<string, Guid>(), []) };
+            await projection.ProjectEventsAsync(durable, completions, default);
+            Assert.AreEqual(2, (await repository.ListRunEventsAsync(workspaceId, runId, 0, default))
+                .Count(value => value.Type == FlowRunEventType.StepRunCompleted));
 
             var projected = (await repository.GetRunAsync(workspaceId, runId, default))!.Value
                 .Steps.Single(value => value.StepName == "lookup");
@@ -252,8 +257,14 @@ public sealed class AwpAssignmentProjectionTests
             };
             await projection.ProjectTerminalAsync(new(timedOutAssignment, RuntimeRunState.Failed, false), default);
 
+            await projection.ProjectEventsAsync(durable, [completions[0] with
+            {
+                EventId = Guid.NewGuid(),
+                Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", selectedTransition = "late" })
+            }], default);
             var timedOut = (await repository.GetRunAsync(workspaceId, runId, default))!.Value;
             Assert.AreEqual(FlowRunStatus.TimedOut, timedOut.Status);
+            Assert.IsNull(timedOut.Steps.Single(step => step.StepName == "lookup").SelectedTransition);
             Assert.AreEqual("flow_run_timed_out", timedOut.Error?.Code);
             Assert.AreEqual(FlowRunTokenUsageState.Final, timedOut.TokenUsage.State);
             Assert.AreEqual(12, timedOut.TokenUsage.Direct.InputTokens);

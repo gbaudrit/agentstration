@@ -55,6 +55,11 @@ public sealed partial class RuntimeWorkerExecutionService(
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         var step = await materials.ResolveStepAsync(authorization.Assignment, flowRunId, flowVersion,
             flowDefinitionHash, stepDefinitionId, cancellationToken);
+        // A suspended Graph resumes the logical step. Knowledge cursors are bound to its execution ID.
+        if (authorization.Assignment is { GraphAdmission: not null, DeferredBatch: { Next: null } batch } graph
+            && graph.StepExecutions.LastOrDefault() is { } previous && previous.FlowRunId == flowRunId
+            && previous.StepDefinitionId == stepDefinitionId && batch.Calls.Any(call => call.StepExecutionId == previous.Id))
+            commandId = previous.CommandId;
         return await assignments.OpenStepExecutionAsync(proof, commandId, step.FlowRunId, step.FlowVersion,
             step.FlowDefinitionHash, step.StepDefinitionId, step.StepName, step.StepType,
             step.DefinitionPosition, cancellationToken);
@@ -124,6 +129,8 @@ public sealed partial class RuntimeWorkerExecutionService(
         if (events.Any(value => value.Kind == "StepCompleted"))
         {
             var owner = await assignments.AuthorizeAsync(proof, cancellationToken);
+            if (owner.Assignment.GraphAdmission is not null && owner.CancellationRequested)
+                throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.CancellationRequested, "Graph cancellation was requested.");
             if (RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
                 foreach (var value in events.Where(value => value.Kind == "StepCompleted" && value.StepExecutionId is not null))
                 {

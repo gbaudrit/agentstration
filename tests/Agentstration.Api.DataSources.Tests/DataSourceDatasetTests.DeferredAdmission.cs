@@ -81,6 +81,20 @@ public sealed partial class DataSourceDatasetTests
         var substituted = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(changed, ct));
         Assert.AreEqual("deferred_tool_not_authorized", substituted.Code);
 
+        var publication = resumable.GraphAdmission.AgentPublications["agent"].Single();
+        var changedProvider = resumable with
+        {
+            GraphAdmission = resumable.GraphAdmission with
+            {
+                AgentPublications = new Dictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>>
+                {
+                    ["agent"] = [publication with { ProviderGeneration = publication.ProviderGeneration + 1 }]
+                }
+            }
+        };
+        var drift = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(changedProvider, ct));
+        Assert.AreEqual("deferred_tool_not_authorized", drift.Code);
+
         var (_, history) = await SubmitAsync("history", new OrchestrationFlowDefinition(
             [other, target], new SequentialOrchestrationPattern(true)), null, optIn: true);
         var deniedHistory = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(history, ct));

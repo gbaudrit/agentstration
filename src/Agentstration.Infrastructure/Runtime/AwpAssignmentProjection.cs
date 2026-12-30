@@ -191,6 +191,8 @@ public sealed class AwpAssignmentProjection(
         var step = executionEvent.StepExecutionId is { } stepId
             ? assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId)
             : null;
+        var durableGraph = assignment.GraphAdmission is not null && executionEvent.RunId == assignment.TargetRunId;
+        if (durableGraph && (assignment.CancellationRequestedAt is not null || stored.Value.Status.IsTerminal())) return;
         var notifyProcess = false;
         switch (executionEvent.Kind)
         {
@@ -208,7 +210,7 @@ public sealed class AwpAssignmentProjection(
                 }
                 break;
             case "StepStarted" when step is not null:
-                if (stored.Value.ProcessOrigin is not null && (stored.Value.Status.IsTerminal()
+                if ((durableGraph || stored.Value.ProcessOrigin is not null) && (stored.Value.Status.IsTerminal()
                     || stored.Value.Steps.Single(value => value.StepName == step.StepDefinitionId).Status != FlowStepRunStatus.NotStarted)) break;
                 notifyProcess = true;
                 await MutateStepAsync(stored, step.StepDefinitionId, current => current with
@@ -219,7 +221,7 @@ public sealed class AwpAssignmentProjection(
                 }, FlowRunEventType.StepRunStarted, executionEvent.Payload, executionEvent.OccurredAt, step.Id, cancellationToken);
                 break;
             case "StepCompleted" when step is not null:
-                if (stored.Value.ProcessOrigin is not null && (stored.Value.Status.IsTerminal()
+                if ((durableGraph || stored.Value.ProcessOrigin is not null) && (stored.Value.Status.IsTerminal()
                     || stored.Value.Steps.Single(value => value.StepName == step.StepDefinitionId).Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed)) break;
                 notifyProcess = true;
                 var failed = executionEvent.Payload is { } completedPayload

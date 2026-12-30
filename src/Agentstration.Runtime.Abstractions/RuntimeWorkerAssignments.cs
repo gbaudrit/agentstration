@@ -91,6 +91,19 @@ public sealed record RuntimeWorkerAssignment
         };
     }
 
+    // An uncertain external effect is terminal before another worker can claim the graph.
+    public RuntimeWorkerAssignment WithDeferredToolProgress(RuntimeDeferredToolBatch batch, DateTimeOffset now)
+    {
+        var next = WithDeferredToolBatch(batch, now) with
+        {
+            State = batch.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
+            UpdatedAt = now
+        };
+        return batch.Calls is [{ GraphToolStep: not null, OutcomeCode: "deferred_tool_outcome_uncertain" }]
+            ? next with { State = RuntimeAssignmentState.Failed, TerminationErrorCode = "deferred_tool_outcome_uncertain" }
+            : next;
+    }
+
     // A lost worker may have acknowledged a settled Tool locally. Reissue only the
     // continuation. The authority owns the durable result and never dispatches it again.
     public bool CanRecoverGraphTool(DateTimeOffset now) =>
@@ -109,8 +122,16 @@ public sealed record RuntimeWorkerAssignment
                 && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
             return this;
 
+        // The Run deadline can win the race with a lost dispatch lease. Keep the
+        // effect references even when no response could be recorded.
+        if (State == RuntimeAssignmentState.Failed
+            && batch.Next is { GraphToolStep: not null, ExecutionId: not null, LeaseExpiresAt: not null } dispatched)
+            batch = batch.Replace(dispatched with { OutcomeCode = "deferred_tool_outcome_uncertain" });
         return this with
         {
+            TerminationErrorCode = State == RuntimeAssignmentState.Failed
+                && batch.Calls is [{ GraphToolStep: not null, OutcomeCode: "deferred_tool_outcome_uncertain" }]
+                    ? "deferred_tool_outcome_uncertain" : TerminationErrorCode,
             Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
             ApprovalWaitDuration = GetApprovalWaitDuration(CancellationRequestedAt ?? UpdatedAt),
             ApprovalWaitStartedAt = null,

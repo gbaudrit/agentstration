@@ -662,10 +662,12 @@ public sealed partial class RuntimeWorkerOperationGateway(
         { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception) { ContractFailure = exception.ContractFailure }; }
         catch (ToolDefinitionInvocationException exception)
         {
+            var detail = owner is not null ? "The dispatched Tool failed."
+                : run.TransientPayloads ? "Ephemeral execution failed." : exception.Message;
             logger.LogWarning("Governed Flow Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, FlowRun {FlowRunId}, Step {StepDefinitionId}, Attempt {StepAttempt}",
-                exception.Code, run.TransientPayloads ? "Ephemeral execution failed." : exception.Message, run.ExecutionScopeRef.Value, run.Scope.LogicalScopeRef?.Value,
+                exception.Code, detail, run.ExecutionScopeRef.Value, run.Scope.LogicalScopeRef?.Value,
                 run.Id, stepDefinitionId, attempt);
-            throw new RuntimeGovernedOperationException(exception.Code, run.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception);
+            throw new RuntimeGovernedOperationException(exception.Code, detail, exception);
         }
         return new(
             result.Output?.Clone(),

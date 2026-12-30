@@ -613,6 +613,7 @@ public sealed class ManagedFlowToolExecutor(
                 ToolCallId = logicalCallId,
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = dispatched,
+                RedactFailureDetails = dispatched,
                 InvocationId = request.InvocationOwner is { } owner ? $"awp-deferred:{owner.AttemptId:D}" : invocationId,
                 ToolId = tool.Metadata.Name,
                 ToolNamespace = tool.Metadata.Namespace,

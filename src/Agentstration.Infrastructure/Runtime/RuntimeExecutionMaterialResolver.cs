@@ -268,16 +268,16 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
+        var deferredGraph = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+        if (deferredGraph && assignment.GraphAdmission?.UnsupportedStep is not null)
+            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
+                "The graph contains a step that cannot resume a deferred invocation.");
         if (run.DefinitionSnapshot.Graph.HasAgentConstraints()
             && (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(assignment.ExecutionMaterialVersion)
                 || run.DefinitionSnapshot.Graph.HasOutputContractConstraint() && assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.OutputContractConstraints
                 || run.TransientPayloads || run.SecretInputs.Count > 0))
             throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
                 "Agent constraints require compatible Worker material and durable invocation state.");
-        var deferredGraph = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
-        if (deferredGraph && assignment.GraphAdmission?.UnsupportedStep is not null)
-            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
-                "The graph contains a step that cannot resume a deferred invocation.");
         var deferredWorkflow = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
         if (deferredWorkflow && (run.Id != assignment.TargetRunId || run.DefinitionSnapshot.Graph is not null
             || run.DefinitionSnapshot.Definition is not OrchestrationFlowDefinition { Pattern: SequentialOrchestrationPattern { IncludeFullHistory: false } }
@@ -313,6 +313,13 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                     throw new RuntimeExecutionMaterialException("artifact_processing_tool_collision", "An Agent Tool conflicts with an execution-bound content Tool.");
                 material = material with { Tools = [.. material.Tools, .. scopedTools] };
             }
+            if (deferredGraph && (assignment.GraphAdmission is not { } graphPlan
+                || !graphPlan.AgentPublications.TryGetValue(reference.ParticipantId, out var offers)
+                || material.Tools.Count != offers.Count
+                || offers.Any(pin => !material.Tools.Any(tool => tool.Uid == pin.ToolUid && tool.Generation == pin.ToolGeneration
+                    && tool.ProviderScopeRef == pin.ProviderScope && tool.ProviderUid == pin.ProviderUid
+                    && tool.ProviderGeneration == pin.ProviderGeneration))))
+                throw InvalidSelection();
             resolvedAgents.Add(material);
         }
 

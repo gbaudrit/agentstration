@@ -14,7 +14,8 @@ public sealed class RuntimeDeferredToolExecutor(
     RuntimeAssignmentLeaseGuardRegistry leases,
     IRuntimeRunExecutionScope executionScopes,
     TimeProvider clock,
-    ILogger<RuntimeDeferredToolExecutor> logger)
+    ILogger<RuntimeDeferredToolExecutor> logger,
+    IRuntimeAssignmentProjection? projection = null)
 {
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
@@ -98,6 +99,13 @@ public sealed class RuntimeDeferredToolExecutor(
         if (await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending,
             clock.GetUtcNow(), cancellationToken))
         {
+            if (completed.GraphToolStep is not null && code == "deferred_tool_outcome_uncertain" && projection is not null)
+            {
+                var terminal = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
+                if (terminal?.Value is { State: RuntimeAssignmentState.Failed } failed)
+                    await projection.ProjectTerminalAsync(new(failed, RuntimeRunState.Failed, false), cancellationToken);
+                return;
+            }
             availability.Pulse();
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("Recorded deferred Tool result and readmitted Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
@@ -109,6 +117,7 @@ public sealed class RuntimeDeferredToolExecutor(
         DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
         var exposeQueryDiagnostic = false;
+        var dispatchStarted = false;
         try
         {
             var material = claim.PreparationRunId is { } preparationRun && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
@@ -126,6 +135,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 var input = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
                     claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
                 EnsureAttemptActive();
+                dispatchStarted = true;
                 var response = await operations.DispatchGraphToolAsync(graph, pin,
                     new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline),
                     input, executionToken);
@@ -196,6 +206,7 @@ public sealed class RuntimeDeferredToolExecutor(
                     diagnostic.Code);
             var code = exception switch
             {
+                _ when claim.GraphToolStep is not null && !dispatchStarted => "deferred_tool_execution_denied_or_unavailable",
                 OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
                 RuntimeRunValidationException => "deferred_tool_approval_unauthorized",
                 RuntimeGovernedOperationException => "deferred_tool_failed",

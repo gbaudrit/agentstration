@@ -419,6 +419,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
+        if (assignment.GraphAdmission is not null && assignment.CancellationRequestedAt is not null)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.CancellationRequested, "Graph cancellation was requested.");
         var accepted = assignment.ExecutionEvents.ToList();
         var duplicates = new List<Guid>();
         var nextSequence = accepted.Count == 0 ? 1 : checked(accepted[^1].AttemptEventSequence + 1);
@@ -528,12 +530,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 || (!publishingResult && !current.IsEligibleForAttempt(now))
                 || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
-            var updated = batch.Replace(work);
-            Apply(document, assignment.WithDeferredToolBatch(updated, now) with
-            {
-                State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
-                UpdatedAt = now
-            }, null, null);
+            Apply(document, assignment.WithDeferredToolProgress(batch.Replace(work), now), null, null);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && nextState == RuntimeAssignmentState.Pending)
             {
                 var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
