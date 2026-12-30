@@ -26,7 +26,8 @@ public sealed class CollectionSourceExecutionTests
     {
         var path = Path.Combine(Path.GetTempPath(), "collection-source-" + Guid.NewGuid().ToString("N"));
         var source = new InstrumentedSource(paged);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        // Cold host initialization and publication must not spend the worker's execution budget.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var token = timeout.Token;
         try
         {
@@ -51,6 +52,8 @@ public sealed class CollectionSourceExecutionTests
                 ResourceNamespace.Default, token);
             await flows.PublishVersionExactAsync(workspace, resource.Value.Id, "1.0.0", true, token);
 
+            token.ThrowIfCancellationRequested();
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
             var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
                 new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new
                 {
@@ -68,7 +71,7 @@ public sealed class CollectionSourceExecutionTests
             {
                 var responseLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 await using (var worker = await AwpTestWorker.StartAsync(factory,
-                    configureTransport: inner => new InterruptAfterPageAdmission(inner, responseLost)))
+                    configureTransport: inner => new InterruptAfterPageAdmission(inner, responseLost), scenarioDeadline: token))
                 {
                     await responseLost.Task.WaitAsync(token);
                     var paused = (await runs.GetAsync(runId, scope, token))!.Value;
@@ -92,7 +95,7 @@ public sealed class CollectionSourceExecutionTests
                 Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(token));
             }
 
-            await using var replacement = await AwpTestWorker.StartAsync(factory);
+            await using var replacement = await AwpTestWorker.StartAsync(factory, scenarioDeadline: token);
             var completed = await WaitForTerminalAsync();
             Assert.AreEqual(FlowRunStatus.Succeeded, completed.Status, JsonSerializer.Serialize(completed.Error));
             CollectionAssert.AreEqual(new[] { "red", "green", "blue" }, completed.Output!.Value.EnumerateArray().Select(value => value.GetString()).ToArray());
@@ -121,7 +124,7 @@ public sealed class CollectionSourceExecutionTests
                 {
                     var value = (await runs.GetAsync(runId, scope, token))?.Value;
                     if (value?.Status.IsTerminal() == true) return value;
-                    await Task.Delay(25, token);
+                    await Task.Delay(150, token);
                 }
             }
         }
