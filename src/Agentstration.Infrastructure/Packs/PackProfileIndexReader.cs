@@ -116,7 +116,7 @@ internal static class PackProfileIndexReader
         {
             // Validate Bootstrap profile semantics over just the explicitly selected descriptor.
             var parsed = BootstrapProfileCatalog.ReadProfiles([new(profile, string.Empty, digest,
-                new Dictionary<string, byte[]> { ["profile.yaml"] = bytes })], cancellationToken).Single();
+                new Dictionary<string, byte[]> { ["profile.yaml"] = bytes }, bytes.LongLength)], cancellationToken).Single();
             if (!Enum.IsDefined(parsed.Summary.Scope))
                 throw Invalid("pack_profile_document_invalid", "A Pack profile descriptor must use a supported target scope.");
         }
