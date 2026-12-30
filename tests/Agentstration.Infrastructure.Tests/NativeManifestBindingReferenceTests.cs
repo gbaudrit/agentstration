@@ -167,27 +167,38 @@ public sealed class NativeManifestBindingReferenceTests
         {
             var vault = new StoredResource<VaultResource>(new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = SecretResourceKinds.Vault, ScopeRef = ResourceScopeRef.Instance,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = SecretResourceKinds.Vault,
+                ScopeRef = ResourceScopeRef.Instance,
                 Metadata = new() { Name = "vault", Namespace = resourceNamespace },
-                Uid = Guid.Parse("7721ab76-5080-4702-8ffe-304a399efeb3"), Generation = 3,
+                Uid = Guid.Parse("7721ab76-5080-4702-8ffe-304a399efeb3"),
+                Generation = 3,
                 Definition = new() { DisplayName = "Fixture Vault", ProviderType = "fixture-provider" }
             }, "vault-etag", DateTimeOffset.UnixEpoch);
             Parameter = new(new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ParameterResourceKinds.Parameter, ScopeRef = Tenant,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ParameterResourceKinds.Parameter,
+                ScopeRef = Tenant,
                 Metadata = new() { Name = ParameterReference.Name, Namespace = resourceNamespace },
-                Uid = Guid.Parse("7aa922bd-5ac8-4f07-841d-b0fe7e85df46"), Generation = 5,
+                Uid = Guid.Parse("7aa922bd-5ac8-4f07-841d-b0fe7e85df46"),
+                Generation = 5,
                 Definition = new()
                 {
-                    DisplayName = "Fixture Parameter", ValueType = ParameterValueType.Text, Value = JsonSerializer.SerializeToElement("sample"),
+                    DisplayName = "Fixture Parameter",
+                    ValueType = ParameterValueType.Text,
+                    Value = JsonSerializer.SerializeToElement("sample"),
                     UsePolicy = new() { Grants = [new(Workspace)] }
                 }
             }, "parameter-etag", DateTimeOffset.UnixEpoch);
             Secret = new(new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = SecretResourceKinds.Secret, ScopeRef = Tenant,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = SecretResourceKinds.Secret,
+                ScopeRef = Tenant,
                 Metadata = new() { Name = SecretReference.Name, Namespace = resourceNamespace },
-                Uid = Guid.Parse("de48a1e2-67d1-4fee-a293-b208a97f3357"), Generation = 7,
+                Uid = Guid.Parse("de48a1e2-67d1-4fee-a293-b208a97f3357"),
+                Generation = 7,
                 Definition = new() { DisplayName = "Fixture Secret", Key = "fixture-provider-key", Vault = new("vault", ResourceScopeRef.Instance, resourceNamespace) }
             }, "secret-etag", DateTimeOffset.UnixEpoch);
             var vaultAddress = new ScopedResourceAddress(ResourceScopeRef.Instance, resourceNamespace, SecretResourceKinds.Vault, vault.Value.Name);
