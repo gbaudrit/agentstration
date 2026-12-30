@@ -8,21 +8,20 @@ namespace Agentstration.Console.Web.Features.Flows;
 
 public sealed class FlowDesignerBackend(IFlowApiClient client) : IFlowDesignerBackend
 {
-    private const string PackNameMetadata = "agentstration.io/pack.name";
-
     public async Task<FlowDesignerLoadResult> LoadAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
     {
         var flow = await client.GetFlowAsync(target.Namespace, target.ResourceId, target.ScopeRef, cancellationToken);
-        if (target.PublishedVersion is not null || flow.Metadata.ContainsKey(PackNameMetadata))
+        if (target.PublishedVersion is not null || flow.Governance.IsManaged)
         {
             if (target.PublishedVersion is null && string.IsNullOrWhiteSpace(flow.ActiveVersion))
-                throw new InvalidOperationException($"Pack-managed Flow '{target.Namespace.Value}/{target.ResourceId}' has no active published version.");
+                throw new InvalidOperationException($"Managed Flow '{target.Namespace.Value}/{target.ResourceId}' has no active published version.");
             var version = await client.GetFlowVersionAsync(target.Namespace, target.ResourceId, target.PublishedVersion ?? flow.ActiveVersion!, target.ScopeRef, cancellationToken);
             if (version.Graph is null)
                 throw new InvalidOperationException($"Published version {version.Version} is a legacy Flow version without a Graph and cannot be opened in the Designer.");
-            var resource = new FlowDesignerResource(new(target.ResourceId, target.Namespace), flow.Name, version.Description, version.Metadata, version.Graph)
+            var resource = new FlowDesignerResource(new(target.ResourceId, target.Namespace), flow.Name, version.Description, version.Configuration, version.Graph)
             {
-                ScopeRef = flow.ScopeRef
+                ScopeRef = flow.ScopeRef,
+                Metadata = version.Metadata
             };
             return new(resource, FlowYamlPresentation.ToYaml(version.Graph), PublishedVersion: version.Version);
         }
@@ -113,10 +112,9 @@ public sealed class FlowDesignerBackend(IFlowApiClient client) : IFlowDesignerBa
     private async Task<ResourceScopeRef?> GetEditableScopeAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
     {
         if (target.PublishedVersion is not null) throw new InvalidOperationException("Published Flow versions are read-only.");
-        if (target.Namespace.IsDefault) return target.ScopeRef;
         var flow = await client.GetFlowAsync(target.Namespace, target.ResourceId, target.ScopeRef, cancellationToken);
-        if (flow.Metadata.ContainsKey(PackNameMetadata))
-            throw new InvalidOperationException($"Pack-managed Flow '{target.Namespace.Value}/{target.ResourceId}' is read-only.");
+        if (flow.Governance.IsManaged)
+            throw new InvalidOperationException($"Managed Flow '{target.Namespace.Value}/{target.ResourceId}' is read-only.");
         return target.ScopeRef ?? flow.ScopeRef;
     }
 }

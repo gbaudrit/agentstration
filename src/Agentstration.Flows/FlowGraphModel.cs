@@ -326,7 +326,7 @@ public sealed record FlowDraft
     public required FlowId FlowId { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
-    public IReadOnlyDictionary<string, string> Tags { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Configuration { get; init; } = new Dictionary<string, string>();
     public required FlowGraphDefinition Definition { get; init; }
     public long Revision { get; init; } = 1;
     public required DateTimeOffset CreatedAt { get; init; }

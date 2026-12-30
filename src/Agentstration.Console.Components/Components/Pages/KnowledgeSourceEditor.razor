@@ -358,7 +358,7 @@ else
         }));
         var options = versions.Select(value => new FlowOption(value.Flow.ScopeRef!.Value, value.Flow.Namespace, value.Flow.Id,
             value.Flow.DisplayName ?? value.Flow.Name, value.Version.Version,
-            value.Version.Metadata.GetValueOrDefault("flow.contract"), value.Version.Graph?.InputSchema?.Clone())).ToArray();
+            value.Version.Configuration.GetValueOrDefault("flow.contract"), value.Version.Graph?.InputSchema?.Clone())).ToArray();
         if (revision != loadRevision || disposed) return;
         projectionFlows = options.Where(value => value.Contract == KnowledgeFlowContracts.Projection).ToArray();
         retrievalFlows = options.Where(value => value.Contract == KnowledgeFlowContracts.Retrieval).ToArray();

@@ -16,6 +16,39 @@ namespace Agentstration.Web.Tests;
 public sealed partial class ApiClientTests
 {
     [TestMethod]
+    [DataRow("", "/api/flows/report/metadata")]
+    [DataRow("team", "/api/namespaces/team/flows/report/metadata")]
+    public async Task FlowMetadataUsesExactIdentityAndIndependentPreconditionWithoutRetry(string ns, string path)
+    {
+        var scope = ResourceScopeRef.Tenant(Guid.NewGuid());
+        var calls = 0;
+        using var http = new HttpClient(new ReconciliationHandler(async (request, token) =>
+        {
+            calls++;
+            Assert.AreEqual(HttpMethod.Put, request.Method);
+            Assert.AreEqual($"{path}?scopeRef={Uri.EscapeDataString(scope.Value)}", request.RequestUri!.PathAndQuery);
+            Assert.AreEqual("\"metadata-1\"", request.Headers.IfMatch.Single().Tag);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            Assert.HasCount(1, body.EnumerateObject().ToArray());
+            Assert.IsEmpty(body.GetProperty("annotations").EnumerateObject().ToArray());
+            return new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
+            {
+                Content = JsonContent.Create(new { title = "flow_metadata_conflict" })
+            };
+        }))
+        { BaseAddress = new("http://localhost") };
+        var client = new FlowApiClient(http);
+        var resourceNamespace = ns.Length == 0 ? ResourceNamespace.Default : new ResourceNamespace(ns);
+        var patch = new FlowMetadataPatch(null, new Dictionary<string, string>());
+        var conflict = await Assert.ThrowsExactlyAsync<AgentstrationApiException>(() =>
+            client.UpdateFlowMetadataAsync(resourceNamespace, "report", scope, patch, "\"metadata-1\"", default));
+
+        Assert.AreEqual(HttpStatusCode.PreconditionFailed, conflict.StatusCode);
+        Assert.AreEqual("flow_metadata_conflict", conflict.ProblemTitle);
+        Assert.AreEqual(1, calls);
+    }
+
+    [TestMethod]
     public async Task FlowPageLoadsOneBoundedRequestAndRetainsActiveVersionAndExactIdentity()
     {
         var owner = ResourceScopeRef.Tenant(Guid.NewGuid());

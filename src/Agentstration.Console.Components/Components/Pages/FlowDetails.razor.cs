@@ -61,8 +61,11 @@ public partial class FlowDetails
     private string EditorUrl => ResourceOwnershipContext.PreserveNavigation(
         $"{(FlowResourceNamespace.IsDefault ? "/flows" : $"/namespaces/{Uri.EscapeDataString(FlowResourceNamespace.Value)}/flows")}/{Uri.EscapeDataString(FlowId)}/designer?scopeRef={Uri.EscapeDataString(FlowScopeRef.Value)}", Services);
     private IReadOnlyList<ResourceNavigationItem> AdditionalSections => [new("runs", T("Tab.Runs"), "activity"), new("deployments", T("Tab.Deployments"), "history")];
-    private bool DefinitionDirty => definitionDraft is not null && DefinitionFingerprint != definitionBaseline;
-    private string DefinitionFingerprint => JsonSerializer.Serialize(new { DisplayName = definitionModel.DisplayName.Trim(), Description = NormalizeDescription(definitionModel.Description), definitionModel.Tags });
+    private string definitionSuccess = "DefinitionSaved";
+    private bool PendingMetadataRetry => IsOrchestration ? orchestrationEditor?.PendingMetadataRetry == true
+        : definitionModel.PendingMetadataRetry && definitionModel.HasMetadataChanges;
+    private bool DefinitionDirty => definitionDraft is not null && (DefinitionFingerprint != definitionBaseline || definitionModel.HasMetadataChanges);
+    private string DefinitionFingerprint => JsonSerializer.Serialize(new { DisplayName = definitionModel.DisplayName.Trim(), Description = NormalizeDescription(definitionModel.Description) });
     private bool HasDefinitionDraft => DefinitionDirty || definitionInvalid || definitionContext?.GetValidationMessages().Any() == true || orchestrationDirty || orchestrationEditor?.HasUnsavedChanges == true;
     private bool HasNewerSnapshot => newerSnapshot is not null || newerDefinitionDraft is not null;
     private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolArguments || retainToolResponses || retainModelPrompt);
@@ -78,8 +81,6 @@ public partial class FlowDetails
     private string StrategyLabel(FlowOrchestrationStrategy strategy) => Localizer[$"Strategy.{strategy}"];
     private string SucceededRunCount(int count) => T(count == 1 ? "SucceededRunCount.One" : "SucceededRunCount.Many", count);
 
-    // Flow owns its repository and does not expose a Core Resource document. This presentation-only
-    // envelope carries its existing identity/policy coordinates and published metadata verbatim.
     // Generation remains zero, matching FlowResourceIdentityContributor; it is never a UI counter.
     private sealed record FlowIdentityPresentation : Resource;
     private Resource? SavedIdentity => flow is null ? null : new FlowIdentityPresentation
@@ -87,7 +88,7 @@ public partial class FlowDetails
         ApiVersion = ResourceApiVersions.CoreV1,
         Kind = FlowResourceKinds.Flow,
         Uid = flow.Uid ?? Guid.Empty,
-        Metadata = new() { Name = flow.Id, Namespace = flow.Namespace, Tags = flow.Metadata },
+        Metadata = flow.Metadata,
         ScopeRef = flow.ScopeRef,
         Governance = flow.Governance,
         ETag = snapshot?.ETag
@@ -239,7 +240,7 @@ public partial class FlowDetails
     private async Task RefreshDefinitionAsync(long revision, string? key)
     {
         var current = flow; if (current is null) return;
-        if (!IsEditable) { if (definitionContext is null) ResetDefinition(null); return; }
+        if (!IsEditable) { if (!HasDefinitionDraft) ResetDefinition(null); return; }
         FlowDraftResponse? incoming;
         try { incoming = await Client.GetDraftAsync(current.Namespace, current.Id, current.ScopeRef!.Value, lifetimeToken); }
         catch (AgentstrationApiException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
@@ -249,8 +250,9 @@ public partial class FlowDetails
         }
         if (!Current(revision, key)) return;
         ValidateDraft(incoming, current);
-        if (HasDefinitionDraft) newerDefinitionDraft = incoming.ETag != definitionDraft?.ETag ? incoming : null;
-        else if (definitionContext is null || incoming.ETag != definitionDraft?.ETag) ResetDefinition(incoming);
+        var changed = incoming.ETag != definitionDraft?.ETag || incoming.MetadataETag != definitionDraft?.MetadataETag;
+        if (HasDefinitionDraft) newerDefinitionDraft = changed ? incoming : null;
+        else if (definitionContext is null || changed) ResetDefinition(incoming);
     }
     private void ValidateDraft(FlowDraftResponse value, FlowResponse expected)
     {
@@ -277,24 +279,107 @@ public partial class FlowDetails
             if (definitionForm is not null) await definitionForm.RevealValidationAsync();
             return;
         }
-        IReadOnlyDictionary<string, string> tags;
-        try { tags = definitionModel.Tags == FlowDefinitionEditorModel.Format(definitionDraft!.Value.Tags) ? definitionDraft.Value.Tags : definitionModel.TagValues(); }
-        catch (ArgumentException) { definitionMessages.Add(context.Field(nameof(definitionModel.Tags)), Shared["LabelInvalid"]); context.NotifyValidationStateChanged(); if (definitionForm is not null) await definitionForm.RevealValidationAsync(); return; }
-        var revision = loadVersion; var key = loadedKey; var original = definitionDraft!; var current = flow!;
-        definitionSaving = true; definitionError = null; definitionSaved = false;
+        FlowMetadataPatch patch;
+        try { patch = definitionModel.CreatePatch(); }
+        catch (ArgumentException exception)
+        {
+            definitionMessages.Add(context.Field(exception.ParamName!), T("InvalidMetadata"));
+            context.NotifyValidationStateChanged();
+            if (definitionForm is not null) await definitionForm.RevealValidationAsync();
+            return;
+        }
+
+        var revision = loadVersion;
+        var key = loadedKey;
+        var original = definitionDraft!;
+        var current = flow!;
+        var fingerprint = DefinitionFingerprint;
+        var writeConfiguration = !PendingMetadataRetry && fingerprint != definitionBaseline;
+        var writingMetadata = !writeConfiguration;
+        definitionSaving = true;
+        definitionError = null;
+        definitionSaved = false;
         try
         {
-            var saved = await Client.SaveDraftAsync(current.Namespace, current.Id, current.ScopeRef!.Value,
-                new(definitionModel.DisplayName.Trim(), NormalizeDescription(definitionModel.Description), tags, original.Value.Definition), original.ETag, lifetimeToken);
-            if (!Current(revision, key)) return;
-            ValidateDraft(saved, current); ResetDefinition(saved); definitionSaved = true;
-            // A metadata-draft save does not publish or overwrite the saved definition envelope.
+            // Keep the original metadata token even after configuration succeeds. A later change must conflict.
+            if (!patch.IsEmpty && string.IsNullOrWhiteSpace(definitionModel.MetadataETag))
+            {
+                definitionError = T("MetadataConflict");
+                return;
+            }
+            if (writeConfiguration)
+            {
+                var request = new UpdateFlowDraftRequest(definitionModel.DisplayName.Trim(), NormalizeDescription(definitionModel.Description),
+                    original.Value.Configuration, original.Value.Definition)
+                {
+                    ExpectedMetadataETag = patch.IsEmpty ? null : definitionModel.MetadataETag
+                };
+                if (!patch.IsEmpty)
+                {
+                    var latest = await Client.GetDraftAsync(current.Namespace, current.Id, FlowScopeRef, lifetimeToken);
+                    if (!Current(revision, key)) return;
+                    ValidateDraft(latest, current);
+                    if (latest.ETag != original.ETag || latest.MetadataETag != definitionModel.MetadataETag)
+                    {
+                        newerDefinitionDraft = latest;
+                        definitionError = T(latest.ETag != original.ETag ? "DefinitionSaveConflict" : "MetadataConflict");
+                        return;
+                    }
+                    if (!CanEditDefinition) { definitionError = T("MetadataDenied"); return; }
+                }
+                var saved = await Client.SaveDraftAsync(current.Namespace, current.Id, FlowScopeRef, request, original.ETag, lifetimeToken);
+                if (!Current(revision, key)) return;
+                ValidateDraft(saved, current);
+                definitionDraft = saved;
+                definitionBaseline = fingerprint;
+                newerDefinitionDraft = null;
+                if (patch.IsEmpty)
+                {
+                    ResetDefinition(saved);
+                    if (saved.MetadataETag != current.MetadataETag) ApplySavedMetadata(saved.Metadata, saved.MetadataETag);
+                }
+                else definitionModel.PendingMetadataRetry = true;
+            }
+
+            if (!patch.IsEmpty)
+            {
+                writingMetadata = true;
+                if (!CanEditDefinition) { definitionError = T("MetadataDenied"); return; }
+                var saved = await definitionModel.SaveMetadataAsync(Client, current, patch, lifetimeToken);
+                if (!Current(revision, key)) return;
+                ApplySavedMetadata(saved.Metadata, saved.MetadataETag);
+                definitionDraft = definitionDraft! with { Metadata = saved.Metadata, MetadataETag = saved.MetadataETag };
+                definitionModel.LoadMetadata(saved.Metadata, saved.MetadataETag);
+            }
+            definitionSuccess = patch.IsEmpty ? "DefinitionSaved" : writeConfiguration ? "MixedSaved" : "MetadataSaved";
+            definitionSaved = true;
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
-        { if (Current(revision, key)) definitionError = T("DefinitionSaveConflict"); }
-        catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) definitionError = exception.Message; }
+        {
+            if (Current(revision, key))
+                definitionError = T(writingMetadata || exception.ProblemTitle == "flow_metadata_conflict" ? "MetadataConflict" : "DefinitionSaveConflict");
+        }
+        catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (Current(revision, key))
+                definitionError = exception is AgentstrationApiException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized }
+                    ? T("MetadataDenied") : writingMetadata ? T("MetadataFailed") : exception.Message;
+        }
         finally { if (Current(revision, key)) definitionSaving = false; }
     }
+
+    private void ApplySavedMetadata(ResourceMetadata metadata, string metadataETag)
+    {
+        flow = flow! with { Metadata = metadata, MetadataETag = metadataETag };
+        snapshot = snapshot! with { Value = flow };
+        versions = versions.Select(version => version with { Metadata = metadata, MetadataETag = metadataETag }).ToArray();
+        if (newerSnapshot is not null)
+            newerSnapshot = newerSnapshot with { Value = newerSnapshot.Value with { Metadata = metadata, MetadataETag = metadataETag } };
+        if (newerDefinitionDraft is not null)
+            newerDefinitionDraft = newerDefinitionDraft with { Metadata = metadata, MetadataETag = metadataETag };
+    }
+
     private async Task DiscardDefinitionAsync()
     {
         if (Busy) return;
@@ -320,7 +405,7 @@ public partial class FlowDetails
         try
         {
             var saved = await Client.UpdateFlowAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value,
-                new(current.Value.Description, current.Value.Version, value, current.Value.Definition, current.Value.Metadata) { DisplayName = current.Value.DisplayName }, current.ETag, lifetimeToken);
+                new(current.Value.Description, current.Value.Version, value, current.Value.Definition, current.Value.Configuration) { DisplayName = current.Value.DisplayName }, current.ETag, lifetimeToken);
             if (!Current(revision, key)) return;
             if (!SameIdentity(saved.Value, current.Value)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
             snapshot = saved; flow = saved.Value; newerSnapshot = null; orchestrationEditor?.ApplyActivationSnapshot(saved);
@@ -335,14 +420,16 @@ public partial class FlowDetails
     {
         if (disposed || identity != CurrentRenderIdentity || loadedKey != ContextKey || snapshot is null || !SameIdentity(value.Value, snapshot.Value)) return;
         var changedPublication = value.Value.ActiveVersion != snapshot.Value.ActiveVersion; var revision = loadVersion; var key = loadedKey;
+        var changedMetadata = value.Value.MetadataETag != snapshot.Value.MetadataETag;
         snapshot = value; flow = value.Value; newerSnapshot = null;
+        if (changedMetadata) ApplySavedMetadata(value.Value.Metadata, value.Value.MetadataETag);
         if (changedPublication)
         {
             try { await LoadHistoryAsync(revision, key); }
             catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
         }
     }
-    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; runInput = ParseInput(flow.Metadata.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
+    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; runInput = ParseInput(flow.Configuration.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
     private void ChangeRunVersion(string? value) { runVersion = value ?? string.Empty; error = null; }
     private Task UpdateRunInputValidation(JsonSchema.JsonSchemaInputValidationState value) { runInputValid = value.IsValid; return Task.CompletedTask; }
     private async Task SubmitRunAsync()

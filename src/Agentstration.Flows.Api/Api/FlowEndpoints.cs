@@ -18,6 +18,7 @@ public static partial class FlowEndpoints
         group.MapGet("/", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/{id}", GetAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPut("/{id}", UpdateAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPut("/{id}/metadata", UpdateMetadataAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapDelete("/{id}", DeleteAsync).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         group.MapGet("/{id}/versions", ListVersionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/{id}/versions/{version}", GetVersionAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
@@ -51,6 +52,7 @@ public static partial class FlowEndpoints
         namespaced.MapGet("/", ListNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapGet("/{id}", GetNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapPut("/{id}", UpdateNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        namespaced.MapPut("/{id}/metadata", UpdateNamespacedMetadataAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapDelete("/{id}", DeleteNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         namespaced.MapGet("/{id}/versions", ListNamespacedVersionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapGet("/{id}/versions/{version}", GetNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);

@@ -50,6 +50,8 @@ public sealed record FlowSummary(string Id, string Name, string Kind, string Ver
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public string? ActiveVersion { get; init; }
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
     public string DetailsUrl => ConsoleResourceUrls.Flow(new FlowId(Id, Namespace), ScopeRef);
 }
 

@@ -3,6 +3,7 @@
 @using Agentstration.Resources
 @implements IDisposable
 @inject IFlowApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<FlowDetailsStrings> FlowText
 @inject IManagementApiClient Management
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
@@ -26,6 +27,7 @@ else
         SectionRequested="RequestSection" data-testid="flow-orchestration-editor">
         <ChildContent>@if (SectionState is null) { @IdentityFields @ConfigurationFields }</ChildContent>
     </ResourceDefinitionForm>
+    @if (!saving && PendingMetadataRetry) { <p role="status" data-testid="flow-configuration-saved">@FlowText["ConfigurationSaved"]</p> }
     @if (error is not null) { <p class="error-panel orchestration-message" role="alert">@error</p> }
     @if (message is not null) { <p class="success-panel orchestration-message" role="status" data-testid="flow-status-message" data-published-version="@lastPublishedVersion">@message</p> }
 }
@@ -34,8 +36,10 @@ else
     private RenderFragment IdentityFields { get { var model = this.model!; return @<ResourceIdentityEditor ResourceKind="@FlowResourceKinds.Flow" NamePolicy="ResourceNamePolicy.Flow"
         DisplayName="@model.DisplayName" DisplayNameChanged="value => model.DisplayName = value" DisplayNameExpression="@(() => model.DisplayName)"
         TechnicalName="@model.Name" TechnicalNameExpression="@(() => model.Name)" Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)"
-        ScopeRef="selectedScope" @bind-Description="model.Description" Labels="@model.Tags" LabelsExpression="@(() => model.Tags)" LabelsReadOnly="true"
-        ReadOnly="IsReadOnly" TestId="flow-orchestration-identity" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" DescriptionTestId="flow-definition-description" />; } }
+        ScopeRef="selectedScope" @bind-Description="model.Description" @bind-Labels="model.Tags"
+        ReadOnly="IsReadOnly" TestId="flow-orchestration-identity" DisplayNameTestId="flow-definition-display-name" TechnicalNameTestId="flow-definition-name" DescriptionTestId="flow-definition-description">
+        <AdditionalPanels><FlowAnnotationsEditor Model="model" ReadOnly="IsReadOnly" /></AdditionalPanels>
+    </ResourceIdentityEditor>; } }
     private RenderFragment ConfigurationFields { get { var model = this.model!; return @<div class="resource-editor-view">
         <FormSection Title="@Shared["Configuration"]">
             <FormField Label="@T("CurrentDefinitionVersion")" Required><Validation><ValidationMessage For="() => model.Version" /></Validation><ChildContent><ClearableText @bind-Value="model.Version" data-testid="flow-definition-version" /></ChildContent></FormField>
@@ -49,8 +53,8 @@ else
             <FormSection Title="@T("PublishVersion")" Description="@T("EtagProtected")">
                 <FormField Label="@T("PublishVersion")" Required><Validation><ValidationMessage For="() => model.PublishVersion" /></Validation><ChildContent><ClearableText @bind-Value="model.PublishVersion" data-testid="flow-publish-version" /></ChildContent></FormField>
                 <FormActions Busy="@(saving || ExternalBusy)">
-                    @if (!ExternalActions) { <button type="submit" class="button-secondary" disabled="@(!CanSubmit)">@T("Save")</button> }
-                    <button type="button" class="button-primary" disabled="@(!CanSubmit)" @onclick="PublishAsync" data-testid="flow-publish-and-activate">@T("PublishAndActivate")</button>
+                    @if (!ExternalActions) { <button type="submit" class="button-secondary" disabled="@(!CanSubmit)">@(PendingMetadataRetry ? FlowText["RetryMetadata"] : T("Save"))</button> }
+                    <button type="button" class="button-primary" disabled="@(!CanSubmit || PendingMetadataRetry)" @onclick="PublishAsync" data-testid="flow-publish-and-activate">@T("PublishAndActivate")</button>
                 </FormActions>
             </FormSection>
         }
@@ -71,19 +75,20 @@ else
     [Parameter] public EventCallback<bool> SavingChanged { get; set; }
     [Parameter] public EventCallback<FlowResourceSnapshot> Saved { get; set; }
     public string FormId { get; } = $"flow-orchestration-form-{Guid.NewGuid():N}";
-    public bool IsDirty => !loading && model is not null && baseline is not null && (Fingerprint != baseline || invalidInput);
+    public bool PendingMetadataRetry => model is { PendingMetadataRetry: true, HasMetadataChanges: true };
+    public bool IsDirty => !loading && model is not null && baseline is not null && (Fingerprint != baseline || model.HasMetadataChanges || invalidInput || formContext.GetValidationMessages().Any());
     public bool HasUnsavedChanges => IsDirty || !loading && model is not null && model.PublishVersion != publicationBaseline;
     public bool CanSubmit => !disposed && !loading && model is not null && !IsReadOnly && !saving && !ExternalBusy;
     public static IReadOnlyDictionary<string, ResourceSectionPresentation> CreateSectionPresentations(bool readOnly) => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
-        ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(OrchestrationEditorModel.Name), nameof(OrchestrationEditorModel.DisplayName), nameof(OrchestrationEditorModel.Namespace), nameof(OrchestrationEditorModel.Description), nameof(OrchestrationEditorModel.Tags)] },
+        ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(OrchestrationEditorModel.Name), nameof(OrchestrationEditorModel.DisplayName), nameof(OrchestrationEditorModel.Namespace), nameof(OrchestrationEditorModel.Description), nameof(OrchestrationEditorModel.Tags), nameof(OrchestrationEditorModel.Annotations)] },
         ["definition/configuration"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(OrchestrationEditorModel.Version), nameof(OrchestrationEditorModel.PublishVersion), nameof(OrchestrationEditorModel.Enabled), nameof(OrchestrationEditorModel.Strategy), nameof(OrchestrationEditorModel.ParticipantIds), nameof(OrchestrationEditorModel.ParticipantReferences), nameof(OrchestrationEditorModel.ManagerReference), nameof(OrchestrationEditorModel.IncludeFullHistory), nameof(OrchestrationEditorModel.InitialParticipant), nameof(OrchestrationEditorModel.Handoffs), nameof(OrchestrationEditorModel.Autonomous), nameof(OrchestrationEditorModel.MaximumTurnsPerParticipant), nameof(OrchestrationEditorModel.TerminationPhrase), nameof(OrchestrationEditorModel.MaximumIterations), nameof(OrchestrationEditorModel.ManagerId), nameof(OrchestrationEditorModel.MaximumRounds), nameof(OrchestrationEditorModel.MaximumStalls), nameof(OrchestrationEditorModel.MaximumResets)] }
     };
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => SectionPresentations ?? CreateSectionPresentations(IsReadOnly);
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [nameof(OrchestrationEditorModel.Name)] = IdentityLocalizer["TechnicalName"], [nameof(OrchestrationEditorModel.DisplayName)] = IdentityLocalizer["DisplayName"],
-        [nameof(OrchestrationEditorModel.Description)] = Shared["Description"], [nameof(OrchestrationEditorModel.Namespace)] = Shared["Namespace"], [nameof(OrchestrationEditorModel.Tags)] = Shared["Labels"],
+        [nameof(OrchestrationEditorModel.Description)] = Shared["Description"], [nameof(OrchestrationEditorModel.Namespace)] = Shared["Namespace"], [nameof(OrchestrationEditorModel.Tags)] = Shared["Labels"], [nameof(OrchestrationEditorModel.Annotations)] = FlowText["Annotations"],
         [nameof(OrchestrationEditorModel.Version)] = T("CurrentDefinitionVersion"), [nameof(OrchestrationEditorModel.PublishVersion)] = T("PublishVersion"), [nameof(OrchestrationEditorModel.ParticipantIds)] = T("Participants")
     };
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
@@ -168,7 +173,7 @@ else
             var version = await Client.GetFlowVersionAsync(FlowResourceNamespace, FlowId, effective.ActiveVersion, effective.ScopeRef, cancellation.Token);
             if (!Current(revision)) return;
             if (version.FlowId != effective.Id || version.Namespace != effective.Namespace || version.ScopeRef != effective.ScopeRef) throw new InvalidOperationException(T("IdentityMismatch"));
-            effective = effective with { Version = version.Version, Definition = version.Definition, Description = version.Description };
+            effective = effective with { Version = version.Version, Definition = version.Definition, Description = version.Description, Configuration = version.Configuration };
             activeVersion = version.Version;
         }
         if (effective.Definition is not OrchestrationFlowDefinition) throw new InvalidOperationException(T("NotOrchestration", effective.Version));
@@ -227,7 +232,7 @@ else
             try
             {
                 FlowValidator.ValidateVersion(new FlowVersion(original.Value.ScopeRef!.Value, new(original.Value.Id, original.Value.Namespace), publicationVersion ?? model.Version,
-                    model.Description, model.CreateDefinition(), original.Value.Metadata, original.Value.UpdatedAt));
+                    model.Description, model.CreateDefinition(), original.Value.Configuration, original.Value.UpdatedAt));
             }
             catch (FlowValidationException exception) when (exception.Code == "flow_version_invalid") { messages.Add(new FieldIdentifier(model, publicationVersion is null ? nameof(model.Version) : nameof(model.PublishVersion)), T("Validation.Version")); }
             catch (Exception exception) when (exception is InvalidOperationException or ArgumentException) { messages.Add(new FieldIdentifier(model, nameof(model.ParticipantIds)), T("Validation.Configuration")); }
@@ -248,18 +253,101 @@ else
     private async Task<bool> PersistAsync(long revision, string? publicationVersion = null)
     {
         if (!Current(revision) || original is null || model is null || etag is null || IsReadOnly) return false;
-        var current = original; var publicationDraft = model.PublishVersion;
-        var request = new UpdateFlowRequest(model.Description, publicationVersion ?? model.Version, model.Enabled, model.CreateDefinition(), current.Value.Metadata) { DisplayName = model.DisplayName };
-        var saved = await Client.UpdateFlowAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value, request, etag, cancellation.Token);
-        if (!Current(revision)) return false;
-        if (!SameIdentity(saved.Value, current.Value)) throw new InvalidOperationException(T("IdentityMismatch"));
-        original = saved; effectiveOriginal = saved.Value; etag = saved.ETag; model = OrchestrationEditorModel.From(saved.Value); model.PublishVersion = publicationDraft;
-        invalidInput = false; NewContext(); baseline = Fingerprint; error = null; message = T("Saved");
-        await Saved.InvokeAsync(saved); return Current(revision);
+        var current = original;
+        var publicationDraft = model.PublishVersion;
+        var writeConfiguration = !PendingMetadataRetry && (publicationVersion is not null || Fingerprint != baseline);
+        FlowMetadataPatch patch;
+        message = null;
+        try { patch = model.CreatePatch(); }
+        catch (ArgumentException exception)
+        {
+            messages.Add(formContext.Field(exception.ParamName!), FlowText["InvalidMetadata"]);
+            formContext.NotifyValidationStateChanged();
+            revealValidation = true;
+            return false;
+        }
+        var writingMetadata = !writeConfiguration;
+        try
+        {
+            if (!patch.IsEmpty && string.IsNullOrWhiteSpace(model.MetadataETag))
+            {
+                error = FlowText["MetadataConflict"];
+                return false;
+            }
+            if (writeConfiguration)
+            {
+                var request = new UpdateFlowRequest(model.Description, publicationVersion ?? model.Version, model.Enabled, model.CreateDefinition(), current.Value.Configuration)
+                {
+                    DisplayName = model.DisplayName,
+                    ExpectedMetadataETag = patch.IsEmpty ? null : model.MetadataETag
+                };
+                if (!patch.IsEmpty)
+                {
+                    var latest = await Client.GetFlowSnapshotAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value, cancellation.Token);
+                    if (!Current(revision)) return false;
+                    if (!SameIdentity(latest.Value, current.Value)) throw new InvalidOperationException(T("IdentityMismatch"));
+                    if (latest.ETag != etag || latest.Value.MetadataETag != model.MetadataETag)
+                    {
+                        error = FlowText[latest.ETag != etag ? "DefinitionSaveConflict" : "MetadataConflict"];
+                        return false;
+                    }
+                    if (!CanEdit(latest.Value)) { error = FlowText["MetadataDenied"]; return false; }
+                }
+                var saved = await Client.UpdateFlowAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value, request, etag, cancellation.Token);
+                if (!Current(revision)) return false;
+                if (!SameIdentity(saved.Value, current.Value)) throw new InvalidOperationException(T("IdentityMismatch"));
+                original = current = saved;
+                effectiveOriginal = saved.Value;
+                etag = saved.ETag;
+                if (!patch.IsEmpty)
+                {
+                    model.PendingMetadataRetry = true;
+                    model.Version = saved.Value.Version;
+                    baseline = Fingerprint;
+                    await Saved.InvokeAsync(saved);
+                    if (!Current(revision)) return false;
+                }
+            }
+            if (!patch.IsEmpty)
+            {
+                writingMetadata = true;
+                if (!CanEdit(current.Value)) { error = FlowText["MetadataDenied"]; return false; }
+                var saved = await model.SaveMetadataAsync(Client, current.Value, patch, cancellation.Token);
+                if (!Current(revision)) return false;
+                original = current = current with { Value = current.Value with { Metadata = saved.Metadata, MetadataETag = saved.MetadataETag } };
+                effectiveOriginal = current.Value;
+                model.LoadMetadata(saved.Metadata, saved.MetadataETag);
+            }
+            if (writeConfiguration)
+            {
+                model = OrchestrationEditorModel.From(current.Value);
+                model.PublishVersion = publicationDraft;
+                invalidInput = false;
+                NewContext();
+                baseline = Fingerprint;
+            }
+            error = null;
+            message = patch.IsEmpty ? T("Saved") : FlowText[writeConfiguration ? "MixedSaved" : "MetadataSaved"];
+            await Saved.InvokeAsync(current);
+            return Current(revision);
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            if (Current(revision))
+                error = FlowText[writingMetadata || exception.ProblemTitle == "flow_metadata_conflict" ? "MetadataConflict" : "DefinitionSaveConflict"];
+            return false;
+        }
+        catch (Exception exception) when (writingMetadata && !cancellation.IsCancellationRequested)
+        {
+            if (Current(revision))
+                error = FlowText[exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized }
+                    ? "MetadataDenied" : "MetadataFailed"];
+            return false;
+        }
     }
     private async Task PublishAsync()
     {
-        if (!CanSubmit || model is null) return;
+        if (!CanSubmit || model is null || PendingMetadataRetry) return;
         if (!formContext.Validate() || !Validate(model.PublishVersion)) { revealValidation = true; return; }
         var revision = loadVersion; var version = model.PublishVersion; await SetSavingAsync(true);
         try

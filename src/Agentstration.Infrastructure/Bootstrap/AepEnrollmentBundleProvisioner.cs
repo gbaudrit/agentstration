@@ -325,7 +325,8 @@ public sealed class AepEnrollmentBundleProvisioner(
                 if (current is not null)
                 {
                     var desired = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(document).Definition;
-                    matches = FlowDraftHash(current.Value) == FlowDraftHash(current.Value with
+                    matches = AepBundleInventory.DefinitionHash(current.Value.ResourceMetadata) == AepBundleInventory.DefinitionHash(document.Metadata)
+                        && FlowDraftHash(current.Value) == FlowDraftHash(current.Value with
                     {
                         Name = document.Metadata.Name,
                         Description = desired.Description,

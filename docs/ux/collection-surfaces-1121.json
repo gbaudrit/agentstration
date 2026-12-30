@@ -13947,6 +13947,28 @@
       }
     },
     {
+      "id": "flow-annotation-editor-rows",
+      "source": "src/Agentstration.Console.Components/Components/Pages/FlowAnnotationsEditor.razor",
+      "host": "console",
+      "routes": [
+        "/flows/{FlowId}",
+        "/namespaces/{FlowNamespace}/flows/{FlowId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Editable descriptive keys and multiline values on Flow identity forms, with validation, read-only rendering and explicit row removal. Exact owner and write access come from the parent Flow. Protected metadata is excluded from edits.",
+      "validation": "source-reviewed-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "Preserve key and value editing, focus and explicit removal.",
+        "domainSpecifications": [
+          "tests/flow-designer-responsive.spec.ts"
+        ],
+        "sharedHostSpecifications": [],
+        "routeEvidence": [],
+        "interpretation": "Host coverage only. Populated edit, retry and read-only coverage awaits #2908 and UX acceptance."
+      }
+    },
+    {
       "id": "labels-editor-metadata-rows",
       "source": "src/Agentstration.Web.Components/LabelsEditor.razor",
       "host": "console",

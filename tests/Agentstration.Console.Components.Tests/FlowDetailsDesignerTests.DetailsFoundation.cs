@@ -50,7 +50,7 @@ public sealed partial class FlowDetailsDesignerTests
             var form = page.FindComponent<ResourceDefinitionForm>().Instance;
             Assert.AreSame(frame.SectionState, form.SectionState);
             Assert.AreSame(frame.SectionPresentations, form.Sections);
-            CollectionAssert.AreEqual(new[] { "Name", "Namespace", "DisplayName", "Description", "Tags" }, form.Sections["definition/identity"].Fields.ToArray());
+            CollectionAssert.AreEqual(new[] { "Name", "Namespace", "DisplayName", "Description", "Tags", "Annotations" }, form.Sections["definition/identity"].Fields.ToArray());
             Assert.HasCount(1, page.FindAll("[data-testid=flow-identity-editor] [data-testid=labels-editor]"));
             Assert.HasCount(1, page.FindAll("[data-testid=flow-identity-summary] .labels-summary"));
             Assert.AreEqual("yaml", page.FindAll(".resource-navigation-rail a[data-resource-section]").Last().GetAttribute("data-resource-section"));
@@ -144,12 +144,14 @@ public sealed partial class FlowDetailsDesignerTests
         {
             var previous = await client.GetDraftAsync("sample", CancellationToken.None);
             var originalTags = new Dictionary<string, string> { ["owner"] = "  platform = team  " };
-            client.DraftOverride = new(previous.Value with { Tags = originalTags }, "\"new-tags\"");
+            client.DraftOverride = previous with { Metadata = previous.Metadata with { Tags = originalTags }, MetadataETag = "\"new-tags\"" };
             await page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
             page.Find("[data-testid=flow-definition-display-name]").Input("Only display identity changed");
             await page.Find("[data-testid=flow-definition-form]").SubmitAsync();
-            Assert.AreSame(originalTags, client.LastDraftUpdate!.Tags);
-            Assert.AreEqual("  platform = team  ", client.LastDraftUpdate.Tags!["owner"]);
+            Assert.IsNotNull(client.LastDraftUpdate);
+            Assert.IsNull(client.LastDraftUpdate.ExpectedMetadataETag);
+            Assert.IsNull(client.LastMetadataPatch);
+            Assert.AreEqual("  platform = team  ", client.DraftOverride.Metadata.Tags["owner"]);
         }
     }
 

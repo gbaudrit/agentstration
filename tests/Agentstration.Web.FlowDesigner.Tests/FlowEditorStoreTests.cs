@@ -43,7 +43,9 @@ public sealed class FlowEditorStoreTests
         store.SetSource("first YAML", null);
         var snapshot = store.CaptureSave();
         store.SetSource("newer YAML", null);
-        store.MarkSaved(new(response.Value with { Revision = 1 }, "new-etag"), "canonical first YAML", snapshot);
+        var current = new ResourceMetadata { Name = response.Value.FlowId.Value, Annotations = new Dictionary<string, string> { ["note"] = "new metadata" } };
+        store.MarkSaved(new(response.Value with { Revision = 1 }, "new-etag") { Metadata = current }, "canonical first YAML", snapshot);
+        Assert.AreSame(current, store.State.Resource!.Metadata);
         Assert.AreEqual("newer YAML", store.State.SourceText);
         Assert.IsTrue(store.State.HasSourceChanges);
         Assert.IsTrue(store.State.IsDirty);
