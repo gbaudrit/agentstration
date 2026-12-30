@@ -80,7 +80,7 @@ public sealed partial class SourceParameterMaterializationStorageTests
         var actorB = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var workspaceA = ResourceScopeRef.Workspace(actorA.WorkspaceId);
         var workspaceB = ResourceScopeRef.Workspace(actorB.WorkspaceId);
-        LocalParameterCatalogSelector selector;
+        LocalResourceCatalogSelector selector;
         ResourceCatalogMaterializationReceipt first;
         ResourceCatalogMaterializationReceipt second;
         await using (var host = CreateHost(connection, postgres, actorA, actorB))
@@ -100,8 +100,8 @@ public sealed partial class SourceParameterMaterializationStorageTests
             var context = host.GetRequiredService<CurrentRequestContext>();
             var receiptStore = new ConcurrentReceiptGate(host.GetRequiredService<IResourceCatalogMaterializationStore>(), workspaceA);
             var (materializer, parameters) = Materializer(host, receiptStore);
-            var provision = new LocalParameterProvisioning(local, installation, context,
-                host.GetRequiredService<IPlatformAuthorizationService>(), materializer);
+            var provision = new LocalParameterProvisioning(new(local, installation, context,
+                host.GetRequiredService<IPlatformAuthorizationService>()), materializer);
 
             using (context.Push(actorB))
             {
@@ -180,8 +180,8 @@ public sealed partial class SourceParameterMaterializationStorageTests
         var restartedStore = restarted.GetRequiredService<IResourceCatalogMaterializationStore>();
         var (restartedMaterializer, restartedParameters) = Materializer(restarted, restartedStore);
         var restartedContext = restarted.GetRequiredService<CurrentRequestContext>();
-        var restartedProvision = new LocalParameterProvisioning(local, currentInstallation, restartedContext,
-            restarted.GetRequiredService<IPlatformAuthorizationService>(), restartedMaterializer);
+        var restartedProvision = new LocalParameterProvisioning(new(local, currentInstallation, restartedContext,
+            restarted.GetRequiredService<IPlatformAuthorizationService>()), restartedMaterializer);
         using (restartedContext.Push(actorA))
         {
             var fingerprint = first.Proof.Fingerprint();

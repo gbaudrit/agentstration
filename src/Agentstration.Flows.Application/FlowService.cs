@@ -32,6 +32,10 @@ public interface IFlowAgentReferenceResolver
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
 
+    Task<FlowTargetReference> ResolveCatalogPublicationAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
+        FlowTargetReference reference, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_catalog_target_unresolved", "Read-only resolution of the exact Agent revision is unavailable.");
+
     Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
         Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
         throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
@@ -160,6 +164,14 @@ public sealed partial class FlowService(
 
     public async Task<StoredFlow> CreateExactAsync(ResourceScopeRef scopeRef, CreateFlowCommand command, ResourceNamespace @namespace, CancellationToken cancellationToken)
     {
+        var resource = PrepareDefinition(scopeRef, command, @namespace);
+        var created = await repository.CreateAsync(resource, cancellationToken);
+        await ObserveCreationAsync(resource, created.Value.Uid, cancellationToken);
+        return created;
+    }
+
+    private FlowResource PrepareDefinition(ResourceScopeRef scopeRef, CreateFlowCommand command, ResourceNamespace @namespace)
+    {
         ArgumentNullException.ThrowIfNull(command);
         _ = scopeRef.Value;
         var now = timeProvider.GetUtcNow();
@@ -170,11 +182,14 @@ public sealed partial class FlowService(
                 effectiveGovernanceContext.GetBootstrapApplication(FlowResourceKinds.Flow, @namespace, command.Name))
         };
         FlowValidator.Validate(resource);
-        var created = await repository.CreateAsync(resource, cancellationToken);
-        if (created.Value.Governance.AppliedBy is not null)
-            effectiveGovernanceContext.ObserveBootstrapCreation(scopeRef, @namespace, FlowResourceKinds.Flow, command.Name, created.Value.Uid);
-        await AuditReconciliationAsync(resource.Governance, cancellationToken);
-        return created;
+        return resource;
+    }
+
+    private Task ObserveCreationAsync(FlowResource resource, Guid uid, CancellationToken cancellationToken)
+    {
+        if (resource.Governance.AppliedBy is not null)
+            effectiveGovernanceContext.ObserveBootstrapCreation(resource.ScopeRef, resource.Id.Namespace, FlowResourceKinds.Flow, resource.Name, uid);
+        return AuditReconciliationAsync(resource.Governance, cancellationToken);
     }
 
     public Task<StoredFlow?> GetAsync(WorkspaceId workspaceId, FlowId id, CancellationToken cancellationToken) => repository.GetAsync(workspaceId, id, cancellationToken);
@@ -333,24 +348,7 @@ public sealed partial class FlowService(
             throw new FlowValidationException("flow_version_mismatch", "The requested version must match the current Flow definition version.");
         if (await repository.GetVersionExactAsync(scopeRef, id, version, cancellationToken) is not null)
             throw new FlowValidationException("flow_version_already_published", $"Flow version '{version}' has already been published. Choose a new version.");
-        var definition = await PinAgentsAsync(scopeRef, id.Namespace, stored.Value.Definition, cancellationToken);
-        var graph = stored.Value.Graph is null ? null : await PinAgentsAsync(scopeRef, id.Namespace, stored.Value.Graph, cancellationToken);
-        IReadOnlyDictionary<string, SchemaBindingSnapshot>? schemaBindings = null;
-        if (graph is not null)
-        {
-            if (collectionSources is not null)
-                await collectionSources.DemandValidAsync(graph, scopeRef, id.Namespace, cancellationToken);
-            var prepared = await ResolveGraphContractsAsync(scopeRef, id, graph, cancellationToken);
-            graph = prepared.Graph;
-            schemaBindings = prepared.Bindings;
-        }
-        var published = new FlowVersion(stored.Value.ScopeRef, id, version, stored.Value.Description, definition, stored.Value.Metadata, timeProvider.GetUtcNow(), graph,
-            graph is null ? FlowDefinitionHash.Compute(definition) : FlowDefinitionHash.Compute(graph), releaseNotes, schemaBindings)
-        {
-            Governance = stored.Value.Governance,
-            ResourceUid = stored.Value.Uid
-        };
-        FlowValidator.ValidateVersion(published);
+        var published = await PreparePublicationAsync(stored.Value, releaseNotes, cancellationToken);
         if (activate)
             foreach (var guard in activationGuards ?? []) await guard.ValidateActivationAsync(scopeRef, published, cancellationToken);
         StoredFlowVersion created;
@@ -368,6 +366,32 @@ public sealed partial class FlowService(
         }
         await AuditReconciliationAsync(stored.Value.Governance, cancellationToken);
         return created;
+    }
+
+    private async Task<FlowVersion> PreparePublicationAsync(FlowResource resource, string? releaseNotes, CancellationToken cancellationToken,
+        FlowDefinition? pinnedDefinition = null)
+    {
+        var scope = resource.ScopeRef;
+        var id = resource.Id;
+        var definition = pinnedDefinition ?? await PinAgentsAsync(scope, id.Namespace, resource.Definition, cancellationToken);
+        var graph = resource.Graph is null ? null : await PinAgentsAsync(scope, id.Namespace, resource.Graph, cancellationToken);
+        IReadOnlyDictionary<string, SchemaBindingSnapshot>? schemaBindings = null;
+        if (graph is not null)
+        {
+            if (collectionSources is not null)
+                await collectionSources.DemandValidAsync(graph, scope, id.Namespace, cancellationToken);
+            var prepared = await ResolveGraphContractsAsync(scope, id, graph, cancellationToken);
+            graph = prepared.Graph;
+            schemaBindings = prepared.Bindings;
+        }
+        var published = new FlowVersion(scope, id, resource.Version, resource.Description, definition, resource.Metadata, timeProvider.GetUtcNow(), graph,
+            graph is null ? FlowDefinitionHash.Compute(definition) : FlowDefinitionHash.Compute(graph), releaseNotes, schemaBindings)
+        {
+            Governance = resource.Governance,
+            ResourceUid = resource.Uid
+        };
+        FlowValidator.ValidateVersion(published);
+        return published;
     }
 
     internal async Task<FlowVersion> PrepareDraftExecutionAsync(FlowVersion version, CancellationToken cancellationToken)

@@ -32,12 +32,7 @@ internal sealed class EditableParameterMaterializer(
             if (entry.ContentDigest != contentDigest || entry.CanonicalDigest != canonicalDigest)
                 throw Invalid("catalog_content_pin_mismatch", "The verified manifest digests do not match the selected entry.");
             CatalogManagementIntent.RequireEditable(entry.ManagementIntent, governance.Current);
-            if (entry.RequiredCapabilities.Count > 0
-                || entry.MinimumAgentstrationVersion is { } minimum
-                && (!SourceSemanticVersion.TryParse(minimum, out var minimumVersion)
-                    || !SourceSemanticVersion.TryParse(versions.CurrentVersion, out var runningVersion)
-                    || runningVersion.CompareTo(minimumVersion) < 0))
-                throw Invalid("catalog_compatibility_unavailable", "The runtime cannot verify that the manifest's compatibility requirements are met.");
+            CatalogManifestCompatibility.Validate(entry, versions);
 
             var proof = new ResourceCatalogMaterializationProof(new(resource.Catalog.Identity, entry.Identity),
                 origin, resource.Catalog.IndexDigest, manifestPath, entry.ContentDigest, entry.CanonicalDigest, resource.CanonicalFormat);

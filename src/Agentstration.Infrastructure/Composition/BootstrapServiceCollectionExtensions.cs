@@ -34,6 +34,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, PackInstallationBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ParameterBootstrapResourceHandler>();
         services.AddScoped<EditableParameterMaterializer>();
+        services.AddScoped<LocalCatalogReader>();
+        services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();
         services.AddScoped<SourceParameterProvisioning>();
         services.AddScoped<BootstrapResourcePreparation>();
