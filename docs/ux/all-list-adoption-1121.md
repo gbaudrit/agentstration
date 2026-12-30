@@ -410,4 +410,4 @@ Resource navigation (#1233) adds one configured navigation control to the repeat
 
 ## Populated states and reachability
 
-[The follow-up matrix](collection-qualification-1121.md) maps the 29 previously unobserved collections and four limited states to component checks. It records the scope of the real application observations, including the three historical selectors outside the current Dataset navigation.
+[The follow-up matrix](collection-qualification-1121.md) maps the 29 previously unobserved collections and four limited states to component checks. The maintainer approved classifying the three inline Tool publication selectors as unmounted legacy entries. On the UX baseline at `5ab6b6de` this leaves 148 shared frames and 281 active specialized collections, for 429 active entries and seven historical entries. The counts at earlier checkpoints above describe their own revisions. The saved-query version selector stays active under `dataset-saved-query-results`.

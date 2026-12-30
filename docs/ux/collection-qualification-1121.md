@@ -1,6 +1,6 @@
 # Populated collection checks for #1121
 
-This pass covers the 29 entries with no direct evidence and the four entries previously seen only in a limited state. It complements [the inventory](all-list-adoption-1121.md) and [the manifest](collection-surfaces-1121.json) for #2177 and Epic #2165. It does not change the inventory or record UX acceptance.
+This pass covers the 29 entries with no direct evidence and the four entries previously seen only in a limited state. It complements [the inventory](all-list-adoption-1121.md) and [the manifest](collection-surfaces-1121.json) for #2177 and Epic #2165. This evidence leaves the independent UX acceptance gate open.
 
 ## Scope of the checks
 
@@ -11,9 +11,15 @@ The component tests use typed fixtures or local HTTP handlers. They check render
 ## Application observations
 
 - The four previously limited states now have live application evidence. A published materialization, a retained Store revision, a model adoption preview and an exact Knowledge release were inspected in English on a light desktop and French on a dark phone viewport. The Store preview left the active revision unchanged.
-- The inline Tool publication form in [DataSourceQueries](../../src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor) requires `!UsesQueryAuthoring`. The [Dataset editor](../../src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor) exposes Tools only when `SupportsQueries` holds. Both properties use the same predicate. The three historical publication selectors below have isolated component coverage. No current navigation path has been demonstrated. The direct saved-query URL with a query identity is a separate path and returned the expected PostgreSQL row.
+- The inline Tool publication form in [DataSourceQueries](../../src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor) requires `!UsesQueryAuthoring`. The [Dataset editor](../../src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor) exposes Tools only when `SupportsQueries` holds. Both properties use the same predicate. The maintainer classified these three inline selectors as historical in #1121 and #1257. They retain isolated component coverage. The separate saved-query URL selected version 9.0.0, returned the expected PostgreSQL row and cleared it on version change.
 - A two-unit Flow exposed #2922 in the causal tree. At 390 CSS pixels the document reached 473 pixels. The scoped grid now allows its single track to shrink. The same run was checked with the compiled stylesheet at 320, 360, 390, 768 and 1440 pixels. Opening and closing the process and expanding its output left document width equal to viewport width. The existing Flow observability smoke checks measure overflow before and after the output toggle.
 - Per-surface evidence for all applicable combinations of locale, theme, viewport, keyboard behavior, long values, homonyms and permissions remains a separate acceptance requirement. Reusable journeys under #2168 remain subject to the delivery and UX gates.
+
+## Reachability decision
+
+The original 114-entry follow-up now comprises 111 active IDs and three historical selectors. The 111 include 102 populated local observations and nine targeted browser assertions across revisions. In this last group of 33, the application rendered all 30 active collections on both desktop and mobile. See [the application evidence](https://github.com/gbaudrit/agentstration/issues/1121#issuecomment-8226597651).
+
+Only the inline Tool publication branch is historical. The two query and Tool lists and the saved-query result panel stay active. The panel still owns the live `dataset-query-run-version` selector. The previous description of `dataset-query-publication-choices` also mentioned that control, so the two catalogs now distinguish it from the historical `dataset-tool-query-version` selector. The three historical IDs have empty route lists and retain their test mappings.
 
 ## Component coverage
 
