@@ -54,7 +54,11 @@ public sealed record ResourceGraphIssue(ScopedResourceAddress Resource, string R
     string ExpectedKind, string SourceField, string Code, bool BlocksApplication = true);
 
 public sealed record ResourceGraphBinding(ScopedResourceAddress Source, string Requirement, string TargetId,
-    ResourceGraphBindingState State, bool OrdersApplication);
+    ResourceGraphBindingState State, bool OrdersApplication)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceGraphEvidence? Evidence { get; init; }
+}
 
 public sealed record ResourceGraphValidation(IReadOnlyList<ResourceGraphBinding> Bindings, IReadOnlyList<ResourceGraphIssue> Issues)
 {

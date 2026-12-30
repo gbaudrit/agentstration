@@ -77,7 +77,8 @@ public sealed record BootstrapCompositionPreview(
     public IReadOnlyList<BootstrapProfileApplicationPreview> Applications { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapCompositionEvidence? Composition { get; init; }
-    public bool CanApply => Inputs.All(input => input.Configured) && Resources.All(resource => resource.Disposition != BootstrapResourceDisposition.Invalid);
+    public bool CanApply => Composition?.Dependencies?.IsComplete != false && Inputs.All(input => input.Configured)
+        && Resources.All(resource => resource.Disposition != BootstrapResourceDisposition.Invalid);
 }
 
 public sealed record BootstrapConfigurationInput(string Profile, string Resource, string Configuration,

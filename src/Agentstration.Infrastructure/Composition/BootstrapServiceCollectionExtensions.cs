@@ -39,6 +39,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<EditableParameterMaterializer>();
         services.AddScoped<LocalCatalogReader>();
         services.AddScoped<BootstrapCompositionCatalogReader>();
+        services.AddScoped<BootstrapExistingDependencyResolver>();
+        services.AddScoped<BootstrapCompositionDependencyPlanner>();
         services.AddScoped(provider =>
         {
             var sourceProfiles = provider.GetRequiredService<SourceBootstrapProfileLoader>();
@@ -49,9 +51,9 @@ internal static class BootstrapServiceCollectionExtensions
             return new BootstrapCompositionLoader(provider.GetRequiredService<BootstrapProfileCatalog>(),
                 (pin, limit, token) => sourceProfiles.LoadAsync(pin, token, limit),
                 provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadAsync,
-                new(provider.GetRequiredService<ResourceManifestCatalogReader>(),
-                    provider.GetService<IResourceManifestBindingReferenceResolver>()),
-                packReader is null ? null : packReader.ReadAsync);
+                provider.GetRequiredService<ResourceManifestBindingPreparer>(),
+                packReader is null ? null : packReader.ReadAsync,
+                provider.GetRequiredService<BootstrapCompositionDependencyPlanner>());
         });
         services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();

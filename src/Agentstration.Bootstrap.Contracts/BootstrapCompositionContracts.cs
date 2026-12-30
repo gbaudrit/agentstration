@@ -40,7 +40,12 @@ public sealed record BootstrapUnitBindingSelections(BootstrapCatalogUnitPin Pin,
 /// <summary>Ordered immutable profile revisions and unit roots for one concrete Bootstrap target.</summary>
 public sealed record BootstrapVersionedComposition(
     string Format, BootstrapProfileScope Scope, IReadOnlyList<BootstrapPinnedProfile> Profiles,
-    IReadOnlyList<BootstrapCatalogUnitPin> UnitRoots, IReadOnlyList<BootstrapUnitBindingSelections>? Selections = null);
+    IReadOnlyList<BootstrapCatalogUnitPin> UnitRoots, IReadOnlyList<BootstrapUnitBindingSelections>? Selections = null)
+{
+    /// <summary>Exact pins eligible to supply missing dependencies without becoming roots.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapCatalogUnitPin>? DependencyCandidates { get; init; }
+}
 
 public sealed record BootstrapProfileRevisionEvidence(string Profile, string Version, string ContentDigest,
     string CompositionDigest, BootstrapSourceProvenance? Source, IReadOnlyList<BootstrapProfileUnitRoot> UnitRoots)
@@ -56,4 +61,20 @@ public sealed record BootstrapCompositionRootEvidence(ScopedResourceAddress Targ
     ResourceManifestManagementIntent? ManagementIntent = null, string? BindingDigest = null);
 
 public sealed record BootstrapCompositionEvidence(string Format, string Digest,
-    IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapCompositionRootEvidence> Roots);
+    IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapCompositionRootEvidence> Roots)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapCompositionDependencyEvidence? Dependencies { get; init; }
+}
+
+public sealed record BootstrapCompositionDependencyEvidence(bool IsComplete, IReadOnlyList<ScopedResourceAddress> Order,
+    IReadOnlyList<BootstrapCompositionRootEvidence> Discovered, IReadOnlyList<BootstrapCompositionDependencyEdge> Edges,
+    IReadOnlyList<BootstrapCompositionDependencyIssue> Issues, IReadOnlyList<IReadOnlyList<string>> Cycles);
+
+public sealed record BootstrapCompositionDependencyEdge(ScopedResourceAddress Consumer, string Requirement,
+    string TargetId, string State, bool OrdersApplication, BootstrapCompositionDependencyRevision? Revision = null);
+
+public sealed record BootstrapCompositionDependencyRevision(Guid Uid, long Generation, string? ETag, string? Version);
+
+public sealed record BootstrapCompositionDependencyIssue(ScopedResourceAddress Resource, string Requirement,
+    string SourceField, string TargetKind, string Code);

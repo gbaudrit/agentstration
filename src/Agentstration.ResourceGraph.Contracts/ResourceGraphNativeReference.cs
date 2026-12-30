@@ -26,6 +26,8 @@ public static class ResourceGraphNativeReference
             : value.TryGetProperty("type", out var type) ? type : value;
         if (!address.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String) return null;
         var reference = address.Deserialize<ResourceReference>(Json) ?? throw new JsonException();
+        if (reference.ScopeRef is null && Text(value, "scopeRef") is { } owner)
+            reference = reference with { ScopeRef = ResourceScopeRef.Parse(owner) };
         var version = Text(value, "version");
         var output = Text(value, "output");
         Guid? uid = Text(value, "resourceUid") is { } resourceUid ? Guid.Parse(resourceUid)

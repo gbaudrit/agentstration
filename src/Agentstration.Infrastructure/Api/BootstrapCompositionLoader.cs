@@ -19,18 +19,21 @@ public sealed class BootstrapCompositionLoader
     private readonly Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit;
     private readonly ResourceManifestBindingPreparer bindings;
     private readonly Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack;
+    private readonly BootstrapCompositionDependencyPlanner? dependencies;
 
     internal BootstrapCompositionLoader(BootstrapProfileCatalog catalog,
         Func<BootstrapSourceProfileSelection, long, CancellationToken, Task<LoadedBootstrapSelection>> loadSource,
         Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit,
         ResourceManifestBindingPreparer bindings,
-        Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack = null)
+        Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack = null,
+        BootstrapCompositionDependencyPlanner? dependencies = null)
     {
         this.catalog = catalog;
         this.loadSource = loadSource;
         this.loadUnit = loadUnit;
         this.bindings = bindings;
         this.loadPack = loadPack;
+        this.dependencies = dependencies;
     }
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
@@ -75,7 +78,11 @@ public sealed class BootstrapCompositionLoader
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        var declared = composition.UnitRoots.Count;
+        var candidates = composition.DependencyCandidates;
+        if (candidates is { } && !prepareResources)
+            throw Invalid("Version registration cannot declare additional dependency candidates.");
+        var declared = composition.UnitRoots.Count + (candidates?.Count ?? 0);
+        CheckBudget(declared, 0);
         long length = 0;
         foreach (var pin in composition.Profiles)
         {
@@ -120,8 +127,9 @@ public sealed class BootstrapCompositionLoader
         foreach (var root in profileUnits)
             if (root is null) throw Invalid("A profile unit root requires an exact catalogue pin.");
         var allPins = profileUnits.Select(root => root.Pin).Concat(composition.UnitRoots).ToArray();
-        foreach (var pin in allPins) ValidatePin(pin);
-        var selected = ReadSelections(composition.Selections, allPins.ToHashSet());
+        var selectablePins = allPins.Concat(candidates ?? []).ToHashSet();
+        foreach (var pin in selectablePins) ValidatePin(pin);
+        var selected = ReadSelections(composition.Selections, selectablePins);
         var overrides = MergeOverrides(profileUnits);
         if (!prepareResources)
         {
@@ -136,6 +144,29 @@ public sealed class BootstrapCompositionLoader
         var loadedUnits = new Dictionary<BootstrapCatalogUnitPin, (BootstrapResourceDocument Resource, BootstrapCompositionRootEvidence Evidence, int Length)>();
         var merged = new Dictionary<ScopedResourceAddress, BootstrapCompositionRootEvidence>();
         var roots = new List<BootstrapCompositionRootEvidence>();
+        BootstrapPinnedDependencyCatalog? dependencyCatalog = null;
+        if (candidates is not null)
+        {
+            if (dependencies is null) throw Invalid("The Bootstrap dependency planner is not available.");
+            var declaredRoots = profiles.SelectMany(profile => profile.Resources).Select(source =>
+                    new ScopedResourceAddress(target, source.Resource.Metadata.Namespace, source.Resource.Kind, source.Resource.Metadata.Name))
+                .Concat(allPins.Select(pin => new ScopedResourceAddress(target, pin.Reference.Manifest.Namespace,
+                    pin.Reference.Manifest.Kind, pin.Reference.Manifest.Name))).ToHashSet();
+            dependencyCatalog = new(target, candidates, selected, declaredRoots, ReadDependencyAsync, bindings, ChargeBytes);
+        }
+
+        async Task<BootstrapLoadedUnit> ReadDependencyAsync(BootstrapCatalogUnitPin pin, ResourceScopeRef scope, CancellationToken token)
+        {
+            var loaded = await ReadPinnedUnitAsync(pin, scope, token);
+            ChargeBytes(Encoding.UTF8.GetByteCount(loaded.Manifest.Manifest.GetRawText()));
+            return loaded;
+        }
+
+        void ChargeBytes(int bytes)
+        {
+            length += bytes;
+            CheckBudget(declared, length);
+        }
 
         async Task<BootstrapResourceSource?> AddUnitAsync(BootstrapCatalogUnitPin pin, string label)
         {
@@ -143,8 +174,10 @@ public sealed class BootstrapCompositionLoader
             {
                 var loaded = await ReadPinnedUnitAsync(pin, target, cancellationToken);
                 var manifest = loaded.Manifest;
-                var prepared = await bindings.PrepareAsync(manifest, target, overrides.GetValueOrDefault(pin),
-                    selected.GetValueOrDefault(pin), cancellationToken);
+                var prepared = dependencyCatalog is null
+                    ? await bindings.PrepareAsync(manifest, target, overrides.GetValueOrDefault(pin), selected.GetValueOrDefault(pin), cancellationToken)
+                    : await bindings.PrepareForGraphAsync(manifest, target, overrides.GetValueOrDefault(pin), selected.GetValueOrDefault(pin),
+                        dependencyCatalog, cancellationToken);
                 var evidence = new BootstrapCompositionRootEvidence(prepared.Target, pin.ContentDigest, pin, loaded.Source,
                     loaded.Source is null ? null : manifest.Entry.Path, manifest.Entry.ManagementIntent, prepared.EvidenceDigest);
                 unit = (prepared.Document, evidence, Math.Max(Encoding.UTF8.GetByteCount(manifest.Manifest.GetRawText()),
@@ -187,10 +220,14 @@ public sealed class BootstrapCompositionLoader
             profiles.Add(new(new(DirectRootLabel, "Unit roots", null, composition.Scope, 0, direct.Count, digest, []),
                 string.Empty, direct.AsReadOnly())
             { UnitOnly = true });
+        var dependencyEvidence = dependencyCatalog is null ? null
+            : await dependencies!.ResolveAsync(target, profiles, dependencyCatalog, cancellationToken);
+        if (dependencyEvidence is not null)
+            digest = Digest(new { CompositionDigest = digest, Dependencies = dependencyEvidence });
         return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())
         {
             CompositionScope = composition.Scope,
-            Composition = new(composition.Format, digest, revisions, roots.AsReadOnly())
+            Composition = new(composition.Format, digest, revisions, roots.AsReadOnly()) { Dependencies = dependencyEvidence }
         };
     }
 

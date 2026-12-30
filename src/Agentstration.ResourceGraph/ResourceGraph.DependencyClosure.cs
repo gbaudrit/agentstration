@@ -38,8 +38,18 @@ public sealed partial class ResourceGraph
                     if (reference.Resource.ScopeRef is { } owner && !lookup.VisibleScopes.Contains(owner)) continue;
                     var matches = FindNodes(lookup);
                     if (matches.Any(target => target.CatalogPublicationFingerprint is null) || lookups.IsResolved(lookup)) continue;
-                    var existing = reference.Output is null ? await lookups.GetExternalAsync(lookup, cancellationToken) : null;
-                    if (existing is not null) continue;
+                    if (reference.Output is null)
+                    {
+                        try
+                        {
+                            if (await lookups.GetExternalAsync(lookup, cancellationToken) is not null) continue;
+                        }
+                        catch (ResourceGraphExternalAmbiguousException)
+                        {
+                            lookups.AddIssue(lookup, "reference-ambiguous");
+                            continue;
+                        }
+                    }
 
                     // Each consumer needs authorization even after another consumer discovers the same definition.
                     // A pinned physical identity cannot be declared by a distribution catalogue.

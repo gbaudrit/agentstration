@@ -117,7 +117,8 @@ public sealed partial class ResourceGraph
                         if (reference.Output is { } output)
                             result.Add(new(node.Address, requirement.Name, OutputId(target.Id, output), ResourceGraphBindingState.DeferredOutput, requirement.OrdersApplication));
                         else result.Add(new(node.Address, requirement.Name, target.Id,
-                            target.Evidence is null ? ResourceGraphBindingState.Declared : ResourceGraphBindingState.Persisted, requirement.OrdersApplication));
+                            target.Evidence is null ? ResourceGraphBindingState.Declared : ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
+                        { Evidence = closure is null ? null : target.Evidence });
                         continue;
                     }
                     // Output promises always need their producer declaration, not a same-name resource join.
@@ -136,7 +137,8 @@ public sealed partial class ResourceGraph
                         AddIssue("reference-pin-mismatch");
                     else if (reference.Version is { } selected && found.Evidence.Version != selected && !found.Publications.Contains(selected, StringComparer.Ordinal))
                         AddIssue("publication-unavailable");
-                    else result.Add(new(node.Address, requirement.Name, Id(found.Address), ResourceGraphBindingState.Persisted, requirement.OrdersApplication));
+                    else result.Add(new(node.Address, requirement.Name, Id(found.Address), ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
+                    { Evidence = closure is null ? null : found.Evidence });
                 }
 
                 void AddIssue(string code) => errors.Add(new(node.Address, requirement.Name, requirement.Description,

@@ -15,7 +15,9 @@ public sealed class ConnectedServiceResourceGraphFamily : IResourceGraphFamily
         if (ResourceGraphNativeReference.Field(type, "extensionContribution") is { ValueKind: JsonValueKind.Object })
             requirement = requirement with { ExternalSelector = type.Clone() };
         requirements.Add(requirement);
-        requirements.Add(ResourceGraphNativeReference.Many("secrets", "Protected values bound to this service.", "Secret", "definition.bindings", ResourceGraphNativeReference.Field(definition, "bindings"), "secret"));
+        var bindings = ResourceGraphNativeReference.Field(definition, "bindings");
+        requirements.Add(ResourceGraphNativeReference.Many("parameters", "Parameter values bound to this service.", "Parameter", "definition.bindings", bindings, "parameter"));
+        requirements.Add(ResourceGraphNativeReference.Many("secrets", "Protected values bound to this service.", "Secret", "definition.bindings", bindings, "secret"));
         return new(requirements.AsReadOnly());
     }
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) => requirement == "type"

@@ -17,3 +17,6 @@ public interface IResourceGraphDependencyCatalog
     /// <remarks>Only a compatible, uniquely selected and authorized publication is declared. Denied and missing are indistinguishable.</remarks>
     Task<ResourceGraphCatalogResolution> ResolveAsync(ResourceGraphLookup lookup, CancellationToken cancellationToken);
 }
+
+/// <summary>Multiple authorized native resources match a reference without an exact owner.</summary>
+public sealed class ResourceGraphExternalAmbiguousException() : Exception("Multiple usable native resources match the reference.");
