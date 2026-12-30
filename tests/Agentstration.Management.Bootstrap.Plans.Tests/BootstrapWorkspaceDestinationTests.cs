@@ -19,7 +19,8 @@ public sealed partial class DeclarativeBootstrapTests
     [TestMethod]
     public async Task WorkspaceDestinationPreviewUsesExplicitTenantAndNeverAllocatesTarget()
     {
-        await using var host = LoadTestFactory();
+        using var catalog = EmptyDestinationCatalog();
+        await using var host = LoadTestFactory(catalogPath: catalog.Path);
         var caller = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         using var client = host.CreateClient();
         await using var services = host.Services.CreateAsyncScope();
@@ -80,7 +81,8 @@ public sealed partial class DeclarativeBootstrapTests
     [TestMethod]
     public async Task WorkspaceDestinationRejectsInactiveTenantReservedAndConflictingNames()
     {
-        await using var host = LoadTestFactory();
+        using var catalog = EmptyDestinationCatalog();
+        await using var host = LoadTestFactory(catalogPath: catalog.Path);
         var caller = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         using var client = host.CreateClient();
         await using var services = host.Services.CreateAsyncScope();
@@ -122,5 +124,12 @@ public sealed partial class DeclarativeBootstrapTests
         using var response = await client.PostAsJsonAsync(DestinationRoute,
             new BootstrapWorkspaceDestinationRequest(caller.TenantId, "new-target", "New Workspace"));
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private static PlanCatalog EmptyDestinationCatalog()
+    {
+        var catalog = new PlanCatalog();
+        Directory.CreateDirectory(catalog.Path);
+        return catalog;
     }
 }
