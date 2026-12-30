@@ -141,18 +141,50 @@ export class WorkplacePage {
 
   public async assertLightConversationCard(conversationId: string): Promise<void> {
     const card = this.page.locator('.conversation-list-card').filter({ has: this.conversationLink(conversationId) });
-    await this.assertLightCardContrast(card, ['.resource-name-link', '.copyable-value code', 'small']);
+    await this.assertLightSurfaceContrast(card, ['.resource-name-link', '.copyable-value code', 'small']);
   }
 
-  private async assertLightCardContrast(card: Locator, selectors: string[]): Promise<void> {
-    await expect(card).toHaveCSS('background-image', 'none');
-    const contrast = await card.evaluate((element, targets) => {
-      // The light card has a solid surface. Use the actual computed sRGB colors.
+  public async assertHomeFits(): Promise<void> {
+    await expect.poll(() => this.home.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+      .toBeLessThanOrEqual(1);
+  }
+
+  public async assertLightHomeEntry(): Promise<void> {
+    await this.assertLightSurfaceContrast(this.shell, [
+      '.primary-entry-content .entry-heading .collection-name-heading strong',
+      '.primary-entry-content .entry-heading p',
+    ]);
+  }
+
+  public async assertLightConversationProgress(): Promise<void> {
+    await this.assertLightSurfaceContrast(this.shell, ['.timeline-activity strong']);
+    await this.assertLightSurfaceContrast(this.interaction.locator('.interaction-header'), ['h2', '.interaction-context']);
+  }
+
+  public async assertLightTaskDetails(): Promise<void> {
+    await this.assertLightSurfaceContrast(this.shell, ['.task-page-heading h1', '.mobile-task-focus > p']);
+    await this.assertLightSurfaceContrast(this.page.locator('.task-detail-primary .detail-panel').first(), [
+      '.detail-heading h2',
+      '.progress-step strong',
+    ]);
+  }
+
+  private async assertLightSurfaceContrast(container: Locator, selectors: string[]): Promise<void> {
+    for (const selector of selectors) await expect(container.locator(selector).first()).toBeVisible();
+    await expect(container).toHaveCSS('background-image', 'none');
+    const contrast = await container.evaluate((element, targets) => {
+      // Normalize both rgb() and color-mix() results to the same sRGB space.
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const pixel = canvas.getContext('2d', { willReadFrequently: true })!;
       function luminance(color: string): number {
-        const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
-        if (!rgb) throw new Error('Expected an opaque sRGB color, received ' + color);
-        const [r, g, b] = rgb.slice(1).map(channel => {
-          const value = Number(channel) / 255;
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        const rgba = pixel.getImageData(0, 0, 1, 1).data;
+        if (rgba[3] !== 255) throw new Error('Expected an opaque color, received ' + color);
+        const [r, g, b] = Array.from(rgba.slice(0, 3), channel => {
+          const value = channel / 255;
           return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
         });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -216,7 +248,7 @@ export class WorkplacePage {
       await copy.press('Enter');
       await expect(feedback).toHaveText(text.denied);
       if (theme === 'light') {
-        await this.assertLightCardContrast(card, ['.copyable-value code', '.copy-feedback']);
+        await this.assertLightSurfaceContrast(card, ['.copyable-value code', '.copy-feedback']);
       }
       await expect(code).toBeVisible();
       await this.assertTaskCardsFit();

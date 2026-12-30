@@ -14,3 +14,29 @@
 .result-diagnostics-toggle { max-width: 100%; flex-wrap: wrap; }
 
 @media(max-width:620px){.interaction-view{box-sizing:border-box;width:100%;max-width:100%;min-height:calc(100svh - 94px);padding-bottom:12rem}.conversation-thread{box-sizing:border-box;min-height:0;align-content:start;padding:1rem 1rem 2rem}}
+
+/* Progress timestamps sit directly on the tinted thread, outside the cards. */
+.theme-light .interaction-view {
+    --color-text-muted: color-mix(in srgb, var(--muted) 86%, var(--text));
+}
+
+@media (max-width: 620px) {
+    .theme-light .interaction-header { background: var(--surface); }
+    .theme-light .interaction-header h2,
+    .theme-light .interaction-actions button,
+    .theme-light .interaction-output section > h2 { color: var(--text); }
+    .theme-light .interaction-context,
+    .theme-light .processing-feedback { color: var(--color-text-muted); }
+
+    .theme-light .assistant-response > span {
+        background: var(--surface);
+        border-color: var(--border);
+        color: var(--primary);
+    }
+
+    .theme-light .assistant-response > div {
+        background: var(--surface);
+        border-color: var(--border);
+        color: var(--text);
+    }
+}
