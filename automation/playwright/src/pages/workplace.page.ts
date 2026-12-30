@@ -94,6 +94,26 @@ export class WorkplacePage {
     return taskId;
   }
 
+  public async assertConversationThreadFits(): Promise<void> {
+    const thread = this.conversationThread;
+    await expect(thread.getByTestId(TestIds.workplace.inlineTask).first()).toBeVisible();
+    await expect.poll(() => thread.evaluate(container => {
+      const bounds = container.getBoundingClientRect();
+      const overflowing = Array.from(container.querySelectorAll(
+        '.inline-task-card, .inline-task-link, .inline-task-card code, .inline-task-card summary, .message-body p, .assistant-response p',
+      )).filter(element => {
+        const rect = element.getBoundingClientRect();
+        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1
+          || element.scrollWidth > element.clientWidth + 1;
+      });
+      return {
+        outsideViewport: bounds.left < -1 || bounds.right > innerWidth + 1,
+        overflow: container.scrollWidth > container.clientWidth + 1,
+        clipped: overflowing.map(element => element.className || element.tagName),
+      };
+    })).toEqual({ outsideViewport: false, overflow: false, clipped: [] });
+  }
+
   public async openConversation(workplaceUrl: string, context: WorkplaceRouteContext, conversationId: string): Promise<void> {
     await this.open(`${workplaceUrl}${dashboardPath(context)}/conversations/${encodeURIComponent(conversationId)}`);
     await this.interaction.waitFor({ state: 'visible' });

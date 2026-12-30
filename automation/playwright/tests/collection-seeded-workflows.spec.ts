@@ -42,13 +42,21 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   const taskId = await pages.workplace.waitForInlineTask();
   await pages.workplace.waitForAgentResponse();
   await record(Checkpoints.workplace.responseCompleted);
+  const viewport = page.viewportSize()!;
+  try {
+    for (const width of [390, 320, 620, 621, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await pages.workplace.assertConversationThreadFits();
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
   await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
   await pages.workplace.waitForConversation(conversation.conversationId);
   await record(Checkpoints.collections.workplaceActivity);
   await pages.workplace.showTasks();
   await pages.workplace.waitForTask(taskId);
   await pages.workplace.assertTaskCardsFit();
-  const viewport = page.viewportSize()!;
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await pages.workplace.assertTaskCardsFit();
