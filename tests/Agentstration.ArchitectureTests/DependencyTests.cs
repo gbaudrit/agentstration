@@ -1651,6 +1651,8 @@ public sealed class DependencyTests
                 project is "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
             "tests/SourceManifestFixtures/SourceManifestFixtures.cs" =>
                 project is "Agentstration.Sources.Tests" or "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
+            "tests/SourceManifestFixtures/PinnedParameterSourceFixture.cs" =>
+                project is "Agentstration.Infrastructure.Tests" or "Agentstration.Management.Sources.Tests",
             "tests/SourceRegistryBehaviorFixtures/SourceRegistryBehaviorFixtures.cs" =>
                 project is "Agentstration.Sources.Tests" or "Agentstration.Api.Resources.Tests",
             "tests/RuntimeTestFixtures/AgentFrameworkRuntimeFactoryTests.Fixture.cs" or
