@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Packs;
 using Agentstration.Packs;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -62,13 +64,45 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
             : FixedProfile(content.Pin.Identity, digest, selected.LegacyDefinition
                 ?? throw Invalid("A legacy Pack profile requires its fixed resource selection."));
         var documents = new List<BootstrapResourceSource>(content.Resources.Count);
+        var packNamespace = selection.Archive.Identity.Namespace;
         foreach (var resource in content.Resources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var location = $"pack/{content.Pin.Identity.Name}/{resource.Path}";
             var document = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(resource.Manifest.GetRawText());
             BootstrapProfileCatalog.ValidateEnvelope(document, location);
+            if (summary.Scope == BootstrapProfileScope.Workspace)
+            {
+                if (!document.Metadata.Namespace.IsDefault && document.Metadata.Namespace != packNamespace)
+                    throw Invalid("A supplied Pack definition must use its verified Pack namespace.");
+                document = document with { Metadata = document.Metadata with { Namespace = packNamespace } };
+            }
             documents.Add(new(document, location) { ResourceFile = resource.Path });
+        }
+
+        if (summary.Scope == BootstrapProfileScope.Workspace)
+        {
+            var claims = documents.Select((resource, index) => content.Pin.Resources[index] with
+            {
+                Identity = new(packNamespace, resource.Resource.Kind, resource.Resource.Metadata.Name)
+            }).ToArray();
+            try { PackProfileIndexReader.ValidateActiveClaims(claims, summary.Infrastructure); }
+            catch (PackValidationException exception) { throw Invalid(exception.Message); }
+            if (summary.Infrastructure is { } choice)
+                summary = summary with
+                {
+                    Infrastructure = choice with
+                    {
+                        Variants = choice.Variants.Select(variant => variant with
+                        {
+                            ModelRoles = variant.ModelRoles.Select(role => role with
+                            {
+                                ModelProfile = role.ModelProfile.Namespace is null || role.ModelProfile.Namespace.Value.IsDefault
+                                    ? role.ModelProfile with { Namespace = packNamespace } : role.ModelProfile
+                            }).ToArray()
+                        }).ToArray()
+                    }
+                };
         }
 
         return new(summary with

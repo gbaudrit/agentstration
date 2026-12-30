@@ -5,6 +5,7 @@ using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.PostgreSql;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
@@ -17,6 +18,119 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class PackDeploymentStorageTests
 {
+    [TestMethod]
+    [DataRow(false, DisplayName = "Pack profile authority and native writes on SQLite")]
+    [DataRow(true, DisplayName = "Pack profile authority and native writes on PostgreSQL")]
+    public async Task PackClaimsUseExactDeploymentAndKeepCreationProvenanceAcrossRevisions(bool postgres)
+    {
+        var root = Directory.CreateTempSubdirectory("agentstration-pack-authority-");
+        var token = TestContext.CancellationToken;
+        try
+        {
+            var connection = postgres ? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES")
+                : $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            if (string.IsNullOrWhiteSpace(connection))
+                Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
+
+            var actor = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            var scope = ResourceScopeRef.Workspace(actor.WorkspaceId);
+            var tenant = ResourceScopeRef.Tenant(actor.TenantId);
+            PackIdentity pack = new("fixtures", "field-notes");
+            var release = new PackDeploymentRelease("1.0.0", new string('a', 64));
+            var archive = new PackArchivePin(pack, release.Version, $"sha256:{release.ArchiveSha256}");
+            var admission = new PackDeploymentAdmission(Guid.NewGuid(), release, ["notes", "search"]) { Variant = "local" };
+            var application = new ResourceBootstrapApplication("registered-profile", "notes", "3.0.0", admission.ApplicationId,
+                scope, "pack/notes/notes.yaml");
+            var address = new ScopedResourceAddress(scope, pack.Namespace, ParameterResourceKinds.Parameter, "notes");
+            var localAddress = address with { Name = "retained-local" };
+            await using var host = CreateHost(connection, postgres, actor, actor, new TestClock());
+            if (postgres)
+            {
+                await using var db = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync(token);
+                await db.Database.MigrateAsync(token);
+            }
+            var store = host.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(token);
+            await SeedWorkspaceAsync(host.GetRequiredService<IIdentityStore>(), actor, token);
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            var deployments = host.GetRequiredService<PackDeploymentService>();
+            var ancestor = await SeedParameterAsync(host, tenant, "parent-index", default, token);
+            using (context.PushSystem())
+            {
+                var access = host.GetRequiredService<IResourceAccessPolicyStore>();
+                await access.PutAsync(new(new(ancestor.Uid, tenant, ancestor.Namespace, ancestor.Kind, ancestor.Generation, ancestor.Version),
+                    [new(scope, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, token);
+            }
+            using var caller = context.Push(actor);
+            var local = await store.PutExactAsync(scope, Parameter(localAddress), null, true, token);
+
+            await AssertIssueAsync("pack_deployment_authority_mismatch", () => deployments.ReconcileVerifiedProfileResourceAsync(archive,
+                application, address, null, admission.Variant, DoNotWrite, token));
+            var deployment = await deployments.BeginAsync(scope, pack, admission, null, token);
+            var notes = deployment.Value.Definition.LatestAttempt.Profiles.Single(value => value.Profile == "notes");
+            var search = deployment.Value.Definition.LatestAttempt.Profiles.Single(value => value.Profile == "search");
+            await AssertIssueAsync("pack_deployment_authority_mismatch", () => deployments.ReconcileVerifiedProfileResourceAsync(archive,
+                application, address with { Namespace = new ResourceNamespace("foreign.owner") }, null, admission.Variant, DoNotWrite, token));
+            await AssertIssueAsync("pack_deployment_authority_mismatch", () => deployments.ReconcileVerifiedProfileResourceAsync(
+                archive with { ArchiveDigest = "sha256:" + new string('b', 64) }, application, address, null, admission.Variant, DoNotWrite, token));
+            await AssertIssueAsync("pack_deployment_authority_mismatch", () => deployments.ReconcileVerifiedProfileResourceAsync(archive,
+                application, address, null, "remote", DoNotWrite, token));
+            var adoption = await Assert.ThrowsExactlyAsync<ResourceGovernanceViolationException>(() => deployments.ReconcileVerifiedProfileResourceAsync(
+                archive, application, localAddress, local.Value.Governance, admission.Variant, DoNotWrite, token));
+            Assert.AreEqual("resource_governance_adoption_forbidden", adoption.Code);
+
+            var owned = await deployments.ReconcileVerifiedProfileResourceAsync(archive, application, address, null, admission.Variant,
+                actionToken => store.PutExactAsync(scope, Parameter(address), null, true, actionToken), token);
+            var governance = owned.Value.Governance;
+            Assert.AreEqual(ResourceOriginKind.Pack, governance.Origin.Kind);
+            Assert.AreEqual(pack.ToString(), governance.Origin.Reference);
+            Assert.AreEqual(release.Version, governance.Origin.Version);
+            Assert.AreEqual(ResourceManagementAuthorityKind.PackInstallation, governance.ManagedBy?.Kind);
+            Assert.AreEqual($"{scope.Value}/PackDeployment/{deployment.Value.Uid:N}/{notes.Uid:N}", governance.ManagedBy?.Reference);
+            Assert.AreEqual(application, governance.AppliedBy);
+
+            var direct = await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() =>
+                store.PutExactAsync(scope, owned.Value with { Generation = 2 }, owned.ETag, false, token));
+            StringAssert.StartsWith(direct.Message, "resource_managed:");
+            var unchanged = await store.GetExactAsync<ParameterResource>(address, token);
+            Assert.AreEqual(owned.ETag, unchanged?.ETag);
+            var editedLocal = await store.PutExactAsync(scope, local.Value with { Generation = 2 }, local.ETag, false, token);
+            Assert.AreEqual(ResourceGovernance.User, editedLocal.Value.Governance);
+
+            var native = await host.GetRequiredService<IResourceIdentityCatalog>().GetIdentityByUidAsync(owned.Value.Uid, token);
+            Assert.IsNotNull(native);
+            deployment = await deployments.RecordEffectAsync(scope, pack, admission.ApplicationId,
+                Effect(notes, PackDeploymentEffectKind.Managed, native), deployment.ETag, token);
+            await AssertIssueAsync("pack_deployment_supplier_conflict", () => deployments.RecordEffectAsync(scope, pack, admission.ApplicationId,
+                Effect(search, PackDeploymentEffectKind.Managed, native), deployment.ETag, token));
+            await AssertIssueAsync("pack_deployment_supplier_conflict", () => deployments.ReconcileVerifiedProfileResourceAsync(archive,
+                application with { Profile = "search" }, address, governance, admission.Variant, DoNotWrite, token));
+            deployment = await deployments.RecordEffectAsync(scope, pack, admission.ApplicationId,
+                Effect(search, PackDeploymentEffectKind.Borrowed, native), deployment.ETag, token);
+            deployment = await deployments.RecordEffectAsync(scope, pack, admission.ApplicationId,
+                Effect(search, PackDeploymentEffectKind.Borrowed, ancestor), deployment.ETag, token);
+            deployment = await deployments.FinishAsync(scope, pack, admission.ApplicationId, PackDeploymentAttemptStatus.Succeeded, deployment.ETag, token);
+            var inventory = deployment.Value.Definition.Active!.Profiles.Single(value => value.Deployment == search);
+            Assert.AreEqual(0, inventory.ManagedInventory.Count);
+            CollectionAssert.AreEquivalent(new[] { owned.Value.Uid, ancestor.Uid }, inventory.BorrowedReferences.Select(value => value.Native.Uid).ToArray());
+            var parent = await store.GetExactAsync<ParameterResource>(new(tenant, ancestor.Namespace, ancestor.Kind, ancestor.Name), token);
+            Assert.IsNotNull(parent);
+            Assert.AreEqual(ResourceGovernance.User, parent.Value.Governance);
+            Assert.AreEqual(ancestor.ETag, parent.ETag);
+
+            var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("1.1.0", new string('c', 64)), ["notes"]);
+            deployment = await deployments.BeginAsync(scope, pack, upgrade, deployment.ETag, token);
+            var updated = await deployments.ReconcileVerifiedProfileResourceAsync(new(pack, upgrade.Release.Version, $"sha256:{upgrade.Release.ArchiveSha256}"),
+                application with { ApplicationId = upgrade.ApplicationId, Version = "3.1.0" }, address, governance, upgrade.Variant,
+                actionToken => store.PutExactAsync(scope, owned.Value with { Generation = 2 }, owned.ETag, false, actionToken), token);
+            Assert.AreEqual(owned.Value.Uid, updated.Value.Uid);
+            Assert.AreEqual(governance.ManagedBy?.Reference, updated.Value.Governance.ManagedBy?.Reference);
+            Assert.AreEqual(upgrade.Release.Version, updated.Value.Governance.Origin.Version);
+            Assert.AreEqual(application, updated.Value.Governance.AppliedBy);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [TestMethod]
     [DataRow(false, DisplayName = "Scoped Pack deployment admission and failed activation on SQLite")]
     [DataRow(true, DisplayName = "Scoped Pack deployment admission and failed activation on PostgreSQL")]
@@ -271,6 +385,19 @@ public sealed class PackDeploymentStorageTests
 
     private static PackDeploymentEffect Effect(PackProfileDeployment profile, PackDeploymentEffectKind kind, ResourceIdentitySnapshot native) =>
         new(Guid.NewGuid(), profile.Uid, kind, new(native, "sha256:" + new string('d', 64)));
+
+    private static Task<StoredResource<ParameterResource>> DoNotWrite(CancellationToken token) =>
+        throw new AssertFailedException("A rejected effect cannot enter the native write boundary.");
+
+    private static ParameterResource Parameter(ScopedResourceAddress address) => new()
+    {
+        ApiVersion = ResourceApiVersions.CoreV1,
+        Kind = address.Kind,
+        ScopeRef = address.ScopeRef,
+        Metadata = new() { Name = address.Name, Namespace = address.Namespace },
+        Generation = 1,
+        Definition = new() { DisplayName = address.Name, ValueType = ParameterValueType.Text, Value = JsonSerializer.SerializeToElement("Fixture value") }
+    };
 
     private static async Task<ResourceIdentitySnapshot> SeedParameterAsync(ServiceProvider host, ResourceScopeRef scope, string name,
         ResourceNamespace resourceNamespace, CancellationToken token)

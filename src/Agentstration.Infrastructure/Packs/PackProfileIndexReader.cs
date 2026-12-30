@@ -128,7 +128,7 @@ internal static class PackProfileIndexReader
         }
     }
 
-    private static void ValidateActiveClaims(IReadOnlyList<PackProfileResourcePin> claims, BootstrapInfrastructureChoice? choice)
+    internal static void ValidateActiveClaims(IReadOnlyList<PackProfileResourcePin> claims, BootstrapInfrastructureChoice? choice)
     {
         var duplicates = claims.GroupBy(claim => claim.Identity).Where(group => group.Count() > 1).ToArray();
         if (duplicates.Length == 0) return;

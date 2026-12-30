@@ -65,6 +65,63 @@ public sealed class PackProfileCatalogTests
     }
 
     [TestMethod]
+    public async Task PackAuthorityReopensTheApprovedSourceClaimAndUsesTheSelectedDeploymentProfile()
+    {
+        using var pack = ExplicitPack();
+        var target = ResourceScopeRef.Workspace(Guid.Parse("680d03b4-24a4-4df3-99cb-ac7543f139ae"));
+        var fixture = new Fixture(pack.ToArray(), owner: target);
+        var view = await fixture.Catalog.BrowseSourceAsync(fixture.Selection, default);
+        var french = view.Index.Profiles.Single(value => value.Identity.Locale == "fr-FR");
+        var archive = ArchivePin(view);
+        var pin = new BootstrapPackProfilePin(new(archive, french.Identity, french.Descriptor.Path, view.Source));
+        var address = new ScopedResourceAddress(target, archive.Identity.Namespace, "Parameter", "zeta");
+        var application = new ResourceBootstrapApplication("service-revision", french.Identity.Name, french.Identity.Version,
+            Guid.Parse("d7d44e64-acd2-4328-916d-45913d4c940f"), target, "pack/service/zeta.yaml");
+        var deploymentUid = Guid.Parse("c7bcdfa9-16a5-4db4-b4b0-965673e9ed79");
+        var profile = new PackProfileDeployment(Guid.Parse("635c8772-fe86-41a2-97d8-903d6649cc61"), application.Profile);
+        var context = new CurrentRequestContext();
+        var resources = new MemoryResourceStore(context);
+        resources.Add(new PackDeploymentResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = target, Kind = PackDeploymentResource.ResourceKind, Uid = deploymentUid,
+            Metadata = new() { Name = archive.Identity.ResourceName }, Governance = ResourceGovernance.Core("packs.deployment"),
+            Definition = new(archive.Identity, [profile], null,
+                new(application.ApplicationId, new(archive.Version, archive.ArchiveDigest["sha256:".Length..]), [profile],
+                    DateTimeOffset.UnixEpoch, PackDeploymentAttemptStatus.Running, null, []))
+        });
+        var operations = new Mock<IResourceScopeOperations>(MockBehavior.Strict);
+        operations.Setup(scopes => scopes.WriteAsync(PackDeploymentResource.ResourceKind, target, AuthorizationPermissions.ResourcesWrite,
+                It.IsAny<Func<CancellationToken, Task<BootstrapResourceSource>>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, ResourceScopeRef _, string _, Func<CancellationToken, Task<BootstrapResourceSource>> write, CancellationToken token) => write(token));
+        var scopes = new DescendantResourceUseAuthorizer(Mock.Of<IResourceScopeResolver>());
+        var governance = new ResourceGovernanceContext();
+        var tracker = new PackDeploymentService(resources, operations.Object, scopes, governance, TimeProvider.System);
+        var authority = new BootstrapPackResourceAuthority(new(fixture.Catalog, null!, operations.Object, scopes), tracker);
+
+        var chosen = await authority.ReconcileAsync(pin, application, address, null, null, (resource, _) =>
+        {
+            Assert.AreEqual($"{target.Value}/PackDeployment/{deploymentUid:N}/{profile.Uid:N}", governance.Current?.ManagedBy?.Reference);
+            Assert.AreEqual(application, governance.GetBootstrapApplication(address.Kind, address.Namespace, address.Name));
+            return Task.FromResult(resource);
+        }, default);
+        Assert.AreEqual(application.Location, chosen.Location);
+        Assert.AreEqual(address.Namespace, chosen.Resource.Metadata.Namespace);
+        Assert.IsNull(governance.Current);
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => authority.ReconcileAsync(pin,
+            application with { Location = "pack/service/french.yaml" }, address, null, null,
+            (resource, _) => Task.FromResult(resource), default));
+        foreach (var command in new[] { "ConnectedServiceOperationDiscovery", "DataSourceQueryExposure" })
+        {
+            var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => authority.ReconcileAsync(pin,
+                application, address with { Kind = command }, null, null, (resource, _) => Task.FromResult(resource), default));
+            Assert.AreEqual("This Pack command requires an exact receipt from its native resource family.", failure.Message);
+        }
+        operations.Verify(scopes => scopes.WriteAsync(PackDeploymentResource.ResourceKind, target, AuthorizationPermissions.ResourcesWrite,
+            It.IsAny<Func<CancellationToken, Task<BootstrapResourceSource>>>(), It.IsAny<CancellationToken>()), Times.Once());
+        fixture.VerifyReadOnly();
+    }
+
+    [TestMethod]
     public async Task BootstrapResolvesAnAuthorizedExactBuildAndThePublishedSourceWithoutChangingResources()
     {
         using var pack = ExplicitPack();
@@ -123,6 +180,7 @@ public sealed class PackProfileCatalogTests
         {
             Assert.AreEqual("Service français", loaded.Profiles.Single().Summary.DisplayName);
             CollectionAssert.AreEqual(new[] { "zeta", "french" }, loaded.Composition!.Roots.Select(root => root.Target.Name).ToArray());
+            Assert.IsTrue(loaded.Composition.Roots.All(root => root.Target.Namespace == archive.Identity.Namespace));
         }
 
         await using var registerBuild = await loader.LoadAsync(Composition(local), target, default, prepareResources: false);
@@ -345,11 +403,11 @@ public sealed class PackProfileCatalogTests
         internal byte[] SnapshotBytes { get; set; }
 
         internal Fixture(byte[] pack, string publisher = "fixture", string packName = "fixture", bool rawSource = false,
-            Guid? snapshotUid = null, string attachment = "original outside Pack")
+            Guid? snapshotUid = null, string attachment = "original outside Pack", ResourceScopeRef? owner = null)
         {
             this.pack = pack;
             this.rawSource = rawSource;
-            var scope = ResourceScopeRef.Instance;
+            var scope = owner ?? ResourceScopeRef.Instance;
             source = new()
             {
                 Uid = Guid.Parse("c5ffcfb4-9a58-498f-bec0-b30648015fec"),

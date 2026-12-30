@@ -92,6 +92,13 @@ public sealed partial class PackDeploymentService(
                 return current;
             }
             RequireRunning(attempt);
+            if (evidence.Kind == PackDeploymentEffectKind.Managed)
+            {
+                var native = evidence.Resource.Native;
+                if (native.Namespace != identity.Namespace)
+                    throw Invalid("pack_deployment_authority_mismatch", "A managed effect must use the verified Pack namespace.");
+                RequireSingleSupplier(current, evidence.ProfileDeploymentUid, new(native.ScopeRef, native.Namespace, native.Kind, native.Name));
+            }
             return current with { LatestAttempt = attempt with { Effects = [.. attempt.Effects, evidence] } };
         }, cancellationToken);
     }
