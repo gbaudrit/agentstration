@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 
@@ -20,7 +21,14 @@ public static class RuntimeExecutionMaterialVersions
     public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
 }
 
-public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
+public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? ModelCorrection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? TechnicalRetry { get; init; }
+
+    public static bool IsTransientToolFailure(string? code) =>
+        code is "provider_unavailable" or "tool_unavailable" or "tool_definition_timed_out" or "deferred_tool_timed_out";
+}
 
 public sealed record RuntimeExecutionToolMaterial(
     string Id,

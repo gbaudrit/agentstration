@@ -27,14 +27,20 @@ logical step and Agent revision so a durable resume can still observe effects
 from the same step. Each required Tool must have a successful invocation.
 
 When the model proposes a final answer and evidence is missing, the authority
-reserves one of two corrections for the execution or logical step. It returns
-the Tool identity, the missing or failed diagnostic code, and any stable cause
-code for a failed invocation. The Worker continues the conversation and the
-model can make a new governed call. The authority persists reservations across
-deferred suspension and replays the same reservation for a repeated review
-request. The Worker reviews deferred batches after dispatch and resume. Once
-the budget is exhausted, missing and failed calls produce distinct terminal
-execution errors.
+reserves a correction from the affected Tool's model-correction policy for
+that execution or logical step. It returns the Tool identity, the missing or
+failed diagnostic code, and any stable cause code. The Worker continues the
+conversation after the configured delay. The authority persists reservations
+and their eligibility times across deferred suspension and replays the same
+reservation for a repeated review request. Once the budget is exhausted,
+missing and failed calls produce distinct terminal execution errors.
+
+The Tool's technical retry policy has a separate count and delay progression
+per logical invocation. It applies to transient invocation failures for which
+the authority can establish replay safety. A deferred technical retry schedules
+another physical attempt behind the same durable work item and deadline. A Tool
+can set either policy explicitly in its published execution settings or inherit
+the corresponding Runtime defaults.
 
 ## Consequences
 

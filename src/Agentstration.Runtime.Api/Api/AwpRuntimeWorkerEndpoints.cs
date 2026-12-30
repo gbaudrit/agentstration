@@ -567,7 +567,8 @@ public static class AwpRuntimeWorkerEndpoints
         ValidateCommand(identity, request.Context, dispatch);
         var correction = await execution.ReviewRequiredToolsAsync(ToProof(request.Context), request.ParticipantId,
             request.TurnId.Value, request.TurnAttemptId.Value, envelope.MessageId, cancellationToken);
-        return Envelope(envelope.MessageId, timeProvider.GetUtcNow(), new AwpReviewRequiredToolsResponse(correction));
+        return Envelope(envelope.MessageId, timeProvider.GetUtcNow(), new AwpReviewRequiredToolsResponse(correction?.Prompt)
+            { AvailableAt = correction?.AvailableAt });
     }, principal);
 
     private static async Task<IResult> ReviewAgentConstraintsAsync(AwpEnvelope<AwpReviewAgentConstraintsRequest> envelope,

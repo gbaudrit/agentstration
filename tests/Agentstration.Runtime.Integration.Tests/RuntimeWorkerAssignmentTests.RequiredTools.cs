@@ -19,8 +19,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await using var fixture = await AssignmentFixture.CreateAsync();
         await fixture.CreateAssignmentAsync();
         var claim = await fixture.ClaimRequiredAsync();
+        var tool = new RuntimeExecutionToolMaterial("verification", ResourceNamespace.Default, "verification", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
+        {
+            Execution = new(false, TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1))
+            { ModelCorrection = new() { MaximumRetries = 2, InitialDelay = TimeSpan.FromSeconds(3) } }
+        };
         var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1,
-            "revision", "definition", "prompt-agent", "Agent", "", "", "model", ResourceNamespace.Default, [])
+            "revision", "definition", "prompt-agent", "Agent", "", "", "model", ResourceNamespace.Default, [tool])
         {
             ToolCallPolicies = new Dictionary<string, bool> { ["verification"] = true, ["optional"] = false }
         };
@@ -34,7 +40,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             null!, null!, fixture.Clock, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance,
             runtimeRuns: fixture.Runs);
         var service = new RuntimeWorkerExecutionService(fixture.Service, new DirectMaterialResolver(material), operations,
-            new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards, clock: fixture.Clock, executionStates: fixture.ExecutionStates);
+            new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards, clock: fixture.Clock, executionStates: fixture.ExecutionStates,
+            toolRetries: new() { ModelCorrection = new() { MaximumRetries = 1 } });
         var turn = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
         var eventToAppend = new RuntimeAssignmentExecutionEvent
         {
@@ -51,12 +58,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual("required_tool_not_called", absent.Code);
         StringAssert.Contains(absent.Message, "verification");
 
-        Task<string?> ReviewAsync(RuntimeAssignmentTurn current, Guid reviewId) =>
+        Task<RequiredToolCorrection?> ReviewAsync(RuntimeAssignmentTurn current, Guid reviewId) =>
             service.ReviewRequiredToolsAsync(claim.Ownership, "agent", current.Id, current.AttemptId, reviewId, default);
         var firstReviewId = Guid.NewGuid();
         var missingCorrection = await ReviewAsync(turn, firstReviewId);
-        StringAssert.Contains(missingCorrection!, "required_tool_not_called");
+        StringAssert.Contains(missingCorrection!.Prompt, "required_tool_not_called");
         Assert.AreEqual(missingCorrection, await ReviewAsync(turn, firstReviewId));
+        Assert.AreEqual(fixture.Clock.GetUtcNow().AddSeconds(3), missingCorrection.AvailableAt);
 
         Task RecordAsync(RuntimeRunState state, string? code) => fixture.Runs.AppendEventAsync(new RuntimeRunEvent
         {
@@ -80,8 +88,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await RecordAsync(RuntimeRunState.Failed, "invalid_tool_arguments");
         var resumed = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
         var failedCorrection = await ReviewAsync(resumed, Guid.NewGuid());
-        StringAssert.Contains(failedCorrection!, "required_tool_call_failed");
-        StringAssert.Contains(failedCorrection!, "invalid_tool_arguments");
+        StringAssert.Contains(failedCorrection!.Prompt, "required_tool_call_failed");
+        StringAssert.Contains(failedCorrection!.Prompt, "invalid_tool_arguments");
         var exhausted = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => ReviewAsync(resumed, Guid.NewGuid()));
         Assert.AreEqual("required_tool_call_failed", exhausted.Code);
 

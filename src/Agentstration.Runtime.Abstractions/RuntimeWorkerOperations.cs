@@ -180,8 +180,11 @@ public sealed class RuntimeGovernedOperationException(string code, string messag
 {
     public string Code { get; } = code;
     public bool IsPublicDiagnostic { get; init; }
+    public string? RequiredToolId { get; init; }
     public DataContractFailure? ContractFailure { get; init; }
 }
+
+public sealed record RequiredToolCorrection(string Prompt, DateTimeOffset AvailableAt);
 
 public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session)
 {

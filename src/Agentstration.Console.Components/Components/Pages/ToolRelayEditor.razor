@@ -117,6 +117,12 @@ else { @CreatorOutlets }
             </ChildContent></FormField>
             }
         </div><p class="inline-info">@T(CreationIdentity is null ? "SourceSelectionHelp" : "CreationIndependentVersions")</p></section>
+        <div class="tool-retry-policies">
+            <RetryPolicyEditor Title="@T("ModelCorrection")" Description="@T("ModelCorrectionHelp")"
+                @bind-Value="model.ModelCorrection" ReadOnly="@(!CanMutate)" TestId="model-correction-policy" />
+            <RetryPolicyEditor Title="@T("TechnicalRetry")" Description="@T("TechnicalRetryHelp")"
+                @bind-Value="model.TechnicalRetry" ReadOnly="@(!CanMutate)" TestId="technical-retry-policy" />
+        </div>
         @if (sourceUpdateRequested) { <p class="inline-info" role="status">@T("ChooseNewSource")</p> }
         @if (baseline is not null)
         {
@@ -206,7 +212,7 @@ else { @CreatorOutlets }
     private bool? reportedComplete, reportedDraft;
     private string? creationBaseline;
     public bool CreationComplete => !loading && !busy && CanMutate && selected is not null && !HasInvalidBindings && model.Timeout is >= 1 and <= 900;
-    private string CreationFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.Enabled, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, model.UpstreamAgentInstructions, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
+    private string CreationFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.Enabled, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, model.ModelCorrection, model.TechnicalRetry, model.UpstreamAgentInstructions, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     public RenderFragment CreationReview => @<dl class="resource-details">
         <dt>@T("CreationSourceTool")</dt><dd>@if (selected is not null) { <ResourceScopeBadge ScopeRef="selected.ScopeRef" /><code>@selected.Namespace/@selected.Name</code> }</dd>
         <dt>@T("SourceToolVersion")</dt><dd>@SourceVersion(selected)</dd>
@@ -263,7 +269,9 @@ else { @CreatorOutlets }
         draftBase = relay; model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.DisplayName = relay.DisplayName; model.Description = relay.Description ?? ""; model.Version = relay.Version;
         model.UpstreamAgentInstructions = relay.UpstreamAgentInstructions;
         model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.ExecutionMode = relay.Execution.Mode;
-        model.Timeout = (int)relay.Execution.AttemptTimeout.TotalSeconds; model.TotalTimeoutSeconds = (int)relay.Execution.TotalTimeout.TotalSeconds; model.InputEnvelope = relay.InputEnvelope;
+        model.Timeout = (int)relay.Execution.AttemptTimeout.TotalSeconds; model.TotalTimeoutSeconds = (int)relay.Execution.TotalTimeout.TotalSeconds;
+        model.ModelCorrection = relay.Execution.ModelCorrection;
+        model.TechnicalRetry = relay.Execution.TechnicalRetry; model.InputEnvelope = relay.InputEnvelope;
         selected = tools.FirstOrDefault(t => t.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation) ?? versions.Select(v => v.Source?.Tool).FirstOrDefault(t => t?.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation);
         model.SourceKey = SelectedKey; BuildRows(relay.Bindings); savedFingerprint = Fingerprint; invalidInput = false;
     }
@@ -412,6 +420,8 @@ else { @CreatorOutlets }
         model.UpstreamAgentInstructions = version.Definition.UpstreamAgentInstructions;
         model.RequiresApproval = version.Definition.RequiresApproval; model.ExecutionMode = version.Definition.Execution.Mode;
         model.Timeout = (int)version.Definition.Execution.AttemptTimeout.TotalSeconds; model.TotalTimeoutSeconds = (int)version.Definition.Execution.TotalTimeout.TotalSeconds;
+        model.ModelCorrection = version.Definition.Execution.ModelCorrection;
+        model.TechnicalRetry = version.Definition.Execution.TechnicalRetry;
         selected = version.Source?.Tool; model.SourceKey = SelectedKey;
         var parts = version.Definition.Version.Split('.');
         model.Version = $"{parts[0]}.{parts[1]}.{int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture) + 1}";

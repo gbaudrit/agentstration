@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="Policy" xml:space="preserve"><value>Politique</value></data>
+  <data name="Inherit" xml:space="preserve"><value>Hériter du Runtime</value></data>
+  <data name="Custom" xml:space="preserve"><value>Personnaliser</value></data>
+  <data name="MaximumRetries" xml:space="preserve"><value>Nombre maximal de relances</value></data>
+  <data name="InitialDelay" xml:space="preserve"><value>Délai initial (secondes)</value></data>
+  <data name="MaximumDelay" xml:space="preserve"><value>Délai maximal (secondes)</value></data>
+  <data name="Progression" xml:space="preserve"><value>Progression du délai</value></data>
+  <data name="Fixed" xml:space="preserve"><value>Fixe</value></data>
+  <data name="Linear" xml:space="preserve"><value>Linéaire</value></data>
+  <data name="Exponential" xml:space="preserve"><value>Exponentielle</value></data>
+  <data name="Invalid" xml:space="preserve"><value>Le nombre de relances et les délais doivent être positifs ou nuls. Le délai maximal doit couvrir le délai initial.</value></data>
+  <data name="Preview" xml:space="preserve"><value>Délais avant les relances : {0}</value></data>
+  <data name="Seconds" xml:space="preserve"><value>{0} s</value></data>
+</root>

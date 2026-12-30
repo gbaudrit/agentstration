@@ -33,6 +33,40 @@ Relay and source versions are independent: relays `1.1.0` and `1.2.0` may both t
 
 Publishing leaves consumers unchanged, including after a literal-only change. A direct Agent dependency needs a new Agent revision; a ToolSet needs a new ToolSet version followed by its consumers' explicit adoption; a direct Flow dependency needs a new Flow version. Only changed dependency chains need publication. Accepted executions retain references, while live disablement, revocation or unavailability can still stop calls.
 
+## Retry policies
+
+Use the retry editor in Tool Configuration or author the same values under
+`definition.execution` in a `ToolDefinition` Bootstrap manifest. Both Flow Tools
+and relays use the same fields. A profile can publish the definition by setting
+`definition.publish: true`. Put dependencies before the ToolDefinition in profile
+order. Bootstrap creates absent definitions and leaves existing definitions in place.
+
+```yaml
+execution:
+  modelCorrection:
+    maximumRetries: 2
+    initialDelay: '00:00:00'
+    progression: fixed
+  technicalRetry:
+    maximumRetries: 3
+    initialDelay: '00:00:02'
+    progression: exponential
+    maximumDelay: '00:00:10'
+```
+
+Omit either object to inherit its defaults from
+`Agentstration:Runtime:ToolRetries:ModelCorrection` or
+`Agentstration:Runtime:ToolRetries:TechnicalRetry` in host configuration. Set
+`maximumRetries: 0` to disable that policy explicitly. The initial attempt is
+excluded from both counts. Progression can be `fixed`, `linear` or
+`exponential`. The two policies have independent delays.
+
+Model corrections apply when the Agent proposes a final answer with a required
+Tool still missing or failed. Technical retries apply to eligible transient
+failures of governed Agent Tool invocations when the Runtime can establish
+replay safety for the effective request. The published Tool timeout and Run
+deadline continue to bound execution.
+
 ## Relay YAML
 
 The identifiers below are synthetic. Use the exact scope, UID and generation returned for the selected Tool; do not guess them.

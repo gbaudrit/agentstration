@@ -54,7 +54,7 @@ public partial class ToolDefinitionEditor
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.TimeoutSeconds), nameof(model.TotalTimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.TimeoutSeconds), nameof(model.TotalTimeoutSeconds), nameof(model.ModelCorrection), nameof(model.TechnicalRetry), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/implementation"] = new() { ReadOnly = !CanMutate, HasRequiredFields = acquisitionDefinition is null, Fields = [nameof(model.SelectedFlow), nameof(model.FlowVersion), nameof(model.UseActiveVersion)] },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
     };
@@ -233,7 +233,9 @@ public partial class ToolDefinitionEditor
                 {
                     Mode = model.ExecutionMode,
                     AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value),
-                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value)
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value),
+                    ModelCorrection = model.ModelCorrection,
+                    TechnicalRetry = model.TechnicalRetry
                 },
                 Version = model.PublicationVersion,
                 Publish = model.Publish

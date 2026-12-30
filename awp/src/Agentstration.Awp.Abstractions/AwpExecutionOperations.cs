@@ -386,7 +386,10 @@ public sealed record AwpReadCollectionPageResponse(int FirstOrdinal, IReadOnlyLi
 
 public sealed record AwpReviewRequiredToolsRequest(AwpAssignmentCommandContext Context, string ParticipantId,
     AwpTurnId TurnId, AwpTurnAttemptId TurnAttemptId);
-public sealed record AwpReviewRequiredToolsResponse(string? Correction);
+public sealed record AwpReviewRequiredToolsResponse(string? Correction)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? AvailableAt { get; init; }
+}
 
 public sealed record AwpReviewAgentConstraintsRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId,
     string? Candidate, JsonElement? Session);

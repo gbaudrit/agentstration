@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Runtime.Abstractions;
 
@@ -13,7 +15,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
     TimeProvider? clock = null,
     RuntimeDeferredToolOptions? deferredOptions = null,
-    IRuntimeExecutionStateStore? executionStates = null)
+    IRuntimeExecutionStateStore? executionStates = null,
+    ToolRetryDefaults? toolRetries = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -157,10 +160,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
     }
 
-    public async Task<string?> ReviewRequiredToolsAsync(RuntimeAssignmentOwnershipProof proof, string participantId,
+    public async Task<RequiredToolCorrection?> ReviewRequiredToolsAsync(RuntimeAssignmentOwnershipProof proof, string participantId,
         Guid turnId, Guid turnAttemptId, Guid reviewId, CancellationToken cancellationToken)
     {
-        const int maximumCorrections = 2;
         const string stateType = "awp-required-tool-corrections";
         var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(
             proof, participantId, turnId, cancellationToken);
@@ -175,29 +177,43 @@ public sealed partial class RuntimeWorkerExecutionService(
             return null;
         }
         catch (RuntimeGovernedOperationException error) when (executionStates is not null
-            && error.Code is ("required_tool_not_called" or "required_tool_call_failed"))
+            && error.RequiredToolId is not null && error.Code is ("required_tool_not_called" or "required_tool_call_failed"))
         {
-            // Reserve a correction for this logical execution before calling the model again.
-            // Deferred suspension can replace the Turn or StepExecution, so neither ID keys the budget.
+            // Deferred suspension can replace the Turn and StepExecution IDs.
             var step = StepName(assignment, turn.StepExecutionId);
+            var tool = agent.Tools.FirstOrDefault(value => (value.CanonicalToolId ?? value.Id) == error.RequiredToolId);
+            var policy = tool?.Execution?.ModelCorrection ?? toolRetries?.ModelCorrection;
+            var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{step}\n{error.RequiredToolId}")));
+            var key = $"{assignment.Id.Value:N}/{identity}";
+            var existing = await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, $"{key}/1", lease.Token);
+            if (existing?.Payload.Deserialize<RequiredToolCorrectionReceipt>() is { } first)
+                policy = first.Policy;
+            if (policy is not { MaximumRetries: > 0 }) throw;
+
             var prompt = $"The previous answer could not be accepted ({error.Code}). {error.Message} "
                 + "Use the available Tool to complete the required call successfully, then give your final answer.";
-            for (var slot = 1; slot <= maximumCorrections; slot++)
+            for (var index = 0; index < policy.MaximumRetries; index++)
             {
-                var stateId = $"{assignment.Id.Value:N}/{step}/{slot}";
-                var receipt = new RequiredToolCorrection(reviewId, prompt);
+                var stateId = $"{key}/{index + 1}";
+                var now = (clock ?? TimeProvider.System).GetUtcNow();
+                var delay = policy.DelayForRetry(index + 1);
+                var deadline = assignment.GetRunDeadline(now) ?? DateTimeOffset.MaxValue;
+                if (delay >= deadline - now) throw;
+                var correction = new RequiredToolCorrection(prompt, now + delay);
+                var receipt = new RequiredToolCorrectionReceipt(reviewId, correction, policy);
                 if (await executionStates.TryCreateAsync(new(material.ScopeRef, material.RunId, stateType, stateId,
-                    JsonSerializer.SerializeToElement(receipt), (clock ?? TimeProvider.System).GetUtcNow()), lease.Token))
-                    return prompt;
+                    JsonSerializer.SerializeToElement(receipt), now), lease.Token))
+                    return correction;
                 var stored = await executionStates.GetExactAsync(material.ScopeRef, material.RunId, stateType, stateId, lease.Token);
-                if (stored?.Payload.Deserialize<RequiredToolCorrection>() is { } replay && replay.ReviewId == reviewId)
-                    return replay.Prompt;
+                if (stored?.Payload.Deserialize<RequiredToolCorrectionReceipt>() is not { } replay) throw;
+                if (replay.ReviewId == reviewId) return replay.Correction;
+                policy = replay.Policy;
             }
             throw;
         }
     }
 
-    private sealed record RequiredToolCorrection(Guid ReviewId, string Prompt);
+    private sealed record RequiredToolCorrectionReceipt(Guid ReviewId, RequiredToolCorrection Correction, RetryPolicy Policy);
 
     private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
         RuntimeAssignmentExecutionEvent completion, CancellationToken cancellationToken)

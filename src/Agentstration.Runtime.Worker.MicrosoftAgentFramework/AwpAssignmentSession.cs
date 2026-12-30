@@ -108,6 +108,17 @@ internal sealed class AwpAssignmentSession
         await EnsureCanStartMutationAsync(token);
         var review = await Client.ReviewRequiredToolsAsync(new(Context, participantId,
             turn.TurnId, turn.Attempt.TurnAttemptId), token);
+        if (review.AvailableAt is { } availableAt)
+        {
+            var remaining = availableAt - AuthorityTime;
+            while (remaining > TimeSpan.Zero)
+            {
+                var delay = remaining < TimeSpan.FromMilliseconds(uint.MaxValue - 1L)
+                    ? remaining : TimeSpan.FromMilliseconds(uint.MaxValue - 1L);
+                await Task.Delay(delay, timeProvider, token);
+                remaining -= delay;
+            }
+        }
         return review.Correction;
     }
 

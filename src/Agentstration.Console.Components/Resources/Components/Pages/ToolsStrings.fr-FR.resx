@@ -186,4 +186,8 @@
   <data name="DefinitionConflictReload" xml:space="preserve"><value>La définition a changé. Copiez vos modifications, puis rechargez la page pour obtenir la dernière version.</value></data>
   <data name="ExecutionBudgetInvalid" xml:space="preserve"><value>Le délai total doit couvrir une tentative complète et ne peut pas dépasser 3 600 secondes.</value></data>
   <data name="DeferredExecutionHelp" xml:space="preserve"><value>L’exécution différée requiert un worker d’agent compatible. La politique prend effet après publication et adoption.</value></data>
+  <data name="ModelCorrection" xml:space="preserve"><value>Relance du modèle</value></data>
+  <data name="ModelCorrectionHelp" xml:space="preserve"><value>Renvoyer le diagnostic au modèle si un appel obligatoire est absent ou en échec.</value></data>
+  <data name="TechnicalRetry" xml:space="preserve"><value>Retry technique</value></data>
+  <data name="TechnicalRetryHelp" xml:space="preserve"><value>Rejouer la même invocation lorsque le Runtime peut établir que le rejeu est sûr.</value></data>
 </root>

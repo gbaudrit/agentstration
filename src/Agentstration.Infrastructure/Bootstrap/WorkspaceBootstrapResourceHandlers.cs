@@ -347,7 +347,9 @@ internal sealed class AgentBootstrapResourceHandler(
             throw new InvalidOperationException($"Referenced runtime profile '{runtime}' does not exist and was not planned earlier.");
         if (resolved is not null)
         {
-            if (modelExists && runtimeExists && toolSetsExist)
+            var hasPlannedTools = resolved.Definition.Tools.Any(tool => WorkspaceBootstrapResource.IsAvailable(
+                planning, ToolResourceKinds.Tool, tool.Name, tool.Namespace ?? resolved.Namespace));
+            if (modelExists && runtimeExists && toolSetsExist && !hasPlannedTools)
                 await service.ValidateForCreateAsync(resolved, cancellationToken);
             else if (AgentBootstrapInformationBindings.HasRequirements(resource))
                 await information.ValidateResolvedAsync(resolved, cancellationToken);

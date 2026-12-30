@@ -483,7 +483,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             if ((!publishingResult && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
                 || assignment.DeferredBatch is not { Next: { } current } batch || batch.Id != batchId || current.Id != work.Id
                 || !current.CanUpdate(work, nextState, publishingResult ? now : observedAt)
-                || (!publishingResult && !current.IsEligibleForAttempt(now))
+                || (!publishingResult && (work.ExecutionId is null ? current.LeaseExpiresAt <= now : !current.IsEligibleForAttempt(now)))
                 || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
             var updated = batch.Replace(work);

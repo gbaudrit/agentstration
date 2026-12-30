@@ -1,0 +1,97 @@
+@using System.Globalization
+@using System.Linq.Expressions
+@using Agentstration.Runtime.Abstractions
+@using Microsoft.AspNetCore.Components.Forms
+@inject Microsoft.Extensions.Localization.IStringLocalizer<RetryPolicyEditor> Labels
+
+<FormSection Title="@Title" Description="@Description" TestId="@TestId">
+    <ChildContent>
+        <FormGrid>
+            <FormField Label="@Labels["Policy"]" Id="@FieldId("source")" Class="form-span-2">
+                <select id="@FieldId("source")" value="@(Value is null ? "inherit" : "custom")" disabled="@ReadOnly" @onchange="SetSourceAsync">
+                    <option value="inherit">@Labels["Inherit"]</option>
+                    <option value="custom">@Labels["Custom"]</option>
+                </select>
+            </FormField>
+            @if (Value is { } policy)
+            {
+                <FormField Label="@Labels["MaximumRetries"]" Id="@FieldId("count")">
+                    <input id="@FieldId("count")" type="number" min="0" value="@policy.MaximumRetries" disabled="@ReadOnly"
+                        @onchange="args => SetNumberAsync(args, number => policy with { MaximumRetries = number })" />
+                </FormField>
+                <FormField Label="@Labels["InitialDelay"]" Id="@FieldId("initial")">
+                    <input id="@FieldId("initial")" type="number" min="0" step="any" value="@Seconds(policy.InitialDelay)" disabled="@ReadOnly"
+                        @onchange="args => SetDelayAsync(args, delay => policy with { InitialDelay = delay ?? TimeSpan.Zero })" />
+                </FormField>
+                <FormField Label="@Labels["Progression"]" Id="@FieldId("progression")">
+                    <select id="@FieldId("progression")" value="@policy.Progression" disabled="@ReadOnly" @onchange="SetProgressionAsync">
+                        @foreach (var progression in Enum.GetValues<RetryDelayProgression>())
+                        {
+                            <option value="@progression">@Labels[progression.ToString()]</option>
+                        }
+                    </select>
+                </FormField>
+                <FormField Label="@Labels["MaximumDelay"]" Id="@FieldId("maximum")">
+                    <input id="@FieldId("maximum")" type="number" min="0" step="any" value="@(policy.MaximumDelay is { } maximum ? Seconds(maximum) : null)"
+                        disabled="@(ReadOnly || policy.Progression == RetryDelayProgression.Fixed)"
+                        @onchange="args => SetDelayAsync(args, delay => policy with { MaximumDelay = delay })" />
+                </FormField>
+                @if (!policy.IsValid)
+                {
+                    <p class="form-span-2" role="alert">@Labels["Invalid"]</p>
+                }
+                else if (policy.MaximumRetries > 0)
+                {
+                    <output class="form-span-2">@Labels["Preview", Preview(policy)]</output>
+                }
+            }
+        </FormGrid>
+    </ChildContent>
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? TestId { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public RetryPolicy? Value { get; set; }
+    [Parameter] public EventCallback<RetryPolicy?> ValueChanged { get; set; }
+    [Parameter] public Expression<Func<RetryPolicy?>>? ValueExpression { get; set; }
+    [CascadingParameter] private EditContext? EditContext { get; set; }
+
+    private readonly string fieldPrefix = $"retry-{Guid.NewGuid():N}";
+    private string FieldId(string name) => $"{fieldPrefix}-{name}";
+
+    private Task SetSourceAsync(ChangeEventArgs args) =>
+        SetAsync(args.Value?.ToString() == "custom" ? Value ?? new() : null);
+
+    private Task SetProgressionAsync(ChangeEventArgs args) =>
+        Value is { } policy && Enum.TryParse<RetryDelayProgression>(args.Value?.ToString(), out var progression)
+            ? SetAsync(policy with { Progression = progression, MaximumDelay = progression == RetryDelayProgression.Fixed ? null : policy.MaximumDelay })
+            : Task.CompletedTask;
+
+    private Task SetNumberAsync(ChangeEventArgs args, Func<int, RetryPolicy> update) =>
+        int.TryParse(args.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? SetAsync(update(number)) : Task.CompletedTask;
+
+    private Task SetDelayAsync(ChangeEventArgs args, Func<TimeSpan?, RetryPolicy> update)
+    {
+        if (string.IsNullOrEmpty(args.Value?.ToString())) return SetAsync(update(null));
+        return double.TryParse(args.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            && seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds
+            ? SetAsync(update(TimeSpan.FromSeconds(seconds))) : Task.CompletedTask;
+    }
+
+    private async Task SetAsync(RetryPolicy? value)
+    {
+        if (ReadOnly) return;
+        await ValueChanged.InvokeAsync(value);
+        if (ValueExpression is not null) EditContext?.NotifyFieldChanged(FieldIdentifier.Create(ValueExpression));
+    }
+
+    private static string Seconds(TimeSpan delay) => delay.TotalSeconds.ToString(CultureInfo.InvariantCulture);
+
+    private string Preview(RetryPolicy policy) => string.Join(", ", Enumerable.Range(1, Math.Min(policy.MaximumRetries, 5))
+        .Select(index => Labels["Seconds", policy.DelayForRetry(index).TotalSeconds.ToString("0.##", CultureInfo.CurrentCulture)].Value))
+        + (policy.MaximumRetries > 5 ? " …" : string.Empty);
+}

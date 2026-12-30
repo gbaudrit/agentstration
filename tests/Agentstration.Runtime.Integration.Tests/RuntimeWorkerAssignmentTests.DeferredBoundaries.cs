@@ -548,8 +548,40 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(paused, terminal.Assignment.ApprovalWaitDuration);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ConfiguredTechnicalRetrySchedulesOnlyAnAuthorizedReplay(bool replaySafe)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        fixture.Operations.CanReplay = replaySafe;
+        var retry = new RetryPolicy { MaximumRetries = 1, InitialDelay = TimeSpan.FromSeconds(4) };
+        var suspension = await PrepareSuspensionAsync(fixture, technicalRetry: retry);
+        await suspension.SendAsync(default);
+        var calls = 0;
+        fixture.Operations.DeferredResponse = _ => ++calls == 1
+            ? throw new RuntimeGovernedOperationException("provider_unavailable", "Fixture unavailable.")
+            : JsonSerializer.SerializeToElement("success");
+        var dispatcher = DeferredExecutor(fixture, suspension.Materials, new ControlledExecutionScope((_, _) => ValueTask.CompletedTask));
+
+        await dispatcher.DrainAsync(default);
+        var first = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(replaySafe ? RuntimeAssignmentState.WaitingForTool : RuntimeAssignmentState.Pending, first.State);
+        await dispatcher.DrainAsync(default);
+        Assert.AreEqual(1, calls);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(4));
+        await dispatcher.DrainAsync(default);
+
+        var final = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Pending, final.State);
+        var completed = final.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(first.DeferredBatch!.Calls.Single().Id, completed.Id);
+        Assert.AreEqual(replaySafe ? 2 : 1, completed.AttemptNumber);
+        Assert.AreEqual(replaySafe ? null : "deferred_tool_failed", completed.OutcomeCode);
+    }
+
     private static async Task<DeferredSuspension> PrepareSuspensionAsync(AssignmentFixture fixture, bool requiresApproval = false,
-        Action? beforeResolve = null)
+        Action? beforeResolve = null, RetryPolicy? technicalRetry = null)
     {
         fixture.Operations.AllowDeferredValidation = true;
         var deadline = fixture.Clock.GetUtcNow().AddMinutes(2);
@@ -561,7 +593,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         {
             Uid = Guid.NewGuid(),
             Generation = 1,
-            Execution = new(true, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(60))
+            Execution = new(true, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(60)) { TechnicalRetry = technicalRetry }
         };
         var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "prompt-agent", "Agent", "", "", "deterministic", default, [tool]);
