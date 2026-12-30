@@ -6,6 +6,7 @@ using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Models;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Microsoft.Extensions.Configuration;
@@ -29,7 +30,8 @@ public sealed partial class DeclarativeBootstrapService(
     TimeProvider? timeProvider = null,
     BootstrapVersionHistory? versionHistory = null,
     IResourceGovernanceContext? governance = null,
-    BootstrapCompositionLoader? compositions = null)
+    BootstrapCompositionLoader? compositions = null,
+    ModelProfileManagementService? modelProfiles = null)
 {
     private readonly BootstrapExtensionReferencePreparation extensionPreparation = new(extensionReferences);
     private const string ConfigurationSection = "Agentstration:Bootstrap";
@@ -67,6 +69,7 @@ public sealed partial class DeclarativeBootstrapService(
     {
         ValidateVersionedSelection(selection);
         if (selection.Composition is not { Profiles.Count: > 0, UnitRoots.Count: 0 } composition
+            || selection.Variant is not null || composition.Profiles.Any(profile => profile?.Variant is not null)
             || composition.Selections is { Count: > 0 } || selection.Bindings is { Count: > 0 } || selection.Inputs is { Count: > 0 })
             throw new DeclarativeBootstrapException("Version registration requires exact profiles and their immutable unit declarations.");
         if (compositions is null || versionHistory is null)
@@ -101,6 +104,8 @@ public sealed partial class DeclarativeBootstrapService(
             throw new DeclarativeBootstrapException(
                 $"Bootstrap profile '{incompatible.Summary.Name}' has scope '{incompatible.Summary.Scope}' and cannot be composed with scope '{scope}'.");
         ValidateTarget(scope, selection.Target);
+        if (phase == BootstrapStartupPhase.All)
+            BootstrapVariantSelection.ValidateRoleTargets(profiles, scope, selection.Target);
         var fingerprints = new List<string>();
         if (loadedSelection.Composition is { } compositionEvidence)
             fingerprints.Add(compositionEvidence.Digest);
@@ -149,6 +154,9 @@ public sealed partial class DeclarativeBootstrapService(
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
                     var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
                         : await handler.PlanAsync(resource, operation, planning, cancellationToken);
+                    if (!deferred)
+                        await BootstrapVariantSelection.ValidateCapabilitiesAsync(profiles, resource,
+                            BootstrapExtensionReferencePreparation.ConsumerScope(operation), modelProfiles, cancellationToken);
                     planning.Register(original.Kind, original.Metadata.Name, original.Metadata.Namespace.Value, original);
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
                         plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
@@ -182,7 +190,7 @@ public sealed partial class DeclarativeBootstrapService(
             ComputeDigest(profiles, scope, selection.Target, bindings, loadedSelection.SourceProvenance, fingerprints),
             resources,
             loadedSelection.SourceProvenance)
-        { Inputs = inputs.Distinct().ToArray(), Composition = loadedSelection.Composition };
+        { Inputs = inputs.Distinct().ToArray(), Composition = loadedSelection.Composition, ActiveVariant = BootstrapVariantSelection.Active(profiles) };
     }
 
     public Task<BootstrapExecutionResult> ExecuteAsync(
@@ -330,6 +338,8 @@ public sealed partial class DeclarativeBootstrapService(
                         var declared = resource;
                         if (resourcePreparation is not null)
                             (resource, _) = await resourcePreparation.PrepareAsync(resource, resourceOperation, executionPlanning, true, [], [], cancellationToken);
+                        await BootstrapVariantSelection.ValidateCapabilitiesAsync(loaded, resource,
+                            BootstrapExtensionReferencePreparation.ConsumerScope(resourceOperation), modelProfiles, cancellationToken);
                         if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name);
                         using var attribution = version is null ? null : governance?.PushBootstrap(
                             new(version.ProfileId, profile.Summary.Name, version.Version, journalId, scope, source.Location),
@@ -442,6 +452,7 @@ public sealed partial class DeclarativeBootstrapService(
             target?.WorkspaceId?.ToString("D") ?? string.Empty
         };
         if (fingerprints is not null) lines.AddRange(fingerprints.Select(value => $"resolved:{value}"));
+        if (BootstrapVariantSelection.Active(profiles) is { } variant) lines.Add($"variant:{variant}");
         lines.AddRange(profiles.Select(profile => $"{profile.Summary.Name}:{profile.Summary.Digest}"));
         lines.AddRange(bindings.Select(binding =>
             $"{binding.Profile}:{binding.Name}:{binding.Target.Name}:{binding.Target.Namespace?.Value ?? string.Empty}:{binding.Target.ScopeRef?.Value ?? string.Empty}"));
@@ -474,7 +485,7 @@ public sealed partial class DeclarativeBootstrapService(
             if (phase != BootstrapStartupPhase.All || startupPaths is not null)
                 throw new DeclarativeBootstrapException("Phased startup uses local catalog profiles.");
             return await (compositions ?? throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are not configured."))
-                .LoadAsync(composition, selection.Target, cancellationToken);
+                .LoadAsync(composition, selection.Target, cancellationToken, variant: selection.Variant);
         }
         if (phase != BootstrapStartupPhase.All && selection.Source is not null)
             throw new DeclarativeBootstrapException("Phased initial Bootstrap uses local catalog profiles.");
@@ -482,15 +493,21 @@ public sealed partial class DeclarativeBootstrapService(
         {
             var sourceSelection = await (sourceProfiles ?? throw new DeclarativeBootstrapException("Source Bootstrap profiles are not configured."))
                 .LoadAsync(source, cancellationToken);
-            if (sourceSelection.Profiles.Any(profile => profile.Summary.UnitRoots is { Count: > 0 }))
+            try
+            {
+                var profiles = BootstrapVariantSelection.Select(sourceSelection.Profiles, selection.Variant, out _);
+                RequireInlineProfiles(profiles);
+                return new(profiles, sourceSelection.SourceProvenance, retainedSources: [sourceSelection]);
+            }
+            catch
             {
                 await sourceSelection.DisposeAsync();
-                throw new DeclarativeBootstrapException("Profiles declaring unit roots require a versioned Bootstrap composition.");
+                throw;
             }
-            return sourceSelection;
         }
         var loaded = startupPaths is null ? await catalog.LoadAsync(selection.Profiles, cancellationToken)
             : await catalog.LoadDirectoriesAsync(startupPaths, cancellationToken);
+        loaded = BootstrapVariantSelection.Select(loaded, selection.Variant, out _);
         RequireInlineProfiles(loaded);
         return new(phase == BootstrapStartupPhase.All ? loaded : loaded.Select(profile => profile with
         {
@@ -506,7 +523,7 @@ public sealed partial class DeclarativeBootstrapService(
 
     private static void RequireInlineProfiles(IReadOnlyList<LoadedBootstrapProfile> profiles)
     {
-        if (profiles.Any(profile => profile.Summary.UnitRoots is { Count: > 0 }))
+        if (profiles.Any(profile => BootstrapVariantSelection.UnitRoots(profile).Count != 0))
             throw new DeclarativeBootstrapException("Profiles declaring unit roots require a versioned Bootstrap composition.");
     }
 
@@ -566,6 +583,10 @@ public sealed partial class DeclarativeBootstrapService(
                 }
                 if (string.IsNullOrWhiteSpace(target.Name))
                     throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' requires a target name.");
+                if (profile.Summary.Scope == BootstrapProfileScope.Instance
+                    && binding.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret
+                    && target.ScopeRef != ResourceScopeRef.Instance)
+                    throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' requires an exact Instance target.");
                 resolved.Add(new(
                     profile.Summary.Name,
                     binding.Name,

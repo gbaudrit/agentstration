@@ -38,7 +38,7 @@ public sealed class BootstrapCompositionLoader
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
         BootstrapVersionedComposition composition, BootstrapApplicationTarget? target, CancellationToken cancellationToken,
-        bool prepareResources = true)
+        bool prepareResources = true, string? variant = null)
     {
         if (composition.Format != BootstrapCompositionContract.Format || !Enum.IsDefined(composition.Scope)
             || composition.Profiles is null || composition.UnitRoots is null
@@ -57,7 +57,7 @@ public sealed class BootstrapCompositionLoader
         var retained = new List<LoadedBootstrapSelection>();
         try
         {
-            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, cancellationToken);
+            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, variant, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -74,7 +74,7 @@ public sealed class BootstrapCompositionLoader
 
     private async Task<LoadedBootstrapSelection> LoadCoreAsync(
         BootstrapVersionedComposition composition, ResourceScopeRef target,
-        List<LoadedBootstrapSelection> retained, bool prepareResources, CancellationToken cancellationToken)
+        List<LoadedBootstrapSelection> retained, bool prepareResources, string? variant, CancellationToken cancellationToken)
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -111,7 +111,8 @@ public sealed class BootstrapCompositionLoader
             if (profile.Summary.Scope != composition.Scope || !names.Add(profile.Summary.Name))
                 throw Invalid($"Bootstrap profile '{profile.Summary.Name}' has an incompatible scope or an ambiguous composition name.");
             var unitRoots = profile.Summary.UnitRoots ?? [];
-            declared += profile.Resources.Count + unitRoots.Count;
+            declared += profile.Resources.Count + unitRoots.Count
+                + (profile.Summary.Infrastructure?.Variants.Sum(choice => choice.UnitRoots?.Count ?? 0) ?? 0);
             length += profile.ByteCount;
             CheckBudget(declared, length);
             var packIntent = pin.Pack is null ? (BootstrapPackDistributionIntent?)null : BootstrapPackDistributionIntent.PackDeployment;
@@ -121,10 +122,12 @@ public sealed class BootstrapCompositionLoader
             var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest,
                 revisionDigest, origin, unitRoots)
             { Pack = pin.Pack, PackIntent = packIntent };
-            profiles.Add(profile with { CompositionRevision = revision });
+            profiles.Add(profile with { CompositionRevision = revision, VariantOverride = pin.Variant });
         }
 
-        var profileUnits = profiles.SelectMany(profile => profile.CompositionRevision!.UnitRoots).ToArray();
+        if (prepareResources)
+            profiles = BootstrapVariantSelection.Select(profiles, variant, out _).ToList();
+        var profileUnits = profiles.SelectMany(BootstrapVariantSelection.UnitRoots).ToArray();
         foreach (var root in profileUnits)
             if (root is null) throw Invalid("A profile unit root requires an exact catalogue pin.");
         var allPins = profileUnits.Select(root => root.Pin).Concat(composition.UnitRoots).ToArray();
@@ -205,7 +208,7 @@ public sealed class BootstrapCompositionLoader
                 if (!merged.TryAdd(address, evidence)) throw Conflict(address);
                 roots.Add(evidence);
             }
-            foreach (var root in profile.CompositionRevision!.UnitRoots)
+            foreach (var root in BootstrapVariantSelection.UnitRoots(profile))
                 if (await AddUnitAsync(root.Pin, profile.Summary.Name) is { } resource)
                     resources.Add(resource);
             profiles[index] = profile with { Resources = resources.AsReadOnly() };
@@ -216,7 +219,10 @@ public sealed class BootstrapCompositionLoader
             if (await AddUnitAsync(pin, DirectRootLabel) is { } resource)
                 direct.Add(resource);
         var revisions = profiles.Select(profile => profile.CompositionRevision!).ToArray();
-        var digest = Digest(new { composition.Format, Target = target, Profiles = revisions, Roots = roots });
+        var activeVariant = BootstrapVariantSelection.Active(profiles);
+        var digest = activeVariant is null
+            ? Digest(new { composition.Format, Target = target, Profiles = revisions, Roots = roots })
+            : Digest(new { composition.Format, Target = target, Profiles = revisions, Roots = roots, ActiveVariant = activeVariant });
         if (direct.Count > 0)
             profiles.Add(new(new(DirectRootLabel, "Unit roots", null, composition.Scope, 0, direct.Count, digest, []),
                 string.Empty, direct.AsReadOnly())

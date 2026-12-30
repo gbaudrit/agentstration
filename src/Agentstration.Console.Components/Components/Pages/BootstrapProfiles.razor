@@ -458,7 +458,9 @@ else
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
                     : new(target, item.TargetKind, sourceSelection is null ? [item.Profile] : [], sourceSelection);
-                if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService)
+                var instanceValue = Profile(item.Profile).Scope == BootstrapProfileScope.Instance
+                    && item.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
+                if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService || instanceValue)
                     bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(request, lifetime.Token);
             }
         }

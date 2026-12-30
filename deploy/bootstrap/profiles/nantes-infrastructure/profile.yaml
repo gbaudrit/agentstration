@@ -1,0 +1,25 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: nantes-infrastructure
+definition:
+  version: 1.0.0
+  displayName: Nantes infrastructure
+  description: Selects the Workspace Model Profiles used for Nantes tool chat and JSON classification.
+  targetScope: workspace
+  infrastructure:
+    variants:
+      - name: ollama
+        resourceFiles: [10-ollama.yaml]
+        modelRoles:
+          - role: toolChat
+            modelProfile: { name: nantes-tool-chat }
+          - role: jsonClassification
+            modelProfile: { name: nantes-json-classifier }
+      - name: foundry
+        resourceFiles: [20-foundry.yaml]
+        modelRoles:
+          - role: toolChat
+            modelProfile: { name: nantes-tool-chat }
+          - role: jsonClassification
+            modelProfile: { name: nantes-json-classifier }

@@ -16,6 +16,8 @@ public sealed record BootstrapPinnedProfile(string Version, string Digest,
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackProfilePin? Pack { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Variant { get; init; }
 }
 
 public sealed record BootstrapPackBuildOrigin(ResourceScopeRef Owner, Guid ProjectUid, Guid BuildUid);

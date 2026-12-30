@@ -142,7 +142,7 @@ The Workspace selector starts without a target and lists only active ordinary Wo
 
 The destination review shows up to 20 visible candidates per kind for model providers, runtime profiles and connected services. Their owner remains Instance or the selected Tenant. The final Workspace access and binding checks require the created Workspace identity. The destination draft can be cleared or replaced and is separate from application preview. An existing Workspace or a Workspace declared by an earlier profile can still be selected for application.
 
-Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
+Workspace profiles can declare ordinary interactive bindings. Instance profiles can select exact Instance `parameter` and `secret` references, as in the Foundry provider profile. The `connectedService` binding is supported in Instance and Tenant profiles. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml
 apiVersion: agentstration.io/v1
@@ -171,6 +171,14 @@ definition:
 ```
 
 The resolver replaces only an object containing the single `binding` property with the selected `ResourceReference`; it does not perform string interpolation. A selection cannot cross Workspace boundaries. It may reference existing state or a compatible resource planned earlier in the same composed application. Required unresolved bindings, unknown names, malformed placeholders, and unavailable or type-incompatible targets invalidate preview. Secret bindings carry only a resource reference, never the secret value.
+
+### Infrastructure choices
+
+An optional `definition.infrastructure` declares the variants available to a profile. Each variant specifies its `resourceFiles`, optional pinned `unitRoots`, and stable `modelRoles`. Files named by a variant are conditional. Other profile files and the descriptor's direct `unitRoots` supply the fixed roots. Roles `toolChat` and `jsonClassification` reference Model Profiles in the application target, and every variant supplies the same set of roles.
+
+Set `variant` in the preview request to choose one active variant. Without an explicit request choice, `composition.profiles[].variant` supplies a profile override and `definition.infrastructure.defaultVariant` supplies the default. Conflicting choices at the applicable precedence fail before dependency expansion. `activeVariant` in the preview reports the resolved identity and is covered by the preview digest. Fixed profiles continue to work without a selector.
+
+The [Nantes infrastructure profile](../../deploy/bootstrap/profiles/nantes-infrastructure/README.md) provides both roles using either Ollama or Foundry. Borrowing an Instance Model Provider requires authorization from the application Workspace. The selected Model Profiles are checked for their role capabilities after their model inputs have been resolved.
 
 ### Connected Service consumers
 

@@ -44,7 +44,7 @@ Copy-Item deploy/compose/.env.foundry.example deploy/compose/.env.foundry
 docker compose --env-file deploy/compose/.env.foundry -f deploy/compose/base.yml -f deploy/compose/foundry.yml up -d --build --remove-orphans
 ```
 
-The overlay adds only the Foundry extension, its own generated AEP shared key, the allowlisted internal host and the Bootstrap catalog. It does not deploy models or enable Foundry by default. Project endpoints, authentication mode and credentials belong to Model Provider Value Bindings, never Compose environment. Apply the `foundry` tenant Bootstrap profile from **Settings → Bootstrap**, or bind the extension manually in **Extensions → Model providers**; then choose a discovered deployment in a Model Profile. See [Foundry integration](../../docs/foundry-integration.md).
+The overlay adds the Foundry extension, its own generated AEP shared key, the allowlisted internal host and the Bootstrap catalog. Foundry remains opt-in. Configure project endpoints, authentication mode and credentials through Model Provider Value Bindings. Apply the `foundry` version `2.0.0` Bootstrap profile in the Instance context from **Settings → Bootstrap**, or bind the extension manually in **Extensions → Model providers**. Then choose a discovered deployment in a Model Profile. See [Foundry integration](../../docs/foundry-integration.md).
 
 ## Unattended Bootstrap example
 

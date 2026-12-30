@@ -128,7 +128,8 @@ public static class BootstrapProfileEndpoints
             request.Profiles ?? [],
             requestContext.Current.PrincipalId,
             cancellationToken,
-            request.Source)));
+            request.Source,
+            request.Variant)));
 
     private static async Task<IResult> GetAsync(
         IBootstrapProfileApiService service,
@@ -143,7 +144,7 @@ public static class BootstrapProfileEndpoints
         CancellationToken cancellationToken) =>
         await ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(
             new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
-            { Composition = request.Composition },
+            { Composition = request.Composition, Variant = request.Variant },
             requestContext.Current.PrincipalId,
             cancellationToken)));
 

@@ -28,6 +28,7 @@ public sealed partial class BootstrapProfileManagementService
         ValidatePlanRequest(selection);
         var applications = selection.Applications!;
         var profiles = await catalog.LoadAsync(applications.Select(item => item.Profile).ToArray(), token);
+        profiles = BootstrapVariantSelection.Select(profiles, selection.Variant, out _);
         await bootstrap.ValidateVersionsAsync(profiles, token);
         var ordered = applications.Select((application, index) => (Application: application, Profile: profiles[index]))
             .OrderBy(item => item.Profile.Summary.Scope).ToArray();
@@ -142,11 +143,12 @@ public sealed partial class BootstrapProfileManagementService
                 try
                 {
                     preview = await bootstrap.PreviewAsync(new([item.Application.Profile], item.ResolvedTarget, await ResolvePlanBindingsAsync(item.Application, plan, token),
-                        Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray()), token, actor);
+                        Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray())
+                        { Variant = item.Profile.SelectedVariant?.Name }, token, actor);
                     inputs.AddRange(preview.Inputs);
-                    deferred = predecessorCreates && !preview.CanApply;
+                    deferred = predecessorCreates && !preview.CanApply && item.Profile.SelectedVariant is null;
                 }
-                catch (DeclarativeBootstrapException) when (predecessorCreates) { deferred = true; }
+                catch (DeclarativeBootstrapException) when (predecessorCreates && item.Profile.SelectedVariant is null) { deferred = true; }
             }
             var rows = preview?.Resources ?? item.Profile.Resources.Select(source => new BootstrapResourcePreview(
                 item.Application.Profile, source.Location, source.Resource.Kind, source.Resource.Metadata.Name, BootstrapResourceDisposition.Create)).ToArray();
@@ -160,16 +162,20 @@ public sealed partial class BootstrapProfileManagementService
             predecessorCreates |= deferred || rows.Any(row => row.Disposition == BootstrapResourceDisposition.Create);
         }
         // Pin the ordered source bytes, original target identities and explicit bindings, not mutable outcomes.
-        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(plan.Select((item, index) => new
+        var activeVariant = BootstrapVariantSelection.Active(plan.Select(item => item.Profile));
+        var applicationPins = plan.Select((item, index) => new
         {
             item.Application,
             item.Profile.Summary.Digest,
             item.ResolvedTarget,
             ResolutionDigest = applications[index].Digest
-        })))).ToLowerInvariant();
+        });
+        var pins = activeVariant is null ? JsonSerializer.SerializeToUtf8Bytes(applicationPins)
+            : JsonSerializer.SerializeToUtf8Bytes(new { Applications = applicationPins, Variant = activeVariant });
+        var digest = Convert.ToHexString(SHA256.HashData(pins)).ToLowerInvariant();
         return new(plan.Select(item => item.Profile.Summary).ToArray(), BootstrapProfileScope.Instance, null,
             plan.SelectMany(item => item.Application.Bindings ?? []).ToArray(), digest, resources)
-        { Applications = applications, Inputs = inputs };
+        { Applications = applications, Inputs = inputs, ActiveVariant = activeVariant };
     }
 
     private async Task<BootstrapExecutionResult> ExecutePlanAsync(BootstrapProfileSelection selection, Guid actor,
@@ -201,7 +207,8 @@ public sealed partial class BootstrapProfileManagementService
                 if (first is not null) await report(new(preview, resources.ToArray(), first), token);
                 var completed = resources.ToArray();
                 var execution = await bootstrap.ExecuteAsync(new([profile.Name], target, await ResolvePlanBindingsAsync(application, await LoadPlanAsync(selection, actor, token), token),
-                    Inputs: selection.Inputs?.Where(input => input.Profile == profile.Name).ToArray()), token,
+                    Inputs: selection.Inputs?.Where(input => input.Profile == profile.Name).ToArray())
+                    { Variant = loaded.Summary.Infrastructure is null ? null : preview.ActiveVariant }, token,
                     expectedDigest: preview.Applications.Single(item => item.Profile == profile.Name).Digest,
                     reportProgress: (progress, cancellation) => report(new(preview,
                         completed.Concat(progress.Resources).ToArray(), progress.CurrentResource is { } current
@@ -238,13 +245,16 @@ public sealed partial class BootstrapProfileManagementService
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         if (request.Target is not null || request.Source is not null || request.Profiles is { Count: > 0 } || !Enum.IsDefined(request.TargetKind))
             throw new DeclarativeBootstrapException("bootstrap_bindings_invalid");
-        var plan = await LoadPlanAsync(new([], Applications: request.Applications), actorPrincipalId, cancellationToken, requireBindings: false);
+        var plan = await LoadPlanAsync(new([], Applications: request.Applications) { Variant = request.Variant }, actorPrincipalId, cancellationToken, requireBindings: false);
         var consumerIndex = plan.ToList().FindIndex(item => item.Application.Profile == request.ConsumerProfile);
         if (consumerIndex < 0) throw new DeclarativeBootstrapException("bootstrap_bindings_invalid");
         var consumer = plan[consumerIndex];
         var existing = consumer.ResolvedTarget?.WorkspaceId is not null
             || request.TargetKind == BootstrapBindingTargetKind.ConnectedService && (consumer.ResolvedTarget is not null || consumer.Profile.Summary.Scope == BootstrapProfileScope.Instance)
-            ? await GetBindingTargetsAsync(consumer.ResolvedTarget, request.TargetKind, [consumer.Application.Profile], actorPrincipalId, cancellationToken)
+            || consumer.Profile.Summary.Scope == BootstrapProfileScope.Instance
+                && request.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret
+            ? await GetBindingTargetsAsync(consumer.ResolvedTarget, request.TargetKind, [consumer.Application.Profile], actorPrincipalId, cancellationToken,
+                variant: consumer.Profile.SelectedVariant?.Name)
             : [];
         var options = new List<BootstrapBindingTargetOption>(existing);
         foreach (var producer in plan.Take(consumerIndex + 1))

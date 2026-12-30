@@ -74,7 +74,8 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
     {
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/profiles/preview",
-            new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source, selection.Applications, selection.Inputs),
+            new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source, selection.Applications, selection.Inputs)
+            { Composition = selection.Composition, Variant = selection.Variant },
             cancellationToken);
         return await ReadAsync<BootstrapCompositionPreview>(response, "Bootstrap preview", cancellationToken);
     }
@@ -90,7 +91,8 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
     {
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/applications",
-            new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source, requestId, selection.Applications, selection.Inputs),
+            new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source, requestId, selection.Applications, selection.Inputs)
+            { Composition = selection.Composition, Variant = selection.Variant },
             cancellationToken);
         return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
     }

@@ -202,7 +202,7 @@ public sealed class BootstrapStartupCoordinator(
             return;
         }
 
-        var loaded = BootstrapProfileCatalog.ReadProfiles(files, cancellationToken);
+        var loaded = BootstrapVariantSelection.Select(BootstrapProfileCatalog.ReadProfiles(files, cancellationToken), null, out _);
         await bootstrap.ValidateVersionsAsync(loaded, cancellationToken);
         bootstrap.ValidateStartupProfiles(loaded);
         if (configuredBindings.Any(binding =>

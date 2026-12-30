@@ -12,7 +12,10 @@ namespace Agentstration.Web.Hosting;
 
 internal sealed record BootstrapResourceSource(
     BootstrapResourceDocument Resource,
-    string Location);
+    string Location)
+{
+    public string? ResourceFile { get; init; }
+}
 
 internal sealed record LoadedBootstrapProfile(
     BootstrapProfileSummary Summary,
@@ -22,6 +25,8 @@ internal sealed record LoadedBootstrapProfile(
     public long ByteCount { get; init; }
     public bool UnitOnly { get; init; }
     public BootstrapProfileRevisionEvidence? CompositionRevision { get; init; }
+    public string? VariantOverride { get; init; }
+    public BootstrapInfrastructureVariant? SelectedVariant { get; init; }
 }
 
 internal sealed record BootstrapProfileFilesSnapshot(
@@ -296,6 +301,7 @@ public sealed class BootstrapProfileCatalog(
         var scope = BootstrapProfileScope.Workspace;
         IReadOnlyList<BootstrapProfileBinding> bindings = [];
         IReadOnlyList<BootstrapProfileUnitRoot>? unitRoots = null;
+        BootstrapInfrastructureChoice? infrastructure = null;
         if (manifests.TryGetValue(DescriptorFileName, out var descriptorBytes))
         {
             var descriptor = ReadDocuments(descriptorBytes, DescriptorFileName, profile);
@@ -318,6 +324,12 @@ public sealed class BootstrapProfileCatalog(
                     throw new JsonException("A Bootstrap profile may declare unitRoots once.");
                 if (declarations is [var roots])
                     unitRoots = roots.Value.Deserialize<IReadOnlyList<BootstrapProfileUnitRoot>>(UnitRootSerializerOptions);
+                var choices = document.Definition.EnumerateObject()
+                    .Where(property => property.Name.Equals("infrastructure", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (choices.Length > 1)
+                    throw new JsonException("A Bootstrap profile may declare infrastructure once.");
+                if (choices is [var choice])
+                    infrastructure = choice.Value.Deserialize<BootstrapInfrastructureChoice>(UnitRootSerializerOptions);
             }
             catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException)
             {
@@ -349,25 +361,30 @@ public sealed class BootstrapProfileCatalog(
             {
                 var location = $"{profile}/{file} document {index + 1}";
                 ValidateEnvelope(documents[index], location);
-                resources.Add(new(documents[index], location));
+                resources.Add(new(documents[index], location) { ResourceFile = file });
                 if (resources.Count > MaximumDocumentsPerProfile)
                     throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' contains more than {MaximumDocumentsPerProfile} resources.");
             }
         }
 
+        BootstrapVariantSelection.ValidateDescriptor(profile, infrastructure, resourceFiles);
         return new LoadedBootstrapProfile(
             new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, digest, bindings)
             {
                 Version = version,
                 UnitRoots = unitRoots,
-                Topology = resources.Where(item => item.Resource.Kind is "Tenant" or "Workspace")
-                    .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
-                        item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.TryGetProperty("name", out var name) ? name.GetString() : null)).ToArray()
+                Infrastructure = infrastructure,
+                Topology = ReadTopology(resources)
             },
             profilePath,
             resources)
         { ByteCount = byteCount };
     }
+
+    internal static IReadOnlyList<BootstrapTopologyResource> ReadTopology(IEnumerable<BootstrapResourceSource> resources) =>
+        resources.Where(item => item.Resource.Kind is "Tenant" or "Workspace")
+            .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
+                item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.TryGetProperty("name", out var name) ? name.GetString() : null)).ToArray();
 
     internal static bool IsVersion(string value)
     {
@@ -476,8 +493,9 @@ public sealed class BootstrapProfileCatalog(
     {
         if (definitions.Count == 0) return [];
         if (scope != BootstrapProfileScope.Workspace && definitions.Any(binding => binding.ExtensionTarget is null
-                && binding.TargetKind != BootstrapBindingTargetKind.ConnectedService))
-            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' can declare ordinary bindings only with Workspace scope, except Connected Service bindings.");
+                && binding.TargetKind != BootstrapBindingTargetKind.ConnectedService
+                && !(scope == BootstrapProfileScope.Instance && binding.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret)))
+            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' declares an unsupported binding for its target scope.");
         if (definitions.Count > MaximumBindingsPerProfile)
             throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' declares more than {MaximumBindingsPerProfile} bindings.");
         var result = new List<BootstrapProfileBinding>(definitions.Count);

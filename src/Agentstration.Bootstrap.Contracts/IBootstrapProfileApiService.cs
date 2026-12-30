@@ -17,7 +17,7 @@ public interface IBootstrapProfileApiService
         IReadOnlyList<string> profiles,
         Guid actorPrincipalId,
         CancellationToken cancellationToken,
-        BootstrapSourceProfileSelection? source = null);
+        BootstrapSourceProfileSelection? source = null, string? variant = null);
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetPlanBindingTargetsAsync(BootstrapBindingTargetsRequest request, Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> CancelAsync(string applicationId, Guid actorPrincipalId, CancellationToken cancellationToken);

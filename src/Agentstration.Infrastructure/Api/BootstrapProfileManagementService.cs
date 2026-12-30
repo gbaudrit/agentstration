@@ -125,16 +125,24 @@ public sealed partial class BootstrapProfileManagementService(
         IReadOnlyList<string> profiles,
         Guid actorPrincipalId,
         CancellationToken cancellationToken,
-        BootstrapSourceProfileSelection? source = null)
+        BootstrapSourceProfileSelection? source = null,
+        string? variant = null)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (targetKind != BootstrapBindingTargetKind.ConnectedService
+        var instanceValue = target is null && targetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
+        if (!instanceValue && targetKind != BootstrapBindingTargetKind.ConnectedService
             && (target?.TenantId is null || target.WorkspaceId is null))
             throw new DeclarativeBootstrapException("Bootstrap binding targets require a Tenant and Workspace target.");
         var targetContext = await ResolveTargetContextAsync(target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
         var consumerScope = target?.WorkspaceId is { } workspaceId ? ResourceScopeRef.Workspace(workspaceId)
             : target?.TenantId is { } tenantId ? ResourceScopeRef.Tenant(tenantId) : ResourceScopeRef.Instance;
+        await using var loadedSelection = source is null
+            ? new LoadedBootstrapSelection(await catalog.LoadAsync(profiles, cancellationToken))
+            : await sourceProfiles.LoadAsync(source, cancellationToken);
+        var activeProfiles = BootstrapVariantSelection.Select(loadedSelection.Profiles, variant, out _);
+        if (instanceValue && (activeProfiles.Count == 0 || activeProfiles.Any(profile => profile.Summary.Scope != BootstrapProfileScope.Instance)))
+            throw new DeclarativeBootstrapException("Instance binding targets require an Instance profile selection.");
         var existing = targetKind switch
         {
             BootstrapBindingTargetKind.ModelProfile => Options(
@@ -166,10 +174,12 @@ public sealed partial class BootstrapProfileManagementService(
                 await store.ListAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, 0, 1000, cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Parameter => Options(
-                await store.ListAsync<ParameterResource>(ParameterResourceKinds.Parameter, 0, 1000, cancellationToken),
+                instanceValue ? await store.ListExactAsync<ParameterResource>(consumerScope, ParameterResourceKinds.Parameter, 0, 1000, cancellationToken)
+                    : await store.ListAsync<ParameterResource>(ParameterResourceKinds.Parameter, 0, 1000, cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Secret => Options(
-                await store.ListAsync<SecretResource>(SecretResourceKinds.Secret, 0, 1000, cancellationToken),
+                instanceValue ? await store.ListExactAsync<SecretResource>(consumerScope, SecretResourceKinds.Secret, 0, 1000, cancellationToken)
+                    : await store.ListAsync<SecretResource>(SecretResourceKinds.Secret, 0, 1000, cancellationToken),
                 resource => resource.Definition.DisplayName),
             _ => throw new DeclarativeBootstrapException($"Unsupported bootstrap binding target kind '{targetKind}'.")
         };
@@ -188,10 +198,7 @@ public sealed partial class BootstrapProfileManagementService(
             BootstrapBindingTargetKind.Secret => SecretResourceKinds.Secret,
             _ => throw new DeclarativeBootstrapException($"Unsupported bootstrap binding target kind '{targetKind}'.")
         };
-        await using var loadedSelection = source is null
-            ? new LoadedBootstrapSelection(await catalog.LoadAsync(profiles, cancellationToken))
-            : await sourceProfiles.LoadAsync(source, cancellationToken);
-        var planned = loadedSelection.Profiles
+        var planned = activeProfiles
             .SelectMany(profile => profile.Resources)
             .Where(source => string.Equals(source.Resource.Kind, resourceKind, StringComparison.Ordinal))
             .Select(source => new BootstrapBindingTargetOption(
@@ -199,7 +206,7 @@ public sealed partial class BootstrapProfileManagementService(
                 source.Resource.Metadata.Namespace.Value,
                 source.Resource.Metadata.Name,
                 Planned: true,
-                ScopeRef: targetKind == BootstrapBindingTargetKind.Parameter
+                ScopeRef: instanceValue ? consumerScope : targetKind == BootstrapBindingTargetKind.Parameter
                     ? ResourceScopeRef.Tenant(target!.TenantId!.Value)
                     : targetKind == BootstrapBindingTargetKind.ConnectedService ? consumerScope : null));
         return existing.Concat(planned)
@@ -252,7 +259,8 @@ public sealed partial class BootstrapProfileManagementService(
             throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
         if (string.IsNullOrWhiteSpace(request.ExpectedDigest) || request.RequestId == Guid.Empty)
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
-        var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs);
+        var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
+        { Variant = request.Variant };
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         // Validate authored input declarations before persisting any application-local selections.
         if (selection.Inputs is { Count: > 0 })

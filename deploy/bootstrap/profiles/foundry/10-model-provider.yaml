@@ -5,7 +5,7 @@ metadata:
 definition:
   displayName: Microsoft Foundry
   extension:
-    name: foundry-extension
+    id: Agentstration.Extensions.Foundry
   contributionId: microsoft-foundry
   valueBindings:
     - requirementId: projectEndpoint

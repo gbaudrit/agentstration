@@ -90,6 +90,49 @@ public sealed class BootstrapVersionedCompositionTests
     }
 
     [TestMethod]
+    public async Task OnlyTheActiveInfrastructureVariantReadsItsConditionalUnit()
+    {
+        using var fixture = new Fixture();
+        var ollama = fixture.AddUnit("1.0.0");
+        var foundry = fixture.AddUnit("2.0.0", source: true);
+        fixture.WriteVariantProfile("choice", ollama, foundry);
+        var pin = await fixture.PinAsync("choice");
+        var fixedChoice = Selection([pin], []);
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => fixture.Service.PreviewAsync(fixedChoice, default));
+        Assert.AreEqual(0, fixture.Reads);
+
+        var explicitChoice = Selection([pin with { Variant = "foundry" }], []) with { Variant = "ollama" };
+        var preview = await fixture.Service.PreviewAsync(explicitChoice, default);
+        Assert.AreEqual("ollama", preview.ActiveVariant);
+        CollectionAssert.AreEqual(new[] { "fixed", "ollama", "shared" }, preview.Resources.Select(resource => resource.Name).ToArray());
+        Assert.AreEqual(ollama, preview.Composition!.Roots.Last().Catalog);
+        Assert.AreEqual(1, fixture.Reads);
+
+        var overrideOnly = await fixture.Service.PreviewAsync(Selection([pin with { Variant = "foundry" }], []), default);
+        Assert.AreEqual("foundry", overrideOnly.ActiveVariant);
+        Assert.AreEqual(foundry, overrideOnly.Composition!.Roots.Last().Catalog);
+        Assert.AreEqual(2, fixture.Reads);
+        Assert.AreNotEqual(preview.Digest, overrideOnly.Digest);
+    }
+
+    [TestMethod]
+    public async Task ConflictingInfrastructureOverridesFailBeforeCatalogReads()
+    {
+        using var fixture = new Fixture();
+        var ollama = fixture.AddUnit("1.0.0");
+        var foundry = fixture.AddUnit("2.0.0");
+        fixture.WriteVariantProfile("one", ollama, foundry);
+        fixture.WriteVariantProfile("two", ollama, foundry);
+        var selection = Selection([(await fixture.PinAsync("one")) with { Variant = "ollama" },
+            (await fixture.PinAsync("two")) with { Variant = "foundry" }], []);
+
+        var exception = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => fixture.Service.PreviewAsync(selection, default));
+
+        Assert.Contains("conflicting infrastructure variants", exception.Message, StringComparison.Ordinal);
+        Assert.AreEqual(0, fixture.Reads);
+    }
+
+    [TestMethod]
     public async Task TheSameNativeAddressCannotSelectIncompatibleCatalogVersions()
     {
         using var fixture = new Fixture();
@@ -221,6 +264,26 @@ public sealed class BootstrapVersionedCompositionTests
             }));
             if (inline.Count > 0) File.WriteAllText(Path.Combine(directory.FullName, "10.yaml"), string.Join("\n---\n", inline.Select(Inline)));
             return directory.FullName;
+        }
+
+        public void WriteVariantProfile(string name, BootstrapCatalogUnitPin ollama, BootstrapCatalogUnitPin foundry)
+        {
+            var directory = WriteProfile(name, [], ["fixed"]);
+            File.WriteAllText(Path.Combine(directory, "profile.yaml"), ResourceManifestSerializer.ToYaml(new
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = "BootstrapProfile",
+                Metadata = new { Name = name },
+                Definition = new
+                {
+                    Version = "1.0.0",
+                    Infrastructure = new BootstrapInfrastructureChoice([
+                        new("ollama", ["20.yaml"], [], [new(ollama)]),
+                        new("foundry", ["30.yaml"], [], [new(foundry)])])
+                }
+            }));
+            File.WriteAllText(Path.Combine(directory, "20.yaml"), Inline("ollama"));
+            File.WriteAllText(Path.Combine(directory, "30.yaml"), Inline("foundry"));
         }
 
         public static string Inline(string name) => ResourceManifestSerializer.ToYaml(new
