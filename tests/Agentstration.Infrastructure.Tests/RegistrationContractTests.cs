@@ -11,6 +11,7 @@ using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.DataSources;
 using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Infrastructure.Provisioning;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
@@ -80,6 +81,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
+            [typeof(IResourceManifestDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
@@ -134,7 +136,12 @@ public sealed class RegistrationContractTests
         AssertSingleton<ISystemGraphAuthorization>(services);
         AssertSingleton<ISystemGraphReadScope>(services);
         AssertSingleton<IResourceManifestCatalog>(services);
-        AssertSingleton<IResourceManifestDefinitionValidator>(services, typeof(Agentstration.Parameters.ParameterManifestDefinitionValidator));
+        CollectionAssert.AreEquivalent(new Type?[]
+        {
+            typeof(Agentstration.Parameters.ParameterManifestDefinitionValidator),
+            typeof(FlowCatalogManifestDefinitionValidator)
+        }, services.Where(descriptor => descriptor.ServiceType == typeof(IResourceManifestDefinitionValidator))
+            .Select(descriptor => descriptor.ImplementationType).ToArray());
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));
         Assert.AreEqual("Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService", frameworkHost.ImplementationType?.FullName);
         Assert.AreEqual(ServiceLifetime.Singleton, frameworkHost.Lifetime);
