@@ -126,6 +126,42 @@ public sealed class BootstrapExtensionReferenceResolver(
     private static string RevisionFingerprint(Resource resource, string revision) =>
         $"{resource.Uid:D}:{resource.Generation}:{revision}";
 
+    internal sealed class VerifiedCatalogInstallation
+    {
+        private VerifiedCatalogInstallation(Guid instanceId, ResourceScopeRef target,
+            ResourceGovernance authority, string fingerprint)
+        {
+            InstanceId = instanceId;
+            Target = target;
+            Authority = authority;
+            Fingerprint = fingerprint;
+        }
+
+        internal Guid InstanceId { get; }
+        internal ResourceScopeRef Target { get; }
+        internal ResourceGovernance Authority { get; }
+        internal string Fingerprint { get; }
+
+        internal static async Task<VerifiedCatalogInstallation> ResolveAsync(
+            BootstrapExtensionReferenceResolver resolver, BootstrapExtensionSelector selector,
+            ResourceScopeRef target, CancellationToken cancellationToken)
+        {
+            if (selector.InstanceId is not { } instanceId || instanceId == Guid.Empty)
+                throw new BootstrapDependencyException("extension_selector_invalid", "Catalogue management requires an explicit extension installation ID.");
+
+            var (registration, enrollment) = await resolver.RegistrationAsync(selector, target, cancellationToken);
+            if (registration.Value.ScopeRef != target || registration.Value.Uid == Guid.Empty || enrollment is null
+                || enrollment.Value.Uid == Guid.Empty)
+                throw new BootstrapDependencyException("extension_unavailable", "The verified extension installation is unavailable at the approved target.");
+
+            // Enrollment proves the installation identity. Catalogue version admission needs its own verified evidence.
+            var authority = ResourceGovernance.Extension(InstallationReference(registration.Value),
+                enrollment.Value.Definition.ExtensionId, version: null);
+            var fingerprint = $"{RevisionFingerprint(registration.Value, registration.ETag)}:{RevisionFingerprint(enrollment.Value, enrollment.ETag)}";
+            return new(instanceId, target, authority, fingerprint);
+        }
+    }
+
     internal static bool IsOwnedBy(Resource resource, ExtensionRegistrationResource registration) =>
         resource.Governance.Origin.Kind == ResourceOriginKind.Extension
         && resource.Governance.Origin.Reference == registration.Definition.ExpectedExtensionId

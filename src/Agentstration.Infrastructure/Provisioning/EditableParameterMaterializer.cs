@@ -31,8 +31,7 @@ internal sealed class EditableParameterMaterializer(
             var entry = resource.Entry;
             if (entry.ContentDigest != contentDigest || entry.CanonicalDigest != canonicalDigest)
                 throw Invalid("catalog_content_pin_mismatch", "The verified manifest digests do not match the selected entry.");
-            if (entry.ManagementIntent != ResourceManifestManagementIntent.Editable || governance.Current is not null)
-                throw Invalid("catalog_management_authority_unavailable", "This path creates editable Parameters and cannot assign a management authority.");
+            CatalogManagementIntent.RequireEditable(entry.ManagementIntent, governance.Current);
             if (entry.RequiredCapabilities.Count > 0
                 || entry.MinimumAgentstrationVersion is { } minimum
                 && (!SourceSemanticVersion.TryParse(minimum, out var minimumVersion)
