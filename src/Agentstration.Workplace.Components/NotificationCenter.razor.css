@@ -1,1 +1,54 @@
 .notification-row{display:flex;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid var(--border)}.notification-row.unread{border-left:3px solid var(--primary);padding-left:12px}.notification-row p{margin:4px 0;color:var(--muted);font-size:.86rem;line-height:1.45}.notification-row time{font-size:.72rem;color:var(--muted)}.compact-empty ::deep .state-panel{padding:1.5rem .5rem}.compact-empty ::deep .state-icon{display:none}
+
+.notification-row > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.notification-row ::deep .copyable-value {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: .4rem;
+    width: 100%;
+}
+
+.notification-row ::deep .copyable-value code {
+    line-height: 1.5rem;
+    cursor: text;
+}
+
+.notification-row ::deep .copyable-value:focus-within code { white-space: normal; }
+.notification-row ::deep .copy-feedback { grid-column: 1 / -1; }
+
+.notification-row ::deep .collection-action-group {
+    flex: none;
+    align-self: flex-start;
+}
+
+@media (max-width: 620px) {
+    .panel-header { flex-wrap: wrap; }
+
+    /* Keep Actions beside the title so collapsing the ID never moves a tap target. */
+    .notification-row {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: .25rem;
+        align-items: center;
+    }
+
+    .notification-row > div,
+    .notification-row ::deep .collection-identity,
+    .notification-row ::deep .collection-identity-text { display: contents; }
+
+    .notification-row ::deep .collection-name-heading > strong { white-space: normal; }
+    .notification-row ::deep .collection-action-group {
+        grid-column: 3;
+        grid-row: 1;
+        align-self: center;
+    }
+
+    .notification-row ::deep .collection-qualified-name,
+    .notification-row p,
+    .notification-row time { grid-column: 1 / -1; }
+}
