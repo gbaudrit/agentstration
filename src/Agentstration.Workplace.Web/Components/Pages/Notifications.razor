@@ -1,4 +1,5 @@
 @page "/w/{WorkspaceName}/notifications"
+@using System.Net
 @implements IDisposable
 @inject IWorkplaceApiClient Api
 @inject WorkplaceContextState WorkplaceContext
@@ -11,56 +12,129 @@
 {
     <LoadingState />
 }
-else if (error is not null)
+else if (loadError is not null)
 {
-    <ServiceUnavailableState Message="@error" />
+    <ServiceUnavailableState Message="@loadError" />
 }
-else
+else if (notifications is not null)
 {
-    <div data-testid="workplace-notifications"><NotificationCenter Notifications="items" OnMarkRead="ReadAsync" OnMarkAllRead="ReadAllAsync" /></div>
+    <div data-testid="workplace-notifications">
+        @if (updateError is not null || refreshFailed)
+        {
+            <div class="form-alert form-alert-danger" role="alert" data-testid="workplace-notifications-feedback">
+                @if (updateError is not null) { <p>@updateError</p> }
+                @if (refreshFailed)
+                {
+                    <p>@T("NotificationsRefreshError")</p>
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="RetryRefreshAsync" data-testid="workplace-notifications-retry-refresh">@T("NotificationsRetryRefresh")</button>
+                }
+            </div>
+        }
+        <NotificationCenter Notifications="notifications.Value" CanMarkRead="notifications.CanMarkRead"
+                            ActionsDisabled="@(busy || refreshFailed)" OnMarkRead="ReadAsync" OnMarkAllRead="ReadAllAsync" />
+    </div>
 }
 
 @code {
     [Parameter] public string WorkspaceName { get; set; } = string.Empty;
-    private readonly CancellationTokenSource lifetime = new();
-    private IReadOnlyList<WorkNotification> items = [];
+    private CancellationTokenSource? workspaceLifetime;
+    private string? loadedWorkspaceName;
+    private WorkNotificationPageResponse? notifications;
     private bool loading = true;
     private bool busy;
-    private string? error;
+    private bool refreshFailed;
+    private string? loadError;
+    private string? updateError;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
-
-    private async Task LoadAsync()
+    protected override async Task OnParametersSetAsync()
     {
+        if (string.Equals(loadedWorkspaceName, WorkspaceName, StringComparison.Ordinal)) return;
+        workspaceLifetime?.Cancel();
+        workspaceLifetime?.Dispose();
+        workspaceLifetime = new CancellationTokenSource();
+        var token = workspaceLifetime.Token;
+        var workspaceName = loadedWorkspaceName = WorkspaceName;
+        notifications = null;
         loading = true;
-        error = null;
+        busy = false;
+        refreshFailed = false;
+        loadError = null;
+        updateError = null;
         try
         {
-            var workspace = await Api.GetWorkspaceAsync(WorkspaceName, lifetime.Token);
+            var workspace = await Api.GetWorkspaceAsync(workspaceName, token);
+            if (token.IsCancellationRequested) return;
             WorkplaceContext.SetWorkspace(workspace.Name, workspace.DisplayName, workspace.OrganizationName, workspace.OrganizationDisplayName, workspace.UserDisplayName, workspace.Id);
-            items = await Api.ListNotificationsAsync(WorkspaceName, false, lifetime.Token);
+            await RefreshAsync(workspaceName, token);
         }
-        catch when (!lifetime.IsCancellationRequested) { error = T("NotificationsLoadError"); }
-        finally { loading = false; }
+        catch
+        {
+            if (!token.IsCancellationRequested) loadError = T("NotificationsLoadError");
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) loading = false;
+        }
     }
 
-    private Task ReadAsync(WorkNotificationId id) => ExecuteAsync(() => Api.MarkNotificationReadAsync(WorkspaceName, id.Value, lifetime.Token));
-    private Task ReadAllAsync() => ExecuteAsync(() => Api.MarkAllNotificationsReadAsync(WorkspaceName, lifetime.Token));
+    private Task ReadAsync(WorkNotificationId id) => ExecuteAsync((workspace, token) => Api.MarkNotificationReadAsync(workspace, id.Value, token));
+    private Task ReadAllAsync() => ExecuteAsync(Api.MarkAllNotificationsReadAsync);
+    private Task RetryRefreshAsync() => ExecuteAsync(null);
 
-    private async Task ExecuteAsync(Func<Task> action)
+    private async Task ExecuteAsync(Func<string, CancellationToken, Task>? action)
     {
-        if (busy) return;
+        if (busy || workspaceLifetime is not { } current || loadedWorkspaceName is not { } workspaceName || notifications is null) return;
+        if (action is not null && (!notifications.CanMarkRead || refreshFailed)) return;
+
+        var token = current.Token;
         busy = true;
-        error = null;
-        try { await action(); items = await Api.ListNotificationsAsync(WorkspaceName, false, lifetime.Token); }
-        catch when (!lifetime.IsCancellationRequested) { error = T("NotificationsUpdateError"); }
-        finally { busy = false; }
+        if (action is not null) updateError = null;
+        try
+        {
+            if (action is not null)
+            {
+                try { await action(workspaceName, token); }
+                catch
+                {
+                    if (!token.IsCancellationRequested) updateError = T("NotificationsUpdateError");
+                }
+            }
+            // Read back permission and state even if the update was rejected or only partially applied.
+            if (!token.IsCancellationRequested) await RefreshAsync(workspaceName, token);
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) busy = false;
+        }
+    }
+
+    private async Task RefreshAsync(string workspaceName, CancellationToken token)
+    {
+        try
+        {
+            var result = await Api.GetNotificationsAsync(workspaceName, false, token);
+            if (token.IsCancellationRequested) return;
+            notifications = result;
+            refreshFailed = false;
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+        {
+            if (token.IsCancellationRequested) return;
+            notifications = null;
+            loadError = T("NotificationsLoadError");
+        }
+        catch
+        {
+            if (token.IsCancellationRequested) return;
+            if (notifications is null) loadError = T("NotificationsLoadError");
+            else refreshFailed = true;
+        }
     }
 
     public void Dispose()
     {
-        lifetime.Cancel();
-        lifetime.Dispose();
+        workspaceLifetime?.Cancel();
+        workspaceLifetime?.Dispose();
         GC.SuppressFinalize(this);
     }
 

@@ -47,7 +47,10 @@ public sealed record PendingActionContract(Guid Id, Guid WorkspaceId, Guid? Inte
 public sealed record PendingActionResolutionResponse(PendingActionContract PendingAction, WorkplaceAction NextAction, InteractionResponse Interaction, WorkTaskResponse? Task);
 public sealed record WorkTaskResponse(Guid Id, Guid WorkspaceId, string? EntryId, Guid? InteractionId, string Title, string? Description, WorkTaskStatus Status, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string? FlowRunId, IReadOnlyList<WorkMessage> Conversation, IReadOnlyList<WorkInteraction> Activities, IReadOnlyList<WorkArtifact> Artifacts, WorkResult? Result, WorkError? Error, WorkplaceAction CurrentAction, long Version);
 public sealed record WorkTaskPageResponse(IReadOnlyList<WorkTaskResponse> Value);
-public sealed record WorkNotificationPageResponse(IReadOnlyList<WorkNotification> Value);
+public sealed record WorkNotificationPageResponse(IReadOnlyList<WorkNotification> Value)
+{
+    public bool CanMarkRead { get; init; }
+}
 public sealed record WorkNotificationInboxItem(Guid Id, WorkNotificationKind Kind, string Title, string Message, DateTimeOffset CreatedAt, bool IsRead)
 {
     public string? ActionUrl { get; init; }
