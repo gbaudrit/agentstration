@@ -22,6 +22,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Sources.Contracts;
 using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
@@ -78,6 +79,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
+            [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
@@ -131,6 +133,8 @@ public sealed class RegistrationContractTests
         AssertSingleton<ISystemGraphImpactService>(services);
         AssertSingleton<ISystemGraphAuthorization>(services);
         AssertSingleton<ISystemGraphReadScope>(services);
+        AssertSingleton<IResourceManifestCatalog>(services);
+        AssertSingleton<IResourceManifestDefinitionValidator>(services, typeof(Agentstration.Parameters.ParameterManifestDefinitionValidator));
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));
         Assert.AreEqual("Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService", frameworkHost.ImplementationType?.FullName);
         Assert.AreEqual(ServiceLifetime.Singleton, frameworkHost.Lifetime);
