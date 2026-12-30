@@ -268,8 +268,12 @@ public sealed partial class ExecutionComparisonComponentTests
         var cut = context.Render<ExecutionComparisonPage>();
         cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find(".comparison-tool-toggle")));
         Assert.AreEqual("false", cut.Find(".comparison-tool-toggle").GetAttribute("aria-expanded"));
+        Assert.AreEqual("comparison-tool-breakdown", cut.Find(".comparison-tool-toggle").GetAttribute("aria-controls"));
+        Assert.IsTrue(cut.Find("table.data-grid > tbody#comparison-tool-breakdown").HasAttribute("hidden"));
         Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
         cut.Find(".comparison-tool-toggle").Click();
+        Assert.AreEqual("true", cut.Find(".comparison-tool-toggle").GetAttribute("aria-expanded"));
+        Assert.IsFalse(cut.Find("#comparison-tool-breakdown").HasAttribute("hidden"));
         foreach (var selector in new[] { "tr:has(.comparison-tool-toggle)", "#comparison-tool-breakdown tr:first-child" })
         {
             var cells = cut.FindAll($"{selector} td");
@@ -286,6 +290,7 @@ public sealed partial class ExecutionComparisonComponentTests
         StringAssert.Contains(row.QuerySelector("details ol")!.TextContent, "Tool response estimate: 5 tokens");
         StringAssert.Contains(row.QuerySelector("details ol")!.TextContent, "includes responses from multiple Tools");
         cut.Find(".comparison-tool-toggle").Click();
+        Assert.IsTrue(cut.Find("#comparison-tool-breakdown").HasAttribute("hidden"));
         Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
     }
 
@@ -380,7 +385,7 @@ public sealed partial class ExecutionComparisonComponentTests
         StringAssert.Contains(cut.Find(".comparison-table tbody tr:first-child td:last-child").TextContent, zero);
         Assert.AreEqual("0 (0%)", cut.Find(".comparison-table tbody tr:nth-child(4) .comparison-delta.unchanged").TextContent);
         Assert.AreEqual("-1 (-50%)", cut.Find(".comparison-table tbody tr:nth-child(5) .comparison-delta.decrease").TextContent);
-        Assert.AreEqual(duration, cut.Find(".comparison-table tbody tr:nth-child(6) .comparison-delta.decrease").TextContent);
+        Assert.AreEqual(duration, cut.Find(".comparison-duration .comparison-delta.decrease").TextContent);
         StringAssert.Contains(cut.Find(".comparison-guidance").TextContent, cut.Find(".comparison-total .comparison-delta").GetAttribute("title")!);
 
         cut.FindAll("[data-testid=execution-comparison-set-baseline]")[1].Click();

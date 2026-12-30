@@ -149,7 +149,7 @@
                 </details>
             }
             <div class="comparison-table-frame comparison-table">
-                <DataGrid TItem="ExecutionComparison" Items="Matrix" ScrollLabel="@T("Title")">
+                <DataGrid TItem="ExecutionComparison" Items="Matrix" RowTemplateIncludesBodyGroups="true" ScrollLabel="@T("Title")">
                     <Header>
                         <tr>
                             <th scope="col">@T("Metric")</th>
@@ -205,10 +205,11 @@
                         </tr>
                     </Header>
                     <Row Context="comparison">
-                            @{
-                                var baseline = comparison.Runs[comparison.BaselineIndex];
-                                var baselineUsage = Usage(baseline);
-                            }
+                        @{
+                            var baseline = comparison.Runs[comparison.BaselineIndex];
+                            var baselineUsage = Usage(baseline);
+                        }
+                        <tbody>
                             @TokenRow("Input", data => data.Input, deltas => deltas.Input)
                             @TokenRow("Output", data => data.Output, deltas => deltas.Output)
                             @TokenRow("Total", data => data.ProviderTotal, deltas => deltas.ProviderTotal, highlight: true)
@@ -222,7 +223,7 @@
                             <tr>
                                 <th scope="row">
                                     <button type="button" class="comparison-tool-toggle" aria-expanded="@(toolsExpanded ? "true" : "false")"
-                                            @onclick="() => toolsExpanded = !toolsExpanded">
+                                            aria-controls="comparison-tool-breakdown" @onclick="() => toolsExpanded = !toolsExpanded">
                                         <UiIcon Name="@(toolsExpanded ? "chevron-down" : "chevron-right")" /> @T("ToolCalls")
                                     </button>
                                 </th>
@@ -232,6 +233,8 @@
                                             baseline.DirectTools.ObservedCalls, baseline.DirectTools.Coverage)</td>
                                 }
                             </tr>
+                        </tbody>
+                        <tbody id="comparison-tool-breakdown" hidden="@(!toolsExpanded)">
                             @if (toolsExpanded)
                             {
                                 <tr>
@@ -343,7 +346,9 @@
                                     </td>
                                 </tr>
                             }
-                            <tr><th scope="row">@T("Duration")</th>
+                        </tbody>
+                        <tbody>
+                            <tr class="comparison-duration"><th scope="row">@T("Duration")</th>
                                 @foreach (var row in comparison.Runs)
                                 {
                                     <td>
@@ -390,6 +395,7 @@
                                     </td>
                                 }
                             </tr>
+                        </tbody>
                     </Row>
                 </DataGrid>
             </div>
