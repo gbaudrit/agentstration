@@ -94,6 +94,26 @@ export class WorkplacePage {
     return taskId;
   }
 
+  public async assertConversationThreadFits(): Promise<void> {
+    const thread = this.conversationThread;
+    await expect(thread.getByTestId(TestIds.workplace.inlineTask).first()).toBeVisible();
+    await expect.poll(() => thread.evaluate(container => {
+      const bounds = container.getBoundingClientRect();
+      const overflowing = Array.from(container.querySelectorAll(
+        '.inline-task-card, .inline-task-link, .inline-task-card code, .inline-task-card summary, .message-body p, .assistant-response p',
+      )).filter(element => {
+        const rect = element.getBoundingClientRect();
+        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1
+          || element.scrollWidth > element.clientWidth + 1;
+      });
+      return {
+        outsideViewport: bounds.left < -1 || bounds.right > innerWidth + 1,
+        overflow: container.scrollWidth > container.clientWidth + 1,
+        clipped: overflowing.map(element => element.className || element.tagName),
+      };
+    })).toEqual({ outsideViewport: false, overflow: false, clipped: [] });
+  }
+
   public async openConversation(workplaceUrl: string, context: WorkplaceRouteContext, conversationId: string): Promise<void> {
     await this.open(`${workplaceUrl}${dashboardPath(context)}/conversations/${encodeURIComponent(conversationId)}`);
     await this.interaction.waitFor({ state: 'visible' });
@@ -110,9 +130,42 @@ export class WorkplacePage {
   }
 
   public async waitForConversation(conversationId: string): Promise<void> {
-    await this.page.locator(
+    await this.conversationLink(conversationId).waitFor({ state: 'visible' });
+  }
+
+  private conversationLink(conversationId: string): Locator {
+    return this.page.locator(
       `[data-testid="${TestIds.workplace.conversationCard}"][data-conversation-id="${attributeValue(conversationId)}"]`,
-    ).waitFor({ state: 'visible' });
+    );
+  }
+
+  public async assertLightConversationCard(conversationId: string): Promise<void> {
+    const card = this.page.locator('.conversation-list-card').filter({ has: this.conversationLink(conversationId) });
+    await this.assertLightCardContrast(card, ['.resource-name-link', '.copyable-value code', 'small']);
+  }
+
+  private async assertLightCardContrast(card: Locator, selectors: string[]): Promise<void> {
+    await expect(card).toHaveCSS('background-image', 'none');
+    const contrast = await card.evaluate((element, targets) => {
+      // The light card has a solid surface. Use the actual computed sRGB colors.
+      function luminance(color: string): number {
+        const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+        if (!rgb) throw new Error('Expected an opaque sRGB color, received ' + color);
+        const [r, g, b] = rgb.slice(1).map(channel => {
+          const value = Number(channel) / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const surface = luminance(getComputedStyle(element).backgroundColor);
+      return targets.map(selector => {
+        const text = luminance(getComputedStyle(element.querySelector(selector)!).color);
+        return { selector, ratio: (Math.max(surface, text) + 0.05) / (Math.min(surface, text) + 0.05) };
+      });
+    }, selectors);
+    for (const { selector, ratio } of contrast) {
+      expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
+    }
   }
 
   private taskLink(taskId: string): Locator {
@@ -143,7 +196,7 @@ export class WorkplacePage {
     );
   }
 
-  public async assertTaskCopyRecovery(taskId: string, locale: SupportedTestLocale): Promise<void> {
+  public async assertTaskCopyRecovery(taskId: string, locale: SupportedTestLocale, theme: 'light' | 'dark'): Promise<void> {
     const text = CopyFeedbackByLocale[locale];
     const filter = this.page.locator('#task-status');
     await filter.selectOption('Completed');
@@ -162,6 +215,9 @@ export class WorkplacePage {
       await context.grantPermissions([], { origin: new URL(this.page.url()).origin });
       await copy.press('Enter');
       await expect(feedback).toHaveText(text.denied);
+      if (theme === 'light') {
+        await this.assertLightCardContrast(card, ['.copyable-value code', '.copy-feedback']);
+      }
       await expect(code).toBeVisible();
       await this.assertTaskCardsFit();
       await code.focus();
@@ -193,6 +249,42 @@ export class WorkplacePage {
   public async openNotifications(workplaceUrl: string, workspaceName: string): Promise<void> {
     await this.open(`${workplaceUrl}/w/${encodeURIComponent(workspaceName)}/notifications`);
     await this.page.getByTestId(TestIds.workplace.notifications).waitFor({ state: 'visible' });
+  }
+
+  public async assertCompactNotification(): Promise<void> {
+    const row = this.page.getByTestId(TestIds.workplace.notification).and(this.page.locator('[data-read="false"]')).first();
+    await expect(row).toBeVisible();
+    const code = row.locator('.copyable-value code');
+    const id = await row.getAttribute('data-notification-id');
+    if (!id) throw new Error('Expected the notification identifier.');
+    await expect(code).toHaveText(id);
+    const fits = () => row.evaluate(element => {
+      const row = element.getBoundingClientRect();
+      return row.left >= -1 && row.right <= innerWidth + 1
+        && element.scrollWidth <= element.clientWidth + 1
+        && Array.from(element.querySelectorAll('code, .copy-value, summary')).every(control => {
+          const box = control.getBoundingClientRect();
+          return box.width > 0 && box.left >= row.left - 1 && box.right <= row.right + 1;
+        });
+    });
+    const shortened = () => code.evaluate(value => value.scrollWidth > value.clientWidth + 1);
+    const actionPosition = () => row.locator('summary').evaluate(button => {
+      const row = button.closest('article')!.getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return { x: bounds.left - row.left, y: bounds.top - row.top };
+    });
+    await expect.poll(fits).toBe(true);
+    await expect(code).toHaveCSS('text-overflow', 'ellipsis');
+    await expect.poll(shortened).toBe(true);
+    const compactPosition = await actionPosition();
+    await code.focus();
+    await expect(code).toBeFocused();
+    await expect.poll(shortened).toBe(false);
+    await expect.poll(fits).toBe(true);
+    // A tap on Actions must still land when the identifier loses focus.
+    expect(await actionPosition()).toEqual(compactPosition);
+    await code.blur();
+    await expect.poll(shortened).toBe(true);
   }
 
   public async markFirstNotificationRead(): Promise<void> {

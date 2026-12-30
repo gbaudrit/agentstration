@@ -42,13 +42,21 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   const taskId = await pages.workplace.waitForInlineTask();
   await pages.workplace.waitForAgentResponse();
   await record(Checkpoints.workplace.responseCompleted);
+  const viewport = page.viewportSize()!;
+  try {
+    for (const width of [390, 320, 620, 621, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await pages.workplace.assertConversationThreadFits();
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
   await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
   await pages.workplace.waitForConversation(conversation.conversationId);
   await record(Checkpoints.collections.workplaceActivity);
   await pages.workplace.showTasks();
   await pages.workplace.waitForTask(taskId);
   await pages.workplace.assertTaskCardsFit();
-  const viewport = page.viewportSize()!;
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await pages.workplace.assertTaskCardsFit();
@@ -60,16 +68,29 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   await record(Checkpoints.collections.workplaceTask);
   await pages.workplace.openNotifications(product.workplaceUrl, workspace.workspaceName);
   await record(Checkpoints.collections.workplaceNotifications);
+  try {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await pages.workplace.assertCompactNotification();
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
   await pages.workplace.markFirstNotificationRead();
   await testInfo.attach('collection-observations', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' });
 
   try {
-    for (const [locale, width] of [['fr-FR', 390], ['en-US', 320]] as const) {
-      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, locale);
+    for (const [locale, width, theme] of [
+      ['fr-FR', 390, 'dark'], ['en-US', 320, 'dark'],
+      ['fr-FR', 390, 'light'], ['en-US', 620, 'light'],
+    ] as const) {
+      await pages.sharedForms.configure(product.consoleUrl, locale, theme);
       await page.setViewportSize({ width, height: 844 });
       await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
+      await expect(pages.workplace.shell).toHaveClass(new RegExp('theme-' + theme));
+      if (theme === 'light') await pages.workplace.assertLightConversationCard(conversation.conversationId);
       await pages.workplace.showTasks();
-      await pages.workplace.assertTaskCopyRecovery(taskId, locale);
+      await pages.workplace.assertTaskCopyRecovery(taskId, locale, theme);
     }
   } finally {
     await page.setViewportSize(viewport);

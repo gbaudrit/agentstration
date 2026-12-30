@@ -20,11 +20,17 @@ A cleared Schema format remains selectable, with an inline required-field error.
 
 ## Collections
 
+Workplace task cards keep the identifier, copy action and manual copy guidance together. Align the status and update time opposite the actions menu. Both Tasks and Conversations in Workplace Activity use the same solid light theme surface at every width. Only dark mode uses the mobile gradient at 620 px and below. Keep conversation titles, identifiers and timestamps readable at a contrast ratio of at least 4.5 to 1. Keep the identifier and copy feedback at a contrast ratio of at least 4.5 to 1, including when the identifier has focus.
+
 `CollectionPager` uses one-based page numbers. The caller supplies HasMore and may supply an authorized exact Total. Omit Total when only continuation or a bounded window is known; do not substitute the number of loaded rows. Disable paging while an authoritative request is pending. For a loaded collection with an exact total, refresh clamps the current page to the remaining range; continuation-only consumers retain a usable previous/reset route. Query changes reset the page; the caller cancels or ignores obsolete responses. A pager does not make an unbounded endpoint bounded.
 
 Reuse ResourceToolbar/SearchBox/FilterBar and DataGrid or the existing mobile card presentation. Family adapters own eligibility, scope, authorization and query transport; the shared UI never invents a generic resource query service.
 
+In Workplace conversations, inline tasks fit the thread width. Wrap the title, complete identifier and copy feedback. Keep the task kind, update time and actions visible. A wide task must not push messages outside the thread or require horizontal scrolling.
+
 Static account actions use native `details` and `summary`. The PAT revocation form keeps its antiforgery-protected POST and remains reachable without JavaScript. The actions module adds popover positioning and keyboard navigation when the browser supports them.
+
+Workplace notification identifiers use a single line with an ellipsis when space is limited. Keyboard focus or a tap reveals the full, selectable identifier. Copy uses the complete value. Keep the read action within the row and preserve read state during disclosure and copying.
 
 ## Light and dark themes
 
