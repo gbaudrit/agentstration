@@ -1,0 +1,92 @@
+@page "/packs/import"
+@implements IDisposable
+@inject IPacksClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+
+<PageTitle>@T("Import.Title") · Agentstration</PageTitle>
+<PageHeader Title="@T("Import.Title")" Description="@T("Import.Description")">
+    <Actions><a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/packs", Services)">@T("Packs")</a></Actions>
+</PageHeader>
+
+@if (!contextLoaded)
+{
+    <LoadingState Message="@T("Import.Loading")" />
+}
+else if (!CanReview(Context))
+{
+    <p class="error-panel" role="alert">@T("Import.Denied")</p>
+}
+else
+{
+    <FormSection Title="@T("Import.Distribution")">
+        @if (SourceScope is null)
+        {
+            <label class="pack-file-picker">
+                <span>@T("SelectArchive")</span>
+                <InputFile OnChange="SelectFile" accept=".zip,application/zip" disabled="@busy" />
+                <small>@T("Import.MaximumSize")</small>
+            </label>
+        }
+        else if (source is { } selected)
+        {
+            <p>@T("Import.PinnedSelection", selected.SourcePublisher, selected.SourceName, selected.EntryName)</p>
+        }
+        else
+        {
+            <p class="error-panel" role="alert">@T("Import.InvalidSource")</p>
+        }
+        <FormActions>
+            <button type="button" class="button-secondary" data-testid="pack-import-review" disabled="@(busy || (file is null && source is null))" @onclick="ReviewAsync">@T("Import.Review")</button>
+        </FormActions>
+    </FormSection>
+
+    @if (errorKey is not null)
+    {
+        <p class="error-panel" role="alert">@T(errorKey)</p>
+    }
+    @if (preview is { } review)
+    {
+        <FormSection Title="@T("Import.ReviewTitle")">
+            <dl>
+                <dt>@T("Publisher")</dt><dd>@review.Metadata.Publisher</dd>
+                <dt>@T("Import.ArchiveVersion")</dt><dd>@review.Metadata.Name · @review.Metadata.Version</dd>
+                <dt>@T("Import.Origin")</dt>
+                <dd>
+                    @if (review.Proof.Source is { } origin)
+                    {
+                        <span>@T("Import.SourceOrigin", origin.Selection.SourcePublisher, origin.Selection.SourceName, origin.SourceVersion)</span>
+                        <code>@origin.EntryPath</code>
+                    }
+                    else
+                    {
+                        <span>@T("Import.LocalOrigin", review.LocalFileName ?? string.Empty)</span>
+                    }
+                </dd>
+            </dl>
+            <h3>@T("Import.Profiles")</h3>
+            @if (review.Profiles.Count == 0)
+            {
+                <p>@T("Import.NoProfiles")</p>
+            }
+            else
+            {
+                <ul>
+                    @foreach (var profile in review.Profiles)
+                    {
+                        <li><strong>@profile.Identity.Namespace.Value/@profile.Identity.Name</strong> · @profile.Identity.Version · @profile.Identity.Locale <code>@profile.Descriptor.Path</code></li>
+                    }
+                </ul>
+            }
+            <p role="status">@T($"Import.Validation.{review.Validation}")</p>
+            <FormActions>
+                <button type="button" class="button-primary" data-testid="pack-import-confirm" disabled="@(busy || imported is not null || review.Validation != PackImportValidation.Ready)" @onclick="ImportAsync">@T("Import.Confirm")</button>
+            </FormActions>
+        </FormSection>
+    }
+    @if (imported is { } saved)
+    {
+        <p role="status">@T(saved.AlreadyImported ? "Import.Validation.AlreadyImported" : "Import.Completed", saved.Proof.Archive.Version)</p>
+    }
+}

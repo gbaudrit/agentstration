@@ -23,6 +23,14 @@ public interface IPacksClient
     Task<IReadOnlyList<PackProjectSourceDocument>> GetPackResourcesAsync(string publisher, string name, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<PackProjectSourceDocument>>([]);
     Task<PackInstallationPreview> PreviewAsync(byte[] archive, string fileName, CancellationToken cancellationToken);
+    Task<PackImportPreview> PreviewImportAsync(byte[] archive, string fileName, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack imports.");
+    Task<PackImportResult> ImportAsync(byte[] archive, string fileName, string archiveDigest, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack imports.");
+    Task<PackImportPreview> PreviewSourceImportAsync(SourcePackSelection selection, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Source Pack imports.");
+    Task<PackImportResult> ImportSourceAsync(PackImportProof proof, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Source Pack imports.");
     Task<ResourceSnapshot<InstalledPackResource>> InstallAsync(byte[] archive, string fileName, bool replaceExisting, bool removeDashboardReferences, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken);
     Task UninstallAsync(string publisher, string name, string etag, bool removeDashboardReferences, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> AttachSourceAsync(string publisher, string name, byte[] archive, string fileName, string etag, CancellationToken cancellationToken);
@@ -90,6 +98,30 @@ public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
 
     public async Task<IReadOnlyList<PackProjectSourceDocument>> GetPackResourcesAsync(string publisher, string name, CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<PackProjectSourceDocument[]>(httpClient, $"{Path(publisher, name)}/resources/source", cancellationToken);
+
+    public async Task<PackImportPreview> PreviewImportAsync(byte[] archive, string fileName, CancellationToken cancellationToken)
+    {
+        using var response = await SendArchiveAsync("api/pack-imports/preview", archive, fileName, cancellationToken);
+        return await ReadImportAsync<PackImportPreview>(response, cancellationToken);
+    }
+
+    public async Task<PackImportResult> ImportAsync(byte[] archive, string fileName, string archiveDigest, CancellationToken cancellationToken)
+    {
+        using var response = await SendArchiveAsync("api/pack-imports", archive, fileName, cancellationToken, archiveDigest);
+        return await ReadImportAsync<PackImportResult>(response, cancellationToken);
+    }
+
+    public async Task<PackImportPreview> PreviewSourceImportAsync(SourcePackSelection selection, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/pack-imports/source/preview", selection, cancellationToken);
+        return await ReadImportAsync<PackImportPreview>(response, cancellationToken);
+    }
+
+    public async Task<PackImportResult> ImportSourceAsync(PackImportProof proof, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/pack-imports/source", proof, cancellationToken);
+        return await ReadImportAsync<PackImportResult>(response, cancellationToken);
+    }
 
     public async Task<PackInstallationPreview> PreviewAsync(byte[] archive, string fileName, CancellationToken cancellationToken)
     {
@@ -214,13 +246,21 @@ public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
         return await ReadInstalledAsync(response, cancellationToken);
     }
 
-    private async Task<HttpResponseMessage> SendArchiveAsync(string path, byte[] archive, string fileName, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendArchiveAsync(string path, byte[] archive, string fileName, CancellationToken cancellationToken,
+        string? importDigest = null)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, path);
         message.Headers.Add("X-Pack-File-Name", fileName);
+        if (importDigest is not null) message.Headers.Add("X-Pack-Archive-Digest", importDigest);
         message.Content = new ByteArrayContent(archive);
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
         return await httpClient.SendAsync(message, cancellationToken);
+    }
+
+    private static async Task<T> ReadImportAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken) ?? throw Empty("Pack import response");
     }
 
     private async Task<HttpResponseMessage> SendInstallationAsync(

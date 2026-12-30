@@ -22,6 +22,7 @@
         {
             <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation(PackDeploymentPresentation.CollectionPath, Services)">@T("Deployments.Title")</a>
         }
+        @if (PackImport.CanReview(Context)) { <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/packs/import", Services)">@T("Import.Title")</a> }
         @if (CanWrite) { <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/pack-projects/new", Services)">@T("CreateFromWorkspace")</a> }
     </Actions>
     <Metrics>@if (packs is not null)
