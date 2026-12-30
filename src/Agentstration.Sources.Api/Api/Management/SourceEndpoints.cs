@@ -39,8 +39,12 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs", BrowseCatalogsAsync);
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs/{catalogName}/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadManifestAsync);
         var localManifests = group.MapGroup("/resource-manifest-catalog").RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
-        localManifests.MapGet("", BrowseLocalManifestCatalogAsync);
-        localManifests.MapGet("/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadLocalManifestAsync);
+        localManifests.MapGet("", BrowseLocalManifestCatalogAsync)
+            .Produces<ResourceManifestCatalogIndex>()
+            .WithSummary("Browse the local resource manifest catalog");
+        localManifests.MapGet("/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadLocalManifestAsync)
+            .Produces<CatalogResourceManifest>()
+            .WithSummary("Read an exact version from the local resource manifest catalog");
         sources.MapPut("/{publisher}/{name}/display-name", UpdateDisplayNameAsync);
     }
 
