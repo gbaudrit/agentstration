@@ -66,7 +66,8 @@ public sealed partial class PackDeploymentService
         return new(resource.Uid, definition.Identity, target, deployment, active?.Release,
             attempt.Profiles.Any(profile => profile.Uid == deployment.Uid)
                 ? new(attempt.ApplicationId, attempt.Release, attempt.Status, attempt.StartedAt, attempt.CompletedAt) { Variant = attempt.Variant }
-                : null) { ActiveVariant = active?.Variant };
+                : null)
+        { ActiveVariant = active?.Variant };
     }
 
     private static PackDeploymentNativeReference ToNativeReference(PackDeployedResource resource) => new(

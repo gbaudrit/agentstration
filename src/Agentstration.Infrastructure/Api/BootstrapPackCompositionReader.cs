@@ -79,7 +79,8 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
                 .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
                     item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.ValueKind == JsonValueKind.Object
                     && tenant.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null)).ToArray()
-        }, string.Empty, documents.AsReadOnly()) { ByteCount = content.ByteCount };
+        }, string.Empty, documents.AsReadOnly())
+        { ByteCount = content.ByteCount };
     }
 
     private static BootstrapProfileSummary ReadDescriptor(JsonElement descriptor, string name, string digest,

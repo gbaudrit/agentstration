@@ -96,25 +96,41 @@ public sealed class AepDeclarativeCatalogueReaderTests
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
             var registration = new ExtensionRegistrationResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ExtensionKinds.ExtensionRegistration,
-                Uid = RegistrationUid, Generation = 2, ScopeRef = Scope, Metadata = new() { Name = "fixture" },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ExtensionKinds.ExtensionRegistration,
+                Uid = RegistrationUid,
+                Generation = 2,
+                ScopeRef = Scope,
+                Metadata = new() { Name = "fixture" },
                 Definition = new()
                 {
-                    DisplayName = "Fixture", Endpoint = Endpoint, ExpectedExtensionId = ExtensionId,
-                    AuthenticationMode = AepTransportAuthenticationMode.StaticBearer, EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
+                    DisplayName = "Fixture",
+                    Endpoint = Endpoint,
+                    ExpectedExtensionId = ExtensionId,
+                    AuthenticationMode = AepTransportAuthenticationMode.StaticBearer,
+                    EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
                     Credential = new("fixture-credential", Scope, ResourceNamespace.Default)
                 }
             };
             var enrollment = new AepEnrollmentRequestResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ExtensionKinds.AepEnrollmentRequest,
-                Uid = EnrollmentUid, Generation = 3, ScopeRef = ResourceScopeRef.Instance,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ExtensionKinds.AepEnrollmentRequest,
+                Uid = EnrollmentUid,
+                Generation = 3,
+                ScopeRef = ResourceScopeRef.Instance,
                 Metadata = new() { Name = Instance.ToString("N") },
                 Definition = new()
                 {
-                    InstanceId = Instance, ExtensionId = ExtensionId, ExtensionName = "Fixture", ExtensionVersion = "4.0.0",
-                    Endpoint = Endpoint, TargetScopeRef = Scope, RegistrationName = registration.Name,
-                    EnrollmentMode = AepEnrollmentMode.SharedKeyFile, State = AepEnrollmentState.Available
+                    InstanceId = Instance,
+                    ExtensionId = ExtensionId,
+                    ExtensionName = "Fixture",
+                    ExtensionVersion = "4.0.0",
+                    Endpoint = Endpoint,
+                    TargetScopeRef = Scope,
+                    RegistrationName = registration.Name,
+                    EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
+                    State = AepEnrollmentState.Available
                 }
             };
             store.Setup(value => value.ListVisibleAsync<ExtensionRegistrationResource>(Scope, ExtensionKinds.ExtensionRegistration,
@@ -157,14 +173,18 @@ public sealed class AepDeclarativeCatalogueReaderTests
         {
             var unit = JsonSerializer.SerializeToElement(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind, Metadata = new { Name = "unit" },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind,
+                Metadata = new { Name = "unit" },
                 Definition = new { Label = "native content" }
             }, Json);
             var raw = Encoding.UTF8.GetBytes(unit.GetRawText());
             var index = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ResourceManifestCatalogContract.Kind,
-                Metadata = new { Name = "units" }, Definition = new
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ResourceManifestCatalogContract.Kind,
+                Metadata = new { Name = "units" },
+                Definition = new
                 {
                     Entries = new[] { new ResourceManifestCatalogEntry
                     {
@@ -178,7 +198,9 @@ public sealed class AepDeclarativeCatalogueReaderTests
             var profileRoot = "profiles/choice/2.0.0/neutral";
             var descriptor = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = "BootstrapProfile", Metadata = new { Name = "choice" },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = "BootstrapProfile",
+                Metadata = new { Name = "choice" },
                 Definition = new
                 {
                     Version = "2.0.0",

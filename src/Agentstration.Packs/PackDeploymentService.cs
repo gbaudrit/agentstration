@@ -62,7 +62,8 @@ public sealed partial class PackDeploymentService(
                 enabled.Add(profile);
             }
             var attempt = new PackDeploymentAttempt(admission.ApplicationId, admission.Release, enabled.ToArray(),
-                timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, []) { Variant = admission.Variant };
+                timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, [])
+            { Variant = admission.Variant };
             var next = new PackDeploymentProperties(identity, registry.Values.OrderBy(profile => profile.Profile, StringComparer.Ordinal).ToArray(),
                 previous?.Active, attempt);
             try { return await SaveAsync(address, current, next, token); }

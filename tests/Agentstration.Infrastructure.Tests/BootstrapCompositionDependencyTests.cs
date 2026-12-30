@@ -36,11 +36,16 @@ public sealed class BootstrapCompositionDependencyTests
         var parameter = new ResourceManifestBindingReference(Scope, ResourceNamespace.Default, ParameterResourceKinds.Parameter, "endpoint");
         var serviceType = new ConnectedServiceTypeReference
         {
-            Type = new("http", Scope), TypeUid = TypeUid, Version = "2.0.0", SchemaDigest = "test-contract"
+            Type = new("http", Scope),
+            TypeUid = TypeUid,
+            Version = "2.0.0",
+            SchemaDigest = "test-contract"
         };
         var root = Pin(reader, ConnectedServiceResourceKinds.ConnectedService, "nantes", new
         {
-            displayName = "Nantes", type = serviceType, options = new { },
+            displayName = "Nantes",
+            type = serviceType,
+            options = new { },
             bindings = new[] { new { inputId = "endpoint", kind = "parameter", parameter = new { binding = "endpoint" } } }
         }, [new() { Name = "endpoint", Kind = ResourceManifestBindingKind.Resource, TargetKind = ParameterResourceKinds.Parameter }]);
         var required = Pin(reader, ParameterResourceKinds.Parameter, parameter.Name,
@@ -55,11 +60,16 @@ public sealed class BootstrapCompositionDependencyTests
         var store = new Mock<IResourceStore>(MockBehavior.Strict);
         var nativeType = new ConnectedServiceTypeResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
-            Uid = TypeUid, Generation = 1, ScopeRef = Scope, Metadata = new() { Name = "http" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
+            Uid = TypeUid,
+            Generation = 1,
+            ScopeRef = Scope,
+            Metadata = new() { Name = "http" },
             Definition = new()
             {
-                DisplayName = "HTTP", PreferredVersion = "2.0.0",
+                DisplayName = "HTTP",
+                PreferredVersion = "2.0.0",
                 Versions = [new("2.0.0", "test-contract", JsonSerializer.SerializeToElement(new { }), [], [])]
             }
         };
@@ -88,7 +98,8 @@ public sealed class BootstrapCompositionDependencyTests
                 return Task.FromResult(published[pin]);
             }, new(reader, references.Object), dependencies: planner);
         var selection = new BootstrapVersionedComposition(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, [], [root.Pin],
-            [new(root.Pin, [new("endpoint", new(Reference: parameter))])]) { DependencyCandidates = [unrelated.Pin, required.Pin] };
+            [new(root.Pin, [new("endpoint", new(Reference: parameter))])])
+        { DependencyCandidates = [unrelated.Pin, required.Pin] };
         var target = new BootstrapApplicationTarget(Tenant, Workspace);
 
         await using var loaded = await loader.LoadAsync(selection, target, default);
@@ -110,8 +121,13 @@ public sealed class BootstrapCompositionDependencyTests
     private static (BootstrapCatalogUnitPin Pin, BootstrapLoadedUnit Unit) Pin(ResourceManifestCatalogReader reader, string kind, string name,
         object definition, IReadOnlyList<ResourceManifestBindingSlot>? bindings = null, bool source = false)
     {
-        var envelope = new Dictionary<string, object> { ["apiVersion"] = ResourceApiVersions.CoreV1, ["kind"] = kind,
-            ["metadata"] = new { name }, ["definition"] = definition };
+        var envelope = new Dictionary<string, object>
+        {
+            ["apiVersion"] = ResourceApiVersions.CoreV1,
+            ["kind"] = kind,
+            ["metadata"] = new { name },
+            ["definition"] = definition
+        };
         if (bindings is not null) envelope.Add("bindings", bindings);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, Json);
         using var document = JsonDocument.Parse(bytes);
@@ -123,7 +139,10 @@ public sealed class BootstrapCompositionDependencyTests
                 SourceCatalogKinds.ResourceManifest, "units"), SourceUid, SnapshotDigest) : null);
         var unit = reader.ReadManifest(new(reference.Catalog, pin.IndexDigest), new()
         {
-            Identity = reference.Manifest, Path = $"{name}.json", ContentDigest = pin.ContentDigest, CanonicalDigest = pin.CanonicalDigest
+            Identity = reference.Manifest,
+            Path = $"{name}.json",
+            ContentDigest = pin.ContentDigest,
+            CanonicalDigest = pin.CanonicalDigest
         }, bytes);
         return (pin, new(unit, source ? new(SourceUid, VersionUid, "1.0.0", "stable", SnapshotUid,
             SnapshotDigest, SourceCatalogKinds.ResourceManifest, "units", "catalog.yaml") : null));

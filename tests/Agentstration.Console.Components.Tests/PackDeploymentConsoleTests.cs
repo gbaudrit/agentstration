@@ -69,8 +69,13 @@ public sealed class PackDeploymentConsoleTests
         var applicationId = row.LatestAttempt!.ApplicationId.ToString("N");
         var inventory = new PackDeploymentInventoryDetails(row, [owned], [borrowed], [new(PackDeploymentEffectKind.Managed, partial)]);
         using var handler = new Handler(path => path.StartsWith("/api/bootstrap/", StringComparison.Ordinal)
-            ? Read(new BootstrapApplicationResource { ApiVersion = ResourceApiVersions.CoreV1, Kind = "BootstrapApplication",
-                ScopeRef = matchingHistory ? Workspace : ResourceScopeRef.Tenant(TenantId), Metadata = new() { Name = applicationId } })
+            ? Read(new BootstrapApplicationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = "BootstrapApplication",
+                ScopeRef = matchingHistory ? Workspace : ResourceScopeRef.Tenant(TenantId),
+                Metadata = new() { Name = applicationId }
+            })
             : Read(inventory));
         var provider = new ContextProvider { PlatformAdmin = platformAdmin };
         using var context = Context(handler, provider);
@@ -99,7 +104,9 @@ public sealed class PackDeploymentConsoleTests
 
     private static PackDeploymentInventoryRow Row(string profile) => new(Guid.NewGuid(), Identity, Workspace, new(Guid.NewGuid(), profile),
         new("1.0.0", new string('a', 64)), new(Guid.NewGuid(), new("2.0.0", new string('b', 64)), PackDeploymentAttemptStatus.Failed,
-            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch) { Variant = "remote" }) { ActiveVariant = "local" };
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
+        { Variant = "remote" })
+    { ActiveVariant = "local" };
 
     private static HttpResponseMessage Read<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 

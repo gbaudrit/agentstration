@@ -119,7 +119,8 @@ public sealed class BootstrapCompositionLoader
                 ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Source = origin })
                 : Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Pack = pin.Pack, PackIntent = packIntent });
             var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest,
-                revisionDigest, origin, unitRoots) { Pack = pin.Pack, PackIntent = packIntent };
+                revisionDigest, origin, unitRoots)
+            { Pack = pin.Pack, PackIntent = packIntent };
             profiles.Add(profile with { CompositionRevision = revision });
         }
 

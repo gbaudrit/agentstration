@@ -42,6 +42,7 @@ internal static class PackDeploymentPresentation
             HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => ResourceLoadStatus.Forbidden,
             HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
             _ => ResourceLoadStatus.Failed
-        }) { ErrorId = api?.ErrorId };
+        })
+        { ErrorId = api?.ErrorId };
     }
 }

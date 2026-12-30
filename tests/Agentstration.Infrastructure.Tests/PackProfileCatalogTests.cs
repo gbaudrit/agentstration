@@ -223,17 +223,36 @@ public sealed class PackProfileCatalogTests
     {
         var project = new PackProjectResource
         {
-            Uid = origin.ProjectUid, ScopeRef = origin.Owner, ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = PackAuthoringKinds.PackProject, Metadata = new() { Name = origin.ProjectUid.ToString("N") },
-            Definition = new() { Publisher = archive.Identity.Publisher, PackName = archive.Identity.Name,
-                Version = archive.Version, SourceArtifact = artifact }
+            Uid = origin.ProjectUid,
+            ScopeRef = origin.Owner,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackAuthoringKinds.PackProject,
+            Metadata = new() { Name = origin.ProjectUid.ToString("N") },
+            Definition = new()
+            {
+                Publisher = archive.Identity.Publisher,
+                PackName = archive.Identity.Name,
+                Version = archive.Version,
+                SourceArtifact = artifact
+            }
         };
         var build = new PackProjectBuildResource
         {
-            Uid = origin.BuildUid, ScopeRef = origin.Owner, ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = PackAuthoringKinds.PackProjectBuild, Metadata = new() { Name = origin.BuildUid.ToString("N") },
-            Definition = new() { ProjectId = origin.ProjectUid, ProjectRevision = 1, Publisher = archive.Identity.Publisher,
-                PackName = archive.Identity.Name, Version = archive.Version, Artifact = artifact, CreatedAt = DateTimeOffset.UnixEpoch }
+            Uid = origin.BuildUid,
+            ScopeRef = origin.Owner,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackAuthoringKinds.PackProjectBuild,
+            Metadata = new() { Name = origin.BuildUid.ToString("N") },
+            Definition = new()
+            {
+                ProjectId = origin.ProjectUid,
+                ProjectRevision = 1,
+                Publisher = archive.Identity.Publisher,
+                PackName = archive.Identity.Name,
+                Version = archive.Version,
+                Artifact = artifact,
+                CreatedAt = DateTimeOffset.UnixEpoch
+            }
         };
         var resources = new Mock<IResourceStore>(MockBehavior.Strict);
         resources.Setup(store => store.GetExactAsync<PackProjectResource>(new(origin.Owner, ResourceNamespace.Default,
