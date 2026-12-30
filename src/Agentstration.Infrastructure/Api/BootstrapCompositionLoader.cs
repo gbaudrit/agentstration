@@ -177,9 +177,9 @@ public sealed class BootstrapCompositionLoader
         for (var index = 0; index < profiles.Count; index++)
         {
             var profile = profiles[index];
-            if (profile.CompositionRevision?.Aep is not { } aep || profile.SelectedVariant is not { UnitRoots: { Count: > 0 } roots } active)
+            if (profile.CompositionRevision?.Aep is not { } aep || profile.SelectedVariant is not { UnitRoots: { Count: > 0 } activeRoots } active)
                 continue;
-            var exact = BootstrapAepCompositionReader.ResolveProfileUnitRoots(roots, aep.Pin.Catalogue,
+            var exact = BootstrapAepCompositionReader.ResolveProfileUnitRoots(activeRoots, aep.Pin.Catalogue,
                 profile.AepIndexDigest, composition.UnitRoots);
             profiles[index] = profile with { SelectedVariant = active with { UnitRoots = exact } };
         }
