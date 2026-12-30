@@ -85,13 +85,15 @@ public sealed class SystemOperationsPanelTests
             "definition", "unknown", "unknown", "unknown", null, [], ResourceScopeRef.Instance, ResourceScopeRef.Instance,
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "attested-window", false, []);
         await client.Frames.Writer.WriteAsync(new(Guid.NewGuid(), 1, 0, "snapshot", clock.GetUtcNow(), facts));
-        component.WaitForElement("dl");
-        clock.Advance(TimeSpan.FromSeconds(31));
-        component.WaitForAssertion(() =>
+        // Rendering the facts precedes arming the deadline for the next frame.
+        await clock.SecondDeadline.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.HasCount(1, component.FindAll("dl"));
+        await component.InvokeAsync(() => clock.Advance(TimeSpan.FromSeconds(31)));
+        await component.WaitForAssertionAsync(() =>
         {
             Assert.IsEmpty(component.FindAll("dl"));
             Assert.Contains("Evidence is stale", component.Markup);
-        });
+        }, TimeSpan.FromSeconds(10));
     }
     [TestMethod]
     [DataRow("en-US", "Flow binding evidence", "Observed distinct turns")]
@@ -129,9 +131,16 @@ public sealed class SystemOperationsPanelTests
     {
         private DateTimeOffset now = DateTimeOffset.UnixEpoch;
         private readonly List<ManualTimer> timers = [];
+        public TaskCompletionSource SecondDeadline { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override DateTimeOffset GetUtcNow() => now;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        { var timer = new ManualTimer(this, callback, state); timers.Add(timer); timer.Change(dueTime, period); return timer; }
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timers.Add(timer);
+            timer.Change(dueTime, period);
+            if (timers.Count == 2) SecondDeadline.TrySetResult();
+            return timer;
+        }
         public void Advance(TimeSpan elapsed) { now += elapsed; foreach (var timer in timers.ToArray()) timer.Fire(); }
         private sealed class ManualTimer(ManualClock clock, TimerCallback callback, object? state) : ITimer
         {

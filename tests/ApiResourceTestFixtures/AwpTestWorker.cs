@@ -19,12 +19,16 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly AwpWorker.AwpClient client;
     private readonly AwpWorker.AwpAssignmentRunner runner;
     private readonly AwpWorker.RuntimeWorkerOptions options = new() { LeaseSafetyMarginSeconds = 1 };
-    private readonly CancellationTokenSource shutdown = new();
+    private readonly CancellationTokenSource shutdown;
+    private readonly bool hasScenarioDeadline;
     private readonly Task processing;
     private int disposed;
 
-    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock)
+    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock,
+        CancellationToken scenarioDeadline)
     {
+        hasScenarioDeadline = scenarioDeadline.CanBeCanceled;
+        shutdown = hasScenarioDeadline ? CancellationTokenSource.CreateLinkedTokenSource(scenarioDeadline) : new();
         this.credential = credential;
         this.client = client;
         runner = new(
@@ -48,16 +52,17 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     }
 
     public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
-        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null,
+        CancellationToken scenarioDeadline = default)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
-            .EnsureInitializedAsync(default);
+            .EnsureInitializedAsync(scenarioDeadline);
         var workerId = Guid.NewGuid();
         var identities = factory.Services.GetRequiredService<AwpWorkerIdentityService>();
         _ = await identities.AnnounceAsync(new(workerId, "API test Worker",
-            AwpWorkerAuthentication.ProtocolVersion), default);
-        var pairing = await identities.IssuePairingCodeAsync(workerId, default);
-        var issued = await identities.ClaimAsync(new(workerId, pairing.Code), "api-test", default);
+            AwpWorkerAuthentication.ProtocolVersion), scenarioDeadline);
+        var pairing = await identities.IssuePairingCodeAsync(workerId, scenarioDeadline);
+        var issued = await identities.ClaimAsync(new(workerId, pairing.Code), "api-test", scenarioDeadline);
         var credential = new AwpWorker.AwpClientCredential(
             issued.WorkerId,
             issued.CredentialId,
@@ -72,12 +77,12 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             clock,
             0,
             configureTransport?.Invoke(transport) ?? transport);
-        await client.ActivateSessionAsync(default);
+        await client.ActivateSessionAsync(scenarioDeadline);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"])])), default);
-        return new AwpTestWorker(credential, client, clock);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"])])), scenarioDeadline);
+        return new AwpTestWorker(credential, client, clock, scenarioDeadline);
     }
 
     private async Task ProcessAsync()
@@ -95,7 +100,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
                 }
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                // A scenario with its own deadline can span several long-running assignments.
+                if (!hasScenarioDeadline) timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 await runner.RunAsync(client, claim.Assignment, claim.ServerTime, options, timeout.Token);
             }
         }

@@ -7,15 +7,15 @@ namespace Agentstration.ModelProviders;
 
 // HttpClient.Timeout stops at response headers for SSE. Keep the inference budget
 // alive through discovery, bound-value issuance and consumption of the full stream.
-internal sealed class AepInferenceChatClient(IChatClient inner, TimeSpan timeout) : DelegatingChatClient(inner)
+internal sealed class AepInferenceChatClient(IChatClient inner, TimeSpan timeout, TimeProvider clock) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
+        using var budget = new CancellationTokenSource(timeout, clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
         try { return await base.GetResponseAsync(messages, options, deadline.Token); }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -28,8 +28,8 @@ internal sealed class AepInferenceChatClient(IChatClient inner, TimeSpan timeout
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
+        using var budget = new CancellationTokenSource(timeout, clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
         await using var updates = base.GetStreamingResponseAsync(messages, options, deadline.Token).GetAsyncEnumerator(deadline.Token);
         while (true)
         {
