@@ -60,6 +60,14 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   await record(Checkpoints.collections.workplaceTask);
   await pages.workplace.openNotifications(product.workplaceUrl, workspace.workspaceName);
   await record(Checkpoints.collections.workplaceNotifications);
+  try {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await pages.workplace.assertCompactNotification();
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
   await pages.workplace.markFirstNotificationRead();
   await testInfo.attach('collection-observations', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' });
 

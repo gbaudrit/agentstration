@@ -26,6 +26,8 @@ Reuse ResourceToolbar/SearchBox/FilterBar and DataGrid or the existing mobile ca
 
 Static account actions use native `details` and `summary`. The PAT revocation form keeps its antiforgery-protected POST and remains reachable without JavaScript. The actions module adds popover positioning and keyboard navigation when the browser supports them.
 
+Workplace notification identifiers use a single line with an ellipsis when space is limited. Keyboard focus or a tap reveals the full, selectable identifier. Copy uses the complete value. Keep the read action within the row and preserve read state during disclosure and copying.
+
 ## Light and dark themes
 
 Light and Dark are the first two shipped themes. The existing Light/Dark/System preference chooses one; System resolves the operating-system preference and is not a third palette. The shell exposes the resolved theme through `data-theme="light|dark"` and its existing theme class. Future brand themes can define corresponding palettes without changing component behavior or adding a parallel preference store.

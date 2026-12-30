@@ -195,6 +195,42 @@ export class WorkplacePage {
     await this.page.getByTestId(TestIds.workplace.notifications).waitFor({ state: 'visible' });
   }
 
+  public async assertCompactNotification(): Promise<void> {
+    const row = this.page.getByTestId(TestIds.workplace.notification).and(this.page.locator('[data-read="false"]')).first();
+    await expect(row).toBeVisible();
+    const code = row.locator('.copyable-value code');
+    const id = await row.getAttribute('data-notification-id');
+    if (!id) throw new Error('Expected the notification identifier.');
+    await expect(code).toHaveText(id);
+    const fits = () => row.evaluate(element => {
+      const row = element.getBoundingClientRect();
+      return row.left >= -1 && row.right <= innerWidth + 1
+        && element.scrollWidth <= element.clientWidth + 1
+        && Array.from(element.querySelectorAll('code, .copy-value, summary')).every(control => {
+          const box = control.getBoundingClientRect();
+          return box.width > 0 && box.left >= row.left - 1 && box.right <= row.right + 1;
+        });
+    });
+    const shortened = () => code.evaluate(value => value.scrollWidth > value.clientWidth + 1);
+    const actionPosition = () => row.locator('summary').evaluate(button => {
+      const row = button.closest('article')!.getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return { x: bounds.left - row.left, y: bounds.top - row.top };
+    });
+    await expect.poll(fits).toBe(true);
+    await expect(code).toHaveCSS('text-overflow', 'ellipsis');
+    await expect.poll(shortened).toBe(true);
+    const compactPosition = await actionPosition();
+    await code.focus();
+    await expect(code).toBeFocused();
+    await expect.poll(shortened).toBe(false);
+    await expect.poll(fits).toBe(true);
+    // A tap on Actions must still land when the identifier loses focus.
+    expect(await actionPosition()).toEqual(compactPosition);
+    await code.blur();
+    await expect.poll(shortened).toBe(true);
+  }
+
   public async markFirstNotificationRead(): Promise<void> {
     const unread = this.page.locator(
       `[data-testid="${TestIds.workplace.notification}"][data-read="false"]`,
