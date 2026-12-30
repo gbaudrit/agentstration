@@ -1,0 +1,91 @@
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.DependencyGraph;
+using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+
+namespace Agentstration.Web.Hosting;
+
+internal static class BootstrapDeclarativePlanBuilder
+{
+    internal const string Format = "agentstration-bootstrap-application-plan-v1";
+    private const int MaximumActions = 1024;
+    private const int MaximumPermittedEffects = 512;
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
+
+    public static BootstrapDeclarativePlan Build(Guid actor, BootstrapDeclarativePlanOptions options, BootstrapDeclarativePlanTarget target,
+        string? activeVariant, IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
+        IReadOnlyList<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(target);
+        if (actor == Guid.Empty || !Enum.IsDefined(options.Mode) || !Enum.IsDefined(target.Scope)
+            || options.MaximumEffects is < 0 or > MaximumPermittedEffects || actions.Count > MaximumActions
+            || !ValidTarget(options, target))
+            throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
+        if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
+            throw new DeclarativeBootstrapException("bootstrap_dependency_only_profile_roots_invalid");
+
+        var byId = new Dictionary<string, BootstrapDeclarativePlanAction>(StringComparer.Ordinal);
+        foreach (var action in actions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(action.Id) || !Enum.IsDefined(action.Kind) || !byId.TryAdd(action.Id, Normalize(action)))
+                throw new DeclarativeBootstrapException("bootstrap_plan_action_conflict");
+        }
+        var findings = issues.ToList();
+        var requested = byId.Values.Count(action => action.Kind != BootstrapDeclarativeActionKind.Retain);
+        if (requested > options.MaximumEffects)
+            findings.Add(new("bootstrap_plan_effect_budget_exceeded"));
+        var edges = byId.Values.SelectMany(action => action.DependsOn.Select(prerequisite => new DependencyEdge<string>(action.Id, prerequisite)));
+        var graph = new DependencyGraph<string>(byId.Keys, edges, StringComparer.Ordinal, cancellationToken).GetApplicationPlan(cancellationToken);
+        findings.AddRange(graph.Diagnostics.Select(diagnostic => new BootstrapDeclarativePlanIssue("bootstrap_plan_" + diagnostic.Code,
+            diagnostic.Nodes.Count == 0 ? null : diagnostic.Nodes[0])));
+        var ordered = graph.Order.Concat(byId.Keys.Except(graph.Order, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            .Select(id => byId[id]).ToArray();
+        var profilePins = profiles.OrderBy(profile => profile.Profile, StringComparer.Ordinal)
+            .ThenBy(profile => profile.Version, StringComparer.Ordinal).ThenBy(profile => profile.CompositionDigest, StringComparer.Ordinal).ToArray();
+        var orderedIssues = findings.Distinct().OrderBy(issue => issue.ActionId, StringComparer.Ordinal)
+            .ThenBy(issue => issue.Code, StringComparer.Ordinal).ThenBy(issue => issue.BlocksApproval).ToArray();
+        var fingerprint = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new
+        {
+            Format, ActorPrincipalId = actor, options.Mode, Target = target, Variant = activeVariant, options.MaximumEffects,
+            Profiles = profilePins, Actions = ordered, Issues = orderedIssues
+        }, Json));
+        return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues);
+    }
+
+    public static void RequireApplicable(BootstrapDeclarativePlan plan, string expectedFingerprint, Guid actor)
+    {
+        if (actor == Guid.Empty || plan.ActorPrincipalId != actor)
+            throw new AuthorizationDeniedException("bootstrap/approve");
+        if (!string.Equals(expectedFingerprint, plan.Fingerprint, StringComparison.Ordinal))
+            throw new DeclarativeBootstrapException("bootstrap_plan_approval_stale");
+        if (!plan.CanApprove)
+            throw new DeclarativeBootstrapException("bootstrap_plan_blocked");
+    }
+
+    private static BootstrapDeclarativePlanAction Normalize(BootstrapDeclarativePlanAction action) => action with
+    {
+        DependsOn = action.DependsOn.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+        Reasons = action.Reasons.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+    };
+
+    private static bool ValidTarget(BootstrapDeclarativePlanOptions options, BootstrapDeclarativePlanTarget target)
+    {
+        if (target.PlannedWorkspace is { } planned)
+            return options.PlannedWorkspace == planned && target.ExistingScope is null && target.Scope == BootstrapProfileScope.Workspace
+                && planned.TenantId != Guid.Empty && planned.Name is { Length: > 0 and <= 128 }
+                && !string.IsNullOrWhiteSpace(planned.Name)
+                && !OperationalTopologyIdentities.IsReservedWorkspaceName(planned.Name);
+        if (options.PlannedWorkspace is not null || target.ExistingScope is not { } exact || exact == default) return false;
+        return target.Scope switch
+        {
+            BootstrapProfileScope.Instance => exact == ResourceScopeRef.Instance,
+            BootstrapProfileScope.Tenant => exact.Kind == ResourceScopeKind.Tenant,
+            BootstrapProfileScope.Workspace => exact.Kind == ResourceScopeKind.Workspace,
+            _ => false
+        };
+    }
+}

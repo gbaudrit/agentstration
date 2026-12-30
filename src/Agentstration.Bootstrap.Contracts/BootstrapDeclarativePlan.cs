@@ -1,0 +1,45 @@
+using System.Text.Json.Serialization;
+using Agentstration.Resources;
+
+namespace Agentstration.Bootstrap.Contracts;
+
+[JsonConverter(typeof(JsonStringEnumConverter<BootstrapDeclarativeSelectionMode>))]
+public enum BootstrapDeclarativeSelectionMode
+{
+    [JsonStringEnumMemberName("explicit")] Explicit,
+    [JsonStringEnumMemberName("dependenciesOnly")] DependenciesOnly
+}
+
+public sealed record BootstrapProspectiveWorkspace(Guid TenantId, string Name);
+
+public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode Mode,
+    int MaximumEffects, BootstrapProspectiveWorkspace? PlannedWorkspace = null);
+
+public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
+    BootstrapProspectiveWorkspace? PlannedWorkspace);
+
+[JsonConverter(typeof(JsonStringEnumConverter<BootstrapDeclarativeActionKind>))]
+public enum BootstrapDeclarativeActionKind
+{
+    [JsonStringEnumMemberName("create")] Create,
+    [JsonStringEnumMemberName("update")] Update,
+    [JsonStringEnumMemberName("retain")] Retain,
+    [JsonStringEnumMemberName("createWorkspace")] CreateWorkspace,
+    [JsonStringEnumMemberName("discover")] Discover,
+    [JsonStringEnumMemberName("enroll")] Enroll
+}
+
+public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarativeActionKind Kind,
+    ResourceAddress? Resource, ResourceScopeRef? Owner, BootstrapCompositionRootEvidence? Manifest,
+    BootstrapCompositionDependencyRevision? ExpectedRevision, ResourceGovernance? ExpectedGovernance,
+    IReadOnlyList<string> DependsOn, IReadOnlyList<string> Reasons, bool Deferred = false);
+
+public sealed record BootstrapDeclarativePlanIssue(string Code, string? ActionId = null, bool BlocksApproval = true);
+
+public sealed record BootstrapDeclarativePlan(string Format, string Fingerprint, Guid ActorPrincipalId,
+    BootstrapDeclarativeSelectionMode Mode, BootstrapDeclarativePlanTarget Target, string? Variant, int MaximumEffects,
+    IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapDeclarativePlanAction> Actions,
+    IReadOnlyList<BootstrapDeclarativePlanIssue> Issues)
+{
+    public bool CanApprove => Issues.All(issue => !issue.BlocksApproval);
+}
