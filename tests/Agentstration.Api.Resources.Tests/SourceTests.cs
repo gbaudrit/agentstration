@@ -246,7 +246,7 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public async Task RejectedUnitManifestPublicationsLeaveOnlyThePublishedSourceArchiveAsync()
+    public async Task UnitManifestReplayPreservesThePublishedArchiveAndRejectsChangedPinsAsync()
     {
         var directory = Directory.CreateTempSubdirectory("agentstration-source-publication-");
         try
@@ -257,7 +257,9 @@ public sealed class SourceTests
             const string catalogPath = "catalogs/resources.yaml";
             const string manifestPath = "catalogs/definitions/caption.json";
             var (index, manifest) = UnitManifestPublication("initial");
-            var originalArchive = CatalogArchive((catalogPath, index), (manifestPath, manifest));
+            var originalTimestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            (string Path, string Content)[] archiveEntries = [(catalogPath, index), (manifestPath, manifest)];
+            var originalArchive = CatalogArchive(archiveEntries, symbolicLink: false, lastWriteTime: originalTimestamp);
             fixture.Materializer.Content = originalArchive;
             var originalRevision = fixture.Materializer.Revision;
             var imported = await fixture.Service.ImportYamlAsync(
@@ -285,15 +287,30 @@ public sealed class SourceTests
             Assert.AreNotEqual(first.Snapshot.Uid, next.Snapshot.Uid);
 
             fixture.Materializer.Revision = originalRevision;
-            fixture.Materializer.Content = CatalogArchive(
-                (catalogPath, index), (manifestPath, manifest), ("unreferenced/file.txt", "a different archive"));
-            var existingRevisionError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => RefreshAsync());
-            Assert.AreEqual("source_revision_conflict", existingRevisionError.Code);
-            CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
+            foreach (var conflictingIndex in new[]
+            {
+                index + "\n# Revised index metadata",
+                index.Replace("name: unit-resources", "name: renamed-resources", StringComparison.Ordinal)
+            })
+            {
+                fixture.Materializer.Content = CatalogArchive((catalogPath, conflictingIndex), (manifestPath, manifest));
+                var existingRevisionError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => RefreshAsync());
+                Assert.AreEqual("source_revision_conflict", existingRevisionError.Code);
+                CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
 
-            var observed = await fixture.Snapshots.GetObservedAsync(
-                ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default);
-            Assert.AreEqual(next.Snapshot.Uid, observed?.Definition.CurrentSnapshotUid);
+                var observed = await fixture.Snapshots.GetObservedAsync(
+                    ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default);
+                Assert.AreEqual(next.Snapshot.Uid, observed?.Definition.CurrentSnapshotUid);
+            }
+
+            var repacked = CatalogArchive(archiveEntries, symbolicLink: false, lastWriteTime: originalTimestamp.AddDays(1));
+            Assert.AreNotEqual(first.Snapshot.Definition.Artifact.Sha256, Digest(repacked));
+            fixture.Materializer.Content = repacked;
+            var replayed = await RefreshAsync();
+            Assert.AreEqual(first.Snapshot.Uid, replayed.Snapshot.Uid);
+            Assert.AreEqual(first.Snapshot.Definition.Artifact.Sha256, replayed.Snapshot.Definition.Artifact.Sha256);
+            Assert.AreEqual(first.Snapshot.Uid, replayed.Observed.Definition.CurrentSnapshotUid);
+            CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
             Assert.HasCount(2, await fixture.Snapshots.ListAsync(
                 ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default));
         }
@@ -1591,7 +1608,8 @@ public sealed class SourceTests
         return CatalogArchive(("pack.yaml", manifest), ("resources/welcome.yaml", resource));
     }
 
-    private static byte[] CatalogArchive((string Path, string Content)[] entries, bool symbolicLink)
+    private static byte[] CatalogArchive(
+        (string Path, string Content)[] entries, bool symbolicLink, DateTimeOffset? lastWriteTime = null)
     {
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
@@ -1600,6 +1618,7 @@ public sealed class SourceTests
             {
                 var entry = archive.CreateEntry(item.Path);
                 if (symbolicLink) entry.ExternalAttributes = unchecked((int)0xA0000000);
+                if (lastWriteTime is { } timestamp) entry.LastWriteTime = timestamp;
                 using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
                 writer.Write(item.Content);
             }

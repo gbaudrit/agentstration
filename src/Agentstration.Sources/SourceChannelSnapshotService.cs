@@ -295,8 +295,9 @@ public sealed class SourceChannelSnapshotService(
                 }
             }
             if (verifiedManifests is not null
-                && !string.Equals(snapshot.Definition.Artifact.Sha256, materialized.Integrity.Digest, StringComparison.OrdinalIgnoreCase))
-                throw Invalid("source_revision_conflict", "This immutable Source revision is already backed by a different archive.");
+                && (snapshot.Definition.ResourceManifestCatalogs is not { } publishedManifests
+                    || !publishedManifests.Select(index => index.Pin).SequenceEqual(verifiedManifests.Select(index => index.Pin))))
+                throw Invalid("source_revision_conflict", "This immutable Source revision already records different resource manifest catalog pins.");
 
             var saved = await SaveObservedAsync(scopeRef, source, versionUid, channel.Name, observed, now,
                 SourceChannelRefreshOutcome.Created, snapshot.Uid, resolved.Revision, provider.Value, trigger, null, null, cancellationToken);
