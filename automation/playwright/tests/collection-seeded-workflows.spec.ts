@@ -91,6 +91,17 @@ test('Workplace populated entry, conversation, task, activity and notifications 
       if (theme === 'light') await pages.workplace.assertLightConversationCard(conversation.conversationId);
       await pages.workplace.showTasks();
       await pages.workplace.assertTaskCopyRecovery(taskId, locale, theme);
+      if (theme === 'light') {
+        await pages.workplace.openDashboard(product.workplaceUrl, workspace);
+        await pages.workplace.assertLightHomeEntry();
+        await page.setViewportSize({ width: 621, height: 844 });
+        await pages.workplace.assertHomeFits();
+        await page.setViewportSize({ width, height: 844 });
+        await pages.workplace.openConversation(product.workplaceUrl, workspace, conversation.conversationId);
+        await pages.workplace.assertLightConversationProgress();
+        await pages.workplace.openTask(product.workplaceUrl, workspace.workspaceName, taskId);
+        await pages.workplace.assertLightTaskDetails();
+      }
     }
   } finally {
     await page.setViewportSize(viewport);

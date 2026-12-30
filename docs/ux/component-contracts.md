@@ -34,6 +34,8 @@ Workplace notification identifiers use a single line with an ellipsis when space
 
 ## Light and dark themes
 
+Workplace keeps the selected theme at the 620 px mobile breakpoint. The Home entry, conversation header, inline task, activity labels and task details must retain at least 4.5:1 contrast for normal text against their actual backgrounds. Test both sides of the breakpoint. The fixed mobile navigation keeps its own treatment.
+
 Light and Dark are the first two shipped themes. The existing Light/Dark/System preference chooses one; System resolves the operating-system preference and is not a third palette. The shell exposes the resolved theme through `data-theme="light|dark"` and its existing theme class. Future brand themes can define corresponding palettes without changing component behavior or adding a parallel preference store.
 
 Override semantic variables on the shell after the base styles. Shared components resolve surface/text/border colors, `--form-focus-color`, `--form-error-color`, `--form-gap`, `--form-section-gap`, `--form-radius`, `--form-action-size` and `--collection-gap` from the active shell. Existing `--field-*`, `--space-*` and `--radius-*` tokens remain supported. Avoid fixed palette values in new component rules.
