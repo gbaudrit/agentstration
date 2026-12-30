@@ -317,6 +317,34 @@ public sealed partial class DataSourceDatasetEditorTests
     }
 
     [TestMethod]
+    public async Task ContentPickerLocksDuringTheReadAndDoesNotReopenContentAfterNavigation()
+    {
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new DatasetHandler { Existing = true, WithHistory = true, PendingContent = pending.Task };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        DataSourceScreenTestSupport.Configure(context);
+        var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
+        rendered.WaitForElement("[data-resource-section=content]");
+        DataSourceScreenTestSupport.Select(rendered, "content");
+        const string picker = ".dataset-content-picker select";
+        Assert.AreEqual("true", rendered.WaitForElement(picker).GetAttribute("data-preserve-preview-focus"));
+        var change = rendered.Find(picker).ChangeAsync(handler.Acquisitions[0].Uid.ToString());
+        try
+        {
+            rendered.WaitForAssertion(() => Assert.IsTrue(rendered.Find(picker).HasAttribute("disabled")));
+            DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        }
+        finally { pending.SetResult(); }
+        await change;
+        Assert.AreEqual("page", rendered.Find("[data-resource-section=acquisitions]").GetAttribute("aria-current"));
+        DataSourceScreenTestSupport.Select(rendered, "content");
+        Assert.IsFalse(rendered.Find(picker).HasAttribute("disabled"));
+        Assert.Contains("acq-0", rendered.Find("[data-testid=dataset-content]").TextContent);
+        Assert.AreEqual(1, handler.ContentReads);
+    }
+
+    [TestMethod]
     public async Task OverviewOrdersAndLimitsHistoryAndReadingAnAcquisitionOpensTheContentTab()
     {
         using var handler = new DatasetHandler { Existing = true, WithHistory = true };
@@ -636,6 +664,7 @@ public sealed partial class DataSourceDatasetEditorTests
         public string? HistoryErrorCode { get; set; }
         public int ArtifactCount { get; set; }
         public int ContentReads { get; private set; }
+        public Task? PendingContent { get; init; }
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions => Enumerable.Range(0, 4).Select(index => new DataSourceAcquisitionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -812,6 +841,7 @@ public sealed partial class DataSourceDatasetEditorTests
             else if (path.StartsWith("/api/datasourceacquisitions/", StringComparison.Ordinal) && path.EndsWith("/content", StringComparison.Ordinal))
             {
                 ContentReads++;
+                if (PendingContent is not null) await PendingContent.WaitAsync(cancellationToken);
                 var acquisition = Acquisitions.Single(item => path.Contains($"/{item.Name}/", StringComparison.Ordinal));
                 body = new StorageObjectContent(acquisition.Content!, 0, Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{{\"name\":\"{acquisition.Name}\"}}")), true);
             }
