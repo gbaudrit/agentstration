@@ -13,15 +13,44 @@ internal sealed class BootstrapAepCompositionReader(AepDeclarativeCatalogueReade
         return new(await catalogue.GetAsync(pin.Reference, pin.IndexDigest, cancellationToken));
     }
 
-    internal async Task<(LoadedBootstrapProfile Native, BootstrapAepProfileEvidence Evidence)> ReadProfileAsync(
+    internal async Task<(LoadedBootstrapProfile Native, BootstrapAepProfileEvidence Evidence, string? ManifestIndexDigest)> ReadProfileAsync(
         BootstrapAepProfilePin pin, ResourceScopeRef target, long remainingBytes, CancellationToken cancellationToken)
     {
-        var (publication, native) = await catalogues.ReadProfileSnapshotAsync(Select(pin.Catalogue, target),
+        var (publication, native, indexDigest) = await catalogues.ReadProfileSnapshotAsync(Select(pin.Catalogue, target),
             new(pin.Name, pin.Version, pin.Locale, pin.Digest), remainingBytes, cancellationToken);
         var files = publication.Pin.Files.OrderBy(file => file.Path, StringComparer.Ordinal)
             .Select(file => new BootstrapAepFileEvidence(file.Path, file.Length, file.Digest)).ToArray();
-        return (native, new(pin, files));
+        return (native, new(pin, files), indexDigest);
     }
+
+    internal static IReadOnlyList<BootstrapProfileUnitRoot> ResolveProfileUnitRoots(
+        IReadOnlyList<BootstrapProfileUnitRoot> declared, BootstrapAepCataloguePin release, string? indexDigest,
+        IReadOnlyList<BootstrapCatalogUnitPin> explicitUnits)
+    {
+        var roots = new List<BootstrapProfileUnitRoot>(declared.Count);
+        foreach (var root in declared)
+        {
+            if (root?.Pin is not { Reference.Catalog: { } catalogue } unit)
+                throw new DeclarativeBootstrapException("An AEP profile unit root requires an exact catalogue reference.");
+            var logical = WithoutOrigin(unit);
+            if (unit == logical && indexDigest is not null && unit.IndexDigest == indexDigest
+                && catalogue.Provider == $"aep.{release.Installation.ExtensionId}")
+            {
+                roots.Add(root with { Pin = unit with { Aep = release } });
+                continue;
+            }
+            var supplied = explicitUnits.Where(candidate => candidate is not null
+                    && (unit == logical ? WithoutOrigin(candidate) == logical : candidate == unit))
+                .Distinct().Take(2).ToArray();
+            if (supplied is not [var exact])
+                throw new DeclarativeBootstrapException("An AEP profile unit outside its verified release requires one explicit matching composition unit.");
+            roots.Add(root with { Pin = exact });
+        }
+        return roots.AsReadOnly();
+    }
+
+    private static BootstrapCatalogUnitPin WithoutOrigin(BootstrapCatalogUnitPin unit) =>
+        unit with { LocalInstallationUid = null, Source = null, Aep = null };
 
     internal static bool IsValid(BootstrapAepProfilePin pin) =>
         IsValid(pin.Catalogue) && Bounded(pin.Name, 128) && Bounded(pin.Version, 128) && Bounded(pin.Locale, 128)

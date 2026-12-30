@@ -43,7 +43,7 @@ public sealed class AepDeclarativeCatalogueReader(
         CancellationToken cancellationToken) =>
         (await ReadProfileSnapshotAsync(selection, profile, AepDeclarativeCatalogueProtocol.MaximumPublicationBytes, cancellationToken)).Publication;
 
-    internal Task<(AepCatalogueProfile Publication, LoadedBootstrapProfile Native)> ReadProfileSnapshotAsync(
+    internal Task<(AepCatalogueProfile Publication, LoadedBootstrapProfile Native, string? ManifestIndexDigest)> ReadProfileSnapshotAsync(
         AepCatalogueSelection selection, AepCatalogueProfileIdentity profile, long remainingBytes,
         CancellationToken cancellationToken) => ReadSelectionAsync(selection, async (client, catalogue, token) =>
         {
@@ -64,7 +64,7 @@ public sealed class AepDeclarativeCatalogueReader(
             if (loaded.Summary.Version != pin.Version)
                 throw Failure("aep_profile_version_mismatch", "The native Bootstrap descriptor has a different profile version.");
             return (new AepCatalogueProfile(selection, pin, loaded.Summary,
-                loaded.Resources.Select(value => value.Resource).ToArray(), files.AsReadOnly()), loaded);
+                loaded.Resources.Select(value => value.Resource).ToArray(), files.AsReadOnly()), loaded, catalogue.ManifestIndex?.Digest);
         }, cancellationToken);
 
     private Task<T> ReadSelectionAsync<T>(AepCatalogueSelection selection,

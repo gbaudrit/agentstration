@@ -93,7 +93,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
     [TestMethod]
     public async Task PreviewComposesVerifiedAepProfilesAndUnitsWithLocalAndSourceProfiles()
     {
-        using var fixture = new Fixture(profileWithForeignReference: false);
+        using var fixture = new Fixture(ProfileUnit.None);
         using var composition = new CompositionFixture(fixture);
         var (unit, profile) = await VerifiedPinsAsync(fixture);
         var local = await composition.AddProfileAsync("local-profile", "local-entry");
@@ -125,9 +125,67 @@ public sealed class AepDeclarativeCatalogueReaderTests
     }
 
     [TestMethod]
+    public async Task ProfileSelectsItsOwnReleaseUnitByLogicalPinWithoutEmbeddingTheReleaseDigest()
+    {
+        using var fixture = new Fixture(ProfileUnit.SameRelease);
+        using var composition = new CompositionFixture(fixture);
+        var (unit, profile) = await VerifiedPinsAsync(fixture);
+
+        var preview = await composition.Service.PreviewAsync(Select([profile], []), default);
+
+        CollectionAssert.AreEqual(new[] { "profile-entry", "unit" }, preview.Resources.Select(item => item.Name).ToArray());
+        var authored = preview.Profiles.Single().UnitRoots!.Single().Pin;
+        Assert.AreEqual(unit with { Aep = null }, authored);
+        var evidence = preview.Composition!;
+        Assert.AreEqual(unit, evidence.Profiles.Single().UnitRoots.Single().Pin);
+        Assert.AreEqual(unit, evidence.Roots[^1].Catalog);
+        Assert.AreEqual("unit.json", evidence.Roots[^1].ManifestPath);
+        Assert.AreEqual(0, composition.Handler.Applications);
+    }
+
+    [TestMethod]
+    public async Task SameReleaseProfileUnitMustMatchTheNativeCatalogueName()
+    {
+        using var fixture = new Fixture(ProfileUnit.WrongCatalogue);
+        using var composition = new CompositionFixture(fixture);
+        var (_, profile) = await VerifiedPinsAsync(fixture);
+        var requests = fixture.Transport.ContentRequests;
+
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => composition.Service.PreviewAsync(Select([profile], []), default));
+
+        Assert.AreEqual(requests + 3, fixture.Transport.ContentRequests);
+        Assert.AreEqual(0, composition.Handler.Applications);
+    }
+
+    [TestMethod]
+    public async Task AForeignProfileUnitRequiresOneExplicitExactConcretePin()
+    {
+        using var fixture = new Fixture();
+        using var composition = new CompositionFixture(fixture);
+        var (_, profile) = await VerifiedPinsAsync(fixture);
+
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => composition.Service.PreviewAsync(Select([profile], []), default));
+
+        var owner = profile.Aep!.Catalogue;
+        var authored = new BootstrapCatalogUnitPin(new(new("aep.extension.other", "foreign"), new(Kind, ResourceNamespace.Default,
+            "independent", "1.0.0")), owner.Digest, owner.Digest, owner.Digest);
+        var selected = authored with
+        {
+            Aep = owner with { Installation = owner.Installation with { ExtensionId = "extension.other" } }
+        };
+        var roots = BootstrapAepCompositionReader.ResolveProfileUnitRoots([new(authored)], owner, owner.Digest, [selected]);
+        Assert.AreEqual(selected, roots.Single().Pin);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapAepCompositionReader.ResolveProfileUnitRoots(
+            [new(authored)], owner, owner.Digest, [selected with { ContentDigest = new string('a', 71) }]));
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapAepCompositionReader.ResolveProfileUnitRoots(
+            [new(authored)], owner, owner.Digest, [selected, selected with { Aep = selected.Aep! with { Version = "8.0.0" } }]));
+        Assert.AreEqual(0, composition.Handler.Applications);
+    }
+
+    [TestMethod]
     public async Task MixedOriginSelectorsAndAepRegistrationAreRejectedBeforeAnyProviderRead()
     {
-        using var fixture = new Fixture(profileWithForeignReference: false);
+        using var fixture = new Fixture(ProfileUnit.None);
         using var composition = new CompositionFixture(fixture);
         var (unit, profile) = await VerifiedPinsAsync(fixture);
         var requests = fixture.Transport.Requests;
@@ -150,7 +208,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
     [TestMethod]
     public async Task AnAepProfileOverTheRemainingBudgetNeverFetchesFiles()
     {
-        using var fixture = new Fixture(profileWithForeignReference: false);
+        using var fixture = new Fixture(ProfileUnit.None);
         var (_, profile) = await VerifiedPinsAsync(fixture);
         var requests = fixture.Transport.ContentRequests;
 
@@ -263,6 +321,8 @@ public sealed class AepDeclarativeCatalogueReaderTests
         }
     }
 
+    private enum ProfileUnit { None, SameRelease, WrongCatalogue, Foreign }
+
     private sealed class Fixture : IDisposable
     {
         private static readonly Guid RegistrationUid = Guid.Parse("07546627-164a-43e4-8aba-4a675704bfdc");
@@ -272,9 +332,9 @@ public sealed class AepDeclarativeCatalogueReaderTests
         public AepDeclarativeCatalogueReader Reader { get; }
         public string RegistrationRevision { get; set; } = "registration";
 
-        public Fixture(bool profileWithForeignReference = true)
+        public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign)
         {
-            Transport = new(profileWithForeignReference);
+            Transport = new(profileUnit);
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
             var registration = new ExtensionRegistrationResource
             {
@@ -325,7 +385,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
             Authorize<AepCatalogueOverview?>(scopes);
             Authorize<ResourceManifestCatalogIndex>(scopes);
             Authorize<CatalogResourceManifest>(scopes);
-            Authorize<(AepCatalogueProfile, LoadedBootstrapProfile)>(scopes);
+            Authorize<(AepCatalogueProfile, LoadedBootstrapProfile, string?)>(scopes);
             var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
             factory.Setup(value => value.CreateClient(AepDeclarativeCatalogueReader.HttpClientName)).Returns(() => new HttpClient(Transport, false));
             var secrets = new Mock<ISecretResolver>(MockBehavior.Strict);
@@ -351,7 +411,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
         public int Requests { get; private set; }
         public int ContentRequests { get; private set; }
 
-        public CatalogueTransport(bool profileWithForeignReference)
+        public CatalogueTransport(ProfileUnit profileUnit)
         {
             var unit = JsonSerializer.SerializeToElement(new
             {
@@ -378,10 +438,16 @@ public sealed class AepDeclarativeCatalogueReaderTests
             var indexPin = Add("catalog.json", index);
             var unitPin = Add("unit.json", raw);
             var profileRoot = "profiles/choice/2.0.0/neutral";
-            BootstrapProfileUnitRoot[] unitRoots = profileWithForeignReference
-                ? [new(new(new(new("aep.extension.other", "foreign"), new(Kind, ResourceNamespace.Default, "independent", "1.0.0")),
-                    indexPin.Digest, unitPin.Digest, ResourceManifestCatalogReader.CanonicalDigest(unit)))]
-                : [];
+            var canonical = ResourceManifestCatalogReader.CanonicalDigest(unit);
+            var catalogueName = profileUnit == ProfileUnit.WrongCatalogue ? "outside" : "units";
+            BootstrapProfileUnitRoot[] unitRoots = profileUnit switch
+            {
+                ProfileUnit.SameRelease or ProfileUnit.WrongCatalogue => [new(new(new(new($"aep.{ExtensionId}", catalogueName), new(Kind, ResourceNamespace.Default, "unit", "1.0.0")),
+                    indexPin.Digest, unitPin.Digest, canonical))],
+                ProfileUnit.Foreign => [new(new(new(new("aep.extension.other", "foreign"), new(Kind, ResourceNamespace.Default, "independent", "1.0.0")),
+                    indexPin.Digest, unitPin.Digest, canonical))],
+                _ => []
+            };
             var descriptor = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 ApiVersion = ResourceApiVersions.CoreV1,

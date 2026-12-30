@@ -106,6 +106,7 @@ public sealed class BootstrapCompositionLoader
             LoadedBootstrapProfile profile;
             BootstrapSourceProvenance? origin = null;
             BootstrapAepProfileEvidence? aep = null;
+            string? aepIndexDigest = null;
             if (pin.Source is { } source)
             {
                 var loaded = await loadSource(source, MaximumExpandedBytes - length, cancellationToken);
@@ -117,7 +118,7 @@ public sealed class BootstrapCompositionLoader
                 profile = await (loadPack ?? throw Invalid("Pack profile selection is unavailable."))(
                     pack, target, MaximumExpandedBytes - length, cancellationToken);
             else if (pin.Aep is { } aepProfile)
-                (profile, aep) = await (aepReader ?? throw Invalid("AEP profile selection is unavailable."))
+                (profile, aep, aepIndexDigest) = await (aepReader ?? throw Invalid("AEP profile selection is unavailable."))
                     .ReadProfileAsync(aepProfile, target, MaximumExpandedBytes - length, cancellationToken);
             else
                 profile = await catalog.LoadPinnedAsync(pin.LocalProfile!, MaximumExpandedBytes - length, cancellationToken);
@@ -130,6 +131,8 @@ public sealed class BootstrapCompositionLoader
                 + (profile.Summary.Infrastructure?.Variants.Sum(choice => choice.UnitRoots?.Count ?? 0) ?? 0);
             length += profile.ByteCount;
             CheckBudget(declared, length);
+            if (aep is not null)
+                unitRoots = BootstrapAepCompositionReader.ResolveProfileUnitRoots(unitRoots, aep.Pin.Catalogue, aepIndexDigest, composition.UnitRoots);
             var packIntent = pin.Pack is null ? (BootstrapPackDistributionIntent?)null : BootstrapPackDistributionIntent.PackDeployment;
             var revisionDigest = aep is not null
                 ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Aep = aep })
