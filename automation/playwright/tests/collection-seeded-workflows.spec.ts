@@ -72,6 +72,7 @@ test('Workplace populated entry, conversation, task, activity and notifications 
       await page.setViewportSize({ width, height: 844 });
       await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
       await expect(pages.workplace.shell).toHaveClass(new RegExp('theme-' + theme));
+      if (theme === 'light') await pages.workplace.assertLightConversationCard(conversation.conversationId);
       await pages.workplace.showTasks();
       await pages.workplace.assertTaskCopyRecovery(taskId, locale, theme);
     }

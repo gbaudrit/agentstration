@@ -110,9 +110,42 @@ export class WorkplacePage {
   }
 
   public async waitForConversation(conversationId: string): Promise<void> {
-    await this.page.locator(
+    await this.conversationLink(conversationId).waitFor({ state: 'visible' });
+  }
+
+  private conversationLink(conversationId: string): Locator {
+    return this.page.locator(
       `[data-testid="${TestIds.workplace.conversationCard}"][data-conversation-id="${attributeValue(conversationId)}"]`,
-    ).waitFor({ state: 'visible' });
+    );
+  }
+
+  public async assertLightConversationCard(conversationId: string): Promise<void> {
+    const card = this.page.locator('.conversation-list-card').filter({ has: this.conversationLink(conversationId) });
+    await this.assertLightCardContrast(card, ['.resource-name-link', '.copyable-value code', 'small']);
+  }
+
+  private async assertLightCardContrast(card: Locator, selectors: string[]): Promise<void> {
+    await expect(card).toHaveCSS('background-image', 'none');
+    const contrast = await card.evaluate((element, targets) => {
+      // The light card has a solid surface. Use the actual computed sRGB colors.
+      function luminance(color: string): number {
+        const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+        if (!rgb) throw new Error('Expected an opaque sRGB color, received ' + color);
+        const [r, g, b] = rgb.slice(1).map(channel => {
+          const value = Number(channel) / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const surface = luminance(getComputedStyle(element).backgroundColor);
+      return targets.map(selector => {
+        const text = luminance(getComputedStyle(element.querySelector(selector)!).color);
+        return { selector, ratio: (Math.max(surface, text) + 0.05) / (Math.min(surface, text) + 0.05) };
+      });
+    }, selectors);
+    for (const { selector, ratio } of contrast) {
+      expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
+    }
   }
 
   private taskLink(taskId: string): Locator {
@@ -163,25 +196,7 @@ export class WorkplacePage {
       await copy.press('Enter');
       await expect(feedback).toHaveText(text.denied);
       if (theme === 'light') {
-        await expect(card).toHaveCSS('background-image', 'none');
-        const contrast = await card.evaluate(element => {
-          // The light card has a solid surface. Use the actual computed sRGB colors.
-          function luminance(color: string): number {
-            const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
-            if (!rgb) throw new Error('Expected an opaque sRGB color, received ' + color);
-            const [r, g, b] = rgb.slice(1).map(channel => {
-              const value = Number(channel) / 255;
-              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-            });
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          }
-          const surface = luminance(getComputedStyle(element).backgroundColor);
-          const ratio = (selector: string) =>
-            (surface + 0.05) / (luminance(getComputedStyle(element.querySelector(selector)!).color) + 0.05);
-          return { identifier: ratio('.copyable-value code'), feedback: ratio('.copy-feedback') };
-        });
-        expect(contrast.identifier).toBeGreaterThanOrEqual(4.5);
-        expect(contrast.feedback).toBeGreaterThanOrEqual(4.5);
+        await this.assertLightCardContrast(card, ['.copyable-value code', '.copy-feedback']);
       }
       await expect(code).toBeVisible();
       await this.assertTaskCardsFit();
