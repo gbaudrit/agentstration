@@ -242,7 +242,10 @@ export class GovernedKnowledgePage {
     await this.openTools(consoleUrl, unavailable, scope);
     const exposure = this.page.getByTestId(TestIds.governedKnowledge.exposure);
     await expect(exposure.getByRole('button', { name: text.publishExposure, exact: true })).toBeDisabled();
-    await expect(exposure.locator('.inline-warning').filter({ hasText: text.notReadyHelp })).toBeVisible();
+    const disabled = exposure.getByTestId('knowledge-proposal-issue').filter({ hasText: 'knowledge_projection_source_disabled' });
+    await expect(disabled).toBeVisible();
+    await expect(disabled).toContainText(text.projectionDisabled);
+    await expect(disabled.locator('code')).toHaveText('knowledge_projection_source_disabled');
     const rejected = await this.post(consoleUrl, `/api/projections/${unavailable}/tool-exposure`, scope, { version: '1.0.0' }, 422);
     expect((await rejected.json() as { type: string }).type).toContain('knowledge_source_not_ready');
 
