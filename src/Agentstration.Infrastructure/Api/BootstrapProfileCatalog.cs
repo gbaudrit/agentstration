@@ -341,7 +341,8 @@ public sealed class BootstrapProfileCatalog(
                         item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.TryGetProperty("name", out var name) ? name.GetString() : null)).ToArray()
             },
             profilePath,
-            resources) { ByteCount = byteCount };
+            resources)
+        { ByteCount = byteCount };
     }
 
     internal static bool IsVersion(string value)

@@ -101,7 +101,12 @@ public sealed class BootstrapCompositionLoader
             CheckBudget(declared, length);
             var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest, Digest(new
             {
-                composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Source = origin
+                composition.Format,
+                profile.Summary.Scope,
+                profile.Summary.Name,
+                pin.Version,
+                pin.Digest,
+                Source = origin
             }), origin, unitRoots);
             profiles.Add(profile with { CompositionRevision = revision });
         }
@@ -175,7 +180,8 @@ public sealed class BootstrapCompositionLoader
         var digest = Digest(new { composition.Format, Target = target, Profiles = revisions, Roots = roots });
         if (direct.Count > 0)
             profiles.Add(new(new(DirectRootLabel, "Unit roots", null, composition.Scope, 0, direct.Count, digest, []),
-                string.Empty, direct.AsReadOnly()) { UnitOnly = true });
+                string.Empty, direct.AsReadOnly())
+            { UnitOnly = true });
         return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())
         {
             CompositionScope = composition.Scope,

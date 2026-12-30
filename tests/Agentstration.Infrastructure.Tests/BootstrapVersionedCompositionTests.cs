@@ -214,7 +214,9 @@ public sealed class BootstrapVersionedCompositionTests
             var directory = Directory.CreateDirectory(Path.Combine(source ? this.source : local, name));
             File.WriteAllText(Path.Combine(directory.FullName, "profile.yaml"), ResourceManifestSerializer.ToYaml(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = "BootstrapProfile", Metadata = new { Name = name },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = "BootstrapProfile",
+                Metadata = new { Name = name },
                 Definition = new { Version = "1.0.0", UnitRoots = unitRoots }
             }));
             if (inline.Count > 0) File.WriteAllText(Path.Combine(directory.FullName, "10.yaml"), string.Join("\n---\n", inline.Select(Inline)));
@@ -223,7 +225,9 @@ public sealed class BootstrapVersionedCompositionTests
 
         public static string Inline(string name) => ResourceManifestSerializer.ToYaml(new
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind, Metadata = new { Name = name },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind,
+            Metadata = new { Name = name },
             Definition = new { Label = name }
         });
 
@@ -237,7 +241,9 @@ public sealed class BootstrapVersionedCompositionTests
         {
             var document = JsonSerializer.SerializeToElement(new
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind, Metadata = new { Name = "shared" },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind,
+                Metadata = new { Name = "shared" },
                 Bindings = new[] { new ResourceManifestBindingSlot
                 {
                     Name = "label", Kind = ResourceManifestBindingKind.Text, Default = new(JsonSerializer.SerializeToElement("immutable"))
@@ -255,7 +261,10 @@ public sealed class BootstrapVersionedCompositionTests
                     : null);
             units.Add(pin, new(manifests.ReadManifest(new(reference.Catalog, index), new()
             {
-                Identity = reference.Manifest, Path = "shared.json", ContentDigest = pin.ContentDigest, CanonicalDigest = pin.CanonicalDigest
+                Identity = reference.Manifest,
+                Path = "shared.json",
+                ContentDigest = pin.ContentDigest,
+                CanonicalDigest = pin.CanonicalDigest
             }, raw), source
                 ? new(SourceUid, SourceVersion, "3.0.0", "stable", Snapshot, SnapshotDigest, SourceCatalogKinds.ResourceManifest, "units", "units/catalog.yaml")
                 : null));
