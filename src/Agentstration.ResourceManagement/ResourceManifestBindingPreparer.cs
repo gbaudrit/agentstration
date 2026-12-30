@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
@@ -12,8 +13,19 @@ public interface IResourceManifestBindingReferenceResolver
         ScopedResourceAddress consumer, ResourceManifestBindingReference reference, CancellationToken cancellationToken);
 }
 
+/// <summary>Authorizes the use of an exact declaration already verified for a proposed target.</summary>
+public interface IResourceManifestBindingDeclarationResolver
+{
+    Task<bool> IsDeclaredAsync(ScopedResourceAddress consumer, ResourceManifestBindingReference reference,
+        CancellationToken cancellationToken);
+}
+
 public sealed record ResourceManifestBindingEvidence(string Name, ResourceManifestBindingKind Kind,
-    JsonElement? Literal = null, ResourceIdentitySnapshot? Native = null);
+    JsonElement? Literal = null, ResourceIdentitySnapshot? Native = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceManifestBindingReference? DeclaredReference { get; init; }
+}
 
 public sealed record PreparedResourceManifestBindings(
     BootstrapResourceDocument Document, ScopedResourceAddress Target,
@@ -26,10 +38,26 @@ public sealed class ResourceManifestBindingPreparer(
     private const string EvidenceFormat = "agentstration-manifest-bindings-v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<PreparedResourceManifestBindings> PrepareAsync(
+    public Task<PreparedResourceManifestBindings> PrepareAsync(
         CatalogResourceManifest manifest, ResourceScopeRef target,
         IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
-        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections, CancellationToken cancellationToken = default)
+        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections, CancellationToken cancellationToken = default) =>
+        PrepareAsync(manifest, target, profileOverrides, operatorSelections, declarations: null, cancellationToken);
+
+    /// <summary>Allows a verified logical dependency in graph preparation while keeping its native identity unresolved.</summary>
+    public Task<PreparedResourceManifestBindings> PrepareForGraphAsync(CatalogResourceManifest manifest, ResourceScopeRef target,
+        IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
+        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections,
+        IResourceManifestBindingDeclarationResolver declarations, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(declarations);
+        return PrepareAsync(manifest, target, profileOverrides, operatorSelections, declarations, cancellationToken);
+    }
+
+    private async Task<PreparedResourceManifestBindings> PrepareAsync(CatalogResourceManifest manifest, ResourceScopeRef target,
+        IReadOnlyList<ResourceManifestBindingSelection>? profileOverrides,
+        IReadOnlyList<ResourceManifestBindingSelection>? operatorSelections,
+        IResourceManifestBindingDeclarationResolver? declarations, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (target == default)
@@ -57,10 +85,10 @@ public sealed class ResourceManifestBindingPreparer(
             cancellationToken.ThrowIfCancellationRequested();
             if (value?.Reference is { } reference)
             {
-                var native = await ResolveReferenceAsync(consumer, slot, reference, cancellationToken);
+                var native = await ResolveReferenceAsync(consumer, slot, reference, declarations, cancellationToken);
                 foreach (var use in bindingsBySlot[slot.Name])
                     replacements.Add(use.Path, NativeReference(resource.Kind, use, reference));
-                evidence.Add(new(slot.Name, slot.Kind, Native: native));
+                evidence.Add(new(slot.Name, slot.Kind, Native: native) { DeclaredReference = native is null ? reference : null });
             }
             else
             {
@@ -100,11 +128,14 @@ public sealed class ResourceManifestBindingPreparer(
         return values;
     }
 
-    private async Task<ResourceIdentitySnapshot> ResolveReferenceAsync(
+    private async Task<ResourceIdentitySnapshot?> ResolveReferenceAsync(
         ScopedResourceAddress consumer, ResourceManifestBindingSlot slot, ResourceManifestBindingReference reference,
-        CancellationToken cancellationToken)
+        IResourceManifestBindingDeclarationResolver? declarations, CancellationToken cancellationToken)
     {
         var native = references is null ? null : await references.ResolveAsync(consumer, reference, cancellationToken);
+        if (native is null && declarations is not null && reference.ScopeRef == consumer.ScopeRef
+            && await declarations.IsDeclaredAsync(consumer, reference, cancellationToken))
+            return null;
         if (native is null || native.Uid == Guid.Empty || native.Generation < 1 || string.IsNullOrWhiteSpace(native.ETag)
             || native.ScopeRef != reference.ScopeRef || native.Namespace != reference.Namespace
             || native.Kind != reference.Kind || native.Name != reference.Name

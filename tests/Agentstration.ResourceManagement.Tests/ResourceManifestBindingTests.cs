@@ -208,6 +208,33 @@ public sealed class ResourceManifestBindingTests
         Assert.AreEqual(0, fixture.Validator.FullValidations);
     }
 
+    [TestMethod]
+    public async Task LogicalGraphBindingRetainsItsAddressWithoutInventingNativeEvidence()
+    {
+        var fixture = new Fixture { StorageNotInstalled = true };
+        var unit = fixture.Read(Template);
+        var declarations = new VerifiedDeclaration();
+        ResourceManifestBindingSelection[] selections = [Ref("storage", Store), Ref("secret", Secret)];
+
+        var planned = await fixture.Preparer.PrepareForGraphAsync(unit, Target, null, selections, declarations);
+        var storage = planned.Bindings.Single(binding => binding.Name == "storage");
+        Assert.AreEqual(Store, storage.DeclaredReference);
+        Assert.IsNull(storage.Native);
+        Assert.IsNull(storage.Literal);
+        Assert.AreEqual(Store.Name, planned.Document.Definition.GetProperty("connections")[0].GetProperty("storage").GetProperty("name").GetString());
+        Assert.IsNull(planned.Bindings.Single(binding => binding.Name == "secret").DeclaredReference);
+        await Assert.ThrowsExactlyAsync<ResourceValidationException>(() => fixture.Preparer.PrepareAsync(unit, Target, null, selections));
+
+        var crossScope = Store with { ScopeRef = OtherWorkspace };
+        await Assert.ThrowsExactlyAsync<ResourceValidationException>(() => fixture.Preparer.PrepareForGraphAsync(unit,
+            Target, null, [Ref("storage", crossScope), Ref("secret", Secret)], declarations));
+        Assert.HasCount(1, declarations.Requests);
+
+        var installed = await new Fixture().Preparer.PrepareAsync(unit, Target, null, selections);
+        Assert.IsNotNull(installed.Bindings.Single(binding => binding.Name == "storage").Native);
+        Assert.AreNotEqual(planned.EvidenceDigest, installed.EvidenceDigest);
+    }
+
     private static ResourceManifestBindingSelection Scalar(string name, object value) => new(name, new(JsonSerializer.SerializeToElement(value)));
     private static ResourceManifestBindingSelection Ref(string name, ResourceManifestBindingReference reference) => new(name, new(Reference: reference));
 
@@ -218,6 +245,7 @@ public sealed class ResourceManifestBindingTests
         public FixtureValidator Validator { get; } = new();
         public List<ResourceManifestBindingReference> Requests { get; } = [];
         public bool ReturnMismatchedPin { get; init; }
+        public bool StorageNotInstalled { get; init; }
         public ResourceManifestBindingPreparer Preparer => new(new([Validator]), this);
 
         public CatalogResourceManifest Read(string contents, string provider = "local", ResourceManifestCatalogReader? reader = null)
@@ -238,12 +266,24 @@ public sealed class ResourceManifestBindingTests
             ScopedResourceAddress consumer, ResourceManifestBindingReference reference, CancellationToken cancellationToken)
         {
             Requests.Add(reference);
-            if (consumer.ScopeRef != Target || reference.ScopeRef == OtherWorkspace)
+            if (consumer.ScopeRef != Target || reference.ScopeRef == OtherWorkspace || StorageNotInstalled && reference.Kind == Store.Kind)
                 return Task.FromResult<ResourceIdentitySnapshot?>(null);
             var uid = reference.Kind == Secret.Kind ? SecretUid : StorageUid;
             var name = ReturnMismatchedPin && reference.Kind == Store.Kind ? "wrong-resource" : reference.Name;
             return Task.FromResult<ResourceIdentitySnapshot?>(
                 new(uid, reference.ScopeRef, reference.Namespace, reference.Kind, name, 5, reference.Version, "native-revision"));
+        }
+    }
+
+    private sealed class VerifiedDeclaration : IResourceManifestBindingDeclarationResolver
+    {
+        public List<ResourceManifestBindingReference> Requests { get; } = [];
+
+        public Task<bool> IsDeclaredAsync(ScopedResourceAddress consumer, ResourceManifestBindingReference reference,
+            CancellationToken cancellationToken)
+        {
+            Requests.Add(reference);
+            return Task.FromResult(consumer.ScopeRef == Target && reference == Store);
         }
     }
 
