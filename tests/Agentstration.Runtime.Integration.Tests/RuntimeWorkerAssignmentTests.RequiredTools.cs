@@ -249,8 +249,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var input = await Step("input", "input", 1, "start", null);
         var transform = await Step("decide", "transform", 2, "next", material.Input);
         var check = await Step("check", "condition", 3, "review-it", true);
-        var end = await Step("output", "output", 4, null, null);
-        finish = finish with { AttemptEventSequence = 5 };
+        var end = await Step("output", "output", 4, null, false);
+        finish = finish with { AttemptEventSequence = 5,
+            Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", outputName = "output", output = false }) };
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
             service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, finish], default));
         check = check with { Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", selectedTransition = "skip", output = false }) };
@@ -270,6 +271,15 @@ public sealed partial class RuntimeWorkerAssignmentTests
             await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
                 service.CompleteAsync(claim.Ownership, terminal, default));
             return;
+        }
+        if (child)
+        {
+            var forged = finish with { Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", outputName = "output", output = true }) };
+            await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+                service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, forged], default));
+            var otherExit = finish with { Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", outputName = "other", output = false }) };
+            await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+                service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, otherExit], default));
         }
         await service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, finish], default);
         if (!child)

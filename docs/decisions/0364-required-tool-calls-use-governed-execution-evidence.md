@@ -31,9 +31,19 @@ the authority checks the completed path against the pinned Flow. It follows
 the graph from the entry step to a successful output. It re-evaluates
 transformations, routing, conditions and transition priority. A failed
 condition cannot select a boolean branch. A Flow call on the selected path
-must match the registered child for that parent, step and attempt, including
-the child's terminal outcome and output. This check also applies when only
-the child has a required Tool. Dynamic orchestrations with Tool requirements
+must match the registered child for that parent, step and attempt. The
+authority evaluates the published input mapping before admission and compares
+the adapted input, terminal outcome and output at completion. A graph child's
+named exit and returned value must match the executed output mapping.
+A Repeat step must establish its ordered child executions, each mapped input
+and the first successful stop condition within the published limit.
+
+For Tool and ToolRoute steps the authority stores an immutable receipt with
+digests of the arguments and result, scoped to the run and step execution.
+A rejected child admission can follow a failure transition without a child
+only with a matching rejection receipt. Deterministic mapping failures are
+re-evaluated. These checks also apply when only the child has a required Tool.
+Dynamic orchestrations with Tool requirements
 must record at least one participating Agent.
 
 An input request can release the assignment while the Flow waits for a

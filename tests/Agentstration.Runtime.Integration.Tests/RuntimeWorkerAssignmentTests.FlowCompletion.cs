@@ -116,7 +116,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         repository.Setup(value => value.GetRunExactAsync(root.ScopeRef, id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new StoredFlowRun(child, "etag", fixture.Clock.GetUtcNow()));
         using var operations = CompletionGateway(fixture, repository.Object);
-        var material = root with { HasFlowCalls = true, Definition = JsonSerializer.SerializeToElement(parent.DefinitionSnapshot, JsonSerializerOptions.Web) };
+        var material = root with { RequiresGraphEvidence = true, Definition = JsonSerializer.SerializeToElement(parent.DefinitionSnapshot, JsonSerializerOptions.Web) };
         var resolver = new Mock<IRuntimeExecutionMaterialResolver>();
         resolver.Setup(value => value.ResolveFlowRunAsync(It.IsAny<RuntimeWorkerAssignment>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((RuntimeWorkerAssignment _, string runId, CancellationToken _) =>
@@ -141,7 +141,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Append);
         child = child with { Status = FlowRunStatus.Succeeded, Output = JsonSerializer.SerializeToElement("other") };
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Append);
-        child = child with { Output = root.Input };
+        child = child with { Output = root.Input, Input = JsonSerializer.SerializeToElement(new { review = false }) };
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Append);
+        child = child with { Input = root.Input };
         await Append();
         var result = await service.CompleteAsync(claim.Ownership, new(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid()), default);
         Assert.AreEqual(RuntimeAssignmentState.Succeeded, result.Assignment.State);

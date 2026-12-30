@@ -374,7 +374,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
-            HasFlowCalls = run.DefinitionSnapshot.Graph?.Steps.Any(step => step is FlowCallStepDefinition) == true,
+            RequiresGraphEvidence = run.DefinitionSnapshot.Graph is { } graph
+                && (run.Id != assignment.TargetRunId || graph.Steps.Any(step =>
+                    step is FlowCallStepDefinition or RepeatFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition)),
             StepRequiredToolCalls = (run.DefinitionSnapshot.Graph?.Steps.OfType<AgentFlowStepDefinition>() ?? [])
                 .Where(step => step.RequiredToolCalls is { Count: > 0 })
                 .ToDictionary(step => step.Name, step => step.RequiredToolCalls!, StringComparer.Ordinal),

@@ -129,6 +129,25 @@ public sealed record RuntimeGovernedArtifact(
     long Length,
     byte[] Content);
 
+public sealed record RuntimeFlowChildAdmission(string Step, string Purpose, int? Iteration, JsonElement Input);
+
+// Evidence is scoped to the authority-issued step execution. Never retain the
+// Tool payload or the admission diagnostic in a second execution journal.
+public sealed record RuntimeFlowOperationReceipt(string InputDigest, string OutputDigest, string? ErrorCode)
+{
+    public const string RuntimeType = "awp-flow-operation";
+    public static string Key(Guid executionId, string purpose, int? iteration) => $"{executionId:N}/{purpose}/{iteration}";
+
+    public static string ChildFailureMessage(string step, string runId, string diagnostic) =>
+        $"Child Flow call at step '{step}' of run '{runId}' failed: {diagnostic}";
+
+    public static RuntimeFlowOperationReceipt Create(JsonElement input, JsonElement? output, string? errorCode = null) =>
+        new(Digest(input), Digest(output), errorCode);
+
+    private static string Digest(JsonElement? value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+}
+
 public sealed record RuntimeGovernedFlowToolRoute(
     string ToolSetName,
     ResourceNamespace ToolSetNamespace,
@@ -201,7 +220,8 @@ public interface IRuntimeWorkerOperationGateway
         => Task.FromResult(false);
 
     Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
-        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, CancellationToken cancellationToken) =>
+        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken) =>
         throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
             "The completed path through the Flow could not be verified.");
 

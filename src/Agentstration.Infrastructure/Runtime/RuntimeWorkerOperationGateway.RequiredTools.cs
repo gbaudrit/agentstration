@@ -16,11 +16,13 @@ public sealed partial class RuntimeWorkerOperationGateway
     }
 
     public async Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
-        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken)
     {
         var version = flow.Definition.Deserialize<FlowVersion>(ProcessJson) ?? throw Incomplete();
         if (version.Graph is not { } graph)
         {
+            if (admission is not null) throw Incomplete();
             // A dynamic orchestration may select a subset, but cannot attest a required
             // participant's work with an empty trace or a manager-only response.
             if (version.Definition is OrchestrationFlowDefinition
@@ -49,9 +51,17 @@ public sealed partial class RuntimeWorkerOperationGateway
         var parser = new FlowExpressionParser();
         var current = graph.EntryStep;
         long sequence = 0;
-        while (steps.TryGetValue(current, out var step) && completed.TryGetValue(current, out var completion)
-            && completion.AttemptEventSequence > sequence)
+        while (steps.TryGetValue(current, out var step))
         {
+            var context = new FlowExecutionContext(flow.Input, outputs, previous, new(flow.RunId,
+                flow.RootFlowRunId ?? flow.RunId, flow.ParentFlowRunId, step.Name, flow.CorrelationId, step.DisplayName));
+            if (admission?.Step == current)
+            {
+                await ValidateChildInputAsync(assignment, step, context, admission, cancellationToken);
+                return;
+            }
+            if (!completed.TryGetValue(current, out var completion) || completion.AttemptEventSequence <= sequence)
+                throw Incomplete();
             sequence = completion.AttemptEventSequence;
             if (completion.Payload is not { ValueKind: JsonValueKind.Object } payload) throw Incomplete();
             if (!payload.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String)
@@ -60,7 +70,20 @@ public sealed partial class RuntimeWorkerOperationGateway
             if (!failed && !string.Equals(status.GetString(), "succeeded", StringComparison.OrdinalIgnoreCase)) throw Incomplete();
             if (step is OutputFlowStepDefinition output)
             {
-                if (failed || output.Outcome == FlowOutputOutcome.Error) throw Incomplete();
+                if (admission is not null || failed || output.Outcome == FlowOutputOutcome.Error) throw Incomplete();
+                // The parent consumes RunCompleted.output and the named exit, not the
+                // step payload. Bind both to the evaluated child output.
+                if (flow.RunId != assignment.TargetRunId)
+                {
+                    var expected = output.OutputMapping is { } mapping
+                        ? await FlowTransformEvaluator.ResolveJsonAsync(mapping, context, cancellationToken)
+                        : previous ?? flow.Input;
+                    if (!payload.TryGetProperty("output", out var stepOutput) || !SameOutput(stepOutput, expected)
+                        || terminal?.Payload is not { ValueKind: JsonValueKind.Object } exit
+                        || !exit.TryGetProperty("output", out var finalOutput) || !SameOutput(finalOutput, expected)
+                        || ReadString(exit, "outputName") != (output.Outcome.HasValue ? output.Name : null))
+                        throw Incomplete();
+                }
                 return;
             }
 
@@ -68,8 +91,6 @@ public sealed partial class RuntimeWorkerOperationGateway
                 throw Incomplete();
             var edge = transitions[current].SingleOrDefault(candidate => candidate.Id == selected.GetString()) ?? throw Incomplete();
             JsonElement? result = payload.TryGetProperty("output", out var value) ? value : null;
-            var context = new FlowExecutionContext(flow.Input, outputs, previous, new(flow.RunId,
-                flow.RootFlowRunId ?? flow.RunId, flow.ParentFlowRunId, step.Name, flow.CorrelationId, step.DisplayName));
             string? expectedEvent = null;
             switch (step)
             {
@@ -109,10 +130,24 @@ public sealed partial class RuntimeWorkerOperationGateway
                     });
                     expectedEvent = route is null ? "fallback" : "selected";
                     break;
-                case FlowCallStepDefinition call:
-                    expectedEvent = await VerifyChildAsync(assignment, flow, call, payload, failed, result, cancellationToken);
+                case FlowCallStepDefinition or RepeatFlowStepDefinition:
+                    expectedEvent = await VerifyChildrenAsync(assignment, step, context, outputs, completion, payload,
+                        failed, result, cancellationToken);
                     break;
-                case AgentFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition:
+                case ToolFlowStepDefinition or ToolRouteFlowStepDefinition:
+                    try
+                    {
+                        var arguments = await FlowTransformEvaluator.ToolArgumentsAsync(step, context, cancellationToken);
+                        await VerifyOperationAsync(assignment, completion, "tool", null, arguments, result,
+                            failed ? ReadString(payload, "errorCode") ?? throw Incomplete() : null, cancellationToken);
+                    }
+                    catch (DataContractException error)
+                    {
+                        VerifyMappingFailure(error, payload, failed, result);
+                    }
+                    expectedEvent = failed ? "error" : "success";
+                    break;
+                case AgentFlowStepDefinition:
                     expectedEvent = failed ? "error" : "success";
                     break;
             }
@@ -138,28 +173,25 @@ public sealed partial class RuntimeWorkerOperationGateway
         throw Incomplete();
     }
 
-    private async Task<string> VerifyChildAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
-        FlowCallStepDefinition call, JsonElement payload, bool failed, JsonElement? result, CancellationToken cancellationToken)
+    private async Task VerifyOperationAsync(RuntimeWorkerAssignment assignment, RuntimeAssignmentExecutionEvent completion,
+        string purpose, int? iteration, JsonElement input, JsonElement? output, string? code, CancellationToken token)
     {
-        var parent = (await flowRunRepository.GetRunExactAsync(assignment.ExecutionScopeRef, flow.RunId, cancellationToken))?.Value
-            ?? throw Incomplete();
-        var step = parent.Steps.SingleOrDefault(value => value.StepName == call.Name) ?? throw Incomplete();
-        // Recreate the admission identity. Projected child IDs alone come from the Worker.
-        var id = FlowRunService.ChildFlowRunId(parent, call.Name, Math.Max(1, step.Attempt));
-        if (!assignment.ChildFlowRunIds.Contains(id)
-            || !payload.TryGetProperty("childFlowRunIds", out var ids) || ids.ValueKind != JsonValueKind.Array
-            || !ids.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == id))
+        if (completion.StepExecutionId is not { } id || output is null) throw Incomplete();
+        var state = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, completion.RunId,
+            RuntimeFlowOperationReceipt.RuntimeType, RuntimeFlowOperationReceipt.Key(id, purpose, iteration), token);
+        if (state?.Payload.Deserialize<RuntimeFlowOperationReceipt>() != RuntimeFlowOperationReceipt.Create(input, output, code))
             throw Incomplete();
-        var child = (await flowRunRepository.GetRunExactAsync(assignment.ExecutionScopeRef, id, cancellationToken))?.Value
-            ?? throw Incomplete();
-        if (!FlowRunRelationships.IsAttachedChild(parent, call.Name, child)
-            || child.FlowId != call.Flow.Resolve(parent.FlowId.Namespace)
-            || call.Flow.VersionStrategy == FlowCallVersionStrategy.Exact && child.FlowVersion != call.Flow.Version
-            || !child.Status.IsTerminal() || failed != (child.Status != FlowRunStatus.Succeeded)
-            || !SameOutput(result, child.Output))
-            throw Incomplete();
-        return child.OutputName ?? (child.Status == FlowRunStatus.TimedOut ? "timedOut" : failed ? "failed" : "completed");
     }
+
+    private static void VerifyMappingFailure(DataContractException error, JsonElement payload, bool failed, JsonElement? output)
+    {
+        if (!failed || ReadString(payload, "errorCode") != error.Code
+            || !SameOutput(output, JsonSerializer.SerializeToElement(new { error = error.Message })))
+            throw Incomplete();
+    }
+
+    private static string? ReadString(JsonElement payload, string key) =>
+        payload.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
 
     private static bool SameOutput(JsonElement? reported, JsonElement? expected) =>
         reported is { } actual && (expected is { } value ? JsonElement.DeepEquals(actual, value) : actual.ValueKind == JsonValueKind.Null);

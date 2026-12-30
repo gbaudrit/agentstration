@@ -6,6 +6,45 @@ namespace Agentstration.Flows.Application;
 // Worker execution and authoritative path validation must evaluate identical mappings.
 public static class FlowTransformEvaluator
 {
+    public static async Task<JsonElement> ToolArgumentsAsync(FlowStepDefinition step, FlowExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var mapping = step switch
+        {
+            ToolFlowStepDefinition tool => tool.ArgumentsMapping,
+            ToolRouteFlowStepDefinition route => route.ArgumentsMapping,
+            _ => throw new ArgumentException("Expected a Tool step.", nameof(step))
+        };
+        return mapping is null ? DefaultToolArguments(step, context.TransitionOutput ?? context.Input)
+            : await ResolveJsonAsync(mapping.Value, context, cancellationToken);
+    }
+
+    private static JsonElement DefaultToolArguments(FlowStepDefinition step, JsonElement payload)
+    {
+        if (step is ToolFlowStepDefinition { Tool.InputSchema: { } schema }
+            && schema.TryGetProperty("properties", out var properties))
+        {
+            var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
+            if (business.Length == 1) return JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement> { [business[0].Name] = payload });
+        }
+        return JsonSerializer.SerializeToElement(new { });
+    }
+
+    public static async Task<JsonElement> ChildInputAsync(FlowStepDefinition step, FlowExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var mapping = step switch
+        {
+            FlowCallStepDefinition call => call.InputMapping,
+            RepeatFlowStepDefinition repeat => repeat.InputMapping,
+            _ => throw new ArgumentException("Expected a child Flow step.", nameof(step))
+        };
+        var input = mapping is null ? context.TransitionOutput ?? context.Input
+            : await ResolveJsonAsync(mapping.Value, context, cancellationToken);
+        return step is FlowCallStepDefinition { CompositionParameters: { } parameters }
+            ? JsonSerializer.SerializeToElement(new { value = input, parameters }) : input;
+    }
+
     public static async Task<JsonElement?> EvaluateAsync(TransformFlowStepDefinition transform,
         FlowExecutionContext context, CancellationToken cancellationToken)
     {

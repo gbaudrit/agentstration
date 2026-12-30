@@ -497,15 +497,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             break;
                         case ToolFlowStepDefinition:
                         case ToolRouteFlowStepDefinition:
-                            var mapping = stepDefinition switch
-                            {
-                                ToolFlowStepDefinition directTool => directTool.ArgumentsMapping,
-                                ToolRouteFlowStepDefinition routedTool => routedTool.ArgumentsMapping,
-                                _ => null
-                            };
-                            var arguments = mapping is null
-                                ? DefaultToolArguments(stepDefinition, transitionOutput ?? material.Input)
-                                : await ResolveJsonAsync(mapping.Value, context, cancellationToken);
+                            var arguments = await FlowTransformEvaluator.ToolArgumentsAsync(stepDefinition, context, cancellationToken);
                             try
                             {
                                 executedTool = await session.Client.InvokeFlowToolAsync(new(session.Context,
@@ -525,11 +517,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case FlowCallStepDefinition flowCall:
-                            var childInput = flowCall.InputMapping is null
-                                ? transitionOutput?.Clone() ?? material.Input.Clone()
-                                : await ResolveJsonAsync(flowCall.InputMapping.Value, context, cancellationToken);
-                            if (flowCall.CompositionParameters is { } literalParameters)
-                                childInput = JsonSerializer.SerializeToElement(new { value = childInput, parameters = literalParameters });
+                            var childInput = await FlowTransformEvaluator.ChildInputAsync(flowCall, context, cancellationToken);
                             var child = await ExecuteChildFlowAsync(session, step, childInput,
                                 "flowCall", null, cancellationToken);
                             childExecutions.Add(child);
@@ -546,9 +534,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case RepeatFlowStepDefinition repeat:
-                            var repeatInput = repeat.InputMapping is null
-                                ? transitionOutput?.Clone() ?? material.Input.Clone()
-                                : await ResolveJsonAsync(repeat.InputMapping.Value, context, cancellationToken);
+                            var repeatInput = await FlowTransformEvaluator.ChildInputAsync(repeat, context, cancellationToken);
                             output = null;
                             for (var iteration = 1; iteration <= repeat.MaximumIterations; iteration++)
                             {
@@ -621,7 +607,7 @@ internal sealed partial class AwpAssignmentExecutor(
                 catch (AwpClientException exception)
                 {
                     errorCode = exception.Code; errorDetails = FailureDetails(exception);
-                    errorMessage = $"Child Flow call at step '{stepDefinition.Name}' of run '{material.RunId}' failed: {exception.Message}";
+                    errorMessage = RuntimeFlowOperationReceipt.ChildFailureMessage(stepDefinition.Name, material.RunId, exception.Message);
                     output = JsonSerializer.SerializeToElement(new { error = errorMessage });
                     eventName = stepDefinition is FlowCallStepDefinition or RepeatFlowStepDefinition ? "failed" : "error";
                 }

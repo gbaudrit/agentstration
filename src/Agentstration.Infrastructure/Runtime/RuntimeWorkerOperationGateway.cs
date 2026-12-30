@@ -43,7 +43,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
     IFlowRunExecutionScope? flowScopes = null,
     RuntimeFlowCollectionTraversal? collectionTraversal = null,
     ExecutionCausalEvidenceRecorder? usageEvidence = null,
-    ToolRetryDefaults? toolRetries = null) : IRuntimeWorkerOperationGateway, IDisposable
+    ToolRetryDefaults? toolRetries = null,
+    FlowContentOptions? flowContentOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
     private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);

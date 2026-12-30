@@ -146,7 +146,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             {
                 if (completion.Kind == "RunCompleted" && owner.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
                     && !IsFailedRun(owner.Assignment, completion))
-                    await ValidateFlowSuccessAsync(owner.Assignment, completion.RunId, pending, cancellationToken);
+                    await ValidateFlowPathAsync(owner.Assignment, completion.RunId, pending, completion, null, cancellationToken);
                 else
                     await ValidateRequiredToolCallsAsync(owner.Assignment, completion, cancellationToken);
                 if (completion.Kind == "StepCompleted") pending.Add(completion);
@@ -252,7 +252,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                     && checkpoint.CompatibilityKey == assignment.ExecutionMaterialDigest)
                 && await operations.IsWaitingForInputAsync(assignment.ExecutionScopeRef, runId, stateId, cancellationToken))
                 continue;
-            await ValidateFlowSuccessAsync(assignment, runId, [], cancellationToken);
+            await ValidateFlowPathAsync(assignment, runId, [], terminal, null, cancellationToken);
         }
     }
 
@@ -263,11 +263,13 @@ public sealed partial class RuntimeWorkerExecutionService(
             ? string.Equals(status.GetString(), "failed", StringComparison.OrdinalIgnoreCase)
             : RuntimeAssignmentExecutionEvent.ChildFailure(status.GetString()) is not null);
 
-    private async Task ValidateFlowSuccessAsync(RuntimeWorkerAssignment assignment, string runId,
-        IReadOnlyList<RuntimeAssignmentExecutionEvent> pending, CancellationToken cancellationToken)
+    private async Task ValidateFlowPathAsync(RuntimeWorkerAssignment assignment, string runId,
+        IReadOnlyList<RuntimeAssignmentExecutionEvent> pending, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken)
     {
         var flow = await materials.ResolveFlowRunAsync(assignment, runId, cancellationToken);
-        if (!flow.HasFlowCalls && flow.StepRequiredToolCalls.Count == 0 && !flow.Agents.Any(agent => agent.ToolCallPolicies?.Values.Contains(true) == true))
+        if (admission is null && !flow.RequiresGraphEvidence && flow.StepRequiredToolCalls.Count == 0
+            && !flow.Agents.Any(agent => agent.ToolCallPolicies?.Values.Contains(true) == true))
             return;
 
         var steps = assignment.StepExecutions.Where(step => step.FlowRunId == runId).ToDictionary(step => step.Id);
@@ -279,7 +281,7 @@ public sealed partial class RuntimeWorkerExecutionService(
 
         foreach (var occurrence in steps.Values.Where(step => step.StepType == "agent").GroupBy(step => step.StepDefinitionId))
             await ValidateFlowAgentToolsAsync(assignment, flow, occurrence.Last(), cancellationToken);
-        await operations.ValidateFlowCompletionPathAsync(assignment, flow, completed, cancellationToken);
+        await operations.ValidateFlowCompletionPathAsync(assignment, flow, completed, terminal, admission, cancellationToken);
     }
 
     private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
@@ -562,8 +564,35 @@ public sealed partial class RuntimeWorkerExecutionService(
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Tool does not reference an authorized StepExecution.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        return await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-            step.StepDefinitionId, arguments, lease.Token);
+        RuntimeGovernedFlowToolResult result;
+        try
+        {
+            result = await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                step.StepDefinitionId, arguments, lease.Token);
+        }
+        catch (RuntimeGovernedOperationException error)
+        {
+            await RecordOperationAsync(proof, step, "tool", null, arguments,
+                JsonSerializer.SerializeToElement(new { error = error.Message }), error.Code, lease.Token);
+            throw;
+        }
+        await RecordOperationAsync(proof, step, "tool", null, arguments, result.Output, null, lease.Token);
+        return result;
+    }
+
+    private async Task RecordOperationAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentStepExecution step,
+        string purpose, int? iteration, JsonElement input, JsonElement? output, string? errorCode, CancellationToken token)
+    {
+        if (executionStates is null) return;
+        var key = RuntimeFlowOperationReceipt.Key(step.Id, purpose, iteration);
+        var receipt = RuntimeFlowOperationReceipt.Create(input, output, errorCode);
+        var state = new RuntimeExecutionState(proof.ExecutionScopeRef, step.FlowRunId, RuntimeFlowOperationReceipt.RuntimeType,
+            key, JsonSerializer.SerializeToElement(receipt), (clock ?? TimeProvider.System).GetUtcNow());
+        if (await executionStates.TryCreateAsync(state, token)) return;
+        var existing = await executionStates.GetExactAsync(state.ScopeRef, state.RunId, state.RuntimeType, key, token);
+        if (existing?.Payload.Deserialize<RuntimeFlowOperationReceipt>() != receipt)
+            throw new RuntimeGovernedOperationException("flow_operation_conflict",
+                "The operation outcome differs from the recorded execution.");
     }
 
     public async Task<JsonElement> ProcessArtifactAsync(RuntimeAssignmentOwnershipProof proof,
@@ -644,8 +673,24 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The child Flow does not reference an authorized StepExecution.");
         return await WithMaterialLeaseAsync(proof, authorization, async token =>
         {
-            var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-                step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            var checkInput = purpose is "flowCall" or "repeat";
+            if (checkInput)
+                await ValidateFlowPathAsync(authorization.Assignment, step.FlowRunId, [], null,
+                    new(step.StepDefinitionId, purpose, iteration, input), token);
+
+            RuntimeGovernedChildFlow child;
+            try
+            {
+                child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                    step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            }
+            catch (RuntimeGovernedOperationException error) when (checkInput)
+            {
+                var message = RuntimeFlowOperationReceipt.ChildFailureMessage(step.StepDefinitionId, step.FlowRunId, error.Message);
+                await RecordOperationAsync(proof, step, purpose, iteration, input,
+                    JsonSerializer.SerializeToElement(new { error = message }), error.Code, token);
+                throw;
+            }
             await assignments.RegisterChildFlowAsync(proof, child.RunId, token);
             var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
             var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
