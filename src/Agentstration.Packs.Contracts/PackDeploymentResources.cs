@@ -1,0 +1,53 @@
+using System.Text.Json.Serialization;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+
+namespace Agentstration.Packs.Contracts;
+
+/// <summary>One verified Pack release. Archive SHA-256 uses the Pack artifact store's lowercase hexadecimal form.</summary>
+public sealed record PackDeploymentRelease(string Version, string ArchiveSha256);
+
+/// <summary>The full enabled profile set and exact release from one approved Bootstrap application.</summary>
+public sealed record PackDeploymentAdmission(Guid ApplicationId, PackDeploymentRelease Release, IReadOnlyList<string> EnabledProfiles);
+
+public sealed record PackProfileDeployment(Guid Uid, string Profile);
+
+public sealed record PackDeployedResource(ResourceIdentitySnapshot Native, string? MaterializationFingerprint = null);
+
+[JsonConverter(typeof(JsonStringEnumConverter<PackDeploymentEffectKind>))]
+public enum PackDeploymentEffectKind
+{
+    [JsonStringEnumMemberName("managed")] Managed,
+    [JsonStringEnumMemberName("borrowed")] Borrowed
+}
+
+/// <summary>An exact native result from an approved action, or a reference it borrowed.</summary>
+public sealed record PackDeploymentEffect(Guid EffectId, Guid ProfileDeploymentUid, PackDeploymentEffectKind Kind, PackDeployedResource Resource);
+
+[JsonConverter(typeof(JsonStringEnumConverter<PackDeploymentAttemptStatus>))]
+public enum PackDeploymentAttemptStatus
+{
+    [JsonStringEnumMemberName("running")] Running,
+    [JsonStringEnumMemberName("succeeded")] Succeeded,
+    [JsonStringEnumMemberName("failed")] Failed
+}
+
+public sealed record PackDeploymentAttempt(
+    Guid ApplicationId, PackDeploymentRelease Release, IReadOnlyList<PackProfileDeployment> Profiles, DateTimeOffset StartedAt,
+    PackDeploymentAttemptStatus Status, DateTimeOffset? CompletedAt, IReadOnlyList<PackDeploymentEffect> Effects);
+
+public sealed record PackProfileDeploymentInventory(
+    PackProfileDeployment Deployment, IReadOnlyList<PackDeployedResource> ManagedInventory, IReadOnlyList<PackDeployedResource> BorrowedReferences);
+
+public sealed record PackDeploymentActivation(
+    Guid ApplicationId, PackDeploymentRelease Release, DateTimeOffset ActivatedAt, IReadOnlyList<PackProfileDeploymentInventory> Profiles);
+
+public sealed record PackDeploymentProperties(
+    PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt);
+
+/// <summary>A Workspace-owned deployment record. Pack archive availability has a separate lifecycle.</summary>
+public sealed record PackDeploymentResource : Resource
+{
+    public const string ResourceKind = "PackDeployment";
+    public required PackDeploymentProperties Definition { get; init; }
+}

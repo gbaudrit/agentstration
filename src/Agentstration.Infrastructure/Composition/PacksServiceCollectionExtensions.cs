@@ -28,6 +28,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<IPackResourceHandler, EntryPackResourceHandler>();
         services.AddSingleton<IPackWorkspaceResourceCatalog, WorkspacePackResourceCatalog>();
         services.AddSingleton<PackManagementService>();
+        services.AddSingleton<PackDeploymentService>();
         services.AddSingleton<PackAuthoringService>();
         services.AddSingleton<PackCompositionService>();
         services.AddSingleton<PackSourceCatalogHandler>();
