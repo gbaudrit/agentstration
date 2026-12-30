@@ -161,8 +161,10 @@ else
                 {
                     var editable = policy.Scope == ResourceScopeRef.Instance && MayWrite;
                     var value = editable ? GetLocalLimit(key) : policy.Limits.Get(key);
-                    <FormField Label="@T($"Limit.{key}")">
-                        <ClearableNumber TValue="int?" min="1" max="@policy.MaximumLimits.Get(key)" disabled="@(busy || !editable)"
+                    var maximum = policy.MaximumLimits.Get(key);
+                    var rangeError = editable && (value < 1 || value > maximum) ? Localizer["LimitRange", maximum].Value : null;
+                    <FormField Label="@T($"Limit.{key}")" Help="@rangeError">
+                        <ClearableNumber TValue="int?" min="1" max="@maximum" disabled="@(busy || !editable)"
                                          Value="@value" ValueExpression="@(() => value)" ValueChanged="value => SetLocalLimit(key, value)"
                                          placeholder="@policy.DeploymentLimits.Get(key).ToString(System.Globalization.CultureInfo.CurrentCulture)" data-limit="@key" />
                     </FormField>
@@ -252,6 +254,10 @@ else
     </text>;
 
     private RenderFragment Simulator => @<div class="processor">
+        @if (simulationNotice is not null)
+        {
+            <div class="form-alert form-alert-danger" role="alert" data-testid="processor-status">@T(simulationNotice)</div>
+        }
         <p class="muted">@T("TestHelp")</p>
         <fieldset disabled="@busy">
             <FormGrid>

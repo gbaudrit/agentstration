@@ -25,9 +25,15 @@ public sealed partial class RuntimeWorkerExecutionService
             var effective = (await RuntimeModelInputPipeline.ReadEffectivePolicyAsync(policies,
                 material.LogicalScopeRef ?? assignment.ExecutionScopeRef, options.ModelInputOverrides, token))!;
             var processor = effective.Processors.Single(value => value.Id == ReferencePolicyEvaluator.References);
-            // The private request has origins but no rule provenance. If a rule is excluded,
-            // only the governed model pipeline can attest that a value qualifies under the remaining rules.
-            if (!effective.IssuanceEnabled || !processor.Activation.Enabled
+            // The private request has origins but neither participant nor rule provenance.
+            // Every possible participant must allow issuance, and a rule exclusion needs the governed pipeline.
+            var compatible = material switch
+            {
+                RuntimeDirectAgentExecutionMaterial directAgent => CanIssueModelReferences(null, directAgent.Agent),
+                RuntimeRootFlowExecutionMaterial { Agents.Count: > 0 } root => root.Agents.All(agent => CanIssueModelReferences(root, agent)),
+                _ => false
+            };
+            if (!compatible || !effective.IssuanceEnabled || !processor.Activation.Enabled
                 || effective.Rules.Any(rule => rule.Activation.Reason == "run_override")
                 || values.Any(value => !Enum.TryParse<ReferenceOrigin>(value.Origin, out var origin)
                     || !processor.Contexts.TryGetValue(origin, out var decision) || !decision.Enabled))

@@ -278,8 +278,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 ReferenceRun = flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
                     ? RuntimeReferenceRun.Authorized(assignment, material)
                     : null,
-                CanIssueReferences = (agent.OutputSchema is null && agent.OutputContract is null)
-                    || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true),
+                CanIssueReferences = CanIssueModelReferences(flow, agent),
                 ResumedQueryStep = assignment.DeferredBatch is { PreparationKey: null, Next: null }
                     ? (tool, callId) => ResolveDeferredQueryStep(assignment, turn, tool, callId) : null,
                 UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs
@@ -367,6 +366,11 @@ public sealed partial class RuntimeWorkerExecutionService(
             agent, tool, turn.StepExecutionId, toolCallId, output, lease.Token);
         return output;
     }
+
+    private static bool CanIssueModelReferences(RuntimeRootFlowExecutionMaterial? flow, RuntimeExecutionAgentMaterial agent) =>
+        flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
+        && ((agent.OutputSchema is null && agent.OutputContract is null)
+            || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true));
 
     private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
         !assignment.TransientPayloads

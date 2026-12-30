@@ -111,4 +111,5 @@
   <data name="Limit.RegexTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal d’une expression régulière (ms)</value></data>
   <data name="Limit.MatchTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal de détection par valeur texte (ms)</value></data>
   <data name="Limit.SimulationTimeoutMilliseconds" xml:space="preserve"><value>Délai maximal d’une simulation (ms)</value></data>
+  <data name="LimitRange" xml:space="preserve"><value>Saisissez une valeur comprise entre 1 et {0:N0}.</value></data>
 </root>

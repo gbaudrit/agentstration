@@ -159,10 +159,15 @@ public sealed class ReferencePolicyTests
         Assert.AreEqual("instance_only", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(workspace, instance.Local)).Code);
         Assert.AreEqual(256, configured.Validate(instance, new()).Limits.MaximumInputLength);
         var maximum = instance.MaximumLimits.MaximumInputLength;
-        Assert.AreEqual("invalid_limits", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(instance, new()
+        var oversized = new ReferencePolicyLayer
         {
             LimitOverrides = new Dictionary<ReferenceProcessingLimit, int> { [ReferenceProcessingLimit.MaximumInputLength] = maximum + 1 }
-        })).Code);
+        };
+        Assert.AreEqual("invalid_limits", Assert.ThrowsExactly<ReferencePolicyException>(() => configured.Validate(instance, oversized)).Code);
+        var savedBeforeHostChange = configured.Resolve(ResourceScopeRef.Instance, "old", oversized, []);
+        Assert.AreEqual(maximum, savedBeforeHostChange.Limits.MaximumInputLength);
+        Assert.IsFalse(configured.Validate(savedBeforeHostChange, oversized with { IssuanceEnabled = false }).IssuanceEnabled);
+        Assert.AreEqual(256, configured.Validate(savedBeforeHostChange, new()).Limits.MaximumInputLength);
     }
 
     [TestMethod]

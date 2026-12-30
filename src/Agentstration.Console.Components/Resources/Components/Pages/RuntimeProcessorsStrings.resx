@@ -111,4 +111,5 @@
   <data name="Limit.RegexTimeoutMilliseconds" xml:space="preserve"><value>Regular expression timeout (ms)</value></data>
   <data name="Limit.MatchTimeoutMilliseconds" xml:space="preserve"><value>Matching timeout per text value (ms)</value></data>
   <data name="Limit.SimulationTimeoutMilliseconds" xml:space="preserve"><value>Simulation timeout (ms)</value></data>
+  <data name="LimitRange" xml:space="preserve"><value>Enter a value between 1 and {0:N0}.</value></data>
 </root>

@@ -59,9 +59,14 @@ public sealed partial class ReferencePolicyEvaluator
 
         var root = chain[0].Layer;
         if (root.LimitOverrides == null || root.LimitOverrides.Any(pair =>
-                !ReferenceProcessingLimits.IsValid(pair.Key, pair.Value) || pair.Value > maximumLimits.Get(pair.Key)))
+                !ReferenceProcessingLimits.IsValid(pair.Key, pair.Value) ||
+                (scope == ResourceScopeRef.Instance && before is not null && pair.Value > maximumLimits.Get(pair.Key)
+                    && before.LimitOverrides.GetValueOrDefault(pair.Key) != pair.Value)))
             throw new ReferencePolicyException("invalid_limits");
-        var limits = deploymentLimits.Apply(root.LimitOverrides);
+        // Lowering a host ceiling must take effect even if an Instance already saved a higher override.
+        var effectiveLimits = root.LimitOverrides.ToDictionary(pair => pair.Key,
+            pair => Math.Min(pair.Value, maximumLimits.Get(pair.Key)));
+        var limits = deploymentLimits.Apply(effectiveLimits);
 
         var catalog = Builtins.ToDictionary(r => r.Id, r => (Rule: r, Owner: ResourceScopeRef.Instance), StringComparer.Ordinal);
         foreach (var level in chain)

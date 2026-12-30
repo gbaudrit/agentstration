@@ -26,7 +26,7 @@ public partial class RuntimeProcessors
     private ReferencePolicyLayer local = new();
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
     private CollectionQuery query = new();
-    private string? scopeKey, notice;
+    private string? scopeKey, notice, simulationNotice;
     private bool creating, showSettings, testing, busy, dirty, json;
     private string id = "", name = "", pattern = "", testId = "";
     private ClearableText? sampleInput;
@@ -157,7 +157,7 @@ public partial class RuntimeProcessors
         load = new(ResourceLoadStatus.Ready) { HasContent = true };
     }
 
-    private async Task ExecuteAsync(Func<CancellationToken, Task> work)
+    private async Task ExecuteAsync(Func<CancellationToken, Task> work, Action<string>? reportError = null)
     {
         if (busy) return;
         var token = lifetime.Token;
@@ -169,7 +169,8 @@ public partial class RuntimeProcessors
         catch (Exception ex) when (ex is AgentstrationApiException or HttpRequestException or OperationCanceledException or JSException)
         {
             if (!token.IsCancellationRequested)
-                notice = (ex as AgentstrationApiException)?.ProblemCode switch
+            {
+                var error = (ex as AgentstrationApiException)?.ProblemCode switch
                 {
                     "revision_conflict" => "Conflict",
                     "invalid_pattern" or "empty_match" => "InvalidPattern",
@@ -182,6 +183,9 @@ public partial class RuntimeProcessors
                     _ when ex is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.RequestEntityTooLarge } => "Limit",
                     _ => "Error"
                 };
+                if (reportError is null) notice = error;
+                else reportError(error);
+            }
         }
         finally { if (!token.IsCancellationRequested) busy = false; }
     }
@@ -351,6 +355,7 @@ public partial class RuntimeProcessors
     {
         resultVersion++;
         result = null;
+        simulationNotice = null;
     }
 
     [JSInvokable]
@@ -383,32 +388,42 @@ public partial class RuntimeProcessors
         ClearResult();
     }
 
-    private Task SimulateAsync() => ExecuteAsync(async ct =>
+    private Task SimulateAsync()
     {
+        if (busy) return Task.CompletedTask;
         ClearResult();
         var route = RuleId;
         var version = resultVersion;
-        var sample = await ReadSampleAsync(version, ct);
-        ct.ThrowIfCancellationRequested();
-        if (RuleId != route || version != resultVersion) return;
-        if (sample is null) { notice = "Limit"; return; }
-        if (string.IsNullOrWhiteSpace(sample)) { notice = "EmptyInput"; return; }
-        var request = new ReferenceSimulationRequest(snapshot!.Scope, sample, origin, json,
-            IsEffectiveTest || testId == DraftKey ? null : testId, testId == DraftKey ? draftTest : null, fieldPresentation, binding)
+
+        bool IsCurrent() => RuleId == route && version == resultVersion;
+
+        return ExecuteAsync(async ct =>
         {
-            SelectedRuleIds = testId switch
+            var sample = await ReadSampleAsync(version, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!IsCurrent()) return;
+            if (sample is null) { simulationNotice = "Limit"; return; }
+            if (string.IsNullOrWhiteSpace(sample)) { simulationNotice = "EmptyInput"; return; }
+            var request = new ReferenceSimulationRequest(snapshot!.Scope, sample, origin, json,
+                IsEffectiveTest || testId == DraftKey ? null : testId, testId == DraftKey ? draftTest : null, fieldPresentation, binding)
             {
-                SelectionKey => testSelection.Order(StringComparer.Ordinal).ToArray(),
-                EffectiveRuleKey when selected is not null => [selected.Rule.Id],
-                _ => null
-            }
-        };
-        var report = await Client.SimulateAsync(request, ct);
-        ct.ThrowIfCancellationRequested();
-        if (RuleId != route || version != resultVersion) return;
-        if (report.Revision != snapshot.Revision) { notice = "Conflict"; return; }
-        result = report;
-    });
+                SelectedRuleIds = testId switch
+                {
+                    SelectionKey => testSelection.Order(StringComparer.Ordinal).ToArray(),
+                    EffectiveRuleKey when selected is not null => [selected.Rule.Id],
+                    _ => null
+                }
+            };
+            var report = await Client.SimulateAsync(request, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!IsCurrent()) return;
+            if (report.Revision != snapshot.Revision) { simulationNotice = "Conflict"; return; }
+            result = report;
+        }, error =>
+        {
+            if (IsCurrent()) simulationNotice = error;
+        });
+    }
 
     internal sealed record SampleTransfer(IJSStreamReference? Content);
 
