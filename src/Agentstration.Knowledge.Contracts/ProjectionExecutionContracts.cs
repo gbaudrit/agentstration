@@ -153,6 +153,13 @@ public sealed record KnowledgeSourceReadiness(
 {
     [JsonIgnore]
     public IReadOnlyList<KnowledgeProposalIssue> IssueDetails { get; init; } = [];
+
+    // Keep diagnostic positions, including repeated messages. Only codes travel over the readiness API.
+    public IReadOnlyList<string?> IssueCodes
+    {
+        get => IssueDetails.Count == 0 ? field : Issues.Select((_, index) => IssueDetails.ElementAtOrDefault(index)?.Code).ToArray();
+        init => field = value ?? [];
+    } = [];
 }
 
 public sealed record KnowledgeDataSourceBindingReadiness(
@@ -165,6 +172,13 @@ public sealed record KnowledgeDataSourceBindingReadiness(
 {
     [JsonIgnore]
     public KnowledgeProposalIssue? IssueDetail { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IssueCode
+    {
+        get => IssueDetail?.Code ?? field;
+        init;
+    }
 }
 
 public sealed record KnowledgeSourceToolOperationExposure

@@ -122,7 +122,7 @@
     private async Task ChangeContentAcquisitionAsync(ChangeEventArgs args)
     {
         var item = ContentAcquisitions.FirstOrDefault(item => item.Uid.ToString() == args.Value?.ToString());
-        if (item is null) CloseContent(); else await ReadAsync(item);
+        if (item is null) CloseContent(); else await ReadAsync(item, openContent: false);
     }
     private void CloseContent() { preview = null; contentAcquisitionKey = ""; }
     private IReadOnlyList<StorageResource> storages = [];
@@ -543,7 +543,7 @@
         await RefreshCoreAsync();
         if (!disposed && version == loadVersion) SelectTab(DatasetTab.Acquisitions);
     });
-    private async Task ReadAsync(DataSourceAcquisitionResource item) => await RunAsync(async () =>
+    private async Task ReadAsync(DataSourceAcquisitionResource item, bool openContent = true) => await RunAsync(async () =>
     {
         var version = loadVersion;
         var content = await Client.ReadContentAsync(item.Namespace, item.Name, cancellation.Token);
@@ -551,7 +551,7 @@
         preview = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(content.ContentBase64));
         previewTruncated = !content.EndOfObject;
         contentAcquisitionKey = item.Uid.ToString();
-        SelectTab(DatasetTab.Content);
+        if (openContent) SelectTab(DatasetTab.Content);
     });
     private async Task RunAsync(Func<Task> action)
     {
@@ -709,7 +709,7 @@
                 @if (!ContentAcquisitions.Any()) { <p class="muted">@T("DatasetNoContent")</p> }
                 else
                 {
-                    <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" data-preserve-preview-focus="true" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
                 }
                 @if (SelectedContentAcquisition is { ContentRetiredAt: null } selectedDocuments
                     && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.Store is not null))

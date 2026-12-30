@@ -106,7 +106,14 @@ document.addEventListener("click", event => {
     if (editor) preservePreviewFocus(editor, target);
 }, true);
 
-function preservePreviewFocus(editor, target) {
+document.addEventListener("change", ({ target }) => {
+    if (target !== document.activeElement || !target.matches?.("select[data-preserve-preview-focus]") ||
+        !target.value || target.matches(":disabled")) return;
+    // The acquisition picker locks only the select, not its surrounding fieldset.
+    preservePreviewFocus(target, target, window.location.href);
+}, true);
+
+function preservePreviewFocus(editor, target, previewUrl) {
     // A preview temporarily disables the editor, which blurs its active control.
     const interactions = new AbortController();
     const cancel = () => {
@@ -117,6 +124,7 @@ function preservePreviewFocus(editor, target) {
         if (!editor.isConnected || !editor.contains(target)) return cancel();
         if (editor.disabled || !records.some(record => record.attributeName === "disabled")) return;
         cancel();
+        if (previewUrl && (window.location.href !== previewUrl || target.closest("[hidden],[inert]"))) return;
         if (document.activeElement === document.body && !target.matches(":disabled"))
             target.focus({ preventScroll: true });
     });
@@ -124,6 +132,11 @@ function preservePreviewFocus(editor, target) {
     // Watch only the editor's ancestry for removal during navigation.
     for (let parent = editor.parentElement; parent; parent = parent.parentElement)
         observer.observe(parent, { childList: true });
+    if (previewUrl) {
+        window.navigation?.addEventListener("navigate", cancel, { signal: interactions.signal });
+        for (const event of ["hashchange", "popstate", "pagehide"])
+            window.addEventListener(event, cancel, { signal: interactions.signal });
+    }
     for (const event of ["keydown", "pointerdown", "focusin"])
         document.addEventListener(event, cancel, { capture: true, signal: interactions.signal });
 }
