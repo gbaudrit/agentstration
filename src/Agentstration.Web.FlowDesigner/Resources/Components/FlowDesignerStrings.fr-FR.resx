@@ -335,4 +335,8 @@
   <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Relier une source de collection pour {0}</value></data>
   <data name="TopologyAutoFit" xml:space="preserve"><value>Auto</value></data>
   <data name="TopologyActualSize" xml:space="preserve"><value>Afficher en taille réelle</value></data>
+  <data name="AgentToolCallPolicies" xml:space="preserve"><value>Appels de Tools obligatoires</value></data>
+  <data name="ToolCallRequiredByAgent" xml:space="preserve"><value>Obligatoire selon l’Agent</value></data>
+  <data name="ToolCallOptionalByAgent" xml:space="preserve"><value>Facultatif selon l’Agent</value></data>
+  <data name="RequireToolCall" xml:space="preserve"><value>Exiger un appel réussi à {0}</value></data>
 </root>

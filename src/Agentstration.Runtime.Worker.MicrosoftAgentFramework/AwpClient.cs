@@ -216,6 +216,10 @@ internal sealed class AwpClient : IDisposable
         CancellationToken cancellationToken) => PostAsync<AwpGetArtifactRequest, AwpArtifactResponse>(
             AwpProtocol.GetArtifactPath, request, Guid.NewGuid(), cancellationToken);
 
+    public Task<AwpReviewRequiredToolsResponse> ReviewRequiredToolsAsync(AwpReviewRequiredToolsRequest request, CancellationToken token) =>
+        PostAsync<AwpReviewRequiredToolsRequest, AwpReviewRequiredToolsResponse>(AwpProtocol.ReviewRequiredToolsPath,
+            request, Guid.NewGuid(), token);
+
     public Task<AwpReviewAgentConstraintsResponse> ReviewAgentConstraintsAsync(AwpReviewAgentConstraintsRequest request, CancellationToken token) =>
         PostAsync<AwpReviewAgentConstraintsRequest, AwpReviewAgentConstraintsResponse>(AwpProtocol.ReviewAgentConstraintsPath,
             request, Guid.NewGuid(), token);

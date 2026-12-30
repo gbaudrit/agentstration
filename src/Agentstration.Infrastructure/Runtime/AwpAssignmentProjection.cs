@@ -88,7 +88,10 @@ public sealed class AwpAssignmentProjection(
                 : SafeAssignmentFailureMessage(errorCode, result.ErrorMessage),
                 functionalFailure ? StringProperty(terminalPayload, "errorDetails")
                     : stored.Value.Steps.LastOrDefault(value => value.Error?.Details is not null)?.Error?.Details ?? assignment.CurrentAttempt?.ErrorDetails)
-            { Origin = stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin },
+            { Origin = stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin
+                ?? (errorCode is "required_tool_not_called" or "required_tool_call_failed"
+                    && stored.Value.Steps.LastOrDefault(value => value.Status == FlowStepRunStatus.Running) is { } active
+                    ? new(runId, active.StepName, stored.Value.ProcessOrigin?.UnitKey) : null) },
             CompletedAt = now,
             ExecutionLeaseId = null,
             ExecutionLeaseExpiresAt = null,
@@ -350,10 +353,10 @@ public sealed class AwpAssignmentProjection(
         CancellationToken cancellationToken)
     {
         if (stored.Value.RootFlowRunId is null || stored.Value.Status.IsTerminal()) return;
-        var statusValue = StringProperty(payload, "status");
-        var timedOut = string.Equals(statusValue, "timedOut", StringComparison.OrdinalIgnoreCase);
-        var cancelled = string.Equals(statusValue, "cancelled", StringComparison.OrdinalIgnoreCase);
-        var failed = timedOut || cancelled || string.Equals(statusValue, "failed", StringComparison.OrdinalIgnoreCase);
+        var failure = RuntimeAssignmentExecutionEvent.ChildFailure(StringProperty(payload, "status"));
+        var timedOut = failure == RuntimeChildFlowFailure.TimedOut;
+        var cancelled = failure == RuntimeChildFlowFailure.Cancelled;
+        var failed = failure is not null;
         var origin = failed ? await ResolveFailureOriginAsync(stored.Value, null, payload, cancellationToken) : null;
         var updated = stored.Value with
         {
@@ -447,7 +450,7 @@ public sealed class AwpAssignmentProjection(
             && string.Equals(value.RunId, runId, StringComparison.Ordinal))?.Payload;
 
     private static string SafeAssignmentFailureMessage(string errorCode, string? errorMessage) =>
-        (errorCode == "agent_model_profile_unavailable" || errorCode.StartsWith("data_contract_", StringComparison.Ordinal)
+        (errorCode is "required_tool_not_called" or "required_tool_call_failed" or "agent_model_profile_unavailable" || errorCode.StartsWith("data_contract_", StringComparison.Ordinal)
             || errorCode.StartsWith("flow_input_", StringComparison.Ordinal) || errorCode.StartsWith("flow_composition_", StringComparison.Ordinal))
             && !string.IsNullOrWhiteSpace(errorMessage)
             ? errorMessage

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Agentstration.Tools;
+using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Web.Console;
 
@@ -17,6 +18,8 @@ public sealed class ToolRelayEditorModel
     public bool Enabled { get; set; } = true;
     public bool RequiresApproval { get; set; }
     public ToolExecutionMode ExecutionMode { get; set; }
+    public RetryPolicy? ModelCorrection { get; set; }
+    public RetryPolicy? TechnicalRetry { get; set; }
     [Range(1, 900)] public int Timeout { get; set; } = 90;
     [Range(1, 3600)] public int TotalTimeoutSeconds { get; set; } = 900;
     public string SourceKey { get; set; } = string.Empty;

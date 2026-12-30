@@ -256,7 +256,7 @@ public sealed partial class ToolDefinitionService(
         return JsonNode.DeepEquals(JsonNode.Parse(left.Value.GetRawText()), JsonNode.Parse(right.Value.GetRawText()));
     }
 
-    private static void Validate(ToolDefinitionResource resource)
+    public static void Validate(ToolDefinitionResource resource)
     {
         if (resource.Definition is null)
             throw new ToolDefinitionValidationException("tool_definition_invalid", "A ToolDefinition requires a typed definition.");

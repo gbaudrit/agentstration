@@ -63,7 +63,7 @@ else
     private RenderFragment IdentityFields => @<ResourceIdentityEditor ResourceKind="@ToolResourceKinds.ToolDefinition" DisplayName="@model.DisplayName" DisplayNameChanged="value => model.DisplayName = value" DisplayNameExpression="@(() => model.DisplayName)"
         TechnicalName="@model.Name" TechnicalNameChanged="value => model.Name = value" TechnicalNameExpression="@(() => model.Name)" Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)"
         ScopeRef="resource!.ScopeRef" @bind-Description="model.Description" @bind-Labels="model.Tags" LabelsReadOnly="true" ReadOnly="@(!CanMutate)" />;
-    private RenderFragment OptionsFields => @<FormSection Title="@Shared["Configuration"]"><FormGrid>
+    private RenderFragment OptionsFields => @<div><FormSection Title="@Shared["Configuration"]"><FormGrid>
         <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.RequiresApproval" /> <span>@T("RequiresApproval")</span></label>
         <FormField Required="true" Label="@T("RelayVersion")"><Validation><ValidationMessage For="() => model.PublicationVersion" /></Validation><ChildContent><ClearableText @bind-Value="model.PublicationVersion" /></ChildContent></FormField>
         <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.Publish" /> <span>@T("PublishVersion")</span></label>
@@ -87,7 +87,14 @@ else
                 UpdateOnInput="false" @bind-Value="model.UpstreamAgentInstructions" data-testid="tool-definition-upstream-instructions" /></ChildContent>
             <Validation><ValidationMessage For="() => model.UpstreamAgentInstructions" /></Validation>
         </FormField>
-    </FormGrid></FormSection>;
+    </FormGrid></FormSection>
+        <div class="tool-retry-policies">
+            <RetryPolicyEditor Title="@T("ModelCorrection")" Description="@T("ModelCorrectionHelp")"
+                @bind-Value="model.ModelCorrection" ReadOnly="@(!CanMutate)" TestId="model-correction-policy" />
+            <RetryPolicyEditor Title="@T("TechnicalRetry")" Description="@T("TechnicalRetryHelp")"
+                @bind-Value="model.TechnicalRetry" ReadOnly="@(!CanMutate)" TestId="technical-retry-policy" />
+        </div>
+    </div>;
     private RenderFragment ImplementationFields => @<div>
     @if (acquisitionDefinition?.Acquisition is { } acquisition)
     {

@@ -29,13 +29,13 @@ public partial class ToolRelayEditor
     private string? historyError, contextKey;
     private long operationVersion;
     private string SavedYaml => snapshot is null ? string.Empty : ResourceManifestSerializer.ToYaml(snapshot.Value);
-    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
+    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, model.ModelCorrection, model.TechnicalRetry, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     private IReadOnlyList<ResourceNavigationItem> RelayDefinitionSections => [new("definition/bindings", T("FixedInputBindings"), "adjustments"), new("definition/contracts", T("Contracts"), "file-code")];
     private IReadOnlyList<ResourceNavigationItem> RelayAdditionalSections => [new("versions", T("RelayVersions"), "history"), new("usages", T("RelayUsages"), "list-check")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> RelayPresentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.Namespace), nameof(model.DisplayName), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.SourceKey), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.ModelCorrection), nameof(model.TechnicalRetry), nameof(model.SourceKey), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/bindings"] = new() { ReadOnly = !CanMutate, Fields = [nameof(model.Bindings), nameof(model.InputEnvelope)] },
         ["definition/contracts"] = new() { ReadOnly = !CanMutate },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
@@ -242,7 +242,9 @@ public partial class ToolRelayEditor
                 {
                     Mode = model.ExecutionMode,
                     AttemptTimeout = TimeSpan.FromSeconds(model.Timeout),
-                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds)
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds),
+                    ModelCorrection = model.ModelCorrection,
+                    TechnicalRetry = model.TechnicalRetry
                 },
                 Bindings = BuildBindings(),
                 InputEnvelope = model.InputEnvelope,

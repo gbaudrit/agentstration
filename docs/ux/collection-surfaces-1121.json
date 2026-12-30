@@ -20043,6 +20043,11 @@
       "source": "src/Agentstration.Console.Components/Components/ResourceRelations/ResourceRelations.razor",
       "classification": "inventoried",
       "reason": "The native accessible resource list is inventoried; depth and kind choices are graph controls rather than additional collections."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/RetryPolicyEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "The retry policy form renders the fixed RetryDelayProgression enum values as options in a single select field."
     }
   ],
   "reconciliation": {

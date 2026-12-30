@@ -42,7 +42,9 @@ public sealed partial class RuntimeWorkerOperationGateway(
     StoreProducerRefreshService? producerRefresh = null,
     IFlowRunExecutionScope? flowScopes = null,
     RuntimeFlowCollectionTraversal? collectionTraversal = null,
-    ExecutionCausalEvidenceRecorder? usageEvidence = null) : IRuntimeWorkerOperationGateway, IDisposable
+    ExecutionCausalEvidenceRecorder? usageEvidence = null,
+    ToolRetryDefaults? toolRetries = null,
+    FlowContentOptions? flowContentOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
     private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
@@ -346,10 +348,149 @@ public sealed partial class RuntimeWorkerOperationGateway(
             ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
             { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation })
             : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
-        var normalized = NormalizeQueryArguments(tool, arguments);
-        foreach (var verifier in replayVerifiers)
-            if (await verifier.CanReplayAsync(tool, normalized, cancellationToken)) return true;
+        return await CanReplayToolAsync(tool, NormalizeQueryArguments(tool, arguments), cancellationToken);
+    }
+
+    private async ValueTask<bool> CanReplayToolAsync(RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        foreach (var verifier in replayVerifiers ?? [])
+            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
         return false;
+    }
+
+    public async Task ValidateRequiredToolCallsAsync(ResourceScopeRef scopeRef, string runId, Guid? stepExecutionId,
+        string? stepName, string agentRevisionId, IReadOnlyCollection<Guid> turnAttempts,
+        IReadOnlyList<string> toolIds, CancellationToken cancellationToken)
+    {
+        var prefixes = turnAttempts.Select(id => $"awp:{id:D}:").ToArray();
+        static bool IsAgentInvocation(string? id) => id is not null && !id.Contains(":relay:", StringComparison.Ordinal);
+        bool IsTurnAttempt(string? invocationId) =>
+            prefixes.Any(prefix => invocationId?.StartsWith(prefix, StringComparison.Ordinal) == true);
+
+        if (stepExecutionId is { } stepId)
+        {
+            var events = await flowRunRepository.ListRunEventsExactAsync(scopeRef, runId, 0, cancellationToken);
+            var calls = events.Where(value => value.Type is FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
+                && ToolEventProperty(value, "AgentRevisionId") == agentRevisionId
+                && IsAgentInvocation(ToolEventProperty(value, "InvocationId"))
+                && ToolEventProperty(value, "ContextPreparationId") is null
+                && (value.StepId == stepName
+                    || value.StepId == stepId.ToString("D") && IsTurnAttempt(ToolEventProperty(value, "InvocationId")))).ToArray();
+            foreach (var id in toolIds)
+            {
+                var matching = calls.Where(value => ToolEventProperty(value, "ToolId") == id);
+                if (matching.Any(value => value.Type == FlowRunEventType.ToolCallCompleted)) continue;
+                var failure = matching.LastOrDefault();
+                throw RequiredToolFailure(id, failure is not null, failure is null ? null : ToolEventProperty(failure, "ErrorCode"));
+            }
+            return;
+        }
+
+        var runStore = runtimeRuns ?? throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "Required Tool calls could not be verified.");
+        var pending = toolIds.ToHashSet(StringComparer.Ordinal);
+        var failures = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var cursor = 0L;
+        while (pending.Count > 0)
+        {
+            var events = await runStore.ListEventsExactAsync(scopeRef, runId, cursor, cancellationToken);
+            if (events.Count == 0) break;
+            foreach (var value in events)
+            {
+                if (value.Kind is not (RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed)
+                    || value.ToolCall is not { } call || !pending.Contains(call.ToolId) || !IsAgentInvocation(call.InvocationId)
+                    || !(call.AgentTurnAttemptId is { } attempt
+                        ? turnAttempts.Contains(attempt) : IsTurnAttempt(call.InvocationId)))
+                    continue;
+                if (call.State == RuntimeRunState.Succeeded) pending.Remove(call.ToolId);
+                else failures[call.ToolId] = call.ErrorCode;
+            }
+            cursor = events[^1].Sequence;
+        }
+        foreach (var id in toolIds)
+            if (pending.Contains(id))
+                throw RequiredToolFailure(id, failures.TryGetValue(id, out var cause), cause);
+    }
+
+    private static string? ToolEventProperty(FlowRunEvent executionEvent, string name) =>
+        executionEvent.Payload is { ValueKind: JsonValueKind.Object } payload
+        && payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String
+            ? property.GetString() : null;
+
+    private static RuntimeGovernedOperationException RequiredToolFailure(string id, bool attempted, string? cause)
+    {
+        if (!attempted)
+            return new("required_tool_not_called", $"Required Tool '{id}' was not called.") { RequiredToolId = id };
+        var detail = cause is { Length: > 0 and <= 96 }
+            && cause.All(value => char.IsAsciiLetterOrDigit(value) || value is '_' or '-' or '.') ? $" ({cause})" : string.Empty;
+        return new("required_tool_call_failed", $"Required Tool '{id}' did not complete successfully{detail}.") { RequiredToolId = id };
+    }
+
+    internal async ValueTask<JsonElement?> ExecuteAgentToolWithRetriesAsync(RuntimeGovernedToolRequest request,
+        ToolExecutionContext execution, CancellationToken cancellationToken)
+    {
+        var policy = request.Tool.Execution?.TechnicalRetry ?? toolRetries?.TechnicalRetry;
+        if (request.InvocationOwner is not null || policy is not { MaximumRetries: > 0 }
+            || request.Tool.Execution is not { } toolPolicy)
+            return await toolExecution.ExecuteAsync(execution, cancellationToken);
+
+        var deadline = timeProvider.GetUtcNow() + toolPolicy.TotalTimeout;
+        if (execution.RunDeadline is { } runDeadline && runDeadline < deadline)
+            deadline = runDeadline;
+        execution = execution with { RunDeadline = deadline };
+        if (execution.DispatchGate is { } gate)
+        {
+            // The pipeline opens the first lifecycle and checks access before the gate,
+            // including on cached responses. Only physical retries re-enter the pipeline.
+            var retryGate = new RetryingDispatchGate(gate, ExecuteAttemptsAsync);
+            return (await toolExecution.ExecuteDetailedAsync(execution with { DispatchGate = retryGate }, cancellationToken)).Output;
+        }
+
+        return (await ExecuteAttemptsAsync(token => toolExecution.ExecuteDetailedAsync(execution, token), cancellationToken)).Output;
+
+        async ValueTask<ToolInvocationResult> ExecuteAttemptsAsync(
+            Func<CancellationToken, ValueTask<ToolInvocationResult>> first, CancellationToken token)
+        {
+            var context = execution with { DispatchGate = null };
+            for (var retry = 0; ; retry++)
+            {
+                try
+                {
+                    if (retry == 0) return await first(token);
+                    var attempt = context with { InvocationId = $"{context.InvocationId}:retry:{retry}" };
+                    return await toolExecution.ExecuteDetailedAsync(attempt, token);
+                }
+                catch (Exception exception) when (retry < policy.MaximumRetries && !token.IsCancellationRequested
+                    && RuntimeToolExecutionPolicy.IsTransientToolFailure(exception switch
+                    {
+                        ToolDefinitionInvocationException invocation => invocation.Code,
+                        RuntimeGovernedOperationException governed => governed.Code,
+                        _ => null
+                    }))
+                {
+                    if (context.Arguments is not { } arguments
+                        || !await CanReplayToolAsync(request.Tool, arguments, token))
+                        throw;
+                    var delay = policy.DelayForRetry(retry + 1);
+                    var now = timeProvider.GetUtcNow();
+                    if (delay >= deadline - now) throw;
+                    var stateId = $"{context.InvocationId}/retry/{retry + 1}";
+                    if (!await executionStates.TryCreateAsync(new(request.ExecutionScopeRef, request.RunId, "tool-invocation-retries",
+                        stateId, JsonSerializer.SerializeToElement(now + delay), now), token))
+                        throw;
+                    await Task.Delay(delay, timeProvider, token);
+                    if (timeProvider.GetUtcNow() >= deadline) throw;
+                }
+            }
+        }
+    }
+
+    private sealed class RetryingDispatchGate(IToolDispatchGate gate,
+        Func<Func<CancellationToken, ValueTask<ToolInvocationResult>>, CancellationToken, ValueTask<ToolInvocationResult>> attempts)
+        : IToolDispatchGate
+    {
+        public ValueTask<ToolInvocationResult> DispatchAsync(Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch,
+            CancellationToken ct) => gate.DispatchAsync(token => attempts(dispatch, token), ct);
     }
 
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
@@ -421,6 +562,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 RedactFailureDetails = request.DeferredInvocationId is not null,
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
+                AgentTurnAttemptId = request.ContextPreparation is null ? request.TurnAttemptId : null,
                 RunDeadline = request.RunDeadline,
                 PersistArguments = request.TransientPayloads || request.ContextPreparation is not null ? false : request.PersistArguments,
                 PersistResponse = request.ContextPreparation is not null ? false : request.PersistResponse,
@@ -429,12 +571,12 @@ public sealed partial class RuntimeWorkerOperationGateway(
             if (request.ContextPreparation is not { } preparation)
             {
                 if (!request.Tool.UsesDataSourceQueryCursor)
-                    return await toolExecution.ExecuteAsync(execution, cancellationToken);
+                    return await ExecuteAgentToolWithRetriesAsync(request, execution, cancellationToken);
 
                 var normalized = request.Arguments is { } input
                     ? request with { Arguments = NormalizeQueryArguments(request.Tool, input) } : request;
                 var arguments = await queryContinuations.ResolveAsync(normalized, cancellationToken);
-                var queryResult = await toolExecution.ExecuteAsync(execution with { Arguments = arguments }, cancellationToken);
+                var queryResult = await ExecuteAgentToolWithRetriesAsync(request, execution with { Arguments = arguments }, cancellationToken);
                 return await queryContinuations.ShortenAsync(request, queryResult, cancellationToken);
             }
 

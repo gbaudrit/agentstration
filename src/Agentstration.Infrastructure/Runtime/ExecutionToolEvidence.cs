@@ -205,15 +205,22 @@ internal static class ExecutionToolEvidence
             {
                 if (!group.Key.StartsWith("awp-deferred:", StringComparison.Ordinal)
                     || group.Key.Contains(":relay:", StringComparison.Ordinal)) continue;
-                if (group.Count() != 1 || dispatched[group.Key].Count() != 1) return false;
+                if (group.Count() != 1) return false;
+                var entry = group.Single();
+                if (dispatched[group.Key].Count() != 1 && deferred.Count(call =>
+                        call.AttemptNumber > 1 && MatchesDispatch(call, entry)) != 1)
+                    return false;
             }
         }
 
         // An approval without a dispatch is not an attempt. A lost lease or an
         // unrecorded dispatch leaves the history uncertain even on a final Run.
         return deferred.All(call => !call.ExpiredWithoutResult && call.OutcomeCode != "deferred_tool_outcome_uncertain"
-            && !PrecludesDispatch(call.OutcomeCode) && call.AttemptNumber == 1
-            && invocations[$"awp-deferred:{call.ExecutionId:D}"].Any(entry => MatchesDispatch(call, entry)));
+            && !PrecludesDispatch(call.OutcomeCode) && call.AttemptNumber > 0
+            && invocations[$"awp-deferred:{call.ExecutionId:D}"].Any(entry => MatchesDispatch(call, entry))
+            && (call.AttemptNumber == 1 || invocations.Where(group => group.Key.StartsWith("awp-deferred:", StringComparison.Ordinal)
+                    && !group.Key.Contains(":relay:", StringComparison.Ordinal))
+                .SelectMany(group => group).Count(entry => MatchesDispatch(call, entry)) == call.AttemptNumber));
     }
 
     internal static bool PrecludesDispatch(string? outcome) =>

@@ -80,7 +80,10 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             agent.InputSchema,
             agent.OutputSchema
         };
+        ValidateToolCallPolicies(agent.ToolCallPolicies, tools);
         var canonicalBytes = JsonSerializer.SerializeToUtf8Bytes(canonical);
+        if (agent.ToolCallPolicies is { Count: > 0 } policies)
+            canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(policies.OrderBy(pair => pair.Key, StringComparer.Ordinal))];
         if (agent.OutputContract is not null) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.OutputContract)];
         if (agent.Knowledge.Count > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.Knowledge)];
         if (agent.PrivateStores.Count > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.PrivateStores)];
@@ -101,6 +104,8 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             RuntimeProfileNamespace = deployment.RuntimeProfileNamespace,
             RuntimeProfilePin = runtimeProfilePin,
             EffectiveToolNames = tools,
+            ToolCallPolicies = agent.ToolCallPolicies is { Count: > 0 } configured
+                ? new SortedDictionary<string, bool>(configured.ToDictionary(), StringComparer.Ordinal) : null,
             ToolPins = toolPins ?? [],
             ToolSetAssignments = toolSetAssignments ?? [],
             MiddlewareIds = middleware,
@@ -114,6 +119,15 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             OutputSchema = (agent.OutputSchema ?? (agent.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? agent.OutputContract.Schema : null))?.Clone(),
             OutputContract = agent.OutputContract
         };
+    }
+
+    internal static void ValidateToolCallPolicies(IReadOnlyDictionary<string, bool>? policies, IEnumerable<string> toolIds)
+    {
+        if (policies is not { Count: > 0 }) return;
+        var authorized = toolIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var id in policies.Keys)
+            if (!authorized.Contains(id))
+                throw new AgentDefinitionValidationException("agent_tool_call_unauthorized", $"Tool '{id}' is not authorized by this Agent.");
     }
 
     private static string NormalizeInstructions(string instructions) =>

@@ -209,8 +209,18 @@ public sealed record RuntimeAssignmentTurn
     public required DateTimeOffset OpenedAt { get; init; }
 }
 
+public enum RuntimeChildFlowFailure { Failed, Cancelled, TimedOut }
+
 public sealed record RuntimeAssignmentExecutionEvent
 {
+    public static RuntimeChildFlowFailure? ChildFailure(string? status) => status?.ToLowerInvariant() switch
+    {
+        "failed" => RuntimeChildFlowFailure.Failed,
+        "cancelled" => RuntimeChildFlowFailure.Cancelled,
+        "timedout" => RuntimeChildFlowFailure.TimedOut,
+        _ => null
+    };
+
     public required Guid EventId { get; init; }
     public required long AttemptEventSequence { get; init; }
     public required DateTimeOffset OccurredAt { get; init; }
@@ -240,7 +250,16 @@ public sealed record RuntimeAssignmentTerminalCommand(
     string? Response = null,
     string? Error = null,
     string? ErrorCode = null,
-    string? ErrorDetails = null);
+    string? ErrorDetails = null)
+{
+    public RuntimeAssignmentExecutionFence? ValidatedExecution { get; init; }
+}
+
+public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns, int Events)
+{
+    public static RuntimeAssignmentExecutionFence From(RuntimeWorkerAssignment assignment) =>
+        new(assignment.StepExecutions.Count, assignment.Turns.Count, assignment.ChildFlowRunIds.Count, assignment.ExecutionEvents.Count);
+}
 
 public static class RuntimeAssignmentErrorCodes
 {

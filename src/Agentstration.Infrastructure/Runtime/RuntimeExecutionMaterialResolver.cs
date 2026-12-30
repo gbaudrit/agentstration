@@ -374,6 +374,12 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
+            RequiresGraphEvidence = run.DefinitionSnapshot.Graph is { } graph
+                && (run.Id != assignment.TargetRunId || graph.Steps.Any(step =>
+                    step is FlowCallStepDefinition or RepeatFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition)),
+            StepRequiredToolCalls = (run.DefinitionSnapshot.Graph?.Steps.OfType<AgentFlowStepDefinition>() ?? [])
+                .Where(step => step.RequiredToolCalls is { Count: > 0 })
+                .ToDictionary(step => step.Name, step => step.RequiredToolCalls!, StringComparer.Ordinal),
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
@@ -657,6 +663,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             InputSchema = resolved.Definition.InputSchema,
             OutputSchema = resolved.Definition.OutputSchema,
             OutputContract = resolved.Definition.OutputContract,
+            ToolCallPolicies = resolved.Definition.ToolCallPolicies,
             RuntimeProfileName = resolved.RuntimeProfileName,
             RuntimeProfileNamespace = resolved.RuntimeProfileNamespace
         };

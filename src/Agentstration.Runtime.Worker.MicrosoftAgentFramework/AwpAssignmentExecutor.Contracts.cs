@@ -28,17 +28,6 @@ internal sealed partial class AwpAssignmentExecutor
             effectiveAgent.OutputSchema, effectiveAgent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions), Contracts(material), effectiveAgent.InputSchema);
     }
 
-    private static JsonElement DefaultToolArguments(FlowStepDefinition step, JsonElement payload)
-    {
-        if (step is ToolFlowStepDefinition { Tool.InputSchema: { } schema }
-            && schema.TryGetProperty("properties", out var properties))
-        {
-            var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
-            if (business.Length == 1) return JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement> { [business[0].Name] = payload });
-        }
-        return JsonSerializer.SerializeToElement(new { });
-    }
-
     private static bool IsIdentity(JsonElement? mapping) => mapping is null || mapping is { ValueKind: JsonValueKind.String }
         && mapping.Value.GetString() == "${transition.output}";
 
