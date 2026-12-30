@@ -31,9 +31,10 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
     {
         if (string.IsNullOrWhiteSpace(selector.ExtensionId) || selector.ExtensionId.Length > 256
             || selector.InstanceId == Guid.Empty || string.IsNullOrWhiteSpace(selector.Kind)
+            || selector.ContributionId is null || selector.ContributionId.Length > 256
             || (selector.Kind != "ExtensionRegistration" && string.IsNullOrWhiteSpace(selector.ContributionId))
-            || selector.ContributionId.Length > 256 || selector.Version?.Length > 128)
-            throw new BootstrapDependencyException("contribution_selector_invalid", "An extension contribution selector requires bounded public extension, kind and contribution identities.");
+            || selector.Version?.Length > 128)
+            throw InvalidSelector();
     }
 
     internal static ResourceScopeRef ConsumerScope(BootstrapResourceOperationContext operation) => operation.ProfileScope switch
@@ -81,7 +82,7 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
             {
                 if (value.Count != 1 || value["extensionContribution"] is not JsonObject target)
                     throw new BootstrapDependencyException("contribution_selector_invalid", "An extensionContribution placeholder must contain only its structured selector.");
-                var selected = target.Deserialize<BootstrapContributionSelector>(JsonOptions)!;
+                var selected = DeserializeSelector<BootstrapContributionSelector>(target);
                 var resolved = await ResolveAsync(selected, scope, cancellationToken);
                 fingerprints.Add(resolved.Fingerprint);
                 return ReferenceNode(resolved);
@@ -128,7 +129,7 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
             foreach (var value in Nodes(root).OfType<JsonObject>())
             {
                 if (value["extensionContribution"] is JsonObject contribution)
-                    selectors.Add(contribution.Deserialize<BootstrapContributionSelector>(JsonOptions)!);
+                    selectors.Add(DeserializeSelector<BootstrapContributionSelector>(contribution));
                 if (value.Count == 1 && value["binding"] is JsonValue binding)
                 {
                     var name = binding.GetValue<string>();
@@ -149,7 +150,7 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
 
     private static BootstrapContributionSelector ReadExtension(JsonObject value)
     {
-        var selector = value.Deserialize<BootstrapExtensionSelector>(JsonOptions)!;
+        var selector = DeserializeSelector<BootstrapExtensionSelector>(value);
         var result = new BootstrapContributionSelector
         {
             ExtensionId = selector.Id,
@@ -160,6 +161,15 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
         Validate(result);
         return result;
     }
+
+    private static T DeserializeSelector<T>(JsonObject value) where T : class
+    {
+        try { return value.Deserialize<T>(JsonOptions)!; }
+        catch (JsonException) { throw InvalidSelector(); }
+    }
+
+    private static BootstrapDependencyException InvalidSelector() => new(
+        "contribution_selector_invalid", "An extension contribution selector requires bounded public extension, kind and contribution identities.");
 
     private static JsonNode ReferenceNode(BootstrapResolvedReference resolved) => resolved.TargetValue is { } value
         ? JsonNode.Parse(value.GetRawText())!
