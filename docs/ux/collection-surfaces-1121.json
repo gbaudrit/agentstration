@@ -17382,76 +17382,76 @@
       "id": "dataset-query-publication-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor",
       "host": "console",
-      "routes": [
-        "/data-sources/new",
-        "/data-sources/{Name}"
-      ],
+      "routes": [],
       "renderer": "native-specialized",
-      "adaptation": "Actual immutable query publications remain selectable in run and tool-publication forms; selected historical versions are not hidden as drafts.",
-      "validation": "source-reviewed-current-validation-pending",
+      "adaptation": "The inline Tool publication form pinned a saved query version with dataset-tool-query-version. The separate dataset-query-run-version selector remains live under dataset-saved-query-results.",
+      "validation": "reviewed-unmounted-legacy",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
         "sourceReviewed": true,
         "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
         "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        "interpretation": "The Dataset editor mounts Tools only when SupportsQueries is true. The inline Tool form requires UsesQueryAuthoring to be false. The two predicates are identical. Isolated component coverage is retained in QueryPublicationChoicesPinExactRetainedAcquisition.",
+        "domainSpecifications": [],
+        "sharedHostSpecifications": []
       },
       "compactAdoption": {
-        "decision": "native-domain-presentation",
+        "decision": "unmounted-legacy",
         "implementationPR": 1174,
-        "domainSemantics": "Actual immutable query publications remain selectable in run and tool-publication forms; selected historical versions are not hidden as drafts.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
+        "domainSemantics": "The inline Tool publication form pinned a saved query version with dataset-tool-query-version. The separate dataset-query-run-version selector remains live under dataset-saved-query-results.",
+        "evidenceStatus": "Historical selector retained for isolated tests. No active browser claim."
+      },
+      "mounting": "unmounted-legacy"
     },
     {
       "id": "dataset-query-resource-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor",
       "host": "console",
-      "routes": [
-        "/data-sources/new",
-        "/data-sources/{Name}"
-      ],
+      "routes": [],
       "renderer": "native-specialized",
-      "adaptation": "Query selection keeps exact UID and qualified identity; edit/run commands stay family-owned.",
-      "validation": "source-reviewed-current-validation-pending",
+      "adaptation": "The inline Tool publication form selected a saved query by UID and qualified name.",
+      "validation": "reviewed-unmounted-legacy",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
         "sourceReviewed": true,
         "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
         "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        "interpretation": "The Dataset editor mounts Tools only when SupportsQueries is true. The inline Tool form requires UsesQueryAuthoring to be false. The two predicates are identical. Isolated component coverage is retained in QueryPublicationChoicesPinExactRetainedAcquisition.",
+        "domainSpecifications": [],
+        "sharedHostSpecifications": []
       },
       "compactAdoption": {
-        "decision": "native-domain-presentation",
+        "decision": "unmounted-legacy",
         "implementationPR": 1174,
-        "domainSemantics": "Query selection keeps exact UID and qualified identity; edit/run commands stay family-owned.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
+        "domainSemantics": "The inline Tool publication form selected a saved query by UID and qualified name.",
+        "evidenceStatus": "Historical selector retained for isolated tests. No active browser claim."
+      },
+      "mounting": "unmounted-legacy"
     },
     {
       "id": "dataset-query-retained-acquisition-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor",
       "host": "console",
-      "routes": [
-        "/data-sources/new",
-        "/data-sources/{Name}"
-      ],
+      "routes": [],
       "renderer": "native-specialized",
-      "adaptation": "Explicit exact-acquisition mode selects only retained acquisition identities; latest/exact mode remains a domain choice.",
-      "validation": "source-reviewed-current-validation-pending",
+      "adaptation": "The inline Tool publication form selected a retained acquisition by UID in exact mode.",
+      "validation": "reviewed-unmounted-legacy",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
         "sourceReviewed": true,
         "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
         "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        "interpretation": "The Dataset editor mounts Tools only when SupportsQueries is true. The inline Tool form requires UsesQueryAuthoring to be false. The two predicates are identical. Isolated component coverage is retained in QueryPublicationChoicesPinExactRetainedAcquisition.",
+        "domainSpecifications": [],
+        "sharedHostSpecifications": []
       },
       "compactAdoption": {
-        "decision": "native-domain-presentation",
+        "decision": "unmounted-legacy",
         "implementationPR": 1174,
-        "domainSemantics": "Explicit exact-acquisition mode selects only retained acquisition identities; latest/exact mode remains a domain choice.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
+        "domainSemantics": "The inline Tool publication form selected a retained acquisition by UID in exact mode.",
+        "evidenceStatus": "Historical selector retained for isolated tests. No active browser claim."
+      },
+      "mounting": "unmounted-legacy"
     },
     {
       "id": "knowledge-content-snapshot-choices",
@@ -18343,20 +18343,20 @@
         "/data-sources/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Saved query results retain their typed bounded document page and selected immutable query version; no fake total or implicit full loading.",
+      "adaptation": "The saved-query run panel retains dataset-query-run-version, its immutable version options and the bounded result page. Selecting a different version clears the previous result.",
       "validation": "source-reviewed-current-validation-pending",
       "discoveredDuring": "2026-11-18 main synchronization #1174",
       "verification": {
         "sourceReviewed": true,
         "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
         "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        "interpretation": "The direct saved-query link selected version 9.0.0 and returned the expected dataset. Clearing the version removed the prior result."
       },
       "compactAdoption": {
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
-        "domainSemantics": "Saved query results retain their typed bounded document page and selected immutable query version; no fake total or implicit full loading.",
-        "evidenceStatus": "Fresh validation pending final merged source."
+        "domainSemantics": "The saved-query run panel retains dataset-query-run-version, its immutable version options and the bounded result page. Selecting a different version clears the previous result.",
+        "evidenceStatus": "The saved-query deep link returned the 9.0.0 result on desktop and mobile. See #1121 for the remaining acceptance checks."
       }
     },
     {

@@ -6,6 +6,10 @@ At `52324dbb`, the [collection inventory](collection-surfaces-1121.json) contain
 
 The [validation record](evidence/1257/validation.json) preserves the observations from the original rollout. At `52324dbb`, 57 of the 253 recorded source fingerprints differ. See `evidence/unified-ux/preview-source-drift.csv` for the changed inputs and `evidence/unified-ux/summary-reuse.csv` for the family adapters before the Query correction below.
 
+## Dataset Tool selectors in the #1121 qualification
+
+The maintainer retained three historical IDs in the [matrix](collection-previews-1257.json) with no mounted routes. They are `dataset-query-resource-choices`, `dataset-query-publication-choices` and `dataset-query-retained-acquisition-choices`. The current Dataset navigation and the inline publication form require mutually exclusive conditions. The [qualification matrix](collection-qualification-1121.md) preserves the isolated tests and distinguishes the live version selector in the saved-query run panel. Query lists, published Tools and the current publication journey are unchanged. The 395 historical IDs and 47 original list decisions are retained.
+
 ## Ownership and navigation
 
 `CollectionActions` and `ResourceCollectionPreview` own menu and modal/history presentation. Native hashchange/popstate is observed as well as Blazor navigation, so a closed Preview can reopen through the same fragment without a reload. The observer changes presentation only and never pushes/replaces navigation or bypasses dirty-form guards. `ResourceSummary` supplies the shared spacing and wrapping two-column saved-configuration layout in both full details and Preview. Each screen supplies its own authorized row actions and exact resource address. A family Preview owns the bounded scoped snapshot read, rejects returned owner/namespace/kind/name mismatches, and cancels/rejects superseded requests. It never scans collection pages or loads editor pickers. Summary receives saved values and independently supplied quick actions; it owns no reads or mutations.

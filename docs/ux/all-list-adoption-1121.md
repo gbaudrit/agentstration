@@ -454,3 +454,7 @@ The source adoption below is new to #1174. It retains the historical evidence ab
 The 58 new specialized collections include scoped selectors, immutable type/query/Flow version choices, Storage dependencies and contract evidence, native document reads/search/record lineage, ordered source composition, Flow produced artifacts/process admission/progress, and Designer mapping suggestions. Each functional dataset has its own manifest entry with an explicit adaptation. Fixed tabs, enum/media-type suggestions and schema-generated input controls remain controls, with a recorded source-audit reason. This classification preserves semantic distinctions and does not imply browser acceptance.
 
 Resource navigation (#1233) adds one configured navigation control to the repeated-source audit (147 sources). Functional collections remain 346; the component-only increment does not migrate resource layouts or introduce a dataset renderer.
+
+## Populated states and reachability
+
+[The follow-up matrix](collection-qualification-1121.md) maps the 29 previously unobserved collections and four limited states to component checks. The maintainer approved classifying the three inline Tool publication selectors as unmounted legacy entries. On the UX baseline at `5ab6b6de` this leaves 148 shared frames and 281 active specialized collections, for 429 active entries and seven historical entries. The counts at earlier checkpoints above describe their own revisions. The saved-query version selector stays active under `dataset-saved-query-results`.
