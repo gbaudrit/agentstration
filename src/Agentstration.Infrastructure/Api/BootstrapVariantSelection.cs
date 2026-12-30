@@ -121,6 +121,10 @@ internal static class BootstrapVariantSelection
         var active = variant.ResourceFiles.ToHashSet(StringComparer.Ordinal);
         var resources = profile.Resources.Where(resource => resource.ResourceFile is not { } file
             || !conditional.Contains(file) || active.Contains(file)).ToArray();
+        var addresses = new HashSet<ResourceAddress>();
+        foreach (var resource in resources.Select(source => source.Resource))
+            if (!addresses.Add(new(resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name)))
+                throw Invalid($"Infrastructure variant '{profile.Summary.Name}/{selected}' contains incompatible declarations for '{resource.Kind}/{resource.Metadata.Name}'.");
         var activeProfile = profile with
         {
             Resources = resources,
