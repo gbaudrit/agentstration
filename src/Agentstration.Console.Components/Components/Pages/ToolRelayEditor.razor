@@ -22,7 +22,7 @@ else if (CreationIdentity is not null)
         {
             @if (CreationActive && ShowCreationActions)
             {
-            <div class="tool-create-actions"><span><strong>@T("CreationReady")</strong><small>@T("CreationDraftHelp")</small></span><div><button type="button" class="button-secondary" data-testid="tool-definition-back" disabled="@busy" @onclick="() => OnBack.InvokeAsync()">@T("CreationBack")</button><button type="button" class="button-primary" data-testid="tool-definition-create-draft" disabled="@(busy || !CanMutate || selected is null || HasInvalidBindings)" @onclick="CreateDraftAsync">@T(busy ? "CreationCreating" : "CreationCreateDraft")</button></div></div>
+            <div class="tool-create-actions"><span><strong>@T("CreationReady")</strong><small>@T("CreationDraftHelp")</small></span><div><button type="button" class="button-secondary" data-testid="tool-definition-back" disabled="@busy" @onclick="() => OnBack.InvokeAsync()">@T("CreationBack")</button><button type="button" class="button-primary" data-testid="tool-definition-create-draft" disabled="@(busy || !CanMutate || selected is null || HasInvalidBindings || HasInvalidRetryDelays)" @onclick="CreateDraftAsync">@T(busy ? "CreationCreating" : "CreationCreateDraft")</button></div></div>
             }
         }
 
@@ -211,7 +211,10 @@ else { @CreatorOutlets }
     [Parameter] public EventCallback<bool> DraftChanged { get; set; }
     private bool? reportedComplete, reportedDraft;
     private string? creationBaseline;
-    public bool CreationComplete => !loading && !busy && CanMutate && selected is not null && !HasInvalidBindings && model.Timeout is >= 1 and <= 900;
+    public bool CreationComplete => !loading && !busy && CanMutate && selected is not null && !HasInvalidBindings && !HasInvalidRetryDelays && model.Timeout is >= 1 and <= 900;
+    private bool HasInvalidRetryDelays => EnclosingEditContext is { } context
+        && (context.GetValidationMessages(new FieldIdentifier(model, nameof(model.ModelCorrection))).Any()
+            || context.GetValidationMessages(new FieldIdentifier(model, nameof(model.TechnicalRetry))).Any());
     private string CreationFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.Enabled, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, model.ModelCorrection, model.TechnicalRetry, model.UpstreamAgentInstructions, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     public RenderFragment CreationReview => @<dl class="resource-details">
         <dt>@T("CreationSourceTool")</dt><dd>@if (selected is not null) { <ResourceScopeBadge ScopeRef="selected.ScopeRef" /><code>@selected.Namespace/@selected.Name</code> }</dd>

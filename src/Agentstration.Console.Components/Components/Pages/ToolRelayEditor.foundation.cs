@@ -212,6 +212,7 @@ public partial class ToolRelayEditor
         if (disposed || busy || refreshing || !CanMutate) return;
         if (CreationIdentity is { } identity)
         {
+            if (HasInvalidRetryDelays) return;
             if (!identity.IsComplete) { error = T("CreationIdentityInvalid"); return; }
             model.Name = identity.Name; model.DisplayName = identity.DisplayName; model.Namespace = identity.Namespace; model.Version = identity.Version; model.Description = identity.Description;
         }
