@@ -323,6 +323,7 @@
   <data name="Store.ModelVersionExists" xml:space="preserve"><value>Choisissez une version de modèle encore inutilisée.</value></data>
   <data name="Store.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>Cet espace de stockage a changé. Actualisez-le avant d’adopter un modèle.</value></data>
+  <data name="Store.AdoptionUnavailable" xml:space="preserve"><value>Le profil de ce Store ne permet pas de vérifier la compatibilité des modèles. Utilisez un Store dont le profil prend en charge les données structurées.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
   <data name="Store.Binding.Title" xml:space="preserve"><value>Lier un Store</value></data>
   <data name="Store.Binding.Target" xml:space="preserve"><value>Sélection du Store</value></data>
@@ -341,8 +342,38 @@
   <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>Un Store sera provisionné à partir de la version sélectionnée.</value></data>
   <data name="Store.Binding.Apply" xml:space="preserve"><value>Provisionner le Store</value></data>
   <data name="Store.Binding.Pending" xml:space="preserve"><value>Le Store est réservé. Relancez le provisionnement pour vérifier son état.</value></data>
+  <data name="Store.Binding.ReadOnly" xml:space="preserve"><value>Vous devez disposer des droits d’écriture pour provisionner ou lier un Store.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>Vous ne disposez pas des droits requis pour provisionner ce Store.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>Le Store sélectionné est incompatible avec la configuration actuelle. Vérifiez votre sélection et réessayez.</value></data>
+  <data name="Store.Lifecycle" xml:space="preserve"><value>Cycle de vie</value></data>
+  <data name="Store.Producers" xml:space="preserve"><value>Producteurs</value></data>
+  <data name="Store.OneProperty" xml:space="preserve"><value>{0} propriété</value></data>
+  <data name="Store.PropertyCount" xml:space="preserve"><value>{0} propriétés</value></data>
+  <data name="Store.Retirement.Check" xml:space="preserve"><value>Retrait de l’espace de stockage</value></data>
+  <data name="Store.Retirement.InspectHelp" xml:space="preserve"><value>La vérification ne modifie pas l’espace de stockage.</value></data>
+  <data name="Store.Retirement.Recheck" xml:space="preserve"><value>Vérifier à nouveau</value></data>
+  <data name="Store.Retirement.Blocked" xml:space="preserve"><value>Retrait indisponible</value></data>
+  <data name="Store.Retirement.Allowed" xml:space="preserve"><value>Retrait possible</value></data>
+  <data name="Store.Retirement.Criterion" xml:space="preserve"><value>Critère</value></data>
+  <data name="Store.Retirement.Result" xml:space="preserve"><value>Résultat</value></data>
+  <data name="Store.Retirement.NoDate" xml:space="preserve"><value>Aucune date définie</value></data>
+  <data name="Store.Producer.Checking" xml:space="preserve"><value>Vérification de la fraîcheur…</value></data>
+  <data name="Store.Producer.CheckFailed" xml:space="preserve"><value>Fraîcheur indisponible</value></data>
+  <data name="Store.Producer.CheckHelp" xml:space="preserve"><value>Consultez les producteurs pour vérifier leur état.</value></data>
+  <data name="Store.Producer.Empty" xml:space="preserve"><value>Aucun producteur lié</value></data>
+  <data name="Store.Producer.Unchecked" xml:space="preserve"><value>Fraîcheur non vérifiée</value></data>
+  <data name="Store.Producer.Count" xml:space="preserve"><value>Producteurs · {0}</value></data>
+  <data name="Store.Producer.Published" xml:space="preserve"><value>Dernière publication</value></data>
+  <data name="Store.Producer.Target" xml:space="preserve"><value>Cible</value></data>
+  <data name="Store.Producer.Type" xml:space="preserve"><value>Type</value></data>
+  <data name="Store.Producer.UnknownTarget" xml:space="preserve"><value>Cible indisponible</value></data>
+  <data name="Store.Producer.Unavailable" xml:space="preserve"><value>Aucun producteur correspondant n’est disponible.</value></data>
+  <data name="Store.Producer.Policy" xml:space="preserve"><value>Politique de fraîcheur</value></data>
+  <data name="Store.Producer.Freshness" xml:space="preserve"><value>Fraîcheur</value></data>
+  <data name="Store.Producer.DataSource" xml:space="preserve"><value>Source de données</value></data>
+  <data name="Store.Producer.Projection" xml:space="preserve"><value>Projection de données</value></data>
+  <data name="Store.Producer.FallbackHelp" xml:space="preserve"><value>Durée maximale d’utilisation d’une publication antérieure. Laissez vide pour désactiver le repli.</value></data>
+  <data name="Store.Producer.InvalidAge" xml:space="preserve"><value>Saisissez un âge maximal positif. L’âge de repli facultatif doit être au moins égal à l’âge maximal.</value></data>
   <data name="Store.Retirement.Title" xml:space="preserve"><value>Cycle de vie du Store</value></data>
   <data name="Store.Retirement.Status" xml:space="preserve"><value>État</value></data>
   <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Propriété</value></data>
@@ -377,14 +408,14 @@
   <data name="Store.Producer.Title" xml:space="preserve"><value>Producteurs du Store</value></data>
   <data name="Store.Producer.Fallback" xml:space="preserve"><value>Une publication antérieure reste utilisable pendant la durée de repli configurée.</value></data>
   <data name="Store.Producer.Refresh" xml:space="preserve"><value>Actualiser le producteur</value></data>
-  <data name="Store.Producer.Edit" xml:space="preserve"><value>Modifier la politique du producteur</value></data>
-  <data name="Store.Producer.Observe" xml:space="preserve"><value>Vérifier la fraîcheur des producteurs</value></data>
-  <data name="Store.Producer.Add" xml:space="preserve"><value>Ajouter une liaison de producteur</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Modifier la liaison</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Vérifier la fraîcheur</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Ajouter une liaison</value></data>
   <data name="Store.Producer.Selection" xml:space="preserve"><value>Producteur</value></data>
   <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Âge maximal en minutes</value></data>
   <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Âge de repli en minutes</value></data>
   <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Autoriser l’actualisation à la demande</value></data>
-  <data name="Store.Producer.Save" xml:space="preserve"><value>Enregistrer la liaison du producteur</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Enregistrer la liaison</value></data>
   <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Store entier</value></data>
   <data name="Store.Producer.Conflict" xml:space="preserve"><value>Le périmètre d’écriture est déjà réservé ou la liaison a changé.</value></data>
   <data name="Store.Producer.Error" xml:space="preserve"><value>L’action sur le producteur du Store a échoué.</value></data>

@@ -48,14 +48,22 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
-    public async Task ReadOnlyPristineDraftCanExecuteWithoutWritingAndPreservesExactRunCoordinates()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReadOnlyPristineDraftCanExecuteWithoutWritingAndPreservesExactRunCoordinates(bool rejectedLocalField)
     {
         using var context = CreateContext();
         var executionWorkspace = WorkspaceId.New();
         var tenant = Guid.NewGuid();
         var logical = ResourceScopeRef.Tenant(tenant);
         var owner = ResourceScopeRef.Instance;
-        var backend = new BackendStub(false)
+        var definition = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [new InputFlowStepDefinition { Name = "input" }, new ForeachFlowStepDefinition { Name = "iterate" }],
+            Transitions = [new("start", "input", "completed", "iterate")]
+        };
+        var backend = new BackendStub(false, definition)
         {
             RunOverride = (target, request) => Task.FromResult(new FlowRun
             {
@@ -76,7 +84,19 @@ public sealed partial class FlowDesignerReadOnlyTests
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/flows/sample/designer?context=" + Uri.EscapeDataString(logical.Value));
         var page = context.Render<FlowDesignerComponent>(p => p.Add(value => value.ResourceId, "sample")
-            .Add(value => value.ScopeRef, owner).Add(value => value.IsReadOnly, true).Add(value => value.ExecutionAllowed, true));
+            .Add(value => value.ScopeRef, owner).Add(value => value.IsReadOnly, !rejectedLocalField).Add(value => value.ExecutionAllowed, true));
+        if (rejectedLocalField)
+        {
+            var editor = context.Services.GetRequiredService<FlowEditorStore>();
+            await page.InvokeAsync(() => editor.SelectStep("iterate"));
+            await page.Find("[data-testid=configure-selected-step]").ClickAsync();
+            await page.Find("[data-testid=step-settings-tab-configuration]").ClickAsync();
+            await page.Find("[data-testid=foreach-maximum-items]").ChangeAsync("129");
+            Assert.IsFalse(editor.State.IsDirty);
+            Assert.IsFalse(editor.State.HasSourceChanges);
+            Assert.IsTrue(page.Find("[data-testid=flow-designer-save]").HasAttribute("disabled"));
+            page.Render(p => p.Add(value => value.IsReadOnly, true));
+        }
         var strings = context.Services.GetRequiredService<IStringLocalizer<Agentstration.Web.FlowDesigner.Components.FlowDesignerStrings>>();
         Assert.HasCount(0, page.FindAll("[data-testid=flow-designer-save]"));
         page.FindAll(".designer-actions button").Single(button => button.TextContent == strings["RunDraft"].Value).Click();

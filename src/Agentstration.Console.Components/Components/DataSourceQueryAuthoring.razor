@@ -18,7 +18,7 @@
     {
         <ResourceDefinitionForm Id="data-source-query-create" EditContext="@(editContext!)" FieldLabels="Labels" ReadOnly="@(!CanWrite)" Busy="busy">
             <CreationWizard Steps="CreationSteps" OnFinish="SaveAsync" FinishLabel="@L("Queries.SaveDraft")"
-                FinishTestId="query-create-submit" Busy="busy" Disabled="@(!CanWrite)" />
+                FinishTestId="query-create-submit" CanFinish="@ReadyToSave" Busy="busy" Disabled="@(!CanWrite)" />
         </ResourceDefinitionForm>
     }
 }
@@ -40,10 +40,10 @@ else
             {
                 <a class="button-secondary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
             }
-            @if (CanManage && saved is not null && (LatestVersion?.Definition.Snapshot is null || Exposed))
+            @if (CanManageExposure && (CanEnableExposure || Exposed))
             {
                 <ResourceActivationToggle Enabled="Exposed" EnabledChanged="ChangeExposureAsync"
-                    Disabled="@(busy || versions.Count == 0 || !saved.Value.Definition.Enabled && !Exposed)"
+                    Disabled="@busy"
                     Label="@L("Queries.Expose")" TestId="query-expose" />
                 @if (CanUpdateTool)
                 {
@@ -66,9 +66,16 @@ else
                     Detail="@(name is null ? null : L("Queries.OpenTool"))" Url="@toolUrl" Status="UiStatus.Success" TruncateValue />
             }
         </OverviewMetrics>
-        <OverviewConfiguration>
-            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
-        </OverviewConfiguration>
+        <OverviewSummary Context="identity">
+            @if (saved is not null)
+            {
+                <DataSourceQueryResourceSummary Resource="saved.Value" Identity="identity" ConfigurationTestId="query-configuration-summary">
+                    <Configuration>
+                        <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
+                    </Configuration>
+                </DataSourceQueryResourceSummary>
+            }
+        </OverviewSummary>
         <DefinitionContent Context="section">
             @if (draft is not null)
             {
@@ -85,7 +92,7 @@ else
         </AdditionalContent>
         <DraftActions>
             <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@L("Queries.Discard")</button>
-            <button type="button" class="button-secondary" disabled="@(!ReadyToSave || busy)" @onclick="SaveAsync">@L("Queries.SaveDraft")</button>
+            <button type="button" class="button-secondary" disabled="@(!ReadyToSave || busy)" data-testid="query-save-draft" @onclick="SaveAsync">@L("Queries.SaveDraft")</button>
             @PublishAction
         </DraftActions>
     </ConsoleResourceDetailsTemplate>
@@ -119,13 +126,19 @@ else
     private ResourceScopeRef Scope => ResourceScopeRef.Parse(QueryScope ?? Context.Current?.SelectedScopeRef ?? "/instance");
     private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite);
     private bool CanManage => CanWrite && saved is { } item && ResourceOwnershipContext.CanManage(item.Value.ScopeRef, Services);
-    private bool IsDefault => saved is { } item && item.Value.Name == $"get-{item.Value.Definition.Selection.SourceUid:N}";
+    private bool IsDefault => saved is { } item && DataSourceQueryNavigation.IsDefault(item.Value);
     private bool CanEdit => CanManage && !IsDefault && saved?.Value.Governance.IsManaged == false;
-    private bool CanUpdateTool => Exposed && exposure?.ContractDigest is { } contract
-        && LatestVersion is { } latest && latest.ContractDigest != contract;
+    private bool CanManageExposure => CanManage && saved is { } resource
+        && resource.Value.Governance.Origin.Kind is not (ResourceOriginKind.Pack or ResourceOriginKind.Extension);
+    private bool CanEnableExposure => saved is { Value.Definition.Enabled: true } item
+        && LatestVersion is { Definition.Snapshot: null } latest && latest.QueryUid == item.Value.Uid;
+    private bool CanUpdateTool => CanManageExposure && Exposed && exposure?.ContractDigest is { } contract
+        && LatestVersion is { Definition.Snapshot: null } latest && latest.ContractDigest != contract;
+    private bool CanUpdateToolOnPublish => CanManageExposure && Exposed && draft is { Snapshot: null };
     private bool CanRun => Context.HasPermission(AuthorizationPermissions.RunsExecute);
     private bool ReadyToSave => draft is { } value && !string.IsNullOrWhiteSpace(value.Name)
-        && !string.IsNullOrWhiteSpace(value.DisplayName) && (value.Fields is null || value.Fields.Any(option => option.Return));
+        && !string.IsNullOrWhiteSpace(value.DisplayName) && (value.Fields is null || value.Fields.Any(option => option.Return))
+        && SnapshotQueryValidation.IsValid(value.Snapshot, value.Selection, value.Fields);
     private IReadOnlyList<ResourceNavigationItem> PreviewSection => [new("preview", L("Queries.Preview"), "eye")];
     private IReadOnlyList<CreationWizardStep> CreationSteps =>
         [new("identity", L("Queries.Type"), IdentityFields) { IsComplete = draft is not null && draft.Name.Length > 0 && draft.DisplayName.Length > 0 },
@@ -234,7 +247,7 @@ else
                         </FormField>
                     </FormGrid>
                 </CascadingValue>
-                @if (Exposed)
+                @if (CanUpdateToolOnPublish)
                 {
                     <ResourceActivationToggle Enabled="updateTool" EnabledChanged="value => updateTool = value"
                         Disabled="busy" Label="@L("Queries.UpdateExposedTool")" />
@@ -257,6 +270,11 @@ else
     private string snapshotId = "", contribution = "", artifactId = "";
     private JsonElement? history;
     private string? historyCursor;
+    private (Guid? User, string? Scope, bool CanDiscover) historyContext;
+    private (Guid? User, string? Scope, bool CanDiscover) CurrentHistoryContext =>
+        (Context.Current?.UserId, Context.Current?.SelectedScopeRef,
+            CanRun && Context.HasPermission(AuthorizationPermissions.ResourcesRead)
+                && Context.HasPermission(AuthorizationPermissions.RunsRead));
     private string S(string key) => L("Queries.Snapshot." + key);
     private bool NeedsAcquisition => Policy is null && PreviewSelection is { Direct: false, StorePublication: null };
 
@@ -316,9 +334,9 @@ else
                                 <ClearableText @bind-Value="artifactId" @bind-Value:after="ClearPreview" maxlength="200" />
                             </FormField>
                         </FormGrid>
-                        @if (policy.Discovery && CanRun)
+                        @if (policy.Discovery && CurrentHistoryContext.CanDiscover)
                         {
-                            <button type="button" class="button-secondary" disabled="@busy" @onclick="() => HistoryAsync(null)">@S("Discovery")</button>
+                            <button type="button" class="button-secondary" disabled="@busy" data-testid="query-snapshot-discovery" @onclick="() => HistoryAsync(null)">@S("Discovery")</button>
                             @if (history is { } list)
                             {
                                 <ul>
@@ -337,7 +355,7 @@ else
                                 @if (list.GetArrayLength() == 0) { <p role="status">@S("None")</p> }
                                 @if (historyCursor is not null)
                                 {
-                                    <button type="button" class="button-secondary" disabled="@busy" @onclick="() => HistoryAsync(historyCursor)">@L("Queries.Next")</button>
+                                    <button type="button" class="button-secondary" disabled="@busy" data-testid="query-snapshot-next" @onclick="() => HistoryAsync(historyCursor)">@L("Queries.Next")</button>
                                 }
                             }
                         }
@@ -391,7 +409,22 @@ else
         }
     </div>;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override Task OnInitializedAsync()
+    {
+        historyContext = CurrentHistoryContext;
+        Context.Changed += ContextChanged;
+        return LoadAsync();
+    }
+
+    private void ContextChanged() => _ = InvokeAsync(() =>
+    {
+        if (cancellation.IsCancellationRequested) return;
+        var current = CurrentHistoryContext;
+        if (historyContext == current) return;
+        historyContext = current;
+        ResetTarget();
+        StateHasChanged();
+    });
 
     private async Task LoadAsync()
     {
@@ -405,6 +438,7 @@ else
                 await LoadVersionsAsync();
                 exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
                 runVersion = "";
+                ResetTarget();
             }
             var reference = saved?.Value.Definition.Selection.Source ?? new ResourceReference(
                 SourceName ?? throw new InvalidOperationException(L("Queries.NoContract")),
@@ -489,6 +523,7 @@ else
     private Task ChangePolicyAsync(DataSourceSnapshotPolicy? value)
     {
         draft!.Snapshot = value;
+        if (value is not null) updateTool = false;
         dirty = true;
         ResetTarget();
         return Task.CompletedTask;
@@ -504,11 +539,28 @@ else
 
     private Task HistoryAsync(string? cursor) => PerformAsync(async () =>
     {
-        history = null;
-        historyCursor = null;
-        var page = await Client.ListSnapshotsAsync(saved!.Value, runVersion, new(Cursor: cursor), cancellation.Token);
-        history = page.GetProperty("items");
-        if (page.TryGetProperty("nextCursor", out var next)) historyCursor = next.GetString();
+        var audience = CurrentHistoryContext;
+        if (!audience.CanDiscover || saved is null || PreviewVersion is not { Definition.Snapshot.Discovery: true } target) return;
+        try
+        {
+            var page = await Client.ListSnapshotsAsync(saved.Value, target.Version, new(Cursor: cursor), cancellation.Token);
+            if (CurrentHistoryContext != audience || PreviewVersion?.Uid != target.Uid || runVersion != target.Version) return;
+            var items = page.GetProperty("items");
+            _ = items.GetArrayLength();
+            var continuation = page.TryGetProperty("nextCursor", out var next) ? next.GetString() : null;
+            history = items;
+            historyCursor = continuation;
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.Unauthorized
+            or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound
+            || exception.ProblemCode is "data_source_query_discovery_denied" or "data_source_query_contract_mismatch"
+                or "knowledge_snapshot_cursor_invalid" or "knowledge_snapshot_member_unavailable"
+                or "data_source_query_snapshot_unavailable" or "data_source_query_unavailable" or "data_source_query_version_unavailable"
+                or "data_source_document_source_unavailable" or "data_source_document_selection_forbidden")
+        {
+            ResetTarget();
+            throw;
+        }
     });
 
     private void SelectSnapshot(JsonElement item, JsonElement member)
@@ -559,11 +611,20 @@ else
     });
     private Task ChangeExposureAsync(bool value) => PerformAsync(async () =>
     {
+        if (!CanManageExposure || value && !CanEnableExposure || !value && !Exposed) return;
+        if (value)
+        {
+            await LoadVersionsAsync(resetPublishVersion: false);
+            if (!CanManageExposure || !CanEnableExposure) return;
+        }
         exposure = await Client.SetQueryExposureAsync(saved!.Value, value, cancellation.Token);
         notice = L("Queries.Done");
     });
     private Task UpdateExposedToolAsync() => PerformAsync(async () =>
     {
+        if (!CanUpdateTool) return;
+        await LoadVersionsAsync(resetPublishVersion: false);
+        if (!CanUpdateTool) return;
         exposure = await Client.SetQueryExposureAsync(saved!.Value, true, true, cancellation.Token);
         notice = L("Queries.Done");
     });
@@ -589,9 +650,15 @@ else
         dirty = false;
         if (creation) Navigation.NavigateTo(DataSourceQueryNavigation.Destination(saved.Value, Services, true));
     }
-    private Task SaveAsync() => PerformAsync(async () => { await SaveCoreAsync(); notice = L("Queries.Done"); });
+    private Task SaveAsync() => PerformAsync(async () =>
+    {
+        if (!ReadyToSave || (QueryName is null ? !CanWrite : !CanEdit)) return;
+        await SaveCoreAsync();
+        notice = L("Queries.Done");
+    });
     private Task PublishAsync() => PerformAsync(async () =>
     {
+        if (!CanEdit || !ReadyToSave || draft?.Enabled != true || string.IsNullOrWhiteSpace(publishVersion)) return;
         var version = publishVersion.Trim();
         var automatic = version == NextVersion();
         await LoadVersionsAsync();
@@ -602,19 +669,21 @@ else
             return;
         }
         else publishVersion = version;
+        if (!CanEdit || !ReadyToSave) return;
         if (dirty) await SaveCoreAsync();
-        var published = await Client.PublishQueryAsync(saved!.Value, version, saved.ETag, updateTool, cancellation.Token);
+        var published = await Client.PublishQueryAsync(saved!.Value, version, saved.ETag, updateTool && CanManageExposure && Exposed
+            && saved.Value.Definition.Snapshot is null, cancellation.Token);
         await LoadVersionsAsync();
         runVersion = "";
-        ClearPreview();
+        ResetTarget();
         exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
         updateTool = false;
         notice = Localizer["Queries.VersionPublished", published.Version];
     });
-    private async Task LoadVersionsAsync()
+    private async Task LoadVersionsAsync(bool resetPublishVersion = true)
     {
         versions = await Client.GetQueryVersionsAsync(Scope, saved!.Value.Namespace, saved.Value.Name, cancellation.Token);
-        publishVersion = NextVersion();
+        if (resetPublishVersion) publishVersion = NextVersion();
     }
     private string NextVersion()
     {
@@ -653,6 +722,7 @@ else
     private static string? EmptyAsNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     public void Dispose()
     {
+        Context.Changed -= ContextChanged;
         if (editContext is not null) editContext.OnFieldChanged -= MarkDirty;
         cancellation.Cancel();
         cancellation.Dispose();

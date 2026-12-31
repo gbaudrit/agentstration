@@ -381,7 +381,8 @@ internal sealed record McpAgentTool(
     public RuntimeToolExecutionPolicy? Execution { get; init; }
 
     internal static RuntimeToolExecutionPolicy ExecutionPolicy(ToolExecutionPolicy policy) =>
-        new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout);
+        new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout)
+        { ModelCorrection = policy.ModelCorrection, TechnicalRetry = policy.TechnicalRetry };
 }
 
 internal sealed record ExactAgentTool(IAgentTool Inner, ToolResource Tool, ToolProviderResource Provider) : IAgentTool

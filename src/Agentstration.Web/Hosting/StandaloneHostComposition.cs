@@ -159,7 +159,8 @@ internal static class StandaloneHostCompositionExtensions
             RuntimeWorkerDispatch = runtimeWorkerDispatchOptions,
             ReferenceProcessing = builder.Configuration.GetSection(ReferenceProcessingOptions.SectionName)
                 .Get<ReferenceProcessingOptions>() ?? new(),
-            DeferredTools = builder.Configuration.GetSection(RuntimeDeferredToolOptions.SectionName).Get<RuntimeDeferredToolOptions>()
+            DeferredTools = builder.Configuration.GetSection(RuntimeDeferredToolOptions.SectionName).Get<RuntimeDeferredToolOptions>(),
+            ToolRetries = builder.Configuration.GetSection(ToolRetryDefaults.SectionName).Get<ToolRetryDefaults>()
         });
         builder.Services.AddAgentstrationModelProviders(builder.Configuration, useManagedProfileResolver);
         builder.Services.AddAgentstrationModelManagement();

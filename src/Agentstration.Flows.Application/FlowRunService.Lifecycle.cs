@@ -160,7 +160,8 @@ public sealed partial class FlowRunService
         }
         else modelInputOverrides = null;
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
-        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition), draft.Tags,
+        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition),
+            new Dictionary<string, string>(draft.Configuration, StringComparer.Ordinal),
             timeProvider.GetUtcNow(), draft.Definition, draft.DefinitionHash);
         FlowCompositionReceipt? composition = null;
         if (flowDefinitions is not null)

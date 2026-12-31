@@ -1,4 +1,4 @@
-# ADR-0363 — Reauthorize governed Query captures on read
+# ADR-0365 — Reauthorize governed Query captures on read
 
 ## Status
 

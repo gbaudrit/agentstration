@@ -102,7 +102,14 @@
             <div class="@(tab is "Activity" or "Causality" ? null : "runner-tab-content")" hidden="@(section != RunSection(tab))">
                 @if (tab == "Response")
                 {
-                    <div class="runner-response"><pre>@ResponseText</pre></div>
+                    @if (string.IsNullOrWhiteSpace(state.Response))
+                    {
+                        <div class="runner-response"><pre>@EmptyResponseText</pre></div>
+                    }
+                    else
+                    {
+                        <MarkdownViewer @key="state.Run.Id" Title="@T("AgentResponse")" Value="@state.Response" />
+                    }
                 }
                 else if (tab == "Execution")
                 {
@@ -284,8 +291,8 @@
     private bool interactive;
     private ElementReference runner;
     private bool focusAfterStop;
-    private string ResponseText => !string.IsNullOrWhiteSpace(state.Response) ? state.Response
-        : state.State.IsTerminal() ? I("EmptyTerminalResponse", I($"RunState.{state.State}")) : I("WaitingResponse");
+    private string EmptyResponseText => state.State.IsTerminal()
+        ? I("EmptyTerminalResponse", I($"RunState.{state.State}")) : I("WaitingResponse");
     private bool IsBusy => state.Run is not null && !state.State.IsTerminal();
     private bool CanRun => !disposed && !loading && ContextState.HasPermission("runs/execute") && modelResolution is not null
         && modelResolution.Status is not ("providerUnavailable" or "modelUnavailable" or "invalidConfiguration");

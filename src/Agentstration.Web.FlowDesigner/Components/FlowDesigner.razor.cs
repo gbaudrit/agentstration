@@ -153,6 +153,9 @@ public partial class FlowDesigner
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string IssueMessage(FlowValidationIssue issue) => issue.Code switch
     {
+        "flow_agent_tool_contract_incompatible" => T("Validation.AgentToolContract", issue.StepId ?? string.Empty),
+        "flow_tool_upstream_instructions_too_long" => T("Validation.UpstreamInstructions", issue.StepId ?? string.Empty,
+            FlowDataContracts.MaximumUpstreamAgentInstructionsLength),
         "expression_step_unavailable" => T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty),
         "foreach_source_contract_unavailable" => T("Validation.CollectionOffer"),
         "foreach_source_array_missing" => T("Validation.CollectionArray"),
@@ -171,7 +174,8 @@ public partial class FlowDesigner
         ?? throw new InvalidOperationException("The Flow owner scope is unavailable.");
     private bool ReadOnly => disposed || loadingTarget || IsReadOnly || Editor.State.IsReadOnly;
     private bool CanRunDraft => !disposed && !loadingTarget && !loadingResources && Editor.State.Resource is not null && !Editor.State.IsReadOnly
-        && (ExecutionAllowed ?? !IsReadOnly) && (!ReadOnly || !Editor.State.IsDirty && !Editor.State.HasSourceChanges);
+        && (ExecutionAllowed ?? !IsReadOnly)
+        && (ReadOnly ? !Editor.State.IsDirty && !Editor.State.HasSourceChanges : !inspectorDrafts.HasInvalidFields);
     private string FlowListUrl => PreserveNavigationContext("/flows", Navigation.Uri);
     private string DraftUrl => Navigation.GetUriWithQueryParameter("version", (string?)null);
 
@@ -189,7 +193,18 @@ public partial class FlowDesigner
     }
 
     private int resourceLoadRevision;
-    protected override void OnInitialized() => Editor.StateChanged += EditorChanged;
+    private readonly FlowInspectorDrafts inspectorDrafts = new();
+
+    protected override void OnInitialized()
+    {
+        Editor.StateChanged += EditorChanged;
+        inspectorDrafts.Changed += InspectorDraftChanged;
+    }
+
+    private void InspectorDraftChanged() => _ = InvokeAsync(() =>
+    {
+        if (!disposed) StateHasChanged();
+    });
 
     protected override async Task OnParametersSetAsync()
     {
@@ -197,6 +212,7 @@ public partial class FlowDesigner
         var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}/{ConsumerScopeRef?.Value}";
         if (loadedResource == targetKey) return;
         loadedResource = targetKey;
+        inspectorDrafts.Clear();
         contentAnalysis = null; contentAnalysisKey = null; contentContractsUpdating = false; contentAnalysisRevision++;
         resourceLoadRevision++;
         loadingResources = true;
@@ -410,6 +426,7 @@ public partial class FlowDesigner
     {
         if (disposed) return;
         StateHasChanged();
+        if (Editor.State.Resource?.Definition is { } graph) inspectorDrafts.Reconcile(graph);
         if (!loadingTarget) await RefreshContentContractsAsync();
     });
     private void SourceChanged(string source) { if (ReadOnly) return; Editor.SetSource(source, null); }
@@ -426,7 +443,7 @@ public partial class FlowDesigner
 
     private async Task PublishAsync()
     {
-        if (ReadOnly || publishing) return;
+        if (ReadOnly || publishing || inspectorDrafts.HasInvalidFields) return;
         publishing = true;
         publication = null;
         var token = targetCancellation!.Token;
@@ -499,7 +516,7 @@ public partial class FlowDesigner
     }
     private Task ApplySourceAsync(string source)
     {
-        if (ReadOnly) return Task.CompletedTask;
+        if (ReadOnly || inspectorDrafts.HasInvalidFields) return Task.CompletedTask;
         Editor.SetSource(source, null);
         return WithSavedDraftAsync();
     }
@@ -610,6 +627,37 @@ public partial class FlowDesigner
                 && (reference.ScopeRef is null || candidate.ScopeRef == reference.ScopeRef))?.Content;
         return legacy;
     }
+
+    private (JsonElement? Schema, string Name) EffectiveToolInput(ToolFlowStepDefinition tool)
+    {
+        var published = Editor.State.PublishedVersion is not null;
+        var resource = published ? null : ResolveTool(tool.Tool);
+        return (published ? tool.Tool.InputSchema : resource?.InputSchema,
+            tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId);
+    }
+
+    private FlowAgentInspector.OutputPreview AgentOutputPreview(AgentFlowStepDefinition agent)
+    {
+        var graph = Editor.State.Resource?.Definition;
+        if (FlowDataContracts.HandoffAgent(graph, agent) is not { } target)
+            return new(null, null, T("ContractSource.RoutedAgent"));
+
+        // A draft copied from a publication still refers to its pinned Agent revision,
+        // including an absent output contract that permits inheritance from the current Tool.
+        var selected = Editor.State.PublishedVersion is null && target.RevisionUid is null ? ResolveAgent(target) : null;
+        var schema = target.OutputSchema ?? target.OutputContract?.Schema ?? selected?.OutputSchema ?? selected?.OutputContract?.Schema;
+        var mode = schema is not null ? DataContractMode.Fixed
+            : target.OutputContract is { Mode: not DataContractMode.Absent } declaration ? declaration.Mode
+            : selected?.OutputContract?.Mode ?? DataContractMode.Absent;
+        if (mode == DataContractMode.Absent && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool)
+        {
+            var (input, name) = EffectiveToolInput(tool);
+            if (FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } inherited)
+                return new(inherited, null, T("ContractSource.NextTool", name), tool.Tool with { InputSchema = input });
+        }
+        return new(schema, mode, T("ContractSource.CalledAgent"));
+    }
+
     private JsonElement? ResolveStepOutputSchema(FlowStepDefinition? step)
     {
         if (Editor.State.Resource is not { } resource) return null;
@@ -618,7 +666,7 @@ public partial class FlowDesigner
             InputFlowStepDefinition input => ResolveSchema(input.SchemaBinding, input.Schema)
                 ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema),
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Manifest,
-            AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema),
+            AgentFlowStepDefinition agent => AgentOutputPreview(agent).Schema,
             FlowCompositionPointStepDefinition point => point.OutputSchema,
             TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Output?.Content,
             TransformFlowStepDefinition transform => ResolveSchema(transform.SchemaBinding, transform.Schema),
@@ -714,6 +762,7 @@ public partial class FlowDesigner
         GC.SuppressFinalize(this);
         resourceLoadRevision++;
         Editor.StateChanged -= EditorChanged;
+        inspectorDrafts.Changed -= InspectorDraftChanged;
         autosave?.Cancel(); autosave?.Dispose(); targetCancellation?.Cancel(); targetCancellation?.Dispose(); cancellation.Cancel(); cancellation.Dispose();
         try
         {

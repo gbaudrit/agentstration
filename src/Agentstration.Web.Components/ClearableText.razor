@@ -2,6 +2,7 @@
 @inherits InputBase<string?>
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Localizer
 
+@* Bind on input so Blazor tracks the browser's field value before applying render updates. *@
 <span class="clearable-field @(Multiline ? "clearable-multiline" : null)">
     @if (BrowserManagedMultiline)
     {
@@ -9,11 +10,11 @@
     }
     else if (Multiline)
     {
-        <textarea @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" class="@CssClass" value="@DisplayedValue" @oninput="Input" @onchange="Change" readonly="@ReadOnly" disabled="@Disabled" @ref="control"></textarea>
+        <textarea @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" class="@CssClass" @bind:get="DisplayedValue" @bind:set="Input" @bind:event="oninput" @onchange="Change" readonly="@ReadOnly" disabled="@Disabled" @ref="control"></textarea>
     }
     else
     {
-        <input @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" type="@Type" class="@CssClass" value="@DisplayedValue" @oninput="Input" @onchange="Change" readonly="@ReadOnly" disabled="@Disabled" @ref="control" />
+        <input @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" type="@Type" class="@CssClass" @bind:get="DisplayedValue" @bind:set="Input" @bind:event="oninput" @onchange="Change" readonly="@ReadOnly" disabled="@Disabled" @ref="control" />
     }
     @if (CanClear)
     {
@@ -51,15 +52,16 @@
         if (!string.Equals(lastValue, Value, StringComparison.Ordinal)) hasPendingValue = false;
         lastValue = Value;
     }
-    private void Input(ChangeEventArgs args)
+    private void Input(string? value)
     {
-        if (UpdateOnInput) Change(args);
-        else { pendingValue = args.Value?.ToString() ?? string.Empty; hasPendingValue = true; }
+        if (UpdateOnInput) Commit(value);
+        else { pendingValue = value ?? string.Empty; hasPendingValue = true; }
     }
-    private void Change(ChangeEventArgs args)
+    private void Change(ChangeEventArgs args) => Commit(args.Value?.ToString());
+    private void Commit(string? value)
     {
         hasPendingValue = false;
-        CurrentValueAsString = args.Value?.ToString() ?? string.Empty;
+        CurrentValueAsString = value ?? string.Empty;
         lastValue = Value;
     }
     public ValueTask FocusAsync() => control.FocusAsync();

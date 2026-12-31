@@ -51,6 +51,7 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, ModelProviderBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, RuntimeProfileBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ModelProfileBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, ToolDefinitionBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ToolSetBootstrapResourceHandler>();
         services.AddScoped<AgentBootstrapInformationBindings>();
         services.AddScoped<IBootstrapResourceHandler, AgentBootstrapResourceHandler>();

@@ -256,7 +256,7 @@ public sealed partial class ToolDefinitionService(
         return JsonNode.DeepEquals(JsonNode.Parse(left.Value.GetRawText()), JsonNode.Parse(right.Value.GetRawText()));
     }
 
-    private static void Validate(ToolDefinitionResource resource)
+    public static void Validate(ToolDefinitionResource resource)
     {
         if (resource.Definition is null)
             throw new ToolDefinitionValidationException("tool_definition_invalid", "A ToolDefinition requires a typed definition.");
@@ -288,6 +288,8 @@ public sealed partial class ToolDefinitionService(
         ValidateBinding(resource.Definition.OutputSchemaBinding, "output");
         if (resource.Definition.FixedArguments is { ValueKind: not JsonValueKind.Object })
             throw new ToolDefinitionValidationException("tool_definition_fixed_arguments_invalid", "ToolDefinition fixed arguments must be a JSON object.");
+        if (resource.Definition.UpstreamAgentInstructions?.Length > ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength)
+            throw new ToolDefinitionValidationException("tool_definition_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
         ToolExecutionPolicy.Validate(resource.Definition.Execution);
         ValidateVersion(resource.Definition.Version);
         if (resource.Definition is RelayToolDefinitionProperties && (resource.Definition.FixedArguments is not null
@@ -418,6 +420,7 @@ public sealed partial class ToolDefinitionService(
                 Version = definition.Version,
                 DisplayName = definition.DisplayName,
                 Description = definition.Description,
+                UpstreamAgentInstructions = definition.UpstreamAgentInstructions,
                 Enabled = definition.Enabled,
                 RequiresApproval = definition.RequiresApproval,
                 Execution = definition.Execution,

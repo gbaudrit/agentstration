@@ -296,6 +296,38 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Application order", "Move profile Base down")]
+    [DataRow("fr-FR", "Ordre d’application", "Descendre le profil Base")]
+    public void ReorderingProfilesKeepsTheOpenYamlWithItsProfile(string locale, string heading, string moveDown)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new StubClient { MixedCatalog = true };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        Assert.AreEqual(heading, cut.Find(".bootstrap-preparation h2").TextContent.Trim());
+        Assert.IsEmpty(cut.FindAll(".bootstrap-order-actions"));
+        cut.Find("[data-profile-name='extra']").Change(true);
+        cut.Find("[data-profile-name='tenant']").Change(true);
+        Assert.HasCount(3, cut.FindAll(".bootstrap-profile-card.selected"));
+        Assert.IsEmpty(cut.FindAll("[data-bootstrap-profile='tenant'] .bootstrap-order-actions"));
+        const string first = "[data-bootstrap-profile='base']";
+        cut.Find(first + " .bootstrap-source-toggle").Click();
+        Assert.IsTrue(cut.Find(first + " textarea").HasAttribute("readonly"));
+        var moves = cut.FindAll(first + " .bootstrap-order-actions button");
+        Assert.IsTrue(moves[0].HasAttribute("disabled"));
+        Assert.AreEqual(moveDown, moves[1].GetAttribute("aria-label"));
+        moves[1].Click();
+        Assert.AreEqual("2", cut.Find(first + " .bootstrap-position").TextContent);
+        Assert.AreEqual("3", cut.Find("[data-bootstrap-profile='tenant'] .bootstrap-position").TextContent);
+        Assert.HasCount(1, cut.FindAll(first + " textarea"));
+        Assert.AreEqual(2, client.FileReads);
+        cut.Find(first + " .bootstrap-source-toggle").Click();
+        Assert.IsEmpty(cut.FindAll(".bootstrap-order textarea"));
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void MixedScopesHaveIndividualTargetsAndPreviewIsASeparateScreenWithPreservedPreparation(bool plannedTargets)
@@ -317,6 +349,8 @@ public sealed class BootstrapProgressComponentTests
         CollectionAssert.AreEqual(new[] { "base", "tenant", "workspace" }, selection.Applications.Select(item => item.Profile).ToArray());
         Assert.AreEqual(0, cut.FindAll("[data-testid='distribution-bootstrap-profiles']").Count);
         Assert.AreEqual(1, cut.FindAll(".bootstrap-preview-summary").Count);
+        Assert.HasCount(3, cut.FindAll(".bootstrap-preview-targets .bootstrap-source-toggle"));
+        Assert.HasCount(3, cut.FindAll(".bootstrap-preview-target-label"));
         Assert.AreEqual(0, client.Submissions);
         cut.FindAll("button").Single(button => button.TextContent == "Back to preparation").Click();
         Assert.AreEqual(1, cut.FindAll("[data-testid='distribution-bootstrap-profiles']").Count);
@@ -533,6 +567,7 @@ public sealed class BootstrapProgressComponentTests
         private IReadOnlyList<BootstrapProfileSummary> MixedProfiles =>
         [
             CatalogProfile with { Topology = [new("Tenant", "future-tenant")] },
+            CatalogProfile with { Name = "extra", DisplayName = "Extra" },
             new("tenant", "Tenant fixture", null, BootstrapProfileScope.Tenant, 1, 1, "tenant-digest", []) { Topology = [new("Workspace", "future-workspace")] },
             new("workspace", "Workspace fixture", null, BootstrapProfileScope.Workspace, 1, 1, "workspace-digest", [])
         ];

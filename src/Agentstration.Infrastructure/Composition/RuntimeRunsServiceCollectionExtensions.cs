@@ -30,6 +30,10 @@ internal static class RuntimeRunsServiceCollectionExtensions
         {
             ApprovalTimeout = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions>>().Value.InputRequestTimeout
         });
+        var toolRetries = context.Options.ToolRetries ?? new();
+        if (toolRetries.ModelCorrection is { IsValid: false } || toolRetries.TechnicalRetry is { IsValid: false })
+            throw new InvalidOperationException("The Runtime Tool retry defaults are invalid.");
+        services.TryAddSingleton(toolRetries);
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
         services.AddSingleton<RuntimeExecutionMaterialResolver>();

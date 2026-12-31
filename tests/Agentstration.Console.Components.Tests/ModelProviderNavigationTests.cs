@@ -371,7 +371,7 @@ public sealed partial class ModelProviderNavigationTests
 
         var select = rendered.WaitForElement("select[data-testid='contextual-parameter-value']");
         CollectionAssert.AreEqual(
-            new[] { "ApiKey", "ManagedIdentity", "WorkloadIdentity", "Development" },
+            new[] { string.Empty, "ApiKey", "ManagedIdentity", "WorkloadIdentity", "Development" },
             select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")).ToArray());
         Assert.AreEqual("ApiKey", ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
     }
@@ -593,6 +593,54 @@ public sealed partial class ModelProviderNavigationTests
                 .HasAttribute("disabled"));
             Assert.HasCount(1, rendered.FindAll("[data-resource-section='usages']"));
         });
+    }
+
+    [TestMethod]
+    public async Task UsageSearchIgnoresLateResultsAndRetriesWithoutResettingTheQuery()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = CreateContext(out _);
+        var client = new ExistingModelProfilesClient();
+        var page = FoundationProfile(context, client);
+        await ProfileSection(context, page, "usages");
+        const string search = "[data-testid=model-profile-usage-search]";
+        var pending = new TaskCompletionSource<ModelProfileUsagesResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.PendingUsages = pending.Task;
+        const string panel = "[data-testid=model-profile-usages-panel]";
+        const string usage = "[data-testid=model-profile-usage]";
+        const string error = panel + " [role=alert]";
+        page.WaitForElement(search).Input("no-match");
+        page.WaitForElement(panel + " .spinner");
+        client.PendingUsages = null;
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "Workspace assistant" });
+        page.WaitForAssertion(() =>
+        {
+            Assert.HasCount(1, page.FindAll(usage));
+            StringAssert.Contains(page.Find(usage).TextContent, "Workspace assistant");
+            Assert.IsEmpty(page.FindAll(panel + " .spinner"));
+        });
+
+        // InputBase dispatches ValueChanged independently of the input event.
+        var renders = page.RenderCount;
+        pending.SetResult(new([], 0));
+        page.WaitForState(() => page.RenderCount > renders);
+        StringAssert.Contains(page.Find(usage).TextContent, "Workspace assistant");
+
+        client.PendingUsages = Task.FromException<ModelProfileUsagesResponse>(
+            new AgentstrationApiException("failure", "fixture", System.Net.HttpStatusCode.ServiceUnavailable));
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "Instance assistant" });
+        page.WaitForAssertion(() => StringAssert.Contains(page.Find(error).TextContent, "Usages could not be loaded"));
+        client.PendingUsages = null;
+        await page.Find(error + " button").ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsEmpty(page.FindAll(error));
+            Assert.AreEqual("Instance assistant", page.Find(search).GetAttribute("value"));
+            Assert.HasCount(1, page.FindAll(usage));
+            StringAssert.Contains(page.Find(usage).TextContent, "Instance assistant");
+        });
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "no-match" });
+        page.WaitForAssertion(() => StringAssert.Contains(page.Find(panel).TextContent, "No matching results"));
     }
 
     [TestMethod]
@@ -914,7 +962,7 @@ public sealed partial class ModelProviderNavigationTests
         public PutModelProfileRequest? UpdatedRequest { get; private set; }
         public string? UpdateEtag { get; private set; }
         public ModelProfileUsagesResponse? UsagesOverride { get; set; }
-        public Task<ModelProfileUsagesResponse>? PendingUsages { get; init; }
+        public Task<ModelProfileUsagesResponse>? PendingUsages { get; set; }
         public ResourceScopeRef? RequestedProfileContextScope { get; private set; }
         public ResourceScopeRef? RequestedUsageContextScope { get; private set; }
         public ResourceScopeRef? RequestedResolutionContextScope { get; private set; }

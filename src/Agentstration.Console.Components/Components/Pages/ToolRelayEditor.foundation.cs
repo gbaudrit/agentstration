@@ -29,13 +29,13 @@ public partial class ToolRelayEditor
     private string? historyError, contextKey;
     private long operationVersion;
     private string SavedYaml => snapshot is null ? string.Empty : ResourceManifestSerializer.ToYaml(snapshot.Value);
-    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
+    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, model.ModelCorrection, model.TechnicalRetry, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     private IReadOnlyList<ResourceNavigationItem> RelayDefinitionSections => [new("definition/bindings", T("FixedInputBindings"), "adjustments"), new("definition/contracts", T("Contracts"), "file-code")];
     private IReadOnlyList<ResourceNavigationItem> RelayAdditionalSections => [new("versions", T("RelayVersions"), "history"), new("usages", T("RelayUsages"), "list-check")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> RelayPresentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.Namespace), nameof(model.DisplayName), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.SourceKey), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.ModelCorrection), nameof(model.TechnicalRetry), nameof(model.SourceKey), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/bindings"] = new() { ReadOnly = !CanMutate, Fields = [nameof(model.Bindings), nameof(model.InputEnvelope)] },
         ["definition/contracts"] = new() { ReadOnly = !CanMutate },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
@@ -44,6 +44,7 @@ public partial class ToolRelayEditor
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
         [nameof(model.Version)] = T("RelayVersion"),
+        [nameof(model.UpstreamAgentInstructions)] = T("UpstreamAgentInstructions"),
         [nameof(model.ExecutionMode)] = T("ExecutionMode"),
         [nameof(model.Timeout)] = T("TimeoutSeconds"),
         [nameof(model.TotalTimeoutSeconds)] = T("TotalTimeoutSeconds")
@@ -79,7 +80,7 @@ public partial class ToolRelayEditor
     {
         snapshot = newerSnapshot = null; selected = null; baseline = null; rows.Clear(); tools = []; parameters = []; secrets = []; versions = []; usages = [];
         preview = ""; error = historyError = validationError = null; reviewing = sourceUpdateRequested = invalidInput = editorValidationInvalid = busy = refreshing = loading = false;
-        model.Name = model.Namespace = model.DisplayName = model.Version = model.Tags = model.SourceKey = ""; model.Description = model.InputEnvelope = null; model.Bindings = []; creators.Clear();
+        model.Name = model.Namespace = model.DisplayName = model.Version = model.Tags = model.SourceKey = ""; model.Description = model.InputEnvelope = model.UpstreamAgentInstructions = null; model.Bindings = []; creators.Clear();
         savedFingerprint = ""; editorKey++; historyLoaded = false;
     }
     private async Task InitializeAsync()
@@ -211,6 +212,7 @@ public partial class ToolRelayEditor
         if (disposed || busy || refreshing || !CanMutate) return;
         if (CreationIdentity is { } identity)
         {
+            if (HasInvalidRetryDelays) return;
             if (!identity.IsComplete) { error = T("CreationIdentityInvalid"); return; }
             model.Name = identity.Name; model.DisplayName = identity.DisplayName; model.Namespace = identity.Namespace; model.Version = identity.Version; model.Description = identity.Description;
         }
@@ -233,6 +235,7 @@ public partial class ToolRelayEditor
             {
                 DisplayName = model.DisplayName,
                 Description = model.Description,
+                UpstreamAgentInstructions = string.IsNullOrWhiteSpace(model.UpstreamAgentInstructions) ? null : model.UpstreamAgentInstructions,
                 Version = model.Version,
                 Enabled = snapshot?.Value.Definition.Enabled ?? model.Enabled,
                 RequiresApproval = model.RequiresApproval,
@@ -240,7 +243,9 @@ public partial class ToolRelayEditor
                 {
                     Mode = model.ExecutionMode,
                     AttemptTimeout = TimeSpan.FromSeconds(model.Timeout),
-                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds)
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds),
+                    ModelCorrection = model.ModelCorrection,
+                    TechnicalRetry = model.TechnicalRetry
                 },
                 Bindings = BuildBindings(),
                 InputEnvelope = model.InputEnvelope,

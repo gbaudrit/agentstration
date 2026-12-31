@@ -26,6 +26,12 @@ public sealed record FlowResource(
     FlowGraphDefinition? Graph = null)
 {
     public Guid Uid { get; init; } = Guid.NewGuid();
+
+    // Joined at read time. Neither field belongs in the executable definition document.
+    [JsonIgnore]
+    public ResourceMetadata ResourceMetadata { get; init; } = new() { Name = Id.Value, Namespace = Id.Namespace };
+    [JsonIgnore]
+    public string MetadataETag { get; init; } = string.Empty;
     public ResourceGovernance Governance { get; init; } = ResourceGovernance.User;
 }
 

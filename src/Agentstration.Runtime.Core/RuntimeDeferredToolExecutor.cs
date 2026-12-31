@@ -76,7 +76,15 @@ public sealed class RuntimeDeferredToolExecutor(
         if (remaining <= TimeSpan.Zero) return;
         using var limit = new CancellationTokenSource(remaining, clock);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, guard.Token);
-        var (result, code) = await InvokeAsync(current, claim, arguments, attemptDeadline, execution.Token, cancellationToken);
+        var (result, code, transient) = await InvokeAsync(current, claim, arguments, attemptDeadline, execution.Token, cancellationToken);
+        var completedAt = clock.GetUtcNow();
+        if (transient && claim.ScheduleRetry(completedAt) is { } retry
+            && (current.GetRunDeadline(completedAt) is not { } retryDeadline || retry.AvailableAt < retryDeadline)
+            && await store.TryUpdateDeferredToolAsync(owned, retry, RuntimeAssignmentState.WaitingForTool, completedAt, cancellationToken))
+        {
+            availability.Pulse();
+            return;
+        }
         if (result.GetRawText().Length > 1_048_576)
         {
             code = "deferred_tool_result_too_large";
@@ -106,7 +114,7 @@ public sealed class RuntimeDeferredToolExecutor(
         }
     }
 
-    private async Task<(JsonElement Result, string? Code)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
+    private async Task<(JsonElement Result, string? Code, bool Transient)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
         DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
         var exposeQueryDiagnostic = false;
@@ -177,13 +185,13 @@ public sealed class RuntimeDeferredToolExecutor(
                 new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads),
                 agent, tool, claim.StepExecutionId, RuntimeToolCallIdentity.FromModelCallId(claim.CallId), protectedOutput, executionToken);
             EnsureAttemptActive();
-            return (protectedOutput ?? JsonSerializer.SerializeToElement<object?>(null), null);
+            return (protectedOutput ?? JsonSerializer.SerializeToElement<object?>(null), null, false);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
             if (exposeQueryDiagnostic && exception is RuntimeGovernedOperationException { IsPublicDiagnostic: true } diagnostic)
                 return (JsonSerializer.SerializeToElement(new { state = "error", code = diagnostic.Code, message = diagnostic.Message }),
-                    diagnostic.Code);
+                    diagnostic.Code, RuntimeToolExecutionPolicy.IsTransientToolFailure(diagnostic.Code));
             var code = exception switch
             {
                 OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
@@ -194,7 +202,9 @@ public sealed class RuntimeDeferredToolExecutor(
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
                     code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
-            return (Error(code), code);
+            var transient = exception is OperationCanceledException && claim.ReplaySafe
+                || exception is RuntimeGovernedOperationException governed && RuntimeToolExecutionPolicy.IsTransientToolFailure(governed.Code);
+            return (Error(code), code, transient);
         }
 
         void EnsureAttemptActive()

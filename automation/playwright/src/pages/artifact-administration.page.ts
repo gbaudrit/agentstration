@@ -185,6 +185,7 @@ export class ArtifactAdministrationPage {
 
   private async openDurable(consoleUrl: string, artifactId: string): Promise<void> {
     await this.open(`${consoleUrl}/artifacts/durable/${encodeURIComponent(artifactId)}`, TestIds.artifacts.durableDetails);
+    await expect(this.page).toHaveURL(url => url.hash === '#overview');
   }
 
   private async open(url: string, marker: string): Promise<void> {

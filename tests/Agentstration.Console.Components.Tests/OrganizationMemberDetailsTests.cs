@@ -36,24 +36,34 @@ public sealed partial class OrganizationMemberDetailsTests
     }
 
     [TestMethod]
-    public async Task MembershipDraftSurvivesSectionsAndRefreshThenWritesTheExactWorkspaceAndMember()
+    [DataRow("en-US", "Save role")]
+    [DataRow("fr-FR", "Enregistrer le rôle")]
+    public async Task MembershipDraftSurvivesSectionsAndRefreshThenWritesTheExactWorkspaceAndMember(string culture, string saveRole)
     {
-        using var language = new CultureScope("en-US");
+        using var language = new CultureScope(culture);
         using var handler = new MemberHandler();
         using var context = Context(handler);
         var rendered = Render(context, handler.First.Id);
         rendered.WaitForElement(".resource-identity-summary");
         Section(context, "membership");
+        var role = rendered.Find("[data-testid=organization-member-role]");
+        Assert.AreEqual(culture == "fr-FR" ? "Sélectionner une valeur" : "Select a value", role.QuerySelectorAll("option[value='']").Single().TextContent);
+        var options = role.QuerySelectorAll("option:not([value=''])");
+        CollectionAssert.AreEqual(BuiltInIdentityRoleNames.All.ToArray(), options.Select(option => option.GetAttribute("value")).ToArray());
+        string[] labels = culture == "fr-FR"
+            ? ["Propriétaire (Owner)", "Administrateur (Admin)", "Membre (Member)", "Lecteur (Viewer)"]
+            : ["Owner", "Admin", "Member", "Viewer"];
+        CollectionAssert.AreEqual(labels, options.Select(option => option.TextContent).ToArray());
         rendered.Find("select").Change(BuiltInIdentityRoleNames.Admin);
         Assert.IsTrue(rendered.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
         Section(context, "overview");
-        Assert.Contains(BuiltInIdentityRoleNames.Viewer, rendered.Find(".resource-configuration-summary").TextContent);
+        Assert.Contains(labels[3], rendered.Find(".resource-configuration-summary").TextContent);
         await rendered.InvokeAsync(() => rendered.FindComponent<ResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
         Assert.AreEqual(2, handler.OrganizationReads);
         Assert.IsEmpty(rendered.FindAll("dialog"));
         Section(context, "membership");
         Assert.AreEqual(BuiltInIdentityRoleNames.Admin, rendered.Find("select").GetAttribute("value"));
-        rendered.FindAll(".resource-details-content button.button-primary").Single(button => button.TextContent == "Save role").Click();
+        rendered.FindAll(".resource-details-content button.button-primary").Single(button => button.TextContent == saveRole).Click();
         rendered.WaitForAssertion(() => Assert.AreEqual(BuiltInIdentityRoleNames.Admin, handler.SavedRole));
         Assert.AreEqual($"/api/identity/workspaces/{MemberHandler.WorkspaceId:D}/memberships/{handler.First.Id:D}", handler.WritePath);
         Assert.IsFalse(rendered.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
@@ -74,6 +84,7 @@ public sealed partial class OrganizationMemberDetailsTests
         Assert.AreEqual(administrator ? 1 : 0, handler.AdministratorReads);
         Section(context, "membership");
         Assert.IsTrue(rendered.Find("select").HasAttribute("disabled"));
+        Assert.IsNull(rendered.Find("select").Closest(".clearable-field")!.QuerySelector(".field-clear"));
         Assert.IsTrue(rendered.FindAll(".resource-details-content button.button-primary").First().HasAttribute("disabled"));
         Assert.IsNull(handler.WritePath);
     }

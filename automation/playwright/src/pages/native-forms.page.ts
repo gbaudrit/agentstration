@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
 import type { FormAppearance } from '../contracts/shared-form-cases.js';
 import type { SupportedTestLocale } from '../locales/expected-text.js';
+import { ConsoleAdministrationPage } from './console-administration.page.js';
 import { SharedFormsPage } from './shared-forms.page.js';
 
 const administrator = { username: 'forms-admin', password: 'FormsFixture973!Admin' };
@@ -106,6 +107,14 @@ export class NativeFormsPage {
       await expect(page.locator('[data-native-field-clear]').first()).toBeHidden();
       await new NativeFormsPage(page).signIn(base);
       await expect(page.getByTestId(TestIds.console.shell)).toBeVisible();
+      await page.goto(`${base}/account/pat`);
+      const row = await new ConsoleAdministrationPage(page).createToken(`native-revoke-${Date.now()}`);
+      await row.locator('summary').click();
+      const revoke = row.getByTestId(TestIds.consoleAdministration.patRevoke);
+      await expect(revoke).toBeVisible();
+      await revoke.click();
+      await expect(row).toBeVisible();
+      await expect(revoke).toHaveCount(0);
     } finally { await context.close(); }
   }
 

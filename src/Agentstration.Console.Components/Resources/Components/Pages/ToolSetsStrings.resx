@@ -5,4 +5,5 @@
   <data name="Access"><value>Access</value></data>
   <data name="ResourceIdentityMismatch" xml:space="preserve"><value>The response does not match the requested resource identity.</value></data>
   <data name="InspectionOnly"><value>This screen displays the saved Tool Set definition. Published versions remain immutable.</value></data>
+  <data name="CurrentTools" xml:space="preserve"><value>Tools in the current published version</value></data>
 </root>

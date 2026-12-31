@@ -7,4 +7,4 @@
 .timeline-activity time{font-size:.76rem}
 .activity-actionrequired .activity-marker{background:color-mix(in srgb,var(--color-accent,#6d5efc) 14%,var(--color-surface));color:var(--color-accent,#6d5efc)}
 .activity-taskfailed .activity-marker{background:#fff0ee;color:#b42318}
-@media(max-width:620px){.timeline-activity{margin-left:2.7rem;padding:.65rem .8rem;border-color:rgba(92,121,181,.3)}.timeline-activity.activity-taskstarted,.timeline-activity.activity-progressstarted{padding:.35rem 0}.timeline-activity strong{color:#eaf2ff}}
+@media(max-width:620px){.timeline-activity{margin-left:2.7rem;padding:.65rem .8rem;border-color:rgba(92,121,181,.3)}.timeline-activity.activity-taskstarted,.timeline-activity.activity-progressstarted{padding:.35rem 0}.theme-dark .timeline-activity strong{color:#eaf2ff}}

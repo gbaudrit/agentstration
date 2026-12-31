@@ -231,7 +231,9 @@ public sealed partial class FlowDesignerReadOnlyTests
         foreach (var unit in new[] { "news", "alerts" })
         {
             var handle = rendered.Find($"[data-collection-step='read-{unit}']");
-            Assert.AreEqual(action + "read-" + unit, handle.GetAttribute("aria-label"));
+            var label = $"{action}read-{unit} · Source default/metropolitan-news-collection / {unit}";
+            Assert.AreEqual(label, handle.GetAttribute("aria-label"));
+            Assert.AreEqual(label, handle.GetAttribute("title"));
             Assert.AreEqual(unit, handle.QuerySelector(".flow-collection-caption strong")!.TextContent);
             handle.Click();
         }

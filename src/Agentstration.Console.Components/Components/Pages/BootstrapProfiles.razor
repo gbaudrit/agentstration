@@ -46,39 +46,54 @@ else
     {
         @if (selectedProfiles.Count > 0)
         {
-            <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
-                <p>@T("PlanOrderHelp")</p>
-                @if (sourceSelection is not null) { <p>@T("SourceSelection", sourceSelection.Publisher, sourceSelection.SourceName, sourceSelection.Locale) <code>@sourceSelection.Path</code></p> }
-                @foreach (var group in selectedProfiles.GroupBy(name => Profile(name).Scope))
-                {
-                    <div class="bootstrap-scope-group"><h3>@ScopeLabel(group.Key)</h3>
-                    <ol class="bootstrap-order">
-                    @foreach (var name in group)
+            <FormSection Title="@T("ApplicationOrder")" Description="@T("PlanOrderHelp")" Class="bootstrap-preparation">
+                <Actions><span class="bootstrap-count">@selectedProfiles.Count</span></Actions>
+                <ChildContent>
+                    @if (sourceSelection is not null) { <p>@T("SourceSelection", sourceSelection.Publisher, sourceSelection.SourceName, sourceSelection.Locale) <code>@sourceSelection.Path</code></p> }
+                    @foreach (var group in selectedProfiles.GroupBy(name => Profile(name).Scope))
                     {
-                        var profile = Profile(name);
-                        var index = selectedProfiles.IndexOf(name);
-                        <li data-bootstrap-profile="@name">
-                            <div><strong>@profile.DisplayName</strong><small><code>@name</code></small></div>
-                            @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
-                            else
-                            {
-                                <FormField Label="@T("TargetForProfile", profile.DisplayName)" Class="bootstrap-target">
-                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@busy" data-target-profile="@name">
-                                        <option value="">@(profile.Scope == BootstrapProfileScope.Tenant ? T("SelectTenant") : T("SelectWorkspace"))</option>
-                                        @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
-                                    </ClearableSelect>
-                                </FormField>
-                            }
-                            <span class="bootstrap-order-actions">
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
-                            </span>
-                            <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
-                        </li>
+                        <div class="bootstrap-scope-group" @key="group.Key">
+                            <h3>@ScopeLabel(group.Key)</h3>
+                            <ol class="bootstrap-order" start="@(selectedProfiles.IndexOf(group.First()) + 1)">
+                                @foreach (var name in group)
+                                {
+                                    var profile = Profile(name);
+                                    var index = selectedProfiles.IndexOf(name);
+                                    <li @key="name" data-bootstrap-profile="@name">
+                                        <BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest">
+                                            <div class="bootstrap-order-profile">
+                                                <span class="bootstrap-position" aria-hidden="true">@(index + 1)</span>
+                                                <div>
+                                                    <strong>@profile.DisplayName</strong>
+                                                    <div class="bootstrap-profile-meta"><code>@name</code><span class="bootstrap-version">@profile.Version</span></div>
+                                                </div>
+                                            </div>
+                                            @if (profile.Scope != BootstrapProfileScope.Instance)
+                                            {
+                                                <FormField Label="@T("TargetForProfile", profile.DisplayName)" Class="bootstrap-target">
+                                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@busy" data-target-profile="@name">
+                                                        <option value="">@(profile.Scope == BootstrapProfileScope.Tenant ? T("SelectTenant") : T("SelectWorkspace"))</option>
+                                                        @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
+                                                    </ClearableSelect>
+                                                </FormField>
+                                            }
+                                            @if (group.Count() > 1)
+                                            {
+                                                <div class="bootstrap-order-actions">
+                                                    <button type="button" class="icon-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)"
+                                                            aria-label="@T("MoveProfileUp", profile.DisplayName)" title="@T("Up")"><UiIcon Name="arrow-up" /></button>
+                                                    <button type="button" class="icon-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)"
+                                                            aria-label="@T("MoveProfileDown", profile.DisplayName)" title="@T("Down")"><UiIcon Name="arrow-down" /></button>
+                                                </div>
+                                            }
+                                        </BootstrapProfileSourceViewer>
+                                    </li>
+                                }
+                            </ol>
+                        </div>
                     }
-                    </ol></div>
-                }
-            </div></ChildContent></FormSection>
+                </ChildContent>
+            </FormSection>
         }
         @if (SelectedBindings.Count > 0)
         {
@@ -129,37 +144,94 @@ else
     }
     else if (screen == BootstrapScreen.Preview && preview is not null)
     {
-        <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
-            @foreach (var profile in preview.Profiles)
-            {
-                <div><strong>@profile.DisplayName</strong><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
-            }
+        var targets = PreviewTargets;
+        var deferred = targets.Any(item => item.ValidationDeferred);
+        <FormSection Title="@T("PlanTargets")"><ChildContent>
+            @if (deferred) { <p class="inline-warning" role="status">@T("ValidationDeferred")</p> }
+            <ol class="bootstrap-order bootstrap-preview-targets">
+                @foreach (var (index, item) in targets.Index())
+                {
+                    var profile = preview.Profiles.FirstOrDefault(p => p.Name == item.Profile);
+                    <li @key="item">
+                        <BootstrapProfileSourceViewer Profile="@item.Profile" Source="@sourceSelection" ExpectedDigest="@profile?.Digest">
+                            <div class="bootstrap-order-profile">
+                                <span class="bootstrap-position" aria-hidden="true">@(index + 1)</span>
+                                <div>
+                                    <strong>@(profile?.DisplayName ?? item.Profile)</strong>
+                                    @if (profile is not null && profile.DisplayName != item.Profile)
+                                    {
+                                        <div class="bootstrap-profile-meta"><code>@item.Profile</code></div>
+                                    }
+                                </div>
+                            </div>
+                            <div class="bootstrap-preview-target-label">
+                                <span class="bootstrap-version">@ScopeLabel(item.Scope)</span>
+                                <code>@item.TargetLabel</code>
+                                @if (item.ValidationDeferred) { <StatusBadge Text="@T("ValidationDeferredLabel")" Status="UiStatus.Warning" /> }
+                            </div>
+                        </BootstrapProfileSourceViewer>
+                    </li>
+                }
+            </ol>
         </ChildContent></FormSection>
         @if (preview.Inputs.Count > 0)
         {
-            <BootstrapConfigurationInputs Inputs="@preview.Inputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy" />
-            <FormActions><button class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("ReviewInputs")</button></FormActions>
+            <BootstrapConfigurationInputs Inputs="@preview.Inputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy">
+                <Actions>
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("ReviewInputs")</button>
+                </Actions>
+            </BootstrapConfigurationInputs>
         }
-        <FormSection Title="@T("PlanTargets")"><ChildContent>
-            @if (PreviewTargets.Any(item => item.ValidationDeferred)) { <p class="inline-warning" role="status">@T("ValidationDeferred")</p> }
-            <ol class="bootstrap-preview-targets">@foreach (var item in PreviewTargets) { <li><strong>@item.Profile</strong><span class="bootstrap-preview-target-label">@ScopeLabel(item.Scope) · @item.TargetLabel</span>@if (item.ValidationDeferred) { <StatusBadge Text="@T("ValidationDeferredLabel")" Status="UiStatus.Warning" /> }</li> }</ol>
-        </ChildContent></FormSection>
-        <FormSection Title="@T("Preview")"><ChildContent>
-            <div class="bootstrap-preview-summary"><StatusBadge Text="@(!preview.CanApply ? T("Invalid") : PreviewTargets.Any(item => item.ValidationDeferred) ? T("ValidationDeferredLabel") : T("Ready"))" Status="@(!preview.CanApply ? UiStatus.Danger : PreviewTargets.Any(item => item.ValidationDeferred) ? UiStatus.Warning : UiStatus.Success)" /><span><code>@preview.Digest[..12]</code></span><span>@T("ResourceCount", preview.Resources.Count)</span></div>
-            <CollectionView TItem="BootstrapResourcePreview" Items="@preview.Resources.Skip((previewPage - 1) * 25).Take(25).ToArray()" InformationLabels="@(new string[] { T("Profile"), T("Target"), T("Details") })" IdentityLabel="@T("Resource")" StateLabel="@T("ExpectedAction")">
-        <Identity Context="item">
-<strong class="bootstrap-preview-identity">@item.Kind/@item.Name</strong><br /><small>@item.Location</small></Identity>
-        <State Context="item">
-<StatusBadge Text="@DispositionLabel(item.Disposition)" Status="@DispositionTone(item.Disposition)" /></State>
-        <Information Context="item">
-            <CollectionValue Label="@T("Profile")"><code>@item.Profile</code></CollectionValue>
-            <CollectionValue Label="@T("Target")">@item.TargetLabel</CollectionValue>
-            <CollectionValue Label="@T("Details")">@if (item.Message is not null) { <StatusBadge Text="@PreviewMessage(item.Message)" Status="UiStatus.Warning" /> }@if (item.Details is { Count: > 0 }) { <ul class="bootstrap-detail-list">@foreach (var detail in item.Details) { <li><span>@detail.Kind/@detail.Name</span><StatusBadge Text="@DispositionLabel(detail.Disposition)" Status="@DispositionTone(detail.Disposition)" /><small>@(detail.Description is null ? null : PreviewMessage(detail.Description))</small></li> }</ul> }</CollectionValue>
-        </Information>
-    </CollectionView>
-            <CollectionPager Page="@previewPage" Total="@preview.Resources.Count" PageSize="25" HasMore="@(previewPage * 25 < preview.Resources.Count)" SupportsDirectNavigation="true" PageChanged="value => previewPage = value" />
-            <div class="bootstrap-apply"><p>@T("ApplyDescription")</p><button class="button-primary" disabled="@(!preview.CanApply || busy || inputsChanged)" @onclick="() => confirmApply = true">@T("ApplyPreview")</button></div>
-        </ChildContent></FormSection>
+        <FormSection Title="@T("Preview")">
+            <Actions>
+                <div class="bootstrap-preview-summary">
+                    <StatusBadge Text="@(!preview.CanApply ? T("Invalid") : deferred ? T("ValidationDeferredLabel") : T("Ready"))"
+                                 Status="@(!preview.CanApply ? UiStatus.Danger : deferred ? UiStatus.Warning : UiStatus.Success)" />
+                    <span>@T("ResourceCount", preview.Resources.Count)</span>
+                    <code>@preview.Digest[..12]</code>
+                </div>
+            </Actions>
+            <ChildContent>
+                <div class="bootstrap-preview-resources">
+                    <CollectionView TItem="BootstrapResourcePreview" Items="@preview.Resources.Skip((previewPage - 1) * 25).Take(25).ToArray()"
+                                    InformationLabels="@(new string[] { T("Profile"), T("Target"), T("Details") })"
+                                    IdentityLabel="@T("Resource")" StateLabel="@T("ExpectedAction")">
+                        <Identity Context="item">
+                            <strong class="bootstrap-preview-identity">@item.Kind/@item.Name</strong>
+                            <small>@item.Location</small>
+                        </Identity>
+                        <State Context="item">
+                            <StatusBadge Text="@DispositionLabel(item.Disposition)" Status="@DispositionTone(item.Disposition)" />
+                        </State>
+                        <Information Context="item">
+                            <CollectionValue Label="@T("Profile")"><code>@item.Profile</code></CollectionValue>
+                            <CollectionValue Label="@T("Target")">@item.TargetLabel</CollectionValue>
+                            <CollectionValue Label="@T("Details")">
+                                @if (item.Message is not null) { <StatusBadge Text="@PreviewMessage(item.Message)" Status="UiStatus.Warning" /> }
+                                @if (item.Details is { Count: > 0 })
+                                {
+                                    <ul class="bootstrap-detail-list">
+                                        @foreach (var detail in item.Details)
+                                        {
+                                            <li>
+                                                <span>@detail.Kind/@detail.Name</span>
+                                                <StatusBadge Text="@DispositionLabel(detail.Disposition)" Status="@DispositionTone(detail.Disposition)" />
+                                                @if (detail.Description is not null) { <small>@PreviewMessage(detail.Description)</small> }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </CollectionValue>
+                        </Information>
+                    </CollectionView>
+                </div>
+                <CollectionPager Page="@previewPage" Total="@preview.Resources.Count" PageSize="25" HasMore="@(previewPage * 25 < preview.Resources.Count)" SupportsDirectNavigation="true" PageChanged="value => previewPage = value" />
+                <div class="bootstrap-apply">
+                    <p>@T("ApplyDescription")</p>
+                    <button class="button-primary" disabled="@(!preview.CanApply || busy || inputsChanged)" @onclick="() => confirmApply = true">@T("ApplyPreview")</button>
+                </div>
+            </ChildContent>
+        </FormSection>
     }
     else if (screen == BootstrapScreen.Application)
     {
@@ -264,14 +336,22 @@ else
     </label>);
     private IReadOnlyList<CollectionColumn<BootstrapProfileSummary>> ProfileColumns =>
     [
-        new("scope", T("Target"), profile => @<span>@ScopeLabel(profile.Scope)</span>)
+        new("scope", T("Target"), profile => @<ResourceScopeBadge Kind="@TargetScopeKind(profile.Scope)" ShowName="false" />)
         {
             Filters = [new("scope", T("Target"), CollectionFilterKind.Choice) { Options = Enum.GetValues<BootstrapProfileScope>().Select(scope => new CollectionFilterOption(scope.ToString(), ScopeLabel(scope))).ToArray() }]
         },
-        new("version", T("ProfileVersion"), profile => @<span>@profile.Version</span>),
-        new("resources", T("Resources"), profile => @<span>@profile.ResourceCount</span>),
-        new("description", T("Details"), profile => @<span>@profile.Description</span>)
+        new("version", T("ProfileVersion"), profile => @<span class="bootstrap-version">@profile.Version</span>),
+        new("resources", T("Resources"), profile => @<span class="bootstrap-count">@profile.ResourceCount</span>),
+        new("description", T("Details"), profile => @<span class="bootstrap-description">@profile.Description</span>)
     ];
+
+    private static ResourceScopeKind TargetScopeKind(BootstrapProfileScope scope) => scope switch
+    {
+        BootstrapProfileScope.Instance => ResourceScopeKind.Instance,
+        BootstrapProfileScope.Tenant => ResourceScopeKind.Tenant,
+        BootstrapProfileScope.Workspace => ResourceScopeKind.Workspace,
+        _ => throw new ArgumentOutOfRangeException(nameof(scope))
+    };
 
     private readonly CancellationTokenSource lifetime = new();
     private BootstrapManagementView? view;

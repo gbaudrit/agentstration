@@ -1,0 +1,15 @@
+.panel-header {
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin-bottom: .5rem;
+}
+
+.panel .panel-header a {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.panel-header a:hover,
+.panel-header a:focus-visible {
+    text-decoration: underline;
+}

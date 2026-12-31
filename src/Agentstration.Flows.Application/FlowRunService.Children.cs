@@ -110,7 +110,7 @@ public sealed partial class FlowRunService
                 $"Step '{step.Name}' does not declare an Artifact storage Flow.")
     };
 
-    private static string ChildFlowRunId(FlowRun parent, string stepName, int attempt, int? iteration = null)
+    public static string ChildFlowRunId(FlowRun parent, string stepName, int attempt, int? iteration = null)
     {
         var identity = iteration is null
             ? $"{parent.Scope.ScopeRef.Value}:{parent.Id}:{stepName}:{attempt}"
@@ -196,10 +196,7 @@ public sealed partial class FlowRunService
             await flowDefinitions.ValidateUseAsync(resolved.ScopeRef, targetId, resolved.Version, definitionUseScope, call.Flow.ResourceUid, cancellationToken);
         if (call.Flow.DefinitionHash is { } expected && expected != resolved.DefinitionHash)
             throw new FlowValidationException("flow_composition_child_changed", "The accepted child Flow no longer matches its exact version.");
-        var outputExpectation = DataContracts.Declared(resolved.Graph?.ResolveSingleSuccessOutputSchema(out _), $"flow:{resolved.FlowId}/output", resolved.Graph is { } outputGraph ? FlowDataContracts.OutputMediaType(outputGraph) : null)
-            ?? contractContext?.ExpectedOutput ?? (inlineVersion is null ? parent.ContractContext?.ExpectedOutput : null);
-        input = FlowInputValues.AdaptChildInput(input, resolved.Graph?.ResolveInputSchema(), (contentOptions ?? new()).MaximumValueBytes);
-        input = DataContracts.BindOutputParameter(input, resolved.Graph?.ResolveInputSchema(), outputExpectation, "flow-input", parent.Id, call.Name);
+        input = AdaptChildInput(parent, resolved, call.Name, input, contentOptions, contractContext, inlineVersion is not null);
         if (call.CompositionPoint is not null && resolved.Graph?.InputSchema is { } contract)
             FlowCompositionSchema.ValidateValue(contract, input, isProtectedString: value => SecretInputs.IsReference(value, parent.SecretInputs),
                 maximumValueBytes: (contentOptions ?? new()).MaximumValueBytes);
@@ -286,6 +283,15 @@ public sealed partial class FlowRunService
             await queue.EnqueueAsync(new(child.Id, child.Scope), cancellationToken);
         }
         return created;
+    }
+
+    public static JsonElement AdaptChildInput(FlowRun parent, FlowVersion resolved, string stepName, JsonElement input,
+        FlowContentOptions? contentOptions, InvocationDataContracts? contractContext = null, bool inline = false)
+    {
+        var outputExpectation = DataContracts.Declared(resolved.Graph?.ResolveSingleSuccessOutputSchema(out _), $"flow:{resolved.FlowId}/output", resolved.Graph is { } outputGraph ? FlowDataContracts.OutputMediaType(outputGraph) : null)
+            ?? contractContext?.ExpectedOutput ?? (!inline ? parent.ContractContext?.ExpectedOutput : null);
+        input = FlowInputValues.AdaptChildInput(input, resolved.Graph?.ResolveInputSchema(), (contentOptions ?? new()).MaximumValueBytes);
+        return DataContracts.BindOutputParameter(input, resolved.Graph?.ResolveInputSchema(), outputExpectation, "flow-input", parent.Id, stepName);
     }
 
     private static void ValidateChildIdentity(FlowRun parent, FlowCallStepDefinition call, FlowRun child, string expectedChildRunId)

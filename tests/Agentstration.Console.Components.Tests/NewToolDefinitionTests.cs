@@ -231,6 +231,42 @@ public sealed class NewToolDefinitionTests
     }
 
     [TestMethod]
+    public async Task InvalidRelayRetryDelayReturnsToConfigurationWithoutCreating()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new ApiHandler();
+        using var context = Context(api);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/tools/definitions/new?toolKind=relay&source=source.v2.4.0");
+        var rendered = context.Render<NewToolDefinition>();
+        Identity(rendered);
+        await rendered.InvokeAsync(() => rendered.FindComponent<CreationWizard>().Instance.GoToStepAsync("configuration"));
+        rendered.WaitForElement("[data-testid='relay-source']");
+        rendered.Find("[data-testid='relay-binding-kind']").Change("Literal");
+        rendered.WaitForElement(".relay-binding [data-testid='schema-raw-mode']").Click();
+        rendered.Find(".relay-binding textarea").Input("\"hr\"");
+        const string policy = "[data-testid='technical-retry-policy']";
+        const string delay = policy + " input[id$='-initial']";
+        rendered.Find(policy + " select[id$='-source']").Change("custom");
+        rendered.WaitForElement(delay).Change("2");
+
+        rendered.Find(delay).Change("-1");
+        await CreateAsync(rendered);
+
+        Assert.AreEqual("configuration", rendered.FindComponent<CreationWizard>().Instance.CurrentStepId);
+        Assert.AreEqual("-1", rendered.Find(delay).GetAttribute("value"));
+        Assert.IsNull(api.Created);
+        Assert.HasCount(0, api.Requests.Where(request => request.Method == HttpMethod.Post).ToArray());
+
+        rendered.Find(delay).Change("3");
+        await CreateAsync(rendered);
+
+        rendered.WaitForAssertion(() => Assert.IsNotNull(api.Created));
+        var relay = (RelayToolDefinitionProperties)api.Created!.Properties;
+        Assert.AreEqual(TimeSpan.FromSeconds(3), relay.Execution.TechnicalRetry?.InitialDelay);
+        Assert.HasCount(1, api.Requests.Where(request => request.Method == HttpMethod.Post).ToArray());
+    }
+
+    [TestMethod]
     public async Task MultipleSourcePublicationsRequireAnExplicitVersionChoice()
     {
         using var locale = new TestCultureScope("en-US");

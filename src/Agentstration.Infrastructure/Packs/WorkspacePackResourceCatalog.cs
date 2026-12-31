@@ -251,7 +251,8 @@ public sealed class WorkspacePackResourceCatalog(
         if (key.PublishedFlowVersion is not { } version || draft is null) return draft;
         var scope = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
         var publication = (await flows.GetVersionExactAsync(scope, id, version, ct))?.Value;
-        if (publication is null || publication.ScopeRef != scope || publication.FlowId != id || publication.Version != version)
+        if (publication is null || publication.ScopeRef != scope || publication.FlowId != id || publication.Version != version
+            || (publication.ResourceUid is { } uid && uid != draft.Uid))
             return null;
         var hash = PublishedHash(publication);
         if (hash != key.PublishedFlowHash) return null;
@@ -475,7 +476,12 @@ public sealed class WorkspacePackResourceCatalog(
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = FlowResourceKinds.Flow,
-            Metadata = new ResourceMetadata { Name = flow.Name },
+            Metadata = new ResourceMetadata
+            {
+                Name = flow.Name,
+                Tags = EditableFlowValues(flow.ResourceMetadata.Tags),
+                Annotations = EditableFlowValues(flow.ResourceMetadata.Annotations)
+            },
             Definition = new DeclarativeFlowDefinition
             {
                 DisplayName = flow.DisplayName,
@@ -1022,6 +1028,9 @@ public sealed class WorkspacePackResourceCatalog(
             : JsonSerializer.SerializeToNode(new ResourceReference(target.Name), JsonOptions)!;
     private static JsonElement ToElement(JsonNode node) { using var document = JsonDocument.Parse(node.ToJsonString(JsonOptions)); return document.RootElement.Clone(); }
     private static EntryBinding Relative(EntryBinding binding, ResourceNamespace owner) => binding with { Namespace = binding.Namespace is null || binding.Namespace == owner ? null : binding.Namespace };
+    private static IReadOnlyDictionary<string, string> EditableFlowValues(IReadOnlyDictionary<string, string> values) =>
+        values.Where(pair => !FlowMetadataPatch.IsProtected(pair.Key)).ToDictionary(StringComparer.Ordinal);
+
     private static ResourceMetadata CleanMetadata(ResourceMetadata metadata) => metadata with { Namespace = ResourceNamespace.Default, Annotations = WithoutProvenance(metadata.Annotations) };
     private static IReadOnlyDictionary<string, string> WithoutProvenance(IReadOnlyDictionary<string, string> values) => values.Where(pair => !pair.Key.StartsWith("agentstration.io/pack.", StringComparison.Ordinal)).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
     private static string DisplayName(Resource value) => value switch { ModelProviderResource provider => provider.Definition.DisplayName, RuntimeProfileResource runtime => runtime.Definition.DisplayName, VaultResource vault => vault.Definition.DisplayName, ToolProviderResource provider => provider.Definition.DisplayName, ToolResource tool => tool.Definition.DisplayName, _ => value.Name };

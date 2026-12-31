@@ -9,6 +9,44 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed class FlowDiagramMapperTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ProcessReturnRunsOutsideTheIntermediateCardAfterLayout(bool vertical)
+    {
+        var graph = FlowTopologyProjectorTests.ClassificationGraph(vertical, true);
+        var arranged = new ApplyAutoLayoutCommand(vertical).Apply(graph);
+        var projection = FlowDiagramMapper.Project(FlowDesignerDocument.From(arranged));
+        var diagram = new Blazor.Diagrams.BlazorDiagram();
+        foreach (var node in projection.Nodes)
+            diagram.Nodes.Add(node);
+
+        var link = projection.Links.Single(l => l.Id == "return-actualite");
+        var source = ((SinglePortAnchor)link.Source).Port;
+        var target = ((SinglePortAnchor)link.Target).Port;
+        // Simulate the measured right output and the owner's bottom result port.
+        source.Size = target.Size = new(14, 14);
+        source.Position = new(source.Parent.Position.X + FlowDiagramNode.RenderedWidth - 7,
+            source.Parent.Position.Y + FlowDiagramNode.RenderedHeight / 2 - 7);
+        target.Position = new(target.Parent.Position.X + FlowDiagramNode.RenderedWidth * 0.7 - 7,
+            target.Parent.Position.Y + FlowDiagramNode.RenderedHeight - 7);
+        source.Initialized = target.Initialized = true;
+        diagram.Links.Add(link);
+        link.Refresh();
+
+        var middle = projection.NodesByName["classify-actualite"].Position;
+        var route = link.Route!;
+        Assert.IsTrue(route.Length >= 2);
+        if (vertical)
+            Assert.IsTrue(route.Zip(route.Skip(1)).Any(segment =>
+                segment.First.Y == segment.Second.Y && segment.First.Y > middle.Y + FlowDiagramNode.RenderedHeight
+                && segment.First.X > middle.X + FlowDiagramNode.RenderedWidth && segment.Second.X < middle.X));
+        else
+            Assert.IsTrue(route.Zip(route.Skip(1)).Any(segment =>
+                segment.First.X == segment.Second.X && segment.First.X > middle.X + FlowDiagramNode.RenderedWidth
+                && segment.First.Y > middle.Y + FlowDiagramNode.RenderedHeight && segment.Second.Y < middle.Y));
+    }
+
+    [TestMethod]
     public void ArtifactProcessingUsesTwoBottomPortsAndKeepsOuterContinuationsOnTheRight()
     {
         var graph = new FlowGraphDefinition

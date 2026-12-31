@@ -114,6 +114,7 @@ public sealed record RuntimeRunProperties : IExecutionOriginRecord
 
 public sealed record RuntimeToolCall
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? AgentTurnAttemptId { get; init; }
     public required string Id { get; init; }
     public Guid? ModelToolCallId { get; init; }
     public required string InvocationId { get; init; }

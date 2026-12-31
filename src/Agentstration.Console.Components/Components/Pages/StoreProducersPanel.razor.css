@@ -1,0 +1,74 @@
+.producer-panel { grid-template-columns: minmax(0, 1fr); }
+
+.producer-panel .panel-header,
+.producer-panel h2,
+.producer-actions button,
+.producer-panel ::deep .state-panel {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.producer-panel .panel-header { flex-wrap: wrap; margin: 0; }
+.producer-actions button { justify-content: center; }
+.producer-panel h2 ::deep svg { color: var(--primary); }
+.producer-count {
+    border-radius: var(--radius-md);
+    padding: .125rem .5rem;
+    color: var(--primary);
+    background-color: var(--primary-soft);
+    font-size: .875rem;
+}
+
+.producer-panel ::deep .state-panel {
+    justify-content: center;
+    padding: var(--space-3);
+    font-size: .875rem;
+}
+
+.producer-panel ::deep .state-panel p,
+.producer-panel ::deep .spinner { margin: 0; }
+.producer-panel ::deep .spinner { width: 1.25rem; height: 1.25rem; border-width: 2px; }
+.producer-panel ::deep .resource-collection .data-grid { min-width: 45rem; }
+.producer-panel ::deep .resource-collection .data-grid :is(th, td) {
+    font-size: var(--font-size-md);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.producer-panel ::deep .resource-collection .data-grid th {
+    font-size: .875rem;
+    text-transform: none;
+    letter-spacing: normal;
+}
+.producer-panel ::deep .resource-collection .data-grid th:first-child { width: 28%; }
+.producer-panel ::deep .resource-collection .data-grid th:nth-child(2) { width: 18%; }
+
+.producer-status, .producer-actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+.producer-actions { justify-content: end; }
+.producer-identity { display: grid; gap: .25rem; overflow-wrap: anywhere; }
+.producer-identity small, .producer-target dt, .producer-status { color: var(--muted); font-size: .875rem; }
+.producer-draft {
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1fr);
+}
+.producer-draft h3 {
+    margin: 0;
+    border-top: 1px solid var(--border);
+    padding-block-start: var(--space-4);
+}
+.producer-target {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--primary-soft);
+}
+.producer-target dd { margin: .25rem 0 0; overflow-wrap: anywhere; }

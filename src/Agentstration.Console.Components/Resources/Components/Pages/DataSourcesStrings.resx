@@ -522,7 +522,12 @@
   <data name="Queries.Snapshot.Both" xml:space="preserve"><value>Current or exact Snapshot</value></data>
   <data name="Queries.Snapshot.Fixed" xml:space="preserve"><value>Fixed Snapshot</value></data>
   <data name="Queries.Snapshot.Discovery" xml:space="preserve"><value>List authorized Snapshots</value></data>
-  <data name="Queries.Snapshot.Invalid" xml:space="preserve"><value>Check the names, UIDs, major version, contributions and selection modes.</value></data>
+  <data name="Queries.Snapshot.IdentifierRequired" xml:space="preserve"><value>Enter a name of 1–200 characters without control characters.</value></data>
+  <data name="Queries.Snapshot.UidRequired" xml:space="preserve"><value>Enter a valid non-empty UID.</value></data>
+  <data name="Queries.Snapshot.PositiveMajor" xml:space="preserve"><value>Enter a major version greater than zero.</value></data>
+  <data name="Queries.Snapshot.DistinctMembers" xml:space="preserve"><value>Enter 1–64 distinct contributions with names of at most 200 characters.</value></data>
+  <data name="Queries.Snapshot.SelectionModeRequired" xml:space="preserve"><value>Select Current or Exact. Listing Snapshots requires Exact.</value></data>
+  <data name="Queries.Snapshot.Modes" xml:space="preserve"><value>Snapshot selection modes</value></data>
   <data name="Queries.Snapshot.Tool" xml:space="preserve"><value>Publish a Snapshot Tool</value></data>
   <data name="Queries.Snapshot.Approval" xml:space="preserve"><value>Choose a Tool declared in the selected release. Listing Snapshots and reading content require separate grants.</value></data>
   <data name="Queries.Snapshot.ToolName" xml:space="preserve"><value>Declared Tool name</value></data>

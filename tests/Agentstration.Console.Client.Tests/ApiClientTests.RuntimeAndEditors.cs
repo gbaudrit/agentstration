@@ -32,7 +32,7 @@ public sealed partial class ApiClientTests
             ModelProfileNamespace = "shared.models",
             RuntimeProfileName = "maf-shared",
             RuntimeProfileNamespace = "shared.platform",
-            ToolNames = "search",
+            Tools = [new ResourceReference("search", ResourceScopeRef.Instance, ResourceNamespace.Parse("shared.tools"))],
             ToolSets =
             [
                 new AgentToolSetSelection
@@ -52,6 +52,8 @@ public sealed partial class ApiClientTests
         Assert.AreEqual("maf-shared", request.Definition.RuntimeProfile.Name);
         Assert.AreEqual(new ResourceNamespace("shared.platform"), request.Definition.RuntimeProfile.Namespace);
         Assert.HasCount(1, request.Definition.Tools);
+        var roundTrip = AgentEditorModel.FromRequest(request).ToRequest();
+        Assert.AreEqual(model.Tools.Single(), roundTrip.Definition.Tools.Single());
         Assert.HasCount(1, request.Definition.ToolSets);
         Assert.AreEqual("2.1.0", request.Definition.ToolSets[0].Version);
         CollectionAssert.AreEqual(new[] { "documentation.search" }, request.Definition.ToolSets[0].Members.ToArray());

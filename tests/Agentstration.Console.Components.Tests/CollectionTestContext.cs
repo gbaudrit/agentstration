@@ -10,7 +10,9 @@ internal static class CollectionTestContext
         foreach (var method in new[] { "observeCollection", "releaseCollection", "attachActions", "releaseActions", "attachDisclosure", "releaseDisclosure" })
             module.SetupVoid(method, _ => true).SetVoidResult();
         var preview = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/preview-location.js");
-        preview.SetupModule("observePreviewLocation", _ => true).SetupVoid("dispose", _ => true).SetVoidResult();
+        var observer = preview.SetupModule("observePreviewLocation", _ => true);
+        observer.SetupVoid("setContextVersion", _ => true).SetVoidResult();
+        observer.SetupVoid("dispose", _ => true).SetVoidResult();
         return context;
     }
 }

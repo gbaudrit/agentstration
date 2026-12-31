@@ -159,7 +159,7 @@ public sealed partial class FlowDesignerReadOnlyTests
             if (LoadOverride is not null) return LoadOverride(target);
             if (target.ResourceId == FailingLoadTarget) throw new InvalidOperationException("Flow load unavailable");
             var value = draft.Value;
-            return Task.FromResult(new FlowDesignerLoadResult(new(new(target.ResourceId, target.Namespace), value.DisplayName, value.Description, value.Tags, value.Definition) { ScopeRef = target.ScopeRef ?? value.ScopeRef }, source, ETag: readOnly ? null : draft.ETag, PublishedVersion: readOnly ? "2.1.0" : null));
+            return Task.FromResult(new FlowDesignerLoadResult(new(new(target.ResourceId, target.Namespace), value.DisplayName, value.Description, value.Configuration, value.Definition) { ScopeRef = target.ScopeRef ?? value.ScopeRef }, source, ETag: readOnly ? null : draft.ETag, PublishedVersion: readOnly ? "2.1.0" : null));
         }
         public Task<FlowSourceResponse> GetSourceAsync(FlowDesignerTarget target, CancellationToken cancellationToken) =>
             ReadSource?.Invoke(target) ?? Task.FromResult(new FlowSourceResponse(source, "yaml", draft.Value.Revision));

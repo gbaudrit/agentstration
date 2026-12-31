@@ -45,6 +45,8 @@ public sealed record RuntimeDeferredToolWork(
     public bool ExpiredWithoutResult { get; init; }
     public string? OutcomeCode { get; init; }
     public bool ReplaySafe { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RetryPolicy? TechnicalRetry { get; init; }
     public bool Deferred { get; init; }
     public string? ParticipantId { get; init; }
     public Guid? StepExecutionId { get; init; }
@@ -57,22 +59,31 @@ public sealed record RuntimeDeferredToolWork(
         if (LeaseExpiresAt is { } lease) return lease;
         if (Approval is { Decision: null } pending) return Earlier(pending.ExpiresAt, ApprovalRunDeadlineAt);
         if (Approval?.Decision is { Approved: false } denied) return denied.DecidedAt;
-        return ApprovalRunDeadlineAt is null
-            ? AvailableAt ?? CreatedAt : Earlier(AvailableAt ?? CreatedAt, ApprovalRunDeadlineAt);
+        return Earlier(Earlier(AvailableAt ?? CreatedAt, ApprovalRunDeadlineAt), DeadlineAt);
     }
 
     private static DateTimeOffset Earlier(DateTimeOffset first, DateTimeOffset? second) =>
         second is { } deadline && deadline < first ? deadline : first;
 
     public bool IsEligibleForAttempt(DateTimeOffset now) =>
-        ExecutionId is null && AttemptNumber == 0 && !(AvailableAt > now)
+        ExecutionId is null && (AttemptNumber == 0 || DeadlineAt > now) && !(AvailableAt > now)
             && !(ApprovalRunDeadlineAt <= now)
             && (Approval is null || Approval.Decision is { Approved: true });
 
     public DateTimeOffset GetToolDeadline(DateTimeOffset dispatchAt)
     {
-        var deadline = dispatchAt + TotalTimeout;
+        var deadline = DeadlineAt ?? dispatchAt + TotalTimeout;
         return ApprovalRunDeadlineAt is { } limit && limit < deadline ? limit : deadline;
+    }
+
+    public RuntimeDeferredToolWork? ScheduleRetry(DateTimeOffset now)
+    {
+        if (!ReplaySafe || ExecutionId is null || ProtectedResult is not null
+            || LeaseExpiresAt is not { } lease || lease <= now || DeadlineAt is not { } deadline || TechnicalRetry is not { } policy
+            || AttemptNumber < 1 || AttemptNumber > policy.MaximumRetries)
+            return null;
+        var delay = policy.DelayForRetry(AttemptNumber);
+        return delay < deadline - now ? this with { ExecutionId = null, LeaseExpiresAt = null, AvailableAt = now + delay } : null;
     }
 
     public RuntimeDeferredToolWork ResolveApproval(RuntimeDeferredToolDecision decision) => this with
@@ -92,6 +103,8 @@ public sealed record RuntimeDeferredToolWork(
 
     public bool CanUpdate(RuntimeDeferredToolWork next, RuntimeAssignmentState state, DateTimeOffset now)
     {
+        if (state == RuntimeAssignmentState.WaitingForTool && next.ExecutionId is null)
+            return ScheduleRetry(now) == next;
         if (ProtectedArguments is null || ProtectedResult is not null
             || this != (next with
             {

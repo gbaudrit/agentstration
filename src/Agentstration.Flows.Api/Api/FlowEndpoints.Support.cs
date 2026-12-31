@@ -55,11 +55,32 @@ public static partial class FlowEndpoints
     private static Task<T> DeleteFlowAsync<T>(IResourceScopeOperations scopes, ResourceScopeRef scopeRef, Func<CancellationToken, Task<T>> operation, CancellationToken token) =>
         scopes.WriteAsync(FlowResourceKinds.Flow, scopeRef, AuthorizationPermissions.ResourcesDelete, operation, token);
 
-    private static FlowResponse ToResponse(FlowResource value) => new(value.Id.Value, value.Name, value.Description, value.Version, value.Enabled, value.ActiveVersion, value.Definition, value.Metadata, value.CreatedAt, value.UpdatedAt, value.Graph) { Uid = value.Uid, Namespace = value.Id.Namespace, ScopeRef = value.ScopeRef, DisplayName = value.DisplayName, Governance = value.Governance };
+    private static FlowResponse ToResponse(FlowResource value) => new(value.Id.Value, value.Name, value.Description, value.Version, value.Enabled, value.ActiveVersion, value.Definition, value.Metadata, value.CreatedAt, value.UpdatedAt, value.Graph) { Metadata = value.ResourceMetadata, MetadataETag = value.MetadataETag, Uid = value.Uid, Namespace = value.Id.Namespace, ScopeRef = value.ScopeRef, DisplayName = value.DisplayName, Governance = value.Governance };
 
-    private static FlowSummaryResponse ToSummary(FlowResource value) => new(value.Id.Value, value.Name, value.Description, value.Definition.Kind, value.Version, value.Enabled, value.ActiveVersion, value.UpdatedAt) { Namespace = value.Id.Namespace, ScopeRef = value.ScopeRef, DisplayName = value.DisplayName, Governance = value.Governance };
+    private static FlowSummaryResponse ToSummary(FlowResource value) => new(value.Id.Value, value.Name, value.Description, value.Definition.Kind, value.Version, value.Enabled, value.ActiveVersion, value.UpdatedAt) { Metadata = value.ResourceMetadata, MetadataETag = value.MetadataETag, Namespace = value.Id.Namespace, ScopeRef = value.ScopeRef, DisplayName = value.DisplayName, Governance = value.Governance };
 
-    private static FlowVersionResponse ToVersion(FlowVersion value) => new(value.FlowId.Value, value.Version, value.Description, value.Definition, value.Metadata, value.PublishedAt, value.Graph, value.DefinitionHash, value.ReleaseNotes, value.SchemaBindings) { Namespace = value.FlowId.Namespace, ScopeRef = value.ScopeRef, Governance = value.Governance };
+    private static FlowVersionResponse ToVersion(FlowVersion value, FlowResource owner)
+    {
+        if (value.FlowId != owner.Id || value.ScopeRef != owner.ScopeRef || (value.ResourceUid is { } uid && uid != owner.Uid))
+            throw new FlowNotFoundException(value.FlowId);
+        return new(value.FlowId.Value, value.Version, value.Description, value.Definition, value.Metadata, value.PublishedAt, value.Graph, value.DefinitionHash, value.ReleaseNotes, value.SchemaBindings) { Metadata = owner.ResourceMetadata, MetadataETag = owner.MetadataETag, Namespace = value.FlowId.Namespace, ScopeRef = value.ScopeRef, Governance = owner.Governance };
+    }
+
+    private static async Task<FlowDraftResponse> DraftResponseAsync(StoredFlowDraft draft, FlowDraftService service, CancellationToken token)
+    {
+        var owner = await service.GetOwnerExactAsync(draft.Value.ScopeRef ?? ResourceScopeRef.Workspace(draft.Value.WorkspaceId.Value), draft.Value.FlowId, token);
+        return new(draft.Value, draft.ETag) { Metadata = owner.Value.ResourceMetadata, MetadataETag = owner.Value.MetadataETag };
+    }
+
+    private static FlowMetadataPatch? CreationMetadata(ResourceMetadata? metadata, string name, ResourceNamespace ns)
+    {
+        if (metadata is null) return null;
+        if (metadata.Name != name || metadata.Namespace != ns)
+            throw new FlowValidationException("flow_metadata_identity_mismatch", "The Flow identity must match its metadata.");
+        if (metadata.Tags is null || metadata.Annotations is null)
+            throw new FlowValidationException("invalid_flow_metadata", "Tags and annotations must be maps.");
+        return new FlowMetadataPatch(metadata.Tags, metadata.Annotations);
+    }
 
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
@@ -74,6 +95,7 @@ public static partial class FlowEndpoints
         catch (FlowRunNotFoundException exception) { return Results.Problem(statusCode: 404, title: "flow_run_not_found", detail: exception.Message); }
         catch (FlowRunNotTerminalException exception) { return Results.Problem(statusCode: 409, title: "flow_run_not_terminal", detail: exception.Message); }
         catch (InputRequestAlreadyResolvedException exception) { return Results.Problem(statusCode: 409, title: "input_request_already_resolved", detail: exception.Message); }
+        catch (FlowValidationException exception) when (exception.Code == "flow_metadata_conflict") { return Results.Problem(statusCode: 412, title: exception.Code, detail: exception.Message); }
         catch (FlowConcurrencyException exception) { return Results.Problem(statusCode: 412, title: "precondition_failed", detail: exception.Message); }
         catch (ResourceGovernanceViolationException exception) { return Results.Problem(statusCode: 409, title: exception.Code, detail: exception.Message); }
         catch (FlowReferenceOutsideScopeException exception) { return Results.Problem(statusCode: 400, title: "flow_reference_outside_scope", detail: exception.Message); }

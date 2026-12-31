@@ -19,6 +19,64 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
+    public async Task ToolProposalIdentifiesMissingAcquisitionOnlyWhileTheExactSourceResolves()
+    {
+        await using var factory = Factory();
+        var fixture = await PrepareAsync(factory.Services, discoverOperation: false);
+        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var dataSources = factory.Services.GetRequiredService<DataSourceManagementService>();
+        var origin = await dataSources.CreateAsync(
+            Source("proposal-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "origin" })), default);
+        var source = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeResourceKinds.Projection,
+            Metadata = new() { Name = "proposal-issues" },
+            ScopeRef = Owner,
+            Definition = new()
+            {
+                DisplayName = "Proposal issues",
+                Output = new(fixture.Storage, new(Write: true)),
+                ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+                DataSources = [new() { Name = "alias", DataSource = new(origin.Value.Name, Owner) }]
+            }
+        }, default);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        var path = $"/api/projections/{source.Value.Name}/tool-proposal?scopeRef=%2Finstance";
+        var proposal = await client.GetFromJsonAsync<KnowledgeSourceToolProposal>(path);
+        Assert.IsNotNull(proposal);
+        Assert.IsFalse(proposal.Ready);
+        var message = $"Data Source '{origin.Value.Address}' has no successful acquisition with artifacts.";
+        var detail = new KnowledgeProposalIssue("knowledge_projection_acquisition_missing",
+            new(origin.Value.Name, Owner, origin.Value.Namespace), origin.Value.Uid);
+        Assert.AreEqual(message, proposal.Issues.Single());
+        Assert.AreEqual(detail, proposal.IssueDetails.Single());
+        var contributions = proposal.Tools.Where(tool => tool.Contribution?.BindingName == "alias").ToArray();
+        Assert.HasCount(3, contributions);
+        foreach (var tool in contributions)
+        {
+            Assert.AreEqual(message, tool.Issue);
+            Assert.AreEqual(detail, tool.IssueDetail);
+        }
+        Assert.IsTrue(proposal.Tools.Where(tool => tool.Contribution is null).All(tool => tool.IssueDetail is null));
+
+        // A superseded dependency must not supply a link to the current resource at the old address.
+        await dataSources.PutAsync(origin.Value.Namespace, origin.Value.Name, Owner,
+            origin.Value.Definition with { Enabled = false }, origin.ETag, default);
+        var stale = await client.GetFromJsonAsync<KnowledgeSourceToolProposal>(path);
+        Assert.IsNotNull(stale);
+        var staleDetail = new KnowledgeProposalIssue("knowledge_projection_data_source_stale");
+        Assert.AreEqual(staleDetail, stale.IssueDetails.Single());
+        foreach (var tool in contributions)
+        {
+            var changed = stale.Tools.Single(candidate => candidate.Route == tool.Route);
+            Assert.AreEqual(staleDetail, changed.IssueDetail);
+            Assert.AreEqual(tool.ContractDigest, changed.ContractDigest);
+        }
+    }
+
+    [TestMethod]
     [DataRow("read", true)]
     [DataRow("read", false)]
     [DataRow("search-regex", true)]

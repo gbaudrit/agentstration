@@ -599,6 +599,43 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
+    [DataRow("shared.models", "shared.models")]
+    [DataRow(null, "local.models")]
+    public async Task SelectedProfilePreservesExplicitAndRelativeProviderNamespaces(string? providerNamespace, string expected)
+    {
+        var template = CreateModelProfile("reasoning");
+        var profile = template with
+        {
+            Metadata = template.Metadata with { Namespace = new("local.models") },
+            ScopeRef = ResourceScopeRef.Instance,
+            Definition = template.Definition with
+            {
+                Provider = new ResourceReference("ollama-local", ResourceScopeRef.Instance,
+                    providerNamespace is null ? null : new ResourceNamespace(providerNamespace))
+            }
+        };
+        var resolution = new ModelProfileResolutionResponse(new(profile.Name, profile.Name), null,
+            new(profile.Definition.Model.Name), new(new(), new(), new()), "unavailable", []);
+        using var httpClient = new HttpClient(new StubHandler(request =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = request.RequestUri!.AbsolutePath.EndsWith("/resolution", StringComparison.Ordinal)
+                    ? JsonContent.Create(resolution) : JsonContent.Create(profile)
+            };
+            response.Headers.ETag = new EntityTagHeaderValue("\"v1\"");
+            return response;
+        }))
+        { BaseAddress = new Uri("http://localhost/") };
+
+        var selected = await new ModelProfilesApiClient(httpClient).FindModelProfileChoiceAsync(
+            profile.Namespace, profile.Name, profile.ScopeRef, default);
+
+        Assert.IsNotNull(selected);
+        Assert.AreEqual(expected, selected.Properties.Provider.Namespace);
+    }
+
+    [TestMethod]
     public async Task ModelProfilesClientPreservesETagForUpdateAndDelete()
     {
         var profile = CreateModelProfile("reasoning-default");

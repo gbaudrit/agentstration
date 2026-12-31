@@ -12,8 +12,11 @@ La matrice ci-dessous comprend **50 composants routés et 75 patrons de routes**
 
 ## Contrat commun
 
+Le sélecteur de propriétaire et les autres `ClearableSelect` partagent la règle d’espacement de #2822. Sans croix visible, seule la flèche native occupe la fin du champ. Les libellés trop longs restent consultables en ouvrant la liste. Les filtres de collection, la pagination, les requêtes et les champs JSON Schema suivent le même contrat.
+
 - `FormField` associe libellé, indication obligatoire/facultative, aide, infobulle et validation au contrôle. Les libellés et aides riches ont des emplacements dédiés ; le bouton d’effacement n’est jamais imbriqué dans un label englobant.
 - `ClearableText`, `ClearableNumber<T>` et `ClearableSelect<T>` conservent les types, erreurs et événements attendus par leurs propriétaires. L’effacement reste dans le champ, ne soumet pas le formulaire et restitue le focus. Les croix d’effacement sont exclues de l’ordre de tabulation : `Tab` et `Maj+Tab` passent directement entre les champs et les actions du formulaire ; le clic sur la croix reste disponible. Un champ numérique non nullable vidé conserve une erreur et ne devient pas zéro.
+- Le choix vide localisé de `ClearableSelect` (#2821) permet de vider au clavier le format et le dialecte de Schéma, le fournisseur de Coffre et le rôle du tableau de bord. Le même mécanisme couvre les participants et les routes de transfert, les rôles d’organisation, le fuseau et l’unité des déclencheurs, les valeurs prédéfinies du créateur de paramètres, les références de secret obligatoires et les extrémités d’une nouvelle transition. Les choix vides métier existants sont conservés. Une valeur obligatoire manquante reste à renseigner. Tab et Maj+Tab ignorent toujours la croix (#1272).
 - Les champs qui validaient au changement continuent à le faire : la frappe reste locale jusqu’au changement. Le bouton peut toutefois vider ce brouillon avant la perte de focus, sans déclencher une mutation intermédiaire.
 - `FormCheckbox` conserve la sémantique booléenne native, avec ou sans `EditContext`. Les groupes radio exclusifs gardent leur contrôle natif.
 - `FormGrid`, `FormSection` et `FormActions` acceptent classes et attributs de contexte. Les éditeurs spécialisés de code, fichiers, liaisons et schémas gardent leurs responsabilités.

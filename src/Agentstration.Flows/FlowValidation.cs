@@ -34,9 +34,17 @@ public static class FlowValidator
         ValidateName(resource.Name, "flow_name_invalid");
         if (!string.Equals(resource.Id.Value, resource.Name, StringComparison.Ordinal))
             throw new FlowValidationException("flow_identity_mismatch", "Flow id and name must match.");
+        ValidateIdentity(resource);
         ValidateVersion(resource.Version);
         if (resource.ActiveVersion is not null) ValidateVersion(resource.ActiveVersion);
         ValidateDefinition(resource.Id, resource.Definition);
+    }
+
+    public static void ValidateIdentity(FlowResource resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        if (resource.ResourceMetadata.Name != resource.Id.Value || resource.ResourceMetadata.Namespace != resource.Id.Namespace)
+            throw new FlowValidationException("flow_identity_mismatch", "The Flow metadata must match its name and namespace.");
     }
 
     public static void ValidateVersion(FlowVersion version)

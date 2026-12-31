@@ -235,7 +235,6 @@
 
 .schema-array-item-heading > span { white-space: nowrap; }
 .schema-field ::deep select { font-size: .875rem; }
-.schema-field ::deep .clearable-field:not(:has(> .field-clear)) > select { padding-inline-end: 2rem; }
 .schema-field ::deep textarea.schema-long-text { min-height: 6rem; }
 .schema-discriminated ::deep input { font-size: .875rem; }
 @container (max-width: 700px) {

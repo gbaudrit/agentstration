@@ -33,6 +33,8 @@ public sealed record DataSourceQueryOrder(string Field, string Direction = "asc"
 
 public sealed record DataSourceQueryResource : Resource
 {
+    public static string DefaultName(Guid sourceUid) => $"get-{sourceUid:N}";
+
     public required DataSourceQueryProperties Definition { get; init; }
 }
 

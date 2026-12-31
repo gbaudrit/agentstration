@@ -126,6 +126,7 @@ public sealed partial class RuntimeWorkerExecutionService
                 StepExecutionId = turn.StepExecutionId,
                 TotalTimeout = policy.TotalTimeout,
                 Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
+                TechnicalRetry = policy.TechnicalRetry ?? toolRetries?.TechnicalRetry,
                 ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
             });
         }

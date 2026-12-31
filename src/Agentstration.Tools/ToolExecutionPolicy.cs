@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Tools;
 
@@ -16,6 +17,8 @@ public sealed record ToolExecutionPolicy
     public ToolExecutionMode Mode { get; init; }
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public TimeSpan TotalTimeout { get; init; } = TimeSpan.FromMinutes(15);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? ModelCorrection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? TechnicalRetry { get; init; }
 
     public TimeSpan GetAttemptBudget(TimeSpan elapsed)
     {
@@ -52,6 +55,8 @@ public sealed record ToolExecutionPolicy
     {
         if (policy is null || !Enum.IsDefined(policy.Mode))
             throw new ToolDefinitionValidationException("tool_execution_mode_invalid", "A valid Tool execution mode is required.");
+        if (policy.ModelCorrection is { IsValid: false } || policy.TechnicalRetry is { IsValid: false })
+            throw new ToolDefinitionValidationException("tool_retry_policy_invalid", "Retry counts and delays must be nonnegative and the maximum delay must cover the initial delay.");
         if (policy.AttemptTimeout < TimeSpan.FromSeconds(1)
             || policy.AttemptTimeout > TimeSpan.FromMinutes(15)
             || policy.AttemptTimeout > policy.TotalTimeout

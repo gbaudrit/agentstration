@@ -1,0 +1,8 @@
+dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+}
+dt { color: var(--muted); font-size: .875rem; }
+dd { margin: .25rem 0 0; overflow-wrap: anywhere; }

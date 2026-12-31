@@ -13,22 +13,33 @@ internal static class ExecutionComparisonEndpoints
 {
     private const int MaxBodyBytes = 8192;
 
-    public static void MapExecutionComparisonApi(this IEndpointRouteBuilder endpoints) =>
-        endpoints.MapPost("/api/execution-comparisons/query", CompareAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns)
+    public static void MapExecutionComparisonApi(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost("/api/execution-comparisons/query", QueryAsync<ExecutionComparisonRequest>)
             .WithName("QueryExecutionComparison")
             .WithSummary("Compare two to eight terminal Agent Runs or Flow Runs in selection order")
             .Accepts<ExecutionComparisonRequest>("application/json")
             .Produces<ExecutionComparison>()
+            .WithComparisonDefaults();
+        endpoints.MapPost("/api/execution-comparisons/links/query", QueryAsync<ExecutionLinkQuery>)
+            .WithName("QueryExecutionLinks")
+            .WithSummary("Filter and page verified execution links for one terminal Agent Run or Flow Run")
+            .Accepts<ExecutionLinkQuery>("application/json")
+            .Produces<ExecutionLinkPage>()
+            .WithComparisonDefaults();
+    }
+
+    private static RouteHandlerBuilder WithComparisonDefaults(this RouteHandlerBuilder builder) =>
+        builder.RequireAuthorization(AgentstrationPolicies.CanReadRuns)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status415UnsupportedMediaType);
 
-    private static async Task<IResult> CompareAsync(HttpRequest request, HttpResponse response,
+    private static async Task<IResult> QueryAsync<T>(HttpRequest request, HttpResponse response,
         [FromQuery(Name = "api-version")] string? apiVersion, ExecutionComparisonService service, IOptions<HttpJsonOptions> json,
-        CancellationToken token)
+        CancellationToken token) where T : class
     {
         response.Headers.CacheControl = "no-store";
         if (apiVersion is not null && apiVersion != ResourceApiVersions.CoreV1)
@@ -40,21 +51,30 @@ internal static class ExecutionComparisonEndpoints
         var bytesRead = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, token);
         if (bytesRead > MaxBodyBytes) return Problem(StatusCodes.Status413PayloadTooLarge, "comparison_body_too_large");
 
-        ExecutionComparisonRequest? query;
-        try { query = JsonSerializer.Deserialize<ExecutionComparisonRequest>(buffer.AsSpan(0, bytesRead), json.Value.SerializerOptions); }
+        T? query;
+        try { query = JsonSerializer.Deserialize<T>(buffer.AsSpan(0, bytesRead), json.Value.SerializerOptions); }
         catch (JsonException) { return Problem(StatusCodes.Status400BadRequest, "invalid_comparison_body"); }
         if (query is null) return Problem(StatusCodes.Status400BadRequest, "invalid_comparison_body");
 
-        var result = await service.CompareAsync(query, token);
-        return result.Error switch
+        if (query is ExecutionLinkQuery links)
+        {
+            var page = await service.QueryLinksAsync(links, token);
+            return Respond(page.Value, page.Error);
+        }
+        if (query is not ExecutionComparisonRequest selection) return Problem(StatusCodes.Status400BadRequest, "invalid_comparison_body");
+        var result = await service.CompareAsync(selection, token);
+        return Respond(result.Value, result.Error);
+    }
+
+    private static IResult Respond<T>(T? value, ExecutionComparisonError? error) =>
+        error switch
         {
             ExecutionComparisonError.InvalidSelection => Problem(StatusCodes.Status400BadRequest, "invalid_comparison_selection"),
             ExecutionComparisonError.DuplicateReference => Problem(StatusCodes.Status400BadRequest, "duplicate_execution_reference"),
             ExecutionComparisonError.RunNotFound => Problem(StatusCodes.Status404NotFound, "execution_not_found"),
             ExecutionComparisonError.RunNotTerminal => Problem(StatusCodes.Status409Conflict, "execution_not_terminal"),
-            _ => Results.Ok(result.Value)
+            _ => Results.Ok(value)
         };
-    }
 
     private static IResult Problem(int status, string code) => Results.Problem(statusCode: status, title: code);
 }

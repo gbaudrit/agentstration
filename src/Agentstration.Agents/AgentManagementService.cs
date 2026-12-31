@@ -503,6 +503,8 @@ public sealed partial class AgentManagementService(
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
         var direct = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
         var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        AgentDefinitionCompiler.ValidateToolCallPolicies(resource.Definition.ToolCallPolicies,
+            direct.Concat(set.ToolPins).Select(tool => ToolResourceIdentity.CatalogId(tool.Namespace, tool.Name)));
         _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(direct.Concat(set.ToolPins), resource.Definition.ToolPresentations, cancellationToken), cancellationToken);
     }
 

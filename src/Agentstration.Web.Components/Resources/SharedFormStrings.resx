@@ -6,6 +6,7 @@
   <data name="Search" xml:space="preserve">
     <value>Search</value>
   </data>
+  <data name="FilterGroup" xml:space="preserve"><value>Filters</value></data>
   <data name="Filters" xml:space="preserve">
     <value>Resource filters</value>
   </data>
@@ -135,6 +136,9 @@
   </data>
   <data name="Realtime.Offline" xml:space="preserve">
     <value>Offline</value>
+  </data>
+  <data name="LoadedResult" xml:space="preserve">
+    <value>{0} loaded resource</value>
   </data>
   <data name="LoadedResults" xml:space="preserve">
     <value>{0} loaded resources</value>
@@ -294,4 +298,9 @@
   <data name="ModelInputOverride.Required" xml:space="preserve"><value>Required by policy</value></data>
   <data name="ModelInputOverride.References" xml:space="preserve"><value>Reference replacement</value></data>
   <data name="ModelInputOverride.Saved" xml:space="preserve"><value>Exclusions requested for this run</value></data>
+  <data name="CloseEditor" xml:space="preserve"><value>Close editor</value></data>
+  <data name="Markdown" xml:space="preserve"><value>Markdown</value></data>
+  <data name="PlainText" xml:space="preserve"><value>Plain text</value></data>
+  <data name="FullScreen" xml:space="preserve"><value>Full screen</value></data>
+  <data name="ExitFullScreen" xml:space="preserve"><value>Exit full screen</value></data>
 </root>

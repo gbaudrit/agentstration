@@ -24,10 +24,17 @@ public sealed class AgentEditorModel
     [Required] public string RuntimeProfileName { get; set; } = string.Empty;
     [Required] public string RuntimeProfileNamespace { get; set; } = ResourceNamespace.Default.Value;
     public ResourceScopeRef? RuntimeProfileScopeRef { get; set; }
-    public string ToolNames { get; set; } = string.Empty;
+    public IReadOnlyList<ResourceReference> Tools { get; set; } = [];
+    public string ToolNames
+    {
+        get => string.Join(Environment.NewLine, Tools.Select(tool => tool.Name));
+        set => Tools = Lines(value).Select(name => new ResourceReference(name)).ToArray();
+    }
     public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; set; } = [];
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
     public IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeKnowledgeRequirement> Knowledge { get; set; } = [];
+    public IReadOnlyList<AgentPrivateStoreRequirement> PrivateStores { get; set; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; set; }
     public string Tags { get; set; } = string.Empty;
     public string Annotations { get; set; } = string.Empty;
     public AgentProperties? SourceDefinition { get; set; }
@@ -52,7 +59,7 @@ public sealed class AgentEditorModel
 
     public AgentResourceRequest ToRequest()
     {
-        var tools = Lines(ToolNames).Select(value => new ResourceReference(value)).ToArray();
+        var tools = Tools.ToArray();
         if (tools.Select(tool => tool.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tools.Length)
             throw new ArgumentException("Tool names cannot be duplicated.");
         return new AgentResourceRequest
@@ -77,6 +84,8 @@ public sealed class AgentEditorModel
                 ToolPresentations = ToolPresentations,
                 ToolSets = ToolSets,
                 Knowledge = Knowledge,
+                PrivateStores = PrivateStores,
+                ToolCallPolicies = ToolCallPolicies,
                 InputSchema = InputSchema?.Clone(),
                 InputSchemaBinding = InputSchemaBinding,
                 OutputContract = OutputContract,
@@ -100,10 +109,12 @@ public sealed class AgentEditorModel
         RuntimeProfileName = resource.Definition.RuntimeProfile.Name,
         RuntimeProfileNamespace = (resource.Definition.RuntimeProfile.Namespace ?? resource.Namespace).Value,
         RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
-        ToolNames = string.Join(Environment.NewLine, resource.Definition.Tools.Select(tool => tool.Name)),
+        Tools = resource.Definition.Tools.ToArray(),
         ToolSets = resource.Definition.ToolSets,
         ToolPresentations = resource.Definition.ToolPresentations,
         Knowledge = resource.Definition.Knowledge,
+        PrivateStores = resource.Definition.PrivateStores,
+        ToolCallPolicies = resource.Definition.ToolCallPolicies,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,
         OutputContract = resource.Definition.OutputContract,
@@ -128,9 +139,11 @@ public sealed class AgentEditorModel
         RuntimeProfileName = request.Definition.RuntimeProfile.Name,
         RuntimeProfileNamespace = (request.Definition.RuntimeProfile.Namespace ?? ResourceNamespace.Default).Value,
         RuntimeProfileScopeRef = request.Definition.RuntimeProfile.ScopeRef,
-        ToolNames = string.Join(Environment.NewLine, request.Definition.Tools.Select(tool => tool.Name)),
+        Tools = request.Definition.Tools.ToArray(),
         ToolSets = request.Definition.ToolSets,
         Knowledge = request.Definition.Knowledge,
+        PrivateStores = request.Definition.PrivateStores,
+        ToolCallPolicies = request.Definition.ToolCallPolicies,
         InputSchema = request.Definition.InputSchema?.Clone(),
         InputSchemaBinding = request.Definition.InputSchemaBinding,
         OutputContract = request.Definition.OutputContract,

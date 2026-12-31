@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="Policy" xml:space="preserve"><value>Policy</value></data>
+  <data name="Inherit" xml:space="preserve"><value>Inherit from Runtime</value></data>
+  <data name="Custom" xml:space="preserve"><value>Customize</value></data>
+  <data name="MaximumRetries" xml:space="preserve"><value>Maximum retries</value></data>
+  <data name="InitialDelay" xml:space="preserve"><value>Initial delay (seconds)</value></data>
+  <data name="MaximumDelay" xml:space="preserve"><value>Maximum delay (seconds)</value></data>
+  <data name="Progression" xml:space="preserve"><value>Delay progression</value></data>
+  <data name="Fixed" xml:space="preserve"><value>Fixed</value></data>
+  <data name="Linear" xml:space="preserve"><value>Linear</value></data>
+  <data name="Exponential" xml:space="preserve"><value>Exponential</value></data>
+  <data name="DelayOutOfRange" xml:space="preserve"><value>Enter a nonnegative delay in seconds within the supported range.</value></data>
+  <data name="Invalid" xml:space="preserve"><value>The retry count and delays must be nonnegative. The maximum delay must cover the initial delay.</value></data>
+  <data name="Preview" xml:space="preserve"><value>Delays before retries: {0}</value></data>
+  <data name="Seconds" xml:space="preserve"><value>{0} s</value></data>
+</root>

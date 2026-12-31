@@ -122,7 +122,7 @@
     private async Task ChangeContentAcquisitionAsync(ChangeEventArgs args)
     {
         var item = ContentAcquisitions.FirstOrDefault(item => item.Uid.ToString() == args.Value?.ToString());
-        if (item is null) CloseContent(); else await ReadAsync(item);
+        if (item is null) CloseContent(); else await ReadAsync(item, openContent: false);
     }
     private void CloseContent() { preview = null; contentAcquisitionKey = ""; }
     private IReadOnlyList<StorageResource> storages = [];
@@ -396,6 +396,17 @@
         SampleContextKey="@(source is null ? null : "DataSource:" + source.Uid)" SampleOperationLabel="@SelectedOperation?.Definition.DisplayName"
         ReadOnly="@(busy || !CanManage || !interactive)" />;
 
+    private RenderFragment FreshnessContent => @<div class="resource-editor-view">
+    <SourceLifecycleEditor Title="@T("LifecycleTitle")" @bind-Enabled="model.LifecycleEnabled" @bind-Enabled:after="MarkDirty"
+        @bind-TimeToLiveText="model.AcquisitionTtl" @bind-TimeToLiveText:after="MarkDirty"
+        @bind-KeepHistory="model.KeepHistory" @bind-KeepHistory:after="MarkDirty"
+        @bind-HistoryRetentionText="model.HistoryRetention" @bind-HistoryRetentionText:after="MarkDirty" />
+    @if (!structuredDestinationEditing && model.LifecycleEnabled && !model.HasRetention && (!string.IsNullOrWhiteSpace(model.AcquisitionTtl) || model.KeepHistory))
+    {
+        <p class="form-alert form-alert-danger" role="alert">@T("LifecycleStorageRequired")</p>
+    }
+    </div>;
+
     private RenderFragment TreatmentsContent => @<div class="dataset-step-fields">
 <SourceFlowCompositionEditor SampleOperationLabel="@SelectedOperation?.Definition.DisplayName" SampleContextKey="@(source is null ? null : "DataSource:" + source.Uid)" AcquisitionOutputSchema="AcquisitionResponseSchema" InputBinding="model.AcquisitionOutputBinding" SampleAcquisition="@PreviewAcquisition" InputContract="@PreviewContract" ContentInput="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" OwnerNamespace="AuthoringNamespace" @bind-Orchestration="model.Orchestration" @bind-Value="model.CompositionPoints" ReadOnly="@(busy || !CanManage || !interactive)" />
     </div>;
@@ -421,7 +432,7 @@
     [
         new("identity", T("WizardIdentity"), IdentityContent) { IsComplete = StepIssue("identity") is null },
         new("acquisition", T("WizardAcquisition"), AcquisitionContent) { IsComplete = StepIssue("acquisition") is null },
-        new("storage", T("WizardStorage"), StorageContent) { IsComplete = StepIssue("storage") is null },
+        new("storage", T("WizardStorage"), @<div class="resource-editor-view">@StorageContent @FreshnessContent</div>) { IsComplete = StepIssue("storage") is null },
         new("treatments", T("WizardTreatments"), TreatmentsContent) { IsComplete = StepIssue("treatments") is null },
         new("contracts", T("WizardContracts"), ContractsContent) { IsComplete = StepIssue("contracts") is null },
         new("review", T("WizardReview"), ReviewContent) { IsComplete = IdentityValid && CanSave }
@@ -480,7 +491,7 @@
             error = T("WizardFormInvalid");
             if (ResourceDefinitionForm.FirstInvalidSection(FormContext, Presentations) is { } invalidSection)
             {
-                finish.ReturnToStepId = invalidSection switch { "definition/identity" => "identity", "definition/contracts" => "contracts", "definition/treatments" => "treatments", "definition/storage" => "storage", _ => "acquisition" };
+                finish.ReturnToStepId = invalidSection switch { "definition/identity" => "identity", "definition/contracts" => "contracts", "definition/treatments" => "treatments", "definition/storage" or "definition/freshness" => "storage", _ => "acquisition" };
                 creationValidationFocus = true;
             }
             else definitionForm?.RequestValidationFocus();
@@ -532,7 +543,7 @@
         await RefreshCoreAsync();
         if (!disposed && version == loadVersion) SelectTab(DatasetTab.Acquisitions);
     });
-    private async Task ReadAsync(DataSourceAcquisitionResource item) => await RunAsync(async () =>
+    private async Task ReadAsync(DataSourceAcquisitionResource item, bool openContent = true) => await RunAsync(async () =>
     {
         var version = loadVersion;
         var content = await Client.ReadContentAsync(item.Namespace, item.Name, cancellation.Token);
@@ -540,7 +551,7 @@
         preview = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(content.ContentBase64));
         previewTruncated = !content.EndOfObject;
         contentAcquisitionKey = item.Uid.ToString();
-        SelectTab(DatasetTab.Content);
+        if (openContent) SelectTab(DatasetTab.Content);
     });
     private async Task RunAsync(Func<Task> action)
     {
@@ -637,18 +648,19 @@
     {
         ["definition/identity"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags), nameof(model.Scope)] },
         ["definition/configuration"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.OperationKey), nameof(model.ServiceKey), nameof(model.Parameters), nameof(model.Enabled)] },
-        ["definition/storage"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.StorageKey), nameof(model.Prefix), nameof(model.Structured), nameof(model.AllowDirect), nameof(model.LifecycleEnabled), nameof(model.AcquisitionTtl), nameof(model.KeepHistory), nameof(model.HistoryRetention)] },
+        ["definition/storage"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.StorageKey), nameof(model.Prefix), nameof(model.Structured), nameof(model.AllowDirect)] },
+        ["definition/freshness"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.LifecycleEnabled), nameof(model.AcquisitionTtl), nameof(model.KeepHistory), nameof(model.HistoryRetention)] },
         ["definition/contracts"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.AcquisitionOutputBinding), nameof(model.OutputBinding)] },
         ["definition/treatments"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.Orchestration), nameof(model.CompositionPoints)] },
         ["yaml"] = new() { ReadOnly = true }
     };
     private ResourceNavigationItem StorageNavigation => new("definition/storage", T("DatasetStorageSection"), "database");
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation, new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation, new("definition/freshness", T("LifecycleTitle"), "clock"), new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
     private bool SupportsQueries => source?.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private IReadOnlyList<ResourceNavigationItem> BusinessSections => [new("acquisitions", T("Acquisitions"), "download"), new("content", T("DatasetContentTab"), "file"),
         new("queries", T("Queries"), "search") { Visible = SupportsQueries }, new("tools", T("Tools"), "tool") { Visible = SupportsQueries }];
     private RenderFragment<string> DefinitionContent => path => path switch
-    { "definition/identity" => IdentityContent, "definition/contracts" => ContractsContent, "definition/treatments" => TreatmentsContent, "definition/storage" => StorageContent, _ => AcquisitionContent };
+    { "definition/identity" => IdentityContent, "definition/contracts" => ContractsContent, "definition/treatments" => TreatmentsContent, "definition/storage" => StorageContent, "definition/freshness" => FreshnessContent, _ => AcquisitionContent };
     private RenderFragment AcquisitionsContent => @<div class="resource-editor-view">            <section class="panel form-section" data-testid="dataset-acquisitions">
                 <div class="panel-header"><div><h2>@T(activeTab == DatasetTab.Overview ? "DatasetRecentAcquisitions" : "AcquisitionHistory")</h2><p>@T("DatasetFixedCallHelp")</p></div><div class="form-actions">
                     @if (activeTab == DatasetTab.Overview) { <button class="text-button" type="button" @onclick="() => SelectTab(DatasetTab.Acquisitions)">@T("DatasetAllHistory") <span aria-hidden="true">→</span></button> }
@@ -697,7 +709,7 @@
                 @if (!ContentAcquisitions.Any()) { <p class="muted">@T("DatasetNoContent")</p> }
                 else
                 {
-                    <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" data-preserve-preview-focus="true" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
                 }
                 @if (SelectedContentAcquisition is { ContentRetiredAt: null } selectedDocuments
                     && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.Store is not null))

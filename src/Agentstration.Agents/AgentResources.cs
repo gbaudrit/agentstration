@@ -31,6 +31,9 @@ public record AgentProperties
     public ResourceReference RuntimeProfile { get; init; } = new("maf-builtin", @namespace: ResourceNamespace.Default);
     public IReadOnlyList<ResourceReference> Tools { get; init; } = [];
     public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
+    // An absent entry delegates to the Flow, false explicitly permits an optional call, and true requires it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; init; } = [];
     public IReadOnlyList<string> Behaviors { get; init; } = [];
     public IReadOnlyList<string> Middleware { get; init; } = [];
@@ -134,6 +137,8 @@ public sealed record ResolvedAgentDefinition
     public ResolvedResourceDependency? RuntimeProfilePin { get; init; }
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
     public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public IReadOnlyCollection<ResolvedResourceDependency> ToolPins { get; init; } = [];
     public IReadOnlyCollection<ResolvedAgentToolSetAssignment> ToolSetAssignments { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }

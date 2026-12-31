@@ -6,6 +6,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="BlazorMonaco" />
     <PackageReference Include="JsonSchema.Net" />
+    <PackageReference Include="Markdig" />
     <EmbeddedResource Include="TablerIcons/tabler-icons.txt" />
     <ProjectReference Include="../Agentstration.Schemas.Contracts/Agentstration.Schemas.Contracts.csproj" />
   </ItemGroup>

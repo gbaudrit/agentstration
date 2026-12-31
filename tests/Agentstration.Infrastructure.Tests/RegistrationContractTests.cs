@@ -112,6 +112,7 @@ public sealed class RegistrationContractTests
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
         var bootstrapHandlers = services.Where(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)).ToArray();
+        Assert.HasCount(1, bootstrapHandlers.Where(descriptor => descriptor.ImplementationType == typeof(ToolDefinitionBootstrapResourceHandler)).ToArray());
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(ProjectionBootstrapResourceHandler)));
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreProducerBootstrapResourceHandler)));
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreToolActivationBootstrapHandler)));

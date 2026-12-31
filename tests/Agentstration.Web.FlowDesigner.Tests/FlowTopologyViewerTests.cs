@@ -31,9 +31,14 @@ public sealed class FlowTopologyViewerTests
         Assert.AreEqual("115%", rendered.Find(".topology-zoom-controls span").TextContent.Trim());
         Assert.IsNotNull(rendered.Find($"button[aria-label='{strings["ZoomOut"].Value}']"));
         rendered.FindAll(".topology-zoom-controls button").Single(button => button.TextContent.Trim() == strings["Fit"].Value).Click();
-        Assert.AreEqual("100%", rendered.Find(".topology-zoom-controls span").TextContent.Trim());
+        Assert.AreEqual(strings["TopologyAutoFit"].Value, rendered.Find(".topology-zoom-controls span").TextContent.Trim());
         Assert.IsTrue(rendered.Find("svg").ClassList.Contains("fit"));
         Assert.Contains("width:100%", rendered.Find("svg").GetAttribute("style")!, StringComparison.Ordinal);
+        rendered.Find($"button[aria-label='{strings["ZoomIn"].Value}']").Click();
+        Assert.Contains("width:115%", rendered.Find("svg").GetAttribute("style")!, StringComparison.Ordinal);
+        rendered.Find("button.zoom-value").Click();
+        Assert.IsFalse(rendered.Find("svg").ClassList.Contains("fit"));
+        Assert.Contains("width:600px", rendered.Find("svg").GetAttribute("style")!, StringComparison.Ordinal);
     }
 
     [TestMethod]

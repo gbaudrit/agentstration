@@ -54,7 +54,7 @@ public partial class ToolDefinitionEditor
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.TimeoutSeconds), nameof(model.TotalTimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.TimeoutSeconds), nameof(model.TotalTimeoutSeconds), nameof(model.ModelCorrection), nameof(model.TechnicalRetry), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/implementation"] = new() { ReadOnly = !CanMutate, HasRequiredFields = acquisitionDefinition is null, Fields = [nameof(model.SelectedFlow), nameof(model.FlowVersion), nameof(model.UseActiveVersion)] },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
     };
@@ -62,6 +62,7 @@ public partial class ToolDefinitionEditor
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
         [nameof(model.ExecutionMode)] = T("ExecutionMode"),
+        [nameof(model.UpstreamAgentInstructions)] = T("UpstreamAgentInstructions"),
         [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"),
         [nameof(model.TotalTimeoutSeconds)] = T("TotalTimeoutSeconds"),
         [nameof(model.PublicationVersion)] = T("RelayVersion")
@@ -225,13 +226,16 @@ public partial class ToolDefinitionEditor
             {
                 DisplayName = model.DisplayName,
                 Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description,
+                UpstreamAgentInstructions = string.IsNullOrWhiteSpace(model.UpstreamAgentInstructions) ? null : model.UpstreamAgentInstructions,
                 Enabled = original.Definition.Enabled,
                 RequiresApproval = model.RequiresApproval,
                 Execution = new()
                 {
                     Mode = model.ExecutionMode,
                     AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value),
-                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value)
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value),
+                    ModelCorrection = model.ModelCorrection,
+                    TechnicalRetry = model.TechnicalRetry
                 },
                 Version = model.PublicationVersion,
                 Publish = model.Publish

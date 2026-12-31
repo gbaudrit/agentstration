@@ -49,9 +49,62 @@ public sealed partial class DeclarativeBootstrapTests
 
             Assert.AreEqual(BootstrapResourceDisposition.Create, plan.Disposition);
             Assert.AreEqual(BootstrapResourceApplyResult.Created, applied);
-            Assert.AreEqual(scopeRef, (await flows.GetExactAsync(scopeRef, new("bootstrap-flow"), default))!.Value.ScopeRef);
-            Assert.AreEqual(scopeRef, (await flows.GetVersionExactAsync(scopeRef, new("bootstrap-flow"), "1.0.0", default))!.Value.ScopeRef);
+            var id = new FlowId(document.Metadata.Name, document.Metadata.Namespace);
+            var owner = await flows.GetExactAsync(scopeRef, id, default);
+            var published = await flows.GetVersionExactAsync(scopeRef, id, "1.0.0", default);
+            Assert.IsNotNull(owner);
+            Assert.IsNotNull(published);
+            Assert.AreEqual(scopeRef, owner.Value.ScopeRef);
+            Assert.AreEqual(scopeRef, published.Value.ScopeRef);
+            Assert.AreEqual(id.Namespace, owner.Value.ResourceMetadata.Namespace);
+            Assert.AreEqual(id.Value, owner.Value.ResourceMetadata.Name);
+            Assert.AreEqual("ops", owner.Value.ResourceMetadata.Tags["team"]);
+            Assert.AreEqual("initial", owner.Value.ResourceMetadata.Annotations["note"]);
+            Assert.AreEqual("datasource.acquisition/v1", published.Value.Metadata[FlowMetadataKeys.Contract]);
+            Assert.IsFalse(published.Value.Metadata.ContainsKey("team"));
+            Assert.IsFalse(published.Value.Metadata.ContainsKey("note"));
+
+            var updated = await flows.UpdateMetadataExactAsync(scopeRef, id,
+                new(Annotations: new Dictionary<string, string> { ["note"] = "local" }), owner.Value.MetadataETag, default);
+            Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(document, operation, default));
+            var after = await flows.GetExactAsync(scopeRef, id, default);
+            Assert.AreEqual(updated.Value.MetadataETag, after!.Value.MetadataETag);
+            Assert.AreEqual("local", after.Value.ResourceMetadata.Annotations["note"]);
+            Assert.AreEqual(published.ETag, (await flows.GetVersionExactAsync(scopeRef, id, "1.0.0", default))!.ETag);
         }
+    }
+
+    [TestMethod]
+    [DataRow("tags", "null")]
+    [DataRow("annotations", """{"note": null}""")]
+    [DataRow("tags", """{"flow.contract": "forged"}""")]
+    [DataRow("annotations", """{"agentstration.io/pack.version": "forged"}""")]
+    public async Task InvalidFlowMetadataCannotBePlannedOrApplied(string property, string value)
+    {
+        using var directory = new TemporaryDirectory();
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSqliteFlowStorage($"Data Source={Path.Combine(directory.Path, "flow.db")};Pooling=False");
+        services.AddSingleton<ISchemaBindingResolver, TestSchemaBindingResolver>();
+        services.AddSingleton<FlowService>();
+        await using var provider = services.BuildServiceProvider();
+        var flows = provider.GetRequiredService<FlowService>();
+        await flows.InitializeAsync(default);
+        var handler = new FlowBootstrapResourceHandler(flows, new AlwaysValidFlowDefinitionValidator(), TimeProvider.System);
+        var operation = new BootstrapResourceOperationContext("test", directory.Path, BootstrapProfileScope.Instance, null);
+        var document = FlowBootstrapDocument() with
+        {
+            Metadata = JsonSerializer.Deserialize<ResourceMetadata>(
+                $$"""{"name":"bootstrap-flow","{{property}}":{{value}}}""", FlowBootstrapJsonOptions)!
+        };
+
+        var planning = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            handler.PlanAsync(document, operation, new BootstrapPlanningContext(), default));
+        var applying = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            handler.ApplyAsync(document, operation, default));
+        Assert.AreEqual("invalid_flow_metadata", planning.Code);
+        Assert.AreEqual(planning.Code, applying.Code);
+        Assert.IsNull(await flows.GetExactAsync(ResourceScopeRef.Instance, new("bootstrap-flow"), default));
     }
 
     [TestMethod]
@@ -130,10 +183,17 @@ public sealed partial class DeclarativeBootstrapTests
     {
         ApiVersion = ResourceApiVersions.CoreV1,
         Kind = FlowResourceKinds.Flow,
-        Metadata = new() { Name = "bootstrap-flow" },
+        Metadata = new()
+        {
+            Name = "bootstrap-flow",
+            Namespace = new ResourceNamespace("reports"),
+            Tags = new Dictionary<string, string> { ["team"] = "ops" },
+            Annotations = new Dictionary<string, string> { ["note"] = "initial" }
+        },
         Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
         {
             DisplayName = "Bootstrap Flow",
+            Metadata = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "datasource.acquisition/v1" },
             Version = "1.0.0",
             Spec = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "assistant")),
             Publish = true,

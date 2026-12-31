@@ -28,11 +28,16 @@ public sealed class BootstrapConfigurationInputTests
         var inputs = new BootstrapConfigurationInput[]
         {
             new("nantes", "password", "Agentstration:Bootstrap:Secrets:Password", "string", true, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
-            new("nantes", "port", "Agentstration:Bootstrap:Parameters:Port", "integer", false, false, ResourceScopeRef.Instance, ResourceNamespace.Default)
+            new("nantes", "port", "Agentstration:Bootstrap:Parameters:Port", "integer", false, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
+            new("nantes", "rss-2-0-postgresql", "Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsUsername", "string", false, true, ResourceScopeRef.Instance, ResourceNamespace.Default)
         };
-        var cut = context.Render<BootstrapConfigurationInputs>(p => p.Add(x => x.Inputs, inputs));
+        var cut = context.Render<BootstrapConfigurationInputs>(p => p.Add(x => x.Inputs, inputs)
+            .Add(x => x.Actions, "<button type='button' class='button-secondary'>Review</button>"));
+        Assert.AreEqual("Review", cut.Find(".bootstrap-inputs > .panel-header button").TextContent);
         cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindComponents<ValueBindingRequirementEditor>()));
         var editors = cut.FindComponents<ValueBindingRequirementEditor>();
+        Assert.HasCount(3, cut.FindAll(".bootstrap-configuration-input .bootstrap-input-summary"));
+        Assert.AreEqual(inputs[2].Configuration, cut.FindAll(".bootstrap-input-summary code")[2].TextContent);
         Assert.IsTrue(editors[0].Instance.Requirement.Secured);
         CollectionAssert.AreEqual(new[] { ValueBindingSourceKind.Secret }, editors[0].Instance.AllowedSources.ToArray());
         Assert.AreEqual("integer", editors[1].Instance.Requirement.ValueType);

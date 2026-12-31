@@ -95,28 +95,51 @@ window.agentstrationDataSources.bindMappingFocus = function (editor) {
     editor.addEventListener("change", ({ target }) => {
         if (!editor.hasAttribute("data-preview-enabled") || target !== document.activeElement ||
             !target.matches('input[type="checkbox"][data-field-path]')) return;
-
-        // A preview temporarily disables the entire editor, which blurs the active checkbox.
-        const interactions = new AbortController();
-        const cancel = () => {
-            observer.disconnect();
-            interactions.abort();
-        };
-        const observer = new MutationObserver(records => {
-            if (!editor.isConnected) return cancel();
-            if (editor.disabled || !records.some(record => record.attributeName === "disabled")) return;
-            cancel();
-            if (document.activeElement === document.body && editor.contains(target) && !target.matches(":disabled"))
-                target.focus({ preventScroll: true });
-        });
-        observer.observe(editor, { attributes: true, attributeFilter: ["disabled"] });
-        // Watch only the editor's ancestry for removal during navigation.
-        for (let parent = editor.parentElement; parent; parent = parent.parentElement)
-            observer.observe(parent, { childList: true });
-        for (const event of ["keydown", "pointerdown", "focusin"])
-            document.addEventListener(event, cancel, { capture: true, signal: interactions.signal });
+        preservePreviewFocus(editor, target);
     });
 };
+
+document.addEventListener("click", event => {
+    const target = event.target.closest?.("button[data-preserve-preview-focus]");
+    if (!target || target !== document.activeElement || target.matches(":disabled")) return;
+    const editor = target.closest("fieldset.resource-definition-fields");
+    if (editor) preservePreviewFocus(editor, target);
+}, true);
+
+document.addEventListener("change", ({ target }) => {
+    if (target !== document.activeElement || !target.matches?.("select[data-preserve-preview-focus]") ||
+        !target.value || target.matches(":disabled")) return;
+    // The acquisition picker locks only the select, not its surrounding fieldset.
+    preservePreviewFocus(target, target, window.location.href);
+}, true);
+
+function preservePreviewFocus(editor, target, previewUrl) {
+    // A preview temporarily disables the editor, which blurs its active control.
+    const interactions = new AbortController();
+    const cancel = () => {
+        observer.disconnect();
+        interactions.abort();
+    };
+    const observer = new MutationObserver(records => {
+        if (!editor.isConnected || !editor.contains(target)) return cancel();
+        if (editor.disabled || !records.some(record => record.attributeName === "disabled")) return;
+        cancel();
+        if (previewUrl && (window.location.href !== previewUrl || target.closest("[hidden],[inert]"))) return;
+        if (document.activeElement === document.body && !target.matches(":disabled"))
+            target.focus({ preventScroll: true });
+    });
+    observer.observe(editor, { attributes: true, attributeFilter: ["disabled"] });
+    // Watch only the editor's ancestry for removal during navigation.
+    for (let parent = editor.parentElement; parent; parent = parent.parentElement)
+        observer.observe(parent, { childList: true });
+    if (previewUrl) {
+        window.navigation?.addEventListener("navigate", cancel, { signal: interactions.signal });
+        for (const event of ["hashchange", "popstate", "pagehide"])
+            window.addEventListener(event, cancel, { signal: interactions.signal });
+    }
+    for (const event of ["keydown", "pointerdown", "focusin"])
+        document.addEventListener(event, cancel, { capture: true, signal: interactions.signal });
+}
 
 window.agentstrationDataSources.bindTransformationCreator = function (element) {
     element.addEventListener("keydown", function (event) {

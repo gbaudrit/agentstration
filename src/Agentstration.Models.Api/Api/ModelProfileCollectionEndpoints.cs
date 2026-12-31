@@ -38,8 +38,9 @@ internal sealed class LookupModelProfilesEndpoint : IModelManagementEndpoint
             {
                 var resolved = await service.ResolveAsync(profile, cancellationToken);
                 values.Add(new(profile.Name, profile.Name, new(profile.Definition.DisplayName, profile.Definition.Description,
-                    new(profile.Definition.Provider.Name, profile.Definition.Provider.Name, resolved.Provider?.DisplayName),
-                    new(profile.Definition.Model.Name), profile.Definition.Generation, profile.Definition.Reasoning, profile.Definition.Output, resolved.Status, null), profile.Namespace.Value, profile.ScopeRef));
+                    new(profile.Definition.Provider.Name, profile.Definition.Provider.Name, resolved.Provider?.DisplayName, Namespace: (profile.Definition.Provider.Namespace ?? profile.Namespace).Value),
+                    new(profile.Definition.Model.Name), profile.Definition.Generation, profile.Definition.Reasoning, profile.Definition.Output, resolved.Status, null), profile.Namespace.Value, profile.ScopeRef)
+                { IsManaged = profile.Governance.IsManaged });
             }
             return Results.Ok(new ModelProfileLookupPageResponse(values, page.NextOffset is { } next ? protector.Protect(next.ToString(CultureInfo.InvariantCulture)) : null));
         });

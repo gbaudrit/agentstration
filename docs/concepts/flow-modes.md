@@ -14,6 +14,77 @@ Agentstration exposes five Flow kinds through the `flowKind` JSON discriminator.
 
 Use Workflow when the application owns the path. Use Orchestration when agents own part of the collaboration decision. Routing chooses one Agent; Orchestration coordinates several Agents.
 
+## Resource metadata and published versions
+
+A Flow has one owner identified by scope, namespace, name and resource UID.
+Tags and descriptive annotations live on that owner. Reading a draft or any
+published version shows the current values. Restoring an older executable
+draft leaves those values in place.
+
+This excerpt from a declarative acquisition Flow shows the two kinds of data.
+The executable spec and graph are omitted here.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: Flow
+metadata:
+  name: investigation-reference-acquisition
+  namespace: default
+  tags:
+    team: research
+  annotations:
+    note: "null"
+definition:
+  version: 1.0.0
+  metadata:
+    flow.contract: datasource.acquisition/v1
+```
+
+[ADR-0166](../decisions/0166-flow-contracts-use-one-flow-owned-metadata-key.md)
+defines the single functional contract key. The declarative
+`definition.metadata` dictionary also carries Flow settings such as
+`flow.deferredTools`, system flags and existing provenance. Publication
+captures the functional configuration with the executable version.
+Changing a description in `metadata.annotations` leaves the executable hash,
+references, active version and draft revision intact.
+
+JSON and YAML updates treat each descriptive map independently. Omitting a
+map preserves it. Supplying a map replaces its editable entries, so `{}`
+clears them. Explicit null maps and null entries invalidate the whole input.
+Quote text such as `"null"` in YAML. Protected keys remain under system
+control. Bootstrap skips existing resources. Only the matching Pack or
+extension authority can reconcile a managed Flow, including its metadata.
+Pack export uses the owner's current editable values even for an older
+version and strips installation provenance.
+
+### REST and Console editing
+
+Flow, version, list and draft responses expose `metadata` and `metadataETag`.
+The REST executable spec uses `definition` and its Flow settings use
+`configuration` (inside `value` for drafts). On creation supply matching
+name and namespace in the request and its optional metadata envelope.
+A draft source export contains only the graph. Use the complete resource
+manifest for a declarative export.
+
+Send `PUT /api/flows/{id}/metadata` or
+`PUT /api/namespaces/{namespace}/flows/{id}/metadata` with the exact
+owner's `scopeRef` and the metadata ETag in `If-Match`. For example,
+`{"tags":{"team":"operations"}}` leaves annotations untouched.
+The metadata response returns the updated metadata ETag. Reads of the
+definition and draft retain their own functional ETags.
+
+For a mixed save, include `expectedMetadataETag` with the functional
+update and its own `If-Match`. A known stale revision rejects the save
+before either write. After the functional update succeeds, submit the
+descriptive change with its original precondition. A conflict at this
+point preserves the first write. The Console keeps the unsaved draft
+and offers a manual retry of only the remaining change, checking
+permissions and the metadata revision again.
+
+This changes the unreleased REST contract. Replace old draft `tags` and
+flat response `metadata` bindings with the fields above. Reseed disposable
+development stores created before the owner metadata document was added.
+
 ## Behavior shared by every Flow
 
 - A mutable Flow definition is protected by an ETag.

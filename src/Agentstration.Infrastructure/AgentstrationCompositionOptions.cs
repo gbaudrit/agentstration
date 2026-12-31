@@ -31,4 +31,5 @@ public sealed record AgentstrationCompositionOptions
     public RuntimeWorkerDispatchOptions RuntimeWorkerDispatch { get; init; } = new();
     public RuntimeDeferredToolOptions? DeferredTools { get; init; }
     public ReferenceProcessingOptions ReferenceProcessing { get; init; } = new();
+    public Agentstration.Runtime.Abstractions.ToolRetryDefaults? ToolRetries { get; init; }
 }

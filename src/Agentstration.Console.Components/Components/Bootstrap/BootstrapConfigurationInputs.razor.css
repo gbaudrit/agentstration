@@ -1,3 +1,35 @@
-.bootstrap-input-list { display: grid; gap: var(--space-4); min-width: 0; }
-.bootstrap-configuration-input { min-width: 0; }
-.bootstrap-configuration-input p { margin: 0; overflow-wrap: anywhere; }
+.bootstrap-input-list {
+    container-type: inline-size;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+.bootstrap-input-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 12rem;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    font-size: .9375rem;
+    overflow-wrap: anywhere;
+}
+.bootstrap-input-summary > :last-child { justify-self: end; }
+.bootstrap-input-resource, .bootstrap-input-summary code { color: var(--muted); font-size: .875rem; }
+.bootstrap-input-resource strong { font-size: .9375rem; color: var(--text); }
+.bootstrap-input-heading {
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: .875rem;
+    font-weight: 600;
+}
+.bootstrap-configuration-input { min-width: 0; border-top: 1px solid var(--border); }
+.bootstrap-configuration-input ::deep .binding-requirement { margin: 0 var(--space-3) var(--space-3); min-width: 0; }
+.bootstrap-configuration-input ::deep .binding-requirement > .panel-header { flex-wrap: wrap; gap: var(--space-2); overflow-wrap: anywhere; }
+.bootstrap-configuration-input ::deep .binding-requirement > .panel-header > div { min-width: 0; }
+@container (max-width: 52rem) {
+    .bootstrap-input-heading { display: none; }
+    .bootstrap-input-heading + .bootstrap-configuration-input { border-top: 0; }
+    .bootstrap-input-summary:not(.bootstrap-input-heading) { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-block: var(--space-3); }
+    .bootstrap-input-summary > :last-child { justify-self: start; }
+}

@@ -5,19 +5,23 @@ using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Flows.Contracts;
 
-public sealed record CreateFlowRequest(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null)
+public sealed record CreateFlowRequest(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Configuration = null)
 {
+    public ResourceMetadata? Metadata { get; init; }
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public string? DisplayName { get; init; }
 }
-public sealed record UpdateFlowRequest(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null)
+public sealed record UpdateFlowRequest(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Configuration = null)
 {
+    public string? ExpectedMetadataETag { get; init; }
     public string? DisplayName { get; init; }
 }
 public sealed record CreateFlowVersionRequest(string Version, bool Activate = true);
-public sealed record FlowResponse(string Id, string Name, string? Description, string Version, bool Enabled, string? ActiveVersion, FlowDefinition Definition, IReadOnlyDictionary<string, string> Metadata, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, FlowGraphDefinition? Graph = null)
+public sealed record FlowResponse(string Id, string Name, string? Description, string Version, bool Enabled, string? ActiveVersion, FlowDefinition Definition, IReadOnlyDictionary<string, string> Configuration, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, FlowGraphDefinition? Graph = null)
 {
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
     public Guid? Uid { get; init; }
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
@@ -26,14 +30,18 @@ public sealed record FlowResponse(string Id, string Name, string? Description, s
 }
 public sealed record FlowSummaryResponse(string Id, string Name, string? Description, FlowKind FlowKind, string Version, bool Enabled, string? ActiveVersion, DateTimeOffset UpdatedAt)
 {
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
     public string? PublishedVersion { get; init; }
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public string? DisplayName { get; init; }
     public ResourceGovernance Governance { get; init; } = ResourceGovernance.User;
 }
-public sealed record FlowVersionResponse(string FlowId, string Version, string? Description, FlowDefinition Definition, IReadOnlyDictionary<string, string> Metadata, DateTimeOffset PublishedAt, FlowGraphDefinition? Graph = null, string? DefinitionHash = null, string? ReleaseNotes = null, IReadOnlyDictionary<string, SchemaBindingSnapshot>? SchemaBindings = null)
+public sealed record FlowVersionResponse(string FlowId, string Version, string? Description, FlowDefinition Definition, IReadOnlyDictionary<string, string> Configuration, DateTimeOffset PublishedAt, FlowGraphDefinition? Graph = null, string? DefinitionHash = null, string? ReleaseNotes = null, IReadOnlyDictionary<string, SchemaBindingSnapshot>? SchemaBindings = null)
 {
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public ResourceGovernance Governance { get; init; } = ResourceGovernance.User;
@@ -58,14 +66,23 @@ public sealed record FlowRunCausalityPageResponse(
     int TotalCount,
     string? NextLink);
 public sealed record SubmitInputResponseRequest(JsonElement Value);
-public sealed record CreateFlowDraftRequest(string Name, string DisplayName, string? Description = null, IReadOnlyDictionary<string, string>? Tags = null, string Template = "AgentRouting")
+public sealed record CreateFlowDraftRequest(string Name, string DisplayName, string? Description = null, IReadOnlyDictionary<string, string>? Configuration = null, string Template = "AgentRouting")
 {
+    public ResourceMetadata? Metadata { get; init; }
+    public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public FlowTransformationTemplate? Transformation { get; init; }
 }
-public sealed record UpdateFlowDraftRequest(string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Tags, FlowGraphDefinition Definition, string UpdatedBy = "local-user");
+public sealed record UpdateFlowDraftRequest(string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Configuration, FlowGraphDefinition Definition, string UpdatedBy = "local-user")
+{
+    public string? ExpectedMetadataETag { get; init; }
+}
 public sealed record PublishFlowDraftRequest(string Version, string? ReleaseNotes = null, bool Activate = true);
-public sealed record FlowDraftResponse(FlowDraft Value, string ETag);
+public sealed record FlowDraftResponse(FlowDraft Value, string ETag)
+{
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
+}
 public sealed record FlowValidationResponse(bool IsValid, IReadOnlyList<FlowValidationIssue> Issues);
 public sealed record FlowSourceResponse(string Source, string Format, long Revision);
 public sealed record ReplaceFlowSourceRequest(string Source, string Format = "yaml", string UpdatedBy = "local-user");
