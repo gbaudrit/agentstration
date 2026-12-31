@@ -146,6 +146,49 @@ To withdraw one published Schema version, use
 native ETag and validates its owning Schema. The parent and other versions
 keep their existing catalogue state.
 
+## Replace an extension-managed Connected Service type
+
+Select two distinct `ConnectedServiceType` units from the same AEP catalogue,
+registration and enrollment. Each unit can come from its own verified catalogue
+release. Use their exact catalogue pins from AEP browsing. Set
+`declarativePlanOptions.replace.predecessor` to the stored predecessor's UID and
+scoped address. Supply its catalogue pin as
+`declarativePlanOptions.replace.aepPredecessor`.
+
+Use the existing target scope in the composition, with an empty `profiles` array
+and the successor pin as its only `unitRoots` entry. Choose `explicit` mode and
+allow two effects. Preview the selection at `POST /api/bootstrap/profiles/preview`.
+The plan verifies the predecessor's recorded creation and live native revision.
+It also checks the issuing installation and the visible impact of withdrawal.
+
+Submit the same selection and fingerprint with a request ID to
+`POST /api/bootstrap/applications`. The worker creates the successor under the
+installation's authority, confirms its native receipt, then unlists the
+predecessor under the same exact authority. Connected Services keep their pinned
+type versions. A changed installation, native revision or impact stops the
+operation at the last confirmed step.
+
+## Approve deletion of a Tool Category
+
+Select an existing Workspace and an empty `profiles` array. Use `explicit` mode
+with an effect budget of one and supply the exact user-owned `ToolCategory` UID
+and scoped address in `declarativePlanOptions.delete.target`. Submit this
+standalone selection to `POST /api/bootstrap/profiles/preview` and approve its
+fingerprint separately at `POST /api/bootstrap/applications`.
+
+The `delete` action records the native revision and the authorized graph
+observation. Its `tool-category-presentation-only` impact basis applies to the
+category's catalogue grouping. The category contains references to its member
+Tools, whose resources and executions are preserved. Logical System memberships
+and catalogue links retain their exact historical identities. See
+[ADR-0353](../decisions/0353-authored-systems-and-replaceable-explorer-rendering.md).
+
+The worker checks the same UID, ETag, authority and impact before invoking native
+deletion. An incomplete required observation or changed impact stops the write.
+If the worker cannot confirm the effect after interruption, the action needs
+reconciliation. An absent address alone cannot confirm that this application
+deleted the category.
+
 ## Publish a retained Store profile
 
 Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.
