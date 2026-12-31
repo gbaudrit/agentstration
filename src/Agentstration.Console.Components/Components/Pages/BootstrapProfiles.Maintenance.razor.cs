@@ -20,7 +20,7 @@ public partial class BootstrapProfiles
     [SupplyParameterFromQuery(Name = "maintenanceUid")] public string? MaintenanceUid { get; set; }
     [SupplyParameterFromQuery(Name = "maintenanceVersion")] public string? MaintenanceVersion { get; set; }
     [SupplyParameterFromQuery(Name = "maintenanceName")] public string? MaintenanceName { get; set; }
-    [SupplyParameterFromQuery(Name = "maintenanceName")] public string? MaintenanceNamespace { get; set; }
+    [SupplyParameterFromQuery(Name = "maintenanceNamespace")] public string? MaintenanceNamespace { get; set; }
     [SupplyParameterFromQuery(Name = "maintenanceArchive")] public string? MaintenanceArchive { get; set; }
 
     private MaintenanceRoute? loadedMaintenanceRoute;

@@ -72,6 +72,26 @@ Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**
 select the version and exact target to read the recorded outcomes, including
 partial attempts. After a resource is deleted the row remains, with no live link.
 
+## Review and apply a plan in the Console
+
+In **System > Bootstrap profiles**, choosing a single fixed local profile such as
+Echo for an existing Workspace opens the review for its exact version and digest.
+Catalogue and profile selections from an AEP registration, including a staged
+enrollment, open the same review.
+
+Open **Review withdrawal or replacement** from a listed resource's lifecycle
+details. For a supported Schema replacement, choose the successor profile and
+the version that eligible consumers will use. For an active Pack deployment,
+open **Review Pack upgrade** from the newer archive in **Available versions**.
+For a saved, user-owned Workspace Tool Category, a platform administrator can
+open **Review deletion in Bootstrap** from its editor. The plan includes the
+exact category UID and the impact on its relationships.
+
+Review the exact targets, actions and blocking references before applying. If the
+plan becomes stale, request a fresh preview and confirm it again. When a request
+has been accepted, follow its recorded progress or reopen it from Bootstrap
+application history to inspect the outcome and available recovery actions.
+
 ## Upgrade a Pack deployment with retained Schema definitions
 
 Submit a Workspace composition containing the exact profile pins from the newer

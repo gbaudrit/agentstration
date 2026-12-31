@@ -163,14 +163,7 @@ else
     private string? BootstrapDeleteHref => canApproveBootstrap && CanManage && !busy && !refreshing && !HasDraft
         && category is { ScopeRef: { Kind: ResourceScopeKind.Workspace } owner, Governance.Origin.Kind: ResourceOriginKind.User } exact
         && exact.Uid != Guid.Empty
-        ? Navigation.GetUriWithQueryParameters("/settings/bootstrap", new Dictionary<string, object?>
-        {
-            ["maintenance"] = "delete",
-            ["maintenanceScope"] = owner.Value,
-            ["maintenanceUid"] = exact.Uid.ToString("D"),
-            ["maintenanceNamespace"] = exact.Namespace.Value,
-            ["maintenanceName"] = exact.Name
-        })
+        ? BootstrapMaintenanceNavigation.ForDeletion(new(owner, exact.Namespace, ToolResourceKinds.ToolCategory, exact.Name), exact.Uid)
         : null;
     private string Fingerprint => JsonSerializer.Serialize(new { model.Name, model.DisplayName, model.Description, model.Namespace, model.ScopeRef, SelectionKeys = model.SelectedKeys.Order(StringComparer.Ordinal).ToArray() });
     private bool HasDraft => !loading && baseline.Length > 0 && (Fingerprint != baseline || invalidInput);
