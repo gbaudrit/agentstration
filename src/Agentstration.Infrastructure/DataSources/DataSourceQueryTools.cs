@@ -88,7 +88,7 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
         var serialized = JsonSerializer.SerializeToElement(result, Json);
         var snapshot = result.Snapshot is not null;
         var evidence = snapshot ? result.Result.SnapshotPageEvidence
-            : result.Result.DirectPageEvidence ?? result.Result.MaterializedPageEvidence;
+            : result.Result.DirectPageEvidence ?? result.Result.MaterializedPageEvidence ?? result.Result.StandalonePageEvidence;
         if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation)
         {
             RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
@@ -104,7 +104,8 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
                 result.Result.PublicationId, evidence ?? string.Empty)
             {
                 IsSnapshot = snapshot,
-                IsMaterialized = result.Result.MaterializedPageEvidence is not null
+                IsMaterialized = result.Result.MaterializedPageEvidence is not null,
+                IsStandalone = result.Result.StandalonePageEvidence is not null
             });
         }
         return serialized;

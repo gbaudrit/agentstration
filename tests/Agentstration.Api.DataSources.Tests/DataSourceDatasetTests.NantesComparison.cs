@@ -59,6 +59,7 @@ public sealed partial class DataSourceDatasetTests
         {
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
             builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+            builder.UseSetting("Agentstration:ToolExecution:PersistResponses", "true");
             builder.ConfigureServices(services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver, NantesFixtureModel>());
@@ -175,6 +176,18 @@ public sealed partial class DataSourceDatasetTests
         var raw = await ReadCaptureAsync(rawPath);
         Assert.Contains("https://example.test/tram", raw.Content);
         Assert.AreEqual(0, raw.UnavailableParts);
+        var nestedQuery = queryEvents.Where(item => item.Kind == RuntimeRunEventKind.ToolCallCompleted)
+            .Select(item => item.ToolCall).OfType<RuntimeToolCall>()
+            .Single(call => call.Name == "datasource.queries.execute-governed");
+        Assert.IsTrue(nestedQuery.HasResponse);
+        var optedOut = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner,
+            execution: new() { PersistToolResponses = false });
+        var optedOutEvents = await runStore.ListEventsExactAsync(optedOut.ExecutionScopeRef, optedOut.Id, 0, ct);
+        var optedOutTools = optedOutEvents.Where(item => item.Kind == RuntimeRunEventKind.ToolCallCompleted)
+            .Select(item => item.ToolCall).OfType<RuntimeToolCall>().ToArray();
+        Assert.HasCount(2, optedOutTools);
+        Assert.IsTrue(optedOutTools.All(call => !call.HasResponse));
+        Assert.IsFalse(optedOutEvents.Any(item => item.ModelCall?.HasToolInput == true));
         var sent = await ReadCaptureAsync(sentPath);
         Assert.DoesNotContain("https://example.test/", sent.Content);
         Assert.HasCount(4, compared.Changes);
@@ -233,15 +246,16 @@ public sealed partial class DataSourceDatasetTests
         var revokedRaw = await ReadCaptureAsync(rawPath);
         Assert.AreEqual(1, revokedRaw.UnavailableParts);
         Assert.AreEqual(string.Empty, revokedRaw.Content);
+        Assert.AreEqual(0, revokedRaw.OriginalLength);
         var revokedInput = await ReadCaptureAsync(sentPath);
         Assert.AreEqual(1, revokedInput.UnavailableParts);
-        using var filtered = JsonDocument.Parse(revokedInput.Content);
-        var withheldPart = filtered.RootElement.EnumerateArray().Single();
-        Assert.IsTrue(withheldPart.GetProperty("contentUnavailable").GetBoolean());
-        Assert.IsFalse(withheldPart.TryGetProperty("result", out _));
+        Assert.AreEqual(string.Empty, revokedInput.Content);
+        Assert.AreEqual(0, revokedInput.OriginalLength);
         Assert.IsNotNull(await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{cold.Id}?scopeRef=/instance", ct));
         Assert.AreEqual(string.Empty, (await ReadCaptureAsync(flowRawPath)).Content);
-        Assert.AreEqual(1, (await ReadCaptureAsync(flowSentPath)).UnavailableParts);
+        var revokedFlowInput = await ReadCaptureAsync(flowSentPath);
+        Assert.AreEqual(1, revokedFlowInput.UnavailableParts);
+        Assert.AreEqual(string.Empty, revokedFlowInput.Content);
         await resources.PutExactAsync(Owner, source.Value, disabled.ETag, false, ct);
         Assert.AreEqual(raw.Content, (await ReadCaptureAsync(rawPath)).Content);
         Assert.AreEqual(sent.Content, (await ReadCaptureAsync(sentPath)).Content);

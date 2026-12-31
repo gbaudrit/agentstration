@@ -29,7 +29,7 @@
                     @if (IsModelCapture && CompactTrigger) { <p>@T(CaptureTitle)</p> }
                     @if (Call is { } call) { <code>@call.Name</code> }
                 </div>
-                <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @onclick="Close">
+                <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @ref="closeButton" @onclick="Close">
                     <UiIcon Name="close" />
                 </button>
             </header>
@@ -45,14 +45,14 @@
             {
                 <div class="response-feedback">
                     <p role="status">@T(RetainedReplacementCount.HasValue ? "ComparisonUnavailable" : ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
-                    <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
+                    <button type="button" class="button-secondary" @ref="retryButton" @onclick="RetryAsync">@T("RetryCapture")</button>
                 </div>
             }
             else if (capture is { UnavailableParts: > 0, Content.Length: 0 })
             {
                 <div class="response-feedback">
                     <p role="status">@T("CaptureContentUnavailable")</p>
-                    <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
+                    <button type="button" class="button-secondary" @ref="retryButton" @onclick="RetryAsync">@T("RetryCapture")</button>
                 </div>
             }
             else
@@ -70,6 +70,7 @@
                     {
                         <div class="captured-references" tabindex="0" data-testid="captured-references">
                             @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
+                            @if (capture.UnavailableParts > 0) { <p class="muted" role="status">@T("CapturePartsUnavailable")</p> }
                             @if (loadingReferences)
                             {
                                 <p role="status">@T("Loading")</p>
@@ -88,7 +89,9 @@
                     {
                         <div class="response-toolbar">
                             <div class="response-info">
-                                <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
+                                <span>@(capture.UnavailableParts > 0
+                                    ? T("AvailableResponseSize", Count(capture.Content.Length))
+                                    : T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength)))</span>
                                 @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
                                 @if (capture.UnavailableParts > 0) { <p role="status">@T("CapturePartsUnavailable")</p> }
                             </div>
@@ -130,6 +133,8 @@
     private string? formatted;
     private string? feedback;
     private bool isOpen, loading, showRaw, showReferences, loadingReferences, loadedReferences;
+    private bool restoreFocus;
+    private ElementReference closeButton, retryButton;
     private (ToolExecutionOwnerKind Owner, ResourceScopeRef Scope, string Run, Guid? ModelCall, bool Prompt,
         bool Compare, string? ToolCall, string? Invocation) identity;
     private IReadOnlyList<CapturedReference> capturedReferences = [];
@@ -154,6 +159,16 @@
         Close();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!isOpen || !restoreFocus || loading) return;
+        restoreFocus = false;
+        var target = comparison is null && (capture is null || capture is { UnavailableParts: > 0, Content.Length: 0 })
+            ? retryButton : closeButton;
+        try { await target.FocusAsync(preventScroll: true); }
+        catch (JSDisconnectedException) { }
+    }
+
     private async Task OpenAsync()
     {
         isOpen = true;
@@ -171,7 +186,14 @@
         capturedReferences = unpairedReferences = [];
         referencedFields = [];
         loading = showRaw = showReferences = loadingReferences = loadedReferences = false;
+        restoreFocus = false;
         loadVersion++;
+    }
+
+    private async Task RetryAsync()
+    {
+        restoreFocus = true;
+        await LoadAsync();
     }
 
     private async Task LoadAsync()
@@ -249,7 +271,7 @@
 
     private async Task SendCaptureAsync(bool copy)
     {
-        if (capture is null) return;
+        if (capture is null || capture is { UnavailableParts: > 0, Content.Length: 0 }) return;
         var version = loadVersion;
         feedback = null;
         try
@@ -257,7 +279,11 @@
             var current = await ReadCaptureAsync();
             if (version != loadVersion) return;
             if (current != capture) ApplyCapture(current);
-            if (current is { UnavailableParts: > 0, Content.Length: 0 }) return;
+            if (current is { UnavailableParts: > 0, Content.Length: 0 })
+            {
+                restoreFocus = true;
+                return;
+            }
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token,
                 "./_content/Agentstration.Console.Components/execution-inspection.js");
             if (version != loadVersion) return;
@@ -269,7 +295,11 @@
         catch (JSDisconnectedException) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
         {
-            if (version == loadVersion) capture = null;
+            if (version == loadVersion)
+            {
+                capture = null;
+                restoreFocus = true;
+            }
         }
         catch (JSException) { feedback = copy ? Shared["CopyFailed"] : Localizer["DownloadFailed"]; }
     }

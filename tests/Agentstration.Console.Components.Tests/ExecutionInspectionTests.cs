@@ -759,6 +759,35 @@ public sealed class ExecutionInspectionTests
         Assert.Contains("Content unavailable.", rendered.Find("dialog").TextContent);
         Assert.IsEmpty(rendered.FindAll("pre"));
         Assert.IsEmpty(rendered.FindAll(".response-actions"));
+        Assert.IsTrue(context.JSInterop.Invocations.Any(invocation => invocation.Identifier == "Blazor._internal.domWrapper.focus"));
+        audit.RefreshedCapture = null;
+        rendered.Find(".response-feedback button").Click();
+        Assert.AreEqual(3, audit.Reads);
+        Assert.Contains("fixture", rendered.Find("pre").TextContent);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Partial capture.")]
+    [DataRow("fr-FR", "Capture partielle.")]
+    public void PartialCaptureStatusIsAvailableOnBothTabs(string locale, string notice)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        const string displayed = """[{"contentUnavailable":true},{"callId":"tool-2","result":"fixture"}]""";
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(
+            new CaptureClient(new(displayed, displayed.Length) { UnavailableParts = 1 }));
+        var rendered = context.Render<ToolResponseViewer>(parameters => parameters
+            .Add(value => value.Owner, ToolExecutionOwnerKind.FlowRun)
+            .Add(value => value.Scope, ResourceScopeRef.Instance)
+            .Add(value => value.RunId, "flow-1")
+            .Add(value => value.ModelCallId, Guid.NewGuid()));
+
+        rendered.Find(".response-trigger").Click();
+        Assert.Contains(notice, rendered.Find(".response-info [role=status]").TextContent);
+        rendered.FindAll("dialog [role=tab]")[1].Click();
+        Assert.Contains(notice, rendered.Find(".captured-references").TextContent);
     }
 
     private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient

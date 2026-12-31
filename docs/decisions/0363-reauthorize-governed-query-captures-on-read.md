@@ -24,10 +24,14 @@ the exact capture with the existing registry proof associated with each
 governed result.
 
 Reauthorize the reader against the existing Tool, Provider, Query and DataSource
-checks for the exact publication. Use the retained bytes for display. A denied,
-expired or missing proof makes that result unavailable. Keep permitted parts of
-a mixed capture and report the partial result. Copy and download request the
-same authorized view again.
+checks for the exact publication. A generic Query Tool authorizes the exact
+observed Query chosen by the caller. For a Query backed by a standalone Store,
+check the original Store publication, model revision and current Store access.
+Use the retained bytes for display. A denied, expired or missing proof makes that
+result unavailable. Keep permitted parts of a mixed capture and report the partial
+result. Return an empty capture when every result is withheld and report only
+the disclosed length after filtering. Copy and download request the same
+authorized view again.
 
 ## Consequences
 

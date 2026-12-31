@@ -26,6 +26,7 @@
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
   <data name="Response" xml:space="preserve"><value>Raw tool response</value></data>
   <data name="ResponseSize" xml:space="preserve"><value>{0} of {1} characters retained</value></data>
+  <data name="AvailableResponseSize" xml:space="preserve"><value>{0} characters available</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Tool response preview</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>The captured response could not be loaded or downloaded.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>The capture was truncated at the host limit.</value></data>

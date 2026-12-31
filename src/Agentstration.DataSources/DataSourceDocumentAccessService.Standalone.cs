@@ -47,7 +47,7 @@ public sealed partial class DataSourceDocumentAccessService
 
     private async Task<DataSourceDocumentQueryResult> QueryStandaloneAsync(DataSourceDocumentSelection selection,
         StoreMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct,
-        StorageResolutionContext? snapshotConsumer = null)
+        StorageResolutionContext? snapshotConsumer = null, bool capturePage = false)
     {
         var consumer = ValidateStandaloneSelection(selection, publication);
         if (snapshotConsumer is not null) consumer = snapshotConsumer;
@@ -89,12 +89,15 @@ public sealed partial class DataSourceDocumentAccessService
             var next = page.Cursor is null ? null : protector.Protect(JsonSerializer.Serialize(cursor with
             { Query = cursor.Query with { Cursor = page.Cursor } }, Json));
             if (next?.Length > documentOptions.DocumentQueryMaximumCursorCharacters) throw Error("data_source_document_cursor_limit");
+            var evidence = snapshotConsumer is not null || capturePage
+                ? request.Cursor ?? protector.Protect(JsonSerializer.Serialize(cursor, Json)) : null;
             return new("", Guid.Empty, publication.PublicationId, selection.Contract, page with { Cursor = null }, next,
                 next is null ? null : cursor.Expires)
             {
                 // Seal the page we actually read, even the first or the last. A continuation always reads
                 // the same principal-bound immutable publication and cannot start an acquisition.
-                SnapshotPageEvidence = snapshotConsumer is null ? null : request.Cursor ?? protector.Protect(JsonSerializer.Serialize(cursor, Json)),
+                SnapshotPageEvidence = snapshotConsumer is not null ? evidence : null,
+                StandalonePageEvidence = snapshotConsumer is null ? evidence : null,
                 StoreUid = publication.StoreUid,
                 Records = page.Documents.Select(document => membership[document.Id]).ToArray()
             };

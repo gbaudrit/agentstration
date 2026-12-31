@@ -69,11 +69,18 @@ public sealed partial class FlowRunService
     public static async Task<bool> IsProtectedEventAsync(IFlowRepository repository, FlowRunEvent item, CancellationToken cancellationToken)
     {
         var stored = await repository.GetRunExactAsync(item.ScopeRef, item.RunId, cancellationToken);
-        for (var depth = 0; stored is not null && depth <= 64; depth++)
+        return stored is null || await HasProtectedPayloadsAsync(repository, stored.Value, cancellationToken);
+    }
+
+    public static async Task<bool> HasProtectedPayloadsAsync(IFlowRepository repository, FlowRun run, CancellationToken cancellationToken)
+    {
+        for (var depth = 0; depth <= 64; depth++)
         {
-            if (stored.Value.ProtectedPayloadOwner is not null || IsUnattributedProjection(stored.Value)) return true;
-            if (stored.Value.ParentFlowRunId is not { } parent) return false;
-            stored = await repository.GetRunExactAsync(item.ScopeRef, parent, cancellationToken);
+            if (run.ProtectedPayloadOwner is not null || IsUnattributedProjection(run)) return true;
+            if (run.ParentFlowRunId is not { } parent) return false;
+            var stored = await repository.GetRunExactAsync(run.ExecutionScopeRef, parent, cancellationToken);
+            if (stored is null) return true;
+            run = stored.Value;
         }
         return true;
     }

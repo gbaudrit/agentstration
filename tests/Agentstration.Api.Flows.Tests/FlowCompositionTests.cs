@@ -58,9 +58,13 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ChildFlowInheritsTheParentBeforeReplacementCaptureChoice(bool before)
+    [DataRow(false, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, true)]
+    [DataRow(false, false, null)]
+    public async Task ChildFlowInheritsTheParentBeforeReplacementCaptureChoice(bool before, bool prompts, bool? responses)
     {
         await using var fixture = await FlowFixture.CreateAsync();
         await CreatePublishedGraphAsync(fixture, "child", ChildGraph());
@@ -72,8 +76,8 @@ public sealed partial class FlowTests
             "work-capture", false, null, null, null, null, TestScope)
         {
             PersistModelInputBeforeReplacement = before,
-            PersistModelPrompt = true,
-            PersistToolResponses = false
+            PersistModelPrompt = prompts,
+            PersistToolResponses = responses
         };
         var root = await runs.EnsureRootAsync(command, default);
         var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, fixture.Repository, null!, null!, null!, runs,
@@ -81,11 +85,14 @@ public sealed partial class FlowTests
         var child = await gateway.CreateOrGetChildFlowAsync(TestScope.ScopeRef, TestScope.WorkspaceId,
             root.Value.Id, "analyze", input, "flowCall", null, default);
         var reloaded = await runs.GetAsync(child.RunId, TestScope, default);
+        var retry = await gateway.CreateOrGetChildFlowAsync(TestScope.ScopeRef, TestScope.WorkspaceId,
+            root.Value.Id, "analyze", input, "flowCall", null, default);
 
         Assert.IsNotNull(reloaded);
+        Assert.AreEqual(child.RunId, retry.RunId);
         Assert.AreEqual(before, reloaded.Value.PersistModelInputBeforeReplacement);
-        Assert.IsTrue(reloaded.Value.PersistModelPrompt);
-        Assert.AreEqual<bool?>(false, reloaded.Value.PersistToolResponses);
+        Assert.AreEqual(prompts, reloaded.Value.PersistModelPrompt);
+        Assert.AreEqual(responses, reloaded.Value.PersistToolResponses);
     }
 
     [TestMethod]

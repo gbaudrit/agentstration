@@ -26,7 +26,9 @@ public sealed class ToolGovernanceAuditReaderTests
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [TestMethod]
-    public async Task UnavailableQueryDoesNotHideOtherCapturedToolResults()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnavailableQueryDoesNotHideOtherCapturedToolResults(bool clipped)
     {
         await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
         {
@@ -38,8 +40,13 @@ public sealed class ToolGovernanceAuditReaderTests
             var callId = Guid.NewGuid();
             const string restricted = """{"callId":"query","result":{"items":["fixture-query"]}}""";
             const string ordinary = """{"callId":"http","result":{"items":["fixture-http"]}}""";
-            var content = $"[{restricted},{ordinary}]";
-            var stored = new StoredToolCapture(new(content, content.Length)) { QuerySegments = [new(1, restricted.Length, null)] };
+            var content = $"[{ordinary},{restricted}]";
+            var restrictedStart = ordinary.Length + 2;
+            var retainedLength = clipped ? restrictedStart + 2 : content.Length;
+            var stored = new StoredToolCapture(ToolResponseCapture.Bounded(content, retainedLength))
+            {
+                QuerySegments = [new(restrictedStart, clipped ? 2 : restricted.Length, null)]
+            };
             await captures.StoreModelInputAsync(ToolExecutionOwnerKind.RuntimeRun, run.ExecutionScopeRef, run.Id, callId,
                 stored, DateTimeOffset.UnixEpoch, default);
 
@@ -50,10 +57,56 @@ public sealed class ToolGovernanceAuditReaderTests
 
             Assert.IsNotNull(read);
             Assert.AreEqual(1, read.UnavailableParts);
-            Assert.IsFalse(read.IsTruncated);
+            Assert.AreEqual(clipped, read.IsTruncated);
+            Assert.AreEqual(read.Content.Length, read.OriginalLength);
+            Assert.IsTrue(read.Content.Length <= retainedLength);
             Assert.DoesNotContain("fixture-query", read.Content);
             Assert.Contains(ordinary, read.Content);
-            Assert.IsTrue(JsonDocument.Parse(read.Content).RootElement[0].GetProperty("contentUnavailable").GetBoolean());
+            if (!clipped)
+            {
+                using var disclosed = JsonDocument.Parse(read.Content);
+                Assert.IsTrue(disclosed.RootElement[1].GetProperty("contentUnavailable").GetBoolean());
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task ProtectedFlowAncestorsExcludeHistoricalToolCaptures()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var parent = FlowRun() with
+            {
+                ProtectedPayloadOwner = ResourceAddress.Create(ResourceNamespace.Default, "KnowledgeSource", "fixture")
+            };
+            await flowRuns.CreateRunAsync(parent, default);
+            var child = FlowRun() with { Id = "capture-child", ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id };
+            await flowRuns.CreateRunAsync(child, default);
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var tool = new ToolExecutionContext
+            {
+                OwnerKind = ToolExecutionOwnerKind.FlowRun,
+                RunId = child.Id,
+                ScopeRef = child.ExecutionScopeRef,
+                ToolId = "lookup",
+                ToolName = "lookup",
+                ToolCallId = "lookup",
+                InvocationId = "first"
+            };
+            await captures.PublishAsync(new ToolExecutionCompleted(tool, DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+            {
+                Response = new("fixture content", 15)
+            }, default);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = tool.OwnerKind, ScopeRef = child.ExecutionScopeRef, RunId = child.Id,
+                ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
+            };
+            Assert.IsNotNull(await captures.ReadAsync(query, default));
+            var context = CurrentContext();
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
         });
     }
 

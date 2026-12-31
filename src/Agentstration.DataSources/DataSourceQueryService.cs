@@ -333,7 +333,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             PageSize = innerCursor is null ? request.PageSize : null,
             AcquisitionId = request.AcquisitionId,
             Cursor = innerCursor
-        }, contextPreparationId, ct, observePreparation, captureMaterializedPage: throughTool);
+        }, contextPreparationId, ct, observePreparation, capturePage: throughTool);
         var exact = reference with { Version = version.Version };
         var next = result.NextCursor is null ? null : protector.Protect(JsonSerializer.Serialize(new Continuation("query/v1",
             referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective), Json));

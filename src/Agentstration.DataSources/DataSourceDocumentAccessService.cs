@@ -90,14 +90,14 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     internal async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
         DataSourceDocumentQueryRequest request, Guid? contextPreparationId, CancellationToken ct,
         Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation = null,
-        bool captureMaterializedPage = false)
+        bool capturePage = false)
     {
         var caller = await RequireReadAsync(ct);
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
         if (selection.StorePublication is { } standalone)
         {
             if (selection.Direct) throw Error("store_query_selection_invalid");
-            return await QueryStandaloneAsync(selection, standalone, request, caller, ct);
+            return await QueryStandaloneAsync(selection, standalone, request, caller, ct, capturePage: capturePage);
         }
         var (source, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
         if (selection.Direct) return await QueryDirectAsync(source, selection, request, caller, ct);
@@ -159,7 +159,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
             {
                 ArtifactId = acquisition.Manifest?.Artifacts.Count == 1 ? acquisition.Manifest.Artifacts[0].ArtifactId : null,
-                MaterializedPageEvidence = captureMaterializedPage
+                MaterializedPageEvidence = capturePage
                     ? protector.Protect(JsonSerializer.Serialize(new MaterializedPageReceipt(session.Selection,
                         session.Principal, session.Tenant, session.Workspace, session.Consumer, publicationId, session.Query), Json)) : null,
                 Records = page.Documents.Select(document => lineage[document.Id]).ToArray()

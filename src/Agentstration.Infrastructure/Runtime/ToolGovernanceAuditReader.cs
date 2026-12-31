@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
@@ -151,19 +152,30 @@ public sealed class ToolGovernanceAuditReader(
         StringBuilder? contents = null;
         var position = 0;
         var unavailable = 0;
+        var hasVisibleResult = false;
+        const string marker = """{"contentUnavailable":true}""";
         foreach (var segment in retained.QuerySegments)
         {
             if (segment.Receipt is { } receipt && await CanReadQueryCaptureAsync(query, receipt, ct)) continue;
             contents ??= new StringBuilder(capture.Content.Length);
-            contents.Append(capture.Content.AsSpan(position, segment.Start - position));
-            contents.Append("""{"contentUnavailable":true}""");
+            var visible = capture.Content.AsSpan(position, segment.Start - position);
+            hasVisibleResult |= visible.Contains('{');
+            contents.Append(visible);
+            // A capture can end inside this result. Never grow the retained prefix during redaction.
+            if (segment.Length >= marker.Length) contents.Append(marker);
             position = segment.Start + segment.Length;
             unavailable++;
         }
         if (contents is null) return capture;
+        var tail = capture.Content.AsSpan(position);
+        // The serialized capture is an array of result objects. Delimiters and withheld markers
+        // alone do not constitute an available result, including when the prefix was truncated.
+        hasVisibleResult |= tail.Contains('{');
+        var disclosed = hasVisibleResult ? contents.Append(tail).ToString() : string.Empty;
         return capture with
         {
-            Content = contents.Append(capture.Content.AsSpan(position)).ToString(),
+            Content = disclosed,
+            OriginalLength = disclosed.Length,
             UnavailableParts = unavailable,
             TruncatedAtCapture = capture.IsTruncated
         };
@@ -172,6 +184,7 @@ public sealed class ToolGovernanceAuditReader(
     private static ToolResponseCapture Withhold(ToolResponseCapture capture) => capture with
     {
         Content = string.Empty,
+        OriginalLength = 0,
         UnavailableParts = 1,
         TruncatedAtCapture = capture.IsTruncated
     };
@@ -210,7 +223,9 @@ public sealed class ToolGovernanceAuditReader(
         if (query.OwnerKind == ToolExecutionOwnerKind.FlowRun)
         {
             var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
-            if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+            var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
+            if (stored is null || stored.Value.SecretInputs.Count != 0
+                || await FlowRunService.HasProtectedPayloadsAsync(flowRuns, stored.Value, cancellationToken))
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         else

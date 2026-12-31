@@ -26,6 +26,7 @@
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
   <data name="Response" xml:space="preserve"><value>Réponse brute de l’outil</value></data>
   <data name="ResponseSize" xml:space="preserve"><value>{0} caractères conservés sur {1}</value></data>
+  <data name="AvailableResponseSize" xml:space="preserve"><value>{0} caractères disponibles</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Aperçu de la réponse de l’outil</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>Impossible de charger ou de télécharger la réponse conservée.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>La capture a été tronquée à la limite définie par l’hôte.</value></data>

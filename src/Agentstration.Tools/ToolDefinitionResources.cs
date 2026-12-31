@@ -237,6 +237,7 @@ public sealed record ToolDefinitionInvocationContext(
     [JsonIgnore] public Agentstration.Runtime.Abstractions.RuntimeQueryDispatch? QueryDispatch { get; init; }
     [JsonIgnore] public Guid? ContextPreparationId { get; init; }
     [JsonIgnore] public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    [JsonIgnore] public bool? PersistResponse { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }

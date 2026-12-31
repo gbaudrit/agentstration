@@ -65,9 +65,13 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     public static string ManagedName(Guid queryUid) => $"query-{queryUid:N}";
 
     public Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source, CancellationToken ct) =>
-        ValidateRetainedUseAsync(tool, source, null, ct);
+        ValidateRetainedUseAsync(tool, new(source.Name, source.ScopeRef, source.Namespace), source.Uid, null, ct);
 
-    public async Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source,
+    public Task ValidateRetainedUseAsync(ToolResource tool, DataSourceQueryVersionResource expectedPublication, CancellationToken ct) =>
+        ValidateRetainedUseAsync(tool, expectedPublication.Definition.Selection.Source,
+            expectedPublication.Definition.Selection.SourceUid, expectedPublication, ct);
+
+    private async Task ValidateRetainedUseAsync(ToolResource tool, ResourceReference source, Guid sourceUid,
         DataSourceQueryVersionResource? expectedPublication, CancellationToken ct)
     {
         ToolDefinitionVersionResource publication;
@@ -78,8 +82,17 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             if (!await definitions.IsPublicationOwnerEnabledAsync(publication, ct))
                 throw DataSourceQueryService.Error("data_source_query_unavailable");
         }
-        if (publication.Definition is not RelayToolDefinitionProperties relay
-            || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/query")
+        if (publication.Definition is not RelayToolDefinitionProperties relay)
+            throw DataSourceQueryService.Error("data_source_query_unavailable");
+        if (expectedPublication is not null && publication.DefinitionName == GenericName
+            && relay.Version == GenericVersion && relay.Bindings.Count == 0
+            && publication.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-generic") == "1")
+        {
+            // The retained observation supplies the exact named Query passed by the caller.
+            // Its publication and current source are checked independently by the reader.
+            return;
+        }
+        if (relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/query")
                 ?.Value.Deserialize<DataSourceQueryReference>(Json) is not { } reference
             || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/contract")
                 ?.Value.GetString() is not { } contract)
@@ -92,8 +105,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             reference.Version is not null && selected.Uid != expectedPublication.Uid))
             throw DataSourceQueryService.Error("data_source_query_unavailable");
         var input = selected.Definition.Selection;
-        if (selected.ContractDigest != contract || input.SourceUid != source.Uid || input.Source.Name != source.Name
-            || input.Source.ScopeRef != source.ScopeRef || input.Source.Namespace != source.Namespace)
+        if (selected.ContractDigest != contract || input.SourceUid != sourceUid || input.Source != source)
             throw DataSourceQueryService.Error("data_source_query_unavailable");
         if (publication.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") == selected.QueryUid.ToString("D"))
         {

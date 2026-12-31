@@ -18,10 +18,11 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
     public async Task<RuntimeAuthorizedQueryPage?> ReadAsync(
         RuntimeDirectQueryRead evidence, RuntimeQuerySourceTool tool, CancellationToken ct)
     {
-        var direct = !evidence.IsSnapshot && !evidence.IsMaterialized;
+        var noAcquisition = evidence.IsSnapshot || evidence.IsStandalone;
+        var direct = !noAcquisition && !evidence.IsMaterialized;
         if (string.IsNullOrEmpty(evidence.ProtectedPage) || string.IsNullOrEmpty(evidence.Publication) ||
-            evidence.IsSnapshot && evidence.IsMaterialized ||
-            (evidence.IsSnapshot ? evidence.AcquisitionUid != Guid.Empty || evidence.Acquisition.Length != 0
+            noAcquisition && evidence.IsMaterialized || evidence.IsSnapshot && evidence.IsStandalone ||
+            (noAcquisition ? evidence.AcquisitionUid != Guid.Empty || evidence.Acquisition.Length != 0
                 : evidence.AcquisitionUid == Guid.Empty || direct && evidence.Publication != evidence.Acquisition)) return null;
         using var lifetime = services.CreateScope();
         var provider = lifetime.ServiceProvider;
@@ -61,26 +62,30 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
         var version = await provider.GetRequiredService<DataSourceQueryService>().ResolveAsync(query, ct);
         if (version.Uid != evidence.VersionUid || version.DefinitionDigest != evidence.DefinitionDigest ||
             version.ContractDigest != evidence.ContractDigest || !version.Definition.Enabled ||
-            version.Definition.Selection is not { StorePublication: null } selection ||
-            evidence.IsSnapshot != (version.Definition.Snapshot is not null) || selection.Direct != direct) return null;
+            evidence.IsSnapshot != (version.Definition.Snapshot is not null)) return null;
+        var selection = version.Definition.Selection;
+        if (evidence.IsStandalone != (selection.StorePublication is not null) || selection.Direct != direct) return null;
         var relays = provider.GetRequiredService<DataSourceQueryToolService>();
-        if (!await relays.IsPublicationOwnerEnabledAsync(stored.Value, ct)) return null;
-        if (selection.Source.ScopeRef is not { } owner || selection.Source.Namespace is not { } ns) return null;
-        var source = await provider.GetRequiredService<DataSourceManagementService>()
-            .ResolveForUseAsync(ns, selection.Source.Name, owner, consumer, ct);
-        if (!source.Value.Definition.Enabled || source.Value.Uid != selection.SourceUid) return null;
         DataSourceDocumentQueryResult result;
         try
         {
             if (evidence.IsSnapshot)
+            {
+                if (!await relays.IsPublicationOwnerEnabledAsync(stored.Value, ct)) return null;
                 result = await relays.ReadSnapshotPageAsync(stored.Value, version, evidence.ProtectedPage, ct);
+            }
             else
             {
-                await relays.ValidateRetainedUseAsync(stored.Value, source.Value, version, ct);
+                if (!IsNativeQueryTool(stored.Value, currentProvider))
+                    await relays.ValidateRetainedUseAsync(stored.Value, version, ct);
                 var documents = provider.GetRequiredService<DataSourceDocumentAccessService>();
                 result = evidence.IsMaterialized
                     ? await documents.ReadMaterializedPageAsync(selection, evidence.ProtectedPage, ct)
-                    : await documents.QueryAsync(selection, new() { Cursor = evidence.ProtectedPage }, ct);
+                    : await documents.QueryAsync(selection, new()
+                    {
+                        Cursor = evidence.ProtectedPage,
+                        Profile = evidence.IsStandalone ? selection.Contract.Profile : null
+                    }, ct);
             }
         }
         catch (DataSourceValidationException) { return null; }
@@ -88,4 +93,9 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
             result.PublicationId != evidence.Publication || result.Contract != selection.Contract) return null;
         return new(JsonSerializer.SerializeToElement(result.Page.Documents, JsonSerializerOptions.Web), version.Shape?.RowSchema);
     }
+
+    private static bool IsNativeQueryTool(ToolResource tool, ToolProviderResource provider) =>
+        provider.Name == AgentstrationToolProvider.Name && provider.Definition.Mcp?.Internal == true &&
+        tool.Definition.ExternalId is DataSourceQueryToolDefinitionProvider.Name or GovernedDataSourceQueryToolDefinitionProvider.Name &&
+        tool.Name == AgentstrationToolProvider.ToolResourceName(tool.Definition.ExternalId);
 }

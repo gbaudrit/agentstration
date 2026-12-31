@@ -134,7 +134,7 @@ public sealed class ToolRelayExecutor(
                         Version = relay.Version
                     } : null,
                 ContextPreparationId = execution?.ContextPreparationId,
-                PersistResponse = execution?.ContextPreparationId is not null ? false : null,
+                PersistResponse = execution?.ContextPreparationId is not null ? false : execution?.PersistResponse,
                 AgentId = execution?.AgentId,
                 AgentRevisionId = execution?.AgentRevisionId,
                 AgentVersion = execution?.AgentVersion,
