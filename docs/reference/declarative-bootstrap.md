@@ -100,7 +100,7 @@ The preview pins the draft UID, generation, ETag and the digest of the proposed 
 
 When a Workspace composition uses a Store profile published in an ancestor scope,
 the operator grants discovery on the exact `StoreProfileVersion` publication and
-use on its `StoreProfileDefinition` for the intended consumers. The grants for the
+discovery and use on its `StoreProfileDefinition` for the intended consumers. The grants for the
 profile, Storage and its dependencies remain independently enforced. For the
 Nantes Pack this includes the Instance publication of `hindsight-memory@1.0.0`.
 Grant access before previewing each Workspace application.
@@ -141,6 +141,20 @@ index pins and exact profile versions. Read the selected profile summary through
 Both requests leave the installation and resources unchanged. A staged draft can
 be discarded through `POST /api/bootstrap/aep-catalogue/cancel` with its exact
 stage pin. See the [delivery candidate and migration inventory](../qualification/declarative-provisioning-candidate.md).
+
+## Materialize one AEP Tool
+
+After enrollment, use `declarativePlanOptions.materializeAepTool` with the exact
+Instance `installation` pin and its `contributionId`. The preview contains the
+ToolProvider and the selected Tool in order. Allow two effects if both records
+are new, or one if the approved provider already exists. The catalogue's Tool
+contribution ID selects the technical mapping. Hindsight uses `recall` and
+`retain` when those contributions are advertised.
+
+Approve the fingerprint with the same selection and a request ID. Bootstrap
+checks the authenticated descriptor and one MCP server, then records the native
+creation receipts. A new Tool starts disabled. Activation uses its separate
+approved Store operation after a compatible StoreProfileVersion is published.
 
 ## Select individual resources and review their dependencies
 

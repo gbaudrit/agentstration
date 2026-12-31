@@ -48,15 +48,17 @@ public sealed partial class BootstrapProfileManagementService
                 foreach (var output in derived.Outputs) await RequireRevisionAsync(output);
             }
             else if (receipt.Address is { } address && receipt.Revision is { } revision)
-                await RequireRevisionAsync(new(address, revision));
+                await RequireRevisionAsync(new(address, revision), prerequisite);
             else throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_prerequisite_changed");
         }
 
-        async Task RequireRevisionAsync(BootstrapDerivedNativeRevision expected)
+        async Task RequireRevisionAsync(BootstrapDerivedNativeRevision expected, BootstrapDeclarativePlanAction? root = null)
         {
             var observed = (await ReadPlanResourceAsync(expected.Address, cancellationToken))?.Revision;
-            if (observed is null || observed.Uid != expected.Revision.Uid || observed.Generation != expected.Revision.Generation
-                || observed.ETag != expected.Revision.ETag)
+            if (observed is null || observed.Uid != expected.Revision.Uid || observed.Generation != expected.Revision.Generation)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_prerequisite_changed");
+            if (observed.ETag != expected.Revision.ETag && (root is null
+                || !BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(execution, root, new(expected.Address, observed))))
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_prerequisite_changed");
         }
     }

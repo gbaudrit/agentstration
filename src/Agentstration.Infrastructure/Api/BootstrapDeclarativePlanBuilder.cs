@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.DependencyGraph;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 
@@ -56,14 +57,19 @@ internal static class BootstrapDeclarativePlanBuilder
 
         if (options.ActivateStoreTool is { } activate
             ? actions is not [
-            {
-                Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
-                Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
-            }]
+                {
+                    Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
+                    Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
+                }]
                 || profiles.Count != 0 || target.ExistingScope != ResourceScopeRef.Instance || owner != target.ExistingScope
                 || activation.Request != activate
             : actions.Any(action => action.StoreToolActivation is not null))
             throw new DeclarativeBootstrapException("bootstrap_store_tool_activation_selection_invalid");
+
+        if (options.MaterializeAepTool is { } materialize
+            ? !BootstrapAepToolMaterialization.ValidPlan(materialize, target, profiles, actions)
+            : actions.Any(action => action.AepToolMaterialization is not null))
+            throw new DeclarativeBootstrapException("bootstrap_aep_tool_selection_invalid");
 
         var byId = new Dictionary<string, BootstrapDeclarativePlanAction>(StringComparer.Ordinal);
         foreach (var action in actions)
@@ -118,6 +124,9 @@ internal static class BootstrapDeclarativePlanBuilder
             || options.ActivateStoreTool is not null && (options.Unlist is not null || options.Replace is not null
                 || options.PublishStoreProfile is not null || options.Mode != BootstrapDeclarativeSelectionMode.Explicit
                 || options.PlannedWorkspace is not null || options.AepPolicy is not null)
+            || options.MaterializeAepTool is not null && (options.Unlist is not null || options.Replace is not null
+                || options.PublishStoreProfile is not null || options.ActivateStoreTool is not null || options.PackUpgrade is not null
+                || options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null || options.AepPolicy is not null)
             || options.PackUpgrade is not null && (options.Mode != BootstrapDeclarativeSelectionMode.Explicit
                 || options.PlannedWorkspace is not null || options.Unlist is not null || options.Replace is not null
                 || options.PublishStoreProfile is not null || options.ActivateStoreTool is not null || options.AepPolicy is not null)

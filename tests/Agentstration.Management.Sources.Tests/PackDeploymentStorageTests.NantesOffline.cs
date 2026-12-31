@@ -318,7 +318,7 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private async Task CheckNantesBorrowedDependenciesAsync(IServiceProvider host, RequestContext actor, ResourceScopeRef owner,
+    private async Task<Guid> CheckNantesBorrowedDependenciesAsync(IServiceProvider host, RequestContext actor, ResourceScopeRef owner,
         ResourceScopeRef tenant, LoadedBootstrapProfile ollama, LoadedBootstrapProfile foundry, CancellationToken token)
     {
         var instance = ResourceScopeRef.Instance;
@@ -411,6 +411,7 @@ public sealed partial class PackDeploymentStorageTests
             Assert.IsNull(await external.ResolveAsync(new(new(ResourceScopeRef.Tenant(deniedTenant), ollama.Resources[0].Resource.Metadata.Namespace,
                 "Storage", "rss-2-0-postgresql"), database.Kind, new(new(database.Name, instance, ResourceNamespace.Default)), [instance]), token));
         TestContext.WriteLine("Both authorized destinations resolve the selected Instance ModelProvider and PostgreSQL ConnectedService, plus the bound Secret and its Vault with exact UID/generation/ETag. An unrelated Tenant cannot resolve the database. Protected values were never read.");
+        return deniedTenant;
 
         async Task SeedAsync<T>(T resource) where T : Resource
         {
@@ -458,7 +459,7 @@ public sealed partial class PackDeploymentStorageTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!AllowFixtureStatus || context.ScopeRef != ResourceScopeRef.Instance
-                || context.Vault.Name != "nantes-alertes-vault" || key != "fixture-reference")
+                || (context.Vault.Name, key) is not ("nantes-alertes-vault", "fixture-reference") and not (NantesHindsightRegistration, "token"))
                 throw UnexpectedIo();
             return Task.FromResult(SecretValueStatus.Configured);
         }

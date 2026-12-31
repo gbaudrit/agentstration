@@ -12,7 +12,7 @@ public sealed class ToolResourceValidationException(string message) : Exception(
 public sealed class ToolProviderDiscoveryFailedException(string message, Exception? innerException = null) : Exception(message, innerException);
 public sealed record ToolDiscoveryDiff(int New, int Changed, int Unchanged, int Unavailable, int Total);
 
-public sealed class ToolManagementService(
+public sealed partial class ToolManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IResourceScopeOperations scopeOperations,
@@ -156,27 +156,8 @@ public sealed class ToolManagementService(
                 }
                 else
                 {
-                    var name = ToolResourceName(provider.Name, descriptor.ExternalId);
-                    await store.PutExactAsync(providerScope, new ToolResource
-                    {
-                        ApiVersion = ResourceApiVersions.CoreV1,
-                        Kind = ToolResourceKinds.Tool,
-                        Metadata = new ResourceMetadata { Name = name, Namespace = provider.Namespace },
-                        ScopeRef = providerScope,
-                        Generation = 1,
-                        Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded },
-                        Definition = new ToolResourceProperties
-                        {
-                            DisplayName = descriptor.DisplayName,
-                            Description = descriptor.Description,
-                            Provider = new ResourceReference(provider.Name, providerScope, provider.Namespace),
-                            ExternalId = descriptor.ExternalId,
-                            Enabled = requiredTools?.Contains(descriptor.ExternalId) == true,
-                            Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = now, LastSeenAt = now },
-                            Schema = new ToolSchema { Input = descriptor.InputSchema, Output = descriptor.OutputSchema },
-                            Metadata = descriptor.Metadata
-                        }
-                    }, null, true, token);
+                    await store.PutExactAsync(providerScope, DiscoveredTool(provider, descriptor, now,
+                        enabled: requiredTools?.Contains(descriptor.ExternalId) == true), null, true, token);
                     newCount++;
                 }
             }

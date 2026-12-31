@@ -95,9 +95,15 @@ public sealed class BootstrapPackStoreProducerBindingTests
                      evidence with { Outputs = [new(Store with { Name = "different" }, final)] },
                      evidence with { Outputs = [new(Store, final with { Generation = 2 })] }, evidence with { Outputs = [new(Store, prior)] } })
             Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapDeclarativeJournal.ValidateReceipt(execution, binding, receipt with { Derived = altered }));
+        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(execution, store, new(Store, final)));
         var completed = BootstrapDeclarativeJournal.Commit(execution, lease, binding.Id, receipt, now);
         Assert.AreEqual(storeReceipt, completed.Steps[0].Receipt);
         Assert.AreEqual(receipt, completed.Steps[1].Receipt);
+        Assert.IsTrue(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store, new(Store, final)));
+        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
+            new(Store, final with { ETag = "unrelated-write" })));
+        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
+            new(Store with { Name = "different" }, final)));
     }
 
     private static (BootstrapDeclarativePlanAction Store, BootstrapDeclarativePlanAction Binding) Actions() =>

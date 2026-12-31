@@ -140,6 +140,10 @@ internal static class BootstrapDeclarativeJournal
             return;
         }
         if (receipt.Unlist is not null) throw Invalid("bootstrap_execution_unlist_receipt_mismatch");
+        if (action.AepToolMaterialization is not null
+            && (receipt.Revision is not { Version: null } materialized || receipt.ProviderReceipt is not null
+                || action.Kind == BootstrapDeclarativeActionKind.Create && materialized.Generation != 1))
+            throw Invalid("bootstrap_execution_resource_receipt_mismatch");
         if (action.StoreToolActivation is not null
             && (action.ExpectedRevision is not { Generation: { } generation } approved || receipt.Revision is not { } activated
                 || activated.Uid != approved.Uid || activated.Generation != generation + 1 || activated.ETag == approved.ETag || activated.Version is not null))

@@ -173,3 +173,15 @@ public interface IToolProviderDiscovery
     Task<ToolProviderDiscoveryResult> DiscoverAsync(ToolProviderResource provider, CancellationToken cancellationToken);
 }
 
+public sealed record AepToolDiscoveryInstallation(ScopedResourceAddress Registration,
+    Guid RegistrationUid, long RegistrationGeneration, string RegistrationETag, string ExtensionId, string ExtensionVersion);
+
+public sealed record ExactAepToolDiscovery(DiscoveredToolDescriptor Descriptor, string MappingDigest);
+
+/// <summary>Reads one authenticated contribution and its mapped MCP Tool without invoking it.</summary>
+public interface IExactAepToolDiscovery
+{
+    Task<ExactAepToolDiscovery> DiscoverToolAsync(ToolProviderResource provider, AepToolDiscoveryInstallation installation,
+        string contributionId, CancellationToken cancellationToken);
+}
+

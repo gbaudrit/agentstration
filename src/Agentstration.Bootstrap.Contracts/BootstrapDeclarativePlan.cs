@@ -30,6 +30,8 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreToolActivationRequest? ActivateStoreTool { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepToolMaterializationRequest? MaterializeAepTool { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackUpgradeRequest? PackUpgrade { get; init; }
 }
 
@@ -65,6 +67,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public BootstrapStoreProfilePublicationApproval? StoreProfilePublication { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreToolActivationApproval? StoreToolActivation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepToolMaterializationApproval? AepToolMaterialization { get; init; }
 }
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
@@ -80,6 +84,11 @@ public sealed record BootstrapStoreToolActivationRequest(ScopedResourceAddress P
 public sealed record BootstrapStoreToolActivationApproval(BootstrapStoreToolActivationRequest Request,
     ScopedResourceAddress Installation, Guid InstallationUid, long InstallationGeneration,
     BootstrapCompositionDependencyRevision Provider, string MappingDigest);
+
+public sealed record BootstrapAepToolMaterializationRequest(BootstrapAepInstallationPin Installation, string ContributionId);
+
+public sealed record BootstrapAepToolMaterializationApproval(BootstrapAepToolMaterializationRequest Request,
+    ScopedResourceAddress Registration, ScopedResourceAddress Provider, ScopedResourceAddress Tool, string MappingDigest, string DescriptorDigest);
 
 public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor);
 

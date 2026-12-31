@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 namespace Agentstration.Tools.Mcp;
 
@@ -36,12 +38,68 @@ public sealed class ToolProviderAdapter(
     IToolProviderEnvironmentResolver environments,
     IHttpMessageHandlerFactory httpMessageHandlerFactory,
     ILoggerFactory loggerFactory,
-    AepMcpTransport? sharedAepTransport = null) : IToolProviderDiscovery
+    AepMcpTransport? sharedAepTransport = null) : IToolProviderDiscovery, IExactAepToolDiscovery
 {
     private readonly AepMcpTransport aepTransport = sharedAepTransport
         ?? new AepMcpTransport(httpMessageHandlerFactory, loggerFactory);
 
     public bool Supports(ToolProviderType providerType) => providerType is ToolProviderType.Aep or ToolProviderType.Mcp;
+
+    public async Task<ExactAepToolDiscovery> DiscoverToolAsync(ToolProviderResource provider, AepToolDiscoveryInstallation installation,
+        string contributionId, CancellationToken cancellationToken)
+    {
+        const int maximumPages = 8;
+        const int maximumTools = 512;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        var extension = await extensionRegistrations.ResolveAsync(provider, ct);
+        var registration = extension.Registration;
+        if (registration.ScopeRef != installation.Registration.ScopeRef || registration.Address != installation.Registration.Address
+            || registration.Uid != installation.RegistrationUid || registration.Generation != installation.RegistrationGeneration
+            || registration.ETag != installation.RegistrationETag || registration.Definition.ExpectedExtensionId != installation.ExtensionId
+            || extension.AccessTokenProvider is null)
+            throw new ToolResolutionException("extension_identity_mismatch", "The AEP Tool registration differs from the exact selected installation.");
+
+        var manifest = await aepTransport.DiscoverAsync(extension, installation.ExtensionId, ct);
+        if (manifest.Extension.Id != installation.ExtensionId || manifest.Extension.Version != installation.ExtensionVersion)
+            throw new ToolResolutionException("extension_identity_mismatch", "The AEP Tool is advertised by a different extension release.");
+        var contribution = manifest.Contributions.Tools?.SingleOrDefault(item => item.Id == contributionId)
+            ?? throw new ToolResolutionException("aep_tool_unavailable", "The selected AEP Tool contribution is unavailable.");
+        var server = manifest.Mcp?.Servers.SingleOrDefault(item => item.Id == contribution.Mcp.Server)
+            ?? throw new ToolResolutionException("aep_tool_unavailable", "The selected AEP Tool server is unavailable.");
+        await using var client = await ConnectHttpAsync(AepDescriptorValidator.ResolveMcpEndpoint(registration.Definition.Endpoint, server),
+            server.Id, extension.AccessTokenProvider, ct);
+
+        Tool? selected = null;
+        string? cursor = null;
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0;
+        for (var index = 0; index < maximumPages; index++)
+        {
+            var page = await client.ListToolsAsync(new ListToolsRequestParams { Cursor = cursor }, ct);
+            count += page.Tools.Count;
+            if (count > maximumTools) break;
+            foreach (var tool in page.Tools.Where(item => item.Name == contribution.Mcp.Tool))
+            {
+                if (selected is not null)
+                    throw new ToolResolutionException("aep_tool_ambiguous", "The selected MCP Tool was advertised more than once.");
+                selected = tool;
+            }
+            cursor = page.NextCursor;
+            if (cursor is null)
+            {
+                if (selected is null)
+                    throw new ToolResolutionException("aep_tool_unavailable", "The selected MCP Tool is unavailable.");
+                var mapping = JsonSerializer.SerializeToUtf8Bytes(new { server, contribution.Mcp }, JsonSerializerOptions.Web);
+                var digest = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(mapping))}";
+                return new(new(contribution.Id, contribution.DisplayName, contribution.Description ?? selected.Description,
+                    selected.InputSchema.Clone(), selected.OutputSchema?.Clone(), contribution.Metadata ?? new Dictionary<string, JsonElement>()), digest);
+            }
+            if (cursor.Length > 1024 || !cursors.Add(cursor)) break;
+        }
+        throw new ToolResolutionException("aep_tool_discovery_limit", "The selected MCP Tool list did not complete within its bounds.");
+    }
 
     public async Task<ToolProviderDiscoveryResult> DiscoverAsync(ToolProviderResource provider, CancellationToken cancellationToken)
     {

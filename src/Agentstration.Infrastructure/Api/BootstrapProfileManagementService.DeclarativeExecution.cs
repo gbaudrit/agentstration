@@ -169,6 +169,12 @@ public sealed partial class BootstrapProfileManagementService
         await RequireDeclarativeAepAuthorityAsync(application, execution.ApprovedPlan, cancellationToken);
         if (action.ProvisionalCatalogues is { Count: > 0 })
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
+        if (action.AepToolMaterialization is not null)
+        {
+            using var system = scopes.PushSystem();
+            return await (aepTools ?? throw new BootstrapApprovedPreflightException("bootstrap_aep_tool_unavailable"))
+                .ExecuteAsync(execution, action, key, token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken);
+        }
         if (action.StoreToolActivation is not null)
             return await ExecuteStoreToolActivationAsync(application, execution, claim, action, key, cancellationToken);
         if (action.StoreProfilePublication is not null)
@@ -250,6 +256,12 @@ public sealed partial class BootstrapProfileManagementService
         if (action.ProvisionalCatalogues is { Count: > 0 })
         {
             observed = await ObserveApprovedAepEnrollmentAsync(application, execution, action, step.Key, actor, cancellationToken);
+        }
+        else if (action.AepToolMaterialization is not null)
+        {
+            using var system = scopes.PushSystem();
+            if (aepTools is not null)
+                observed = await aepTools.ObserveAsync(execution, action, step.Key, cancellationToken);
         }
         else if (action.StoreToolActivation is not null)
         {

@@ -6,7 +6,7 @@ Authenticated AEP clients can read catalogue `hindsight@1.0.0`. Its neutral `hin
 
 Catalogue `hindsight@1.1.0` includes `hindsight-connection@1.0.0`. Supply the Hindsight API origin in the Connected Service unit's `endpoint` slot and an exact Instance Secret reference in its `token` slot. The Storage unit maps the resulting service exports to the Hindsight requirements.
 
-With `Hindsight:RetainEnabled` enabled, catalogue `hindsight@1.2.0` offers `hindsight-memory@1.0.0`. It adds the `hindsight-memory` read-write Store profile draft. After approval creates or retains the draft, publish its exact version and activate the required Tools through their separate [approved Bootstrap operations](../../../docs/reference/declarative-bootstrap.md).
+With `Hindsight:RetainEnabled` enabled, catalogue `hindsight@1.2.0` offers `hindsight-memory@1.0.0`. It adds the `hindsight-memory` read-write Store profile draft. After approval creates or retains the draft, publish its exact version. Materialize `recall` and `retain` from the exact enrolled installation when needed, then activate them using the published Store profile. Each step uses its own [approved Bootstrap operation](../../../docs/reference/declarative-bootstrap.md).
 
 ## Develop with Aspire
 

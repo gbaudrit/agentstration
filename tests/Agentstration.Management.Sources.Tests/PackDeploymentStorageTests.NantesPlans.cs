@@ -32,7 +32,14 @@ namespace Agentstration.Management.Tests;
 public sealed partial class PackDeploymentStorageTests
 {
     [TestMethod]
-    public async Task InspectCanonicalNantesDeclarativePlansWithNativeHandlersOffline()
+    public Task InspectCanonicalNantesDeclarativePlansWithNativeHandlersOffline() =>
+        InspectCanonicalNantesPlansAsync(provisionHindsight: false);
+
+    [TestMethod]
+    public Task ProvisionedHindsightUnblocksCanonicalNantesWorkspacePlansOffline() =>
+        InspectCanonicalNantesPlansAsync(provisionHindsight: true);
+
+    private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -41,9 +48,9 @@ public sealed partial class PackDeploymentStorageTests
         try
         {
             var clock = new TestClock();
-            var useOfflineDiscovery = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
-            var useOfflineStore = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
-            var useOfflineDocuments = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DOCUMENT_FIXTURE") == "1";
+            var useOfflineDiscovery = provisionHindsight || Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
+            var useOfflineStore = provisionHindsight || Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
+            var useOfflineDocuments = provisionHindsight || Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DOCUMENT_FIXTURE") == "1";
             var requireStoreReceipt = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORE_RECEIPT") == "1";
             Assert.IsTrue(!useOfflineDocuments || useOfflineDiscovery && useOfflineStore);
             Assert.IsTrue(!requireStoreReceipt || useOfflineDocuments);
@@ -83,6 +90,8 @@ public sealed partial class PackDeploymentStorageTests
             services.Replace(ServiceDescriptor.Singleton<IModelProviderDiscovery, NantesModelInventory>());
             services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver, NantesModelInventory>());
             services.AddSingleton<IHttpMessageHandlerBuilderFilter, NoNantesNetwork>();
+            if (provisionHindsight)
+                services.AddSingleton<NantesOfflineHindsightTransport>();
             if (useOfflineStore)
             {
                 services.AddSingleton<NantesOfflineStorageProtocol>();
@@ -130,7 +139,7 @@ public sealed partial class PackDeploymentStorageTests
             var loader = native.GetRequiredService<BootstrapCompositionLoader>();
             await using var a = await loader.LoadAsync(Composition(built), destination, token, variant: "ollama");
             await using var b = await loader.InspectWorkspacePlanAsync(Composition(nantes), tenant, "foundry", token);
-            await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
+            var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
             await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
             await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"), token);
             if (useOfflineDiscovery)
@@ -149,6 +158,38 @@ public sealed partial class PackDeploymentStorageTests
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64,
                     new(actor.TenantId, "nantes-b", "Nantes B"))
             };
+            if (provisionHindsight)
+            {
+                foreach (var selection in new[] { existing, future })
+                {
+                    var before = await planner.PreviewAsync(selection, actor.PrincipalId, token);
+                    Assert.IsFalse(before.DeclarativePlan!.CanApprove);
+                    if (selection.Target is not null)
+                        Assert.IsTrue(before.Composition!.Dependencies!.Issues.Any(IsHindsightReferenceIssue));
+                    else
+                    {
+                        var agent = before.DeclarativePlan.Actions.Single(action => action.Resource?.Name == "nantes-veille-memoire");
+                        Assert.IsTrue(before.DeclarativePlan.Issues.Any(issue =>
+                            issue.ActionId == agent.Id && issue.Code == "bootstrap_plan_dependency_unresolved"));
+                    }
+                    var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+                        planner.StartAsync(new([], before.Digest, selection.Target, RequestId: Guid.NewGuid())
+                        {
+                            Composition = selection.Composition,
+                            Variant = selection.Variant,
+                            DeclarativePlanOptions = selection.DeclarativePlanOptions
+                        }, actor.PrincipalId, token));
+                    Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
+                }
+                vault.AllowFixtureStatus = true;
+            }
+            var hindsight = provisionHindsight ? await ProvisionNantesHindsightAsync(native, tenant, actor.PrincipalId, token) : null;
+            if (hindsight is not null)
+            {
+                var physical = StoreProfileManagementService.Reference(hindsight.Value).Address;
+                using var outsider = native.GetRequiredService<IRequestContextScopeFactory>().PushTenant(actor.PrincipalId, deniedTenant);
+                Assert.IsNull(await store.GetExactAsync<StoreProfileVersionResource>(physical, token));
+            }
             var existingPreview = await planner.PreviewAsync(existing, actor.PrincipalId, token);
             ReportPlan("A/Ollama", existingPreview);
             var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
@@ -156,9 +197,23 @@ public sealed partial class PackDeploymentStorageTests
             Assert.HasCount(33, existingPreview.Composition!.Roots);
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
             Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
+            if (hindsight is not null)
+            {
+                AssertNantesHindsightProof(existingPreview, hindsight);
+                AssertNantesHindsightProof(futurePreview, hindsight);
+                TestContext.WriteLine("A/Ollama and B/Foundry retain the same exact Instance Hindsight publication in their approved-plan candidates.");
+            }
             vault.AllowFixtureStatus = useOfflineDocuments;
             var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            if (hindsight is not null)
+            {
+                Assert.IsNotNull(appliedA);
+                Assert.IsNotNull(appliedB?.CreatedWorkspace?.WorkspaceId);
+                Assert.AreEqual(owner, appliedA.ApprovedPlan.Target.ExistingScope);
+                Assert.AreNotEqual(actor.WorkspaceId, appliedB.CreatedWorkspace.WorkspaceId);
+                Assert.AreNotEqual(appliedA.ApplicationId, appliedB.ApplicationId);
+            }
             if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
                 TestContext.WriteLine($"Offline PostgreSQL descriptor responses={storage.DescriptorResponses}, native PostgreSQL model checks={native.GetRequiredService<NantesOfflineModelValidation>().Checks}.");
             if (native.GetService<NantesOfflineDocumentTransport>() is { } documents)
@@ -508,14 +563,17 @@ public sealed partial class PackDeploymentStorageTests
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
         {
             next(builder);
-            builder.PrimaryHandler = new NoNantesNetworkMessageHandler(services.GetService<NantesOfflineStorageProtocol>());
+            builder.PrimaryHandler = new NoNantesNetworkMessageHandler(services.GetService<NantesOfflineStorageProtocol>(),
+                services.GetService<NantesOfflineHindsightTransport>());
         };
     }
 
-    private sealed class NoNantesNetworkMessageHandler(NantesOfflineStorageProtocol? storage) : HttpMessageHandler
+    private sealed class NoNantesNetworkMessageHandler(NantesOfflineStorageProtocol? storage,
+        NantesOfflineHindsightTransport? hindsight) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            (storage is null ? null : await storage.RespondAsync(request, cancellationToken))
+            (hindsight is null ? null : await hindsight.RespondAsync(request, cancellationToken))
+            ?? (storage is null ? null : await storage.RespondAsync(request, cancellationToken))
             ?? throw new HttpRequestException("Outbound HTTP is disabled in this Nantes qualification fixture.");
     }
 }

@@ -40,6 +40,24 @@ internal static class BootstrapPackStoreProducerBinding
         }
     }
 
+    internal static bool MatchesCommittedBindingRevision(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction store,
+        BootstrapDerivedNativeRevision observed)
+    {
+        if (store.Resource?.Kind != StoreResourceKinds.Store || store.Kind != BootstrapDeclarativeActionKind.Create) return false;
+        var actions = execution.ApprovedPlan.Actions;
+        // A producer binding changes the Store's ETag without changing its generation. Only its committed
+        // receipt in this application can supersede the Store root's receipt for a downstream prerequisite.
+        var candidates = actions.Where(action => StoreAction(actions, action)?.Id == store.Id).Take(2).ToArray();
+        if (candidates is not [var binding] || execution.Steps.SingleOrDefault(step => step.Id == binding.Id) is not
+            {
+                State: BootstrapDeclarativeStepState.Committed, Key: var key,
+                Receipt: { Derived.Outputs: [var output] } receipt
+            } || receipt.ActionKey != key || output != observed)
+            return false;
+        BootstrapDeclarativeJournal.ValidateReceipt(execution, binding, receipt);
+        return true;
+    }
+
     internal static string StateDigest(StoreResource resource) => ResourceManifestCatalogReader.CanonicalDigest(
         JsonSerializer.SerializeToElement(resource with { ETag = null, Status = resource.Status with { ResourceVersion = null } }, JsonSerializerOptions.Web));
 
