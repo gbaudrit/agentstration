@@ -17,10 +17,17 @@ public sealed partial class DataSourceQueryToolService
             return null;
         var publicationName = ToolDefinitionService.VersionName(ManagedName(query.Uid), version);
         var publication = await definitions.GetPublicationAsync(publicationName, ns, scope, cancellationToken);
-        if (publication is null || ReadQueryReference(publication.Value) is not { Version: { } queryVersion } selected
+        if (publication is null || ReadQueryReference(publication.Value) is not { } selected
             || selected.QueryUid != query.Uid || selected.Query.Name != query.Name || selected.Query.Namespace != ns || selected.Query.ScopeRef != scope)
             return null;
-        var resolved = await queries.ResolveAsync(selected, cancellationToken);
+        var metadata = publication.Value.Metadata.Annotations;
+        var queryVersion = selected.Version ?? metadata.GetValueOrDefault(QueryPublicationVersionAnnotation);
+        if (queryVersion is null) return null;
+        var resolved = await queries.ResolveAsync(selected with { Version = queryVersion }, cancellationToken);
+        if ((selected.Version is null && (!Guid.TryParse(metadata.GetValueOrDefault(QueryPublicationUidAnnotation), out var pinnedUid)
+                || resolved.Uid != pinnedUid))
+            || resolved.ContractDigest != RelayContract(publication.Value.Definition as RelayToolDefinitionProperties))
+            return null;
         var exact = await resources.GetExactAsync<DataSourceQueryVersionResource>(new(scope, ns,
             DataSourceResourceKinds.DataSourceQueryVersion, resolved.Name), cancellationToken);
         if (exact is null || exact.Value.Uid != resolved.Uid || exact.Value.Version != queryVersion) return null;

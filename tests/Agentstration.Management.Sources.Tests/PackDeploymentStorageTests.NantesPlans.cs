@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
@@ -42,6 +43,8 @@ public sealed partial class PackDeploymentStorageTests
             var clock = new TestClock();
             var useOfflineDiscovery = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
             var useOfflineStore = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
+            var useOfflineDocuments = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DOCUMENT_FIXTURE") == "1";
+            Assert.IsTrue(!useOfflineDocuments || useOfflineDiscovery && useOfflineStore);
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
             {
                 ContentRootPath = root.FullName,
@@ -56,6 +59,11 @@ public sealed partial class PackDeploymentStorageTests
                 ["Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel"] = "fixture-json-classifier"
             });
             var services = builder.Services;
+            if (useOfflineDocuments)
+            {
+                builder.Configuration["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = NantesOfflineDocumentTransport.SecretCallback.AbsoluteUri;
+                services.AddSingleton<NantesOfflineDocumentTransport>();
+            }
             services.AddSingleton(new LocalBootstrapOptions
             {
                 TenantName = "nantes-qualification",
@@ -86,7 +94,8 @@ public sealed partial class PackDeploymentStorageTests
                 services.Replace(ServiceDescriptor.Singleton<IConnectedServiceOperationDiscoveryFlowGateway>(provider =>
                     provider.GetRequiredService<NantesOfflineDiscovery>()));
             }
-            services.AddSingleton<ISecretVaultProvider, MetadataOnlyVault>();
+            var vault = new MetadataOnlyVault();
+            services.AddSingleton<ISecretVaultProvider>(vault);
             services.AddSingleton<ExtensionConfigurationService>();
             services.AddSingleton<IExtensionConfigurationService>(provider => provider.GetRequiredService<ExtensionConfigurationService>());
             services.AddSingleton<IExtensionConfigurationSynchronizer>(provider => provider.GetRequiredService<ExtensionConfigurationService>());
@@ -145,16 +154,20 @@ public sealed partial class PackDeploymentStorageTests
             Assert.HasCount(33, existingPreview.Composition!.Roots);
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
             Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
+            vault.AllowFixtureStatus = useOfflineDocuments;
             var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
-            if (useOfflineDiscovery && useOfflineStore)
-            {
-                using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-                await AssertNantesDataSourceReceiptAsync(appliedA, store, token);
-                await AssertNantesDataSourceReceiptAsync(appliedB, store, token);
-            }
             if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
                 TestContext.WriteLine($"Offline PostgreSQL descriptor responses={storage.DescriptorResponses}, native PostgreSQL model checks={native.GetRequiredService<NantesOfflineModelValidation>().Checks}.");
+            if (native.GetService<NantesOfflineDocumentTransport>() is { } documents)
+                TestContext.WriteLine($"Offline PostgreSQL document bindings={documents.Bindings}, native ASC model descriptions={documents.Descriptions}.");
+            if (useOfflineDiscovery && useOfflineStore)
+            {
+                var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
+                var publishedQueries = useOfflineDocuments ? native.GetRequiredService<DataSourceQueryToolService>() : null;
+                await AssertNantesDataSourceReceiptsAsync(appliedA, store, publishedQueries, scopes, actor, token);
+                await AssertNantesDataSourceReceiptsAsync(appliedB, store, publishedQueries, scopes, actor, token);
+            }
         }
         finally { root.Delete(recursive: true); }
     }
@@ -244,31 +257,61 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private static async Task AssertNantesDataSourceReceiptAsync(BootstrapDeclarativeExecution? execution,
-        IResourceStore store, CancellationToken token)
+    private static async Task AssertNantesDataSourceReceiptsAsync(BootstrapDeclarativeExecution? execution,
+        IResourceStore store, DataSourceQueryToolService? publishedQueries, IRequestContextScopeFactory scopes,
+        RequestContext actor, CancellationToken token)
     {
         Assert.IsNotNull(execution);
         var target = execution.CreatedWorkspace?.WorkspaceId ?? execution.ApprovedPlan.Target.ExistingScope?.TargetId;
         Assert.IsNotNull(target);
-        var action = execution.ApprovedPlan.Actions.Single(item => item.Resource is { Kind: "DataSource", Name: "nantes-metropole-alertes" });
-        var step = execution.Steps.Single(item => item.Id == action.Id);
-        var receipt = step.Receipt;
-        var source = action.Resource!.Value;
-        var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(target.Value), source.Namespace, source.Kind, source.Name);
-        var stored = await store.GetExactAsync<DataSourceResource>(address, token);
-        Assert.IsNotNull(stored, step.Code);
-        Assert.AreEqual(execution.ApplicationId, stored.Value.Governance?.AppliedBy?.ApplicationId);
-        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
-        Assert.AreEqual(address, receipt?.Address);
-        Assert.AreEqual(stored.Value.Uid, receipt?.Revision?.Uid);
-        Assert.AreEqual(stored.Value.Generation, receipt?.Revision?.Generation);
-        Assert.AreEqual(stored.ETag, receipt?.Revision?.ETag);
-        var operation = stored.Value.Definition.Dataset?.Acquisition.Operation;
-        Assert.IsNotNull(operation);
-        var discovered = execution.Steps.Where(prerequisite => action.DependsOn.Contains(prerequisite.Id, StringComparer.Ordinal))
-            .SelectMany(prerequisite => prerequisite.Receipt?.Derived?.Outputs ?? []);
-        Assert.IsTrue(discovered.Any(output => output.Address == operation.Operation
-            && output.Revision.Uid == operation.OperationUid && output.Revision.Generation == operation.Generation));
+        using var owner = scopes.Push(new RequestContext(actor.PrincipalId, actor.TenantId, target.Value));
+        var actions = execution.ApprovedPlan.Actions.Where(item => item.Resource?.Kind == DataSourceResourceKinds.DataSource).ToArray();
+        Assert.HasCount(2, actions);
+        foreach (var action in actions)
+        {
+            var step = execution.Steps.Single(item => item.Id == action.Id);
+            var receipt = step.Receipt;
+            var source = action.Resource!.Value;
+            var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(target.Value), source.Namespace, source.Kind, source.Name);
+            var stored = await store.GetExactAsync<DataSourceResource>(address, token);
+            Assert.IsNotNull(stored, step.Code);
+            Assert.AreEqual(execution.ApplicationId, stored.Value.Governance?.AppliedBy?.ApplicationId);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
+            Assert.AreEqual(address, receipt?.Address);
+            Assert.AreEqual(stored.Value.Uid, receipt?.Revision?.Uid);
+            Assert.AreEqual(stored.Value.Generation, receipt?.Revision?.Generation);
+            Assert.AreEqual(stored.ETag, receipt?.Revision?.ETag);
+            var operation = stored.Value.Definition.Dataset?.Acquisition.Operation;
+            Assert.IsNotNull(operation);
+            var discovered = execution.Steps.Where(prerequisite => action.DependsOn.Contains(prerequisite.Id, StringComparer.Ordinal))
+                .SelectMany(prerequisite => prerequisite.Receipt?.Derived?.Outputs ?? []);
+            Assert.IsTrue(discovered.Any(output => output.Address == operation.Operation
+                && output.Revision.Uid == operation.OperationUid && output.Revision.Generation == operation.Generation));
+
+            if (publishedQueries is null) continue;
+            var exposureAction = execution.ApprovedPlan.Actions.Single(item => item.Resource is { Kind: "DataSourceQueryExposure" } resource
+                && resource.Name == source.Name && resource.Namespace == source.Namespace);
+            var exposure = execution.Steps.Single(item => item.Id == exposureAction.Id);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Committed, exposure.State, exposure.Code);
+            var derived = exposure.Receipt?.Derived;
+            Assert.IsNotNull(derived);
+            Assert.AreEqual("DataSourceQueryExposure", derived.Kind);
+            var queryAddress = address with { Kind = DataSourceResourceKinds.DataSourceQuery, Name = DataSourceQueryService.DefaultName(stored.Value.Uid) };
+            var query = await store.GetExactAsync<DataSourceQueryResource>(queryAddress, token);
+            Assert.IsNotNull(query);
+            Assert.AreEqual(stored.Value.Uid, query.Value.Definition.Selection.SourceUid);
+            Assert.AreEqual(query.Value.Uid, derived.OperationUid);
+            var publications = await publishedQueries.ReadPublishedExposureAsync(query.Value, token);
+            Assert.IsNotNull(publications);
+            Assert.HasCount(publications.Count + 1, derived.Outputs);
+            Assert.IsTrue(derived.Outputs.Any(output => output.Address == queryAddress && output.Revision.Uid == query.Value.Uid
+                && output.Revision.Generation == query.Value.Generation && output.Revision.ETag == query.ETag));
+            foreach (var publication in publications)
+                Assert.IsTrue(derived.Outputs.Any(output => output.Address == new ScopedResourceAddress(publication.ScopeRef, publication.Namespace,
+                        publication.Kind, publication.Name)
+                    && output.Revision.Uid == publication.Uid && output.Revision.Generation == publication.Generation
+                    && output.Revision.ETag == publication.ETag && output.Revision.Version == publication.Version));
+        }
     }
 
     private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, CancellationToken token)
@@ -387,8 +430,8 @@ public sealed partial class PackDeploymentStorageTests
 
     private sealed class NoNantesNetworkMessageHandler(NantesOfflineStorageProtocol? storage) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(storage?.RespondToDiscovery(request)
-                ?? throw new HttpRequestException("Outbound HTTP is disabled in this Nantes qualification fixture."));
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            (storage is null ? null : await storage.RespondAsync(request, cancellationToken))
+            ?? throw new HttpRequestException("Outbound HTTP is disabled in this Nantes qualification fixture.");
     }
 }

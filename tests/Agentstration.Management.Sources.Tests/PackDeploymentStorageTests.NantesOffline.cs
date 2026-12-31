@@ -452,11 +452,21 @@ public sealed partial class PackDeploymentStorageTests
     private sealed class MetadataOnlyVault : ISecretVaultProvider
     {
         public string ProviderType => "nantes-offline";
-        public Task<SecretValueStatus> GetStatusAsync(SecretVaultContext context, string key, CancellationToken cancellationToken) => throw UnexpectedIo();
+        internal bool AllowFixtureStatus { get; set; }
+
+        public Task<SecretValueStatus> GetStatusAsync(SecretVaultContext context, string key, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!AllowFixtureStatus || context.ScopeRef != ResourceScopeRef.Instance
+                || context.Vault.Name != "nantes-alertes-vault" || key != "fixture-reference")
+                throw UnexpectedIo();
+            return Task.FromResult(SecretValueStatus.Configured);
+        }
+
         public Task<SecretValue?> GetAsync(SecretVaultContext context, string key, CancellationToken cancellationToken) => throw UnexpectedIo();
         public Task SetAsync(SecretVaultContext context, string key, SecretValue value, CancellationToken cancellationToken) => throw UnexpectedIo();
         public Task DeleteAsync(SecretVaultContext context, string key, CancellationToken cancellationToken) => throw UnexpectedIo();
-        private static AssertFailedException UnexpectedIo() => new("Nantes preview must not read or write a protected value or its status.");
+        private static AssertFailedException UnexpectedIo() => new("This Vault operation is outside the Nantes fixture contract.");
     }
 
     private static BootstrapVersionedComposition Composition(BootstrapPinnedProfile profile) =>

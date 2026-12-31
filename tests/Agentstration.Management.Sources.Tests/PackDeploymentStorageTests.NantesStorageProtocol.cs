@@ -10,9 +10,11 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private sealed class NantesOfflineStorageProtocol
+    private sealed class NantesOfflineStorageProtocol(NantesOfflineDocumentTransport? documents = null)
     {
         private Uri? discovery;
+        private Uri? bind;
+        private Uri? mcp;
         private AepManifest? descriptor;
         private int responses;
 
@@ -23,14 +25,23 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual("nantes-offline-postgresql.invalid", endpoint.IdnHost);
             Assert.AreEqual(PostgreSqlStorageTypes.ExtensionId, manifest.Extension.Id);
             discovery = new(endpoint, AepProtocol.DiscoveryPath);
+            bind = new(endpoint, AepStorageProtocol.BindingPath);
+            mcp = new(endpoint, manifest.Mcp!.Servers.Single().Endpoint);
             descriptor = manifest;
         }
 
-        internal HttpResponseMessage? RespondToDiscovery(HttpRequestMessage request)
+        internal async Task<HttpResponseMessage?> RespondAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (request.Method != HttpMethod.Get || request.RequestUri != discovery || descriptor is null) return null;
-            Interlocked.Increment(ref responses);
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(descriptor, options: AepProtocol.JsonOptions) };
+            if (descriptor is null) return null;
+            if (request.Method == HttpMethod.Get && request.RequestUri == discovery)
+            {
+                Interlocked.Increment(ref responses);
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(descriptor, options: AepProtocol.JsonOptions) };
+            }
+            if (documents is null) return null;
+            if (request.Method == HttpMethod.Post && request.RequestUri == bind)
+                return await documents.BindAsync(request, descriptor, token);
+            return request.RequestUri == mcp ? await documents.CallAsync(request, token) : null;
         }
     }
 

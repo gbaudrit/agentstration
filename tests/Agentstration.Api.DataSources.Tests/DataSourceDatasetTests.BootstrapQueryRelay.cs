@@ -79,6 +79,13 @@ public sealed partial class DataSourceDatasetTests
             var active = await tools.SetExposureAsync(defaultQuery, true, null, default);
             Assert.IsNotNull(active.Tool);
             selected = active.Tool;
+            var publishedQuery = (await queries.VersionsAsync(Owner, defaultQuery.Namespace, defaultQuery.Name, default)).Single();
+            var receipt = await tools.ReadPublishedExposureAsync(defaultQuery, default);
+            Assert.IsNotNull(receipt);
+            Assert.HasCount(3, receipt);
+            var queryEvidence = receipt.Single(item => item.Kind == DataSourceResourceKinds.DataSourceQueryVersion);
+            Assert.AreEqual(publishedQuery.Uid, queryEvidence.Uid);
+            Assert.AreEqual(publishedQuery.Version, queryEvidence.Version);
             var disabled = await tools.SetExposureAsync(defaultQuery, false, null, default);
             Assert.IsFalse(disabled.Enabled);
             Assert.AreEqual(selected, disabled.Tool);
