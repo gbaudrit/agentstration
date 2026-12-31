@@ -91,11 +91,22 @@ public sealed class ResourceLifecyclePanelTests
         var panel = context.Render<ResourceLifecyclePanel>(parameters => parameters
             .Add(item => item.Uid, target.Uid).Add(item => item.Version, target.Version).Add(item => item.PermitChanges, true));
 
-        panel.FindAll("input")[0].Input(replacement.Uid.ToString("D"));
-        panel.FindAll("input")[1].Input(replacement.Version!);
+        var uidInput = panel.Find("[data-testid=lifecycle-replacement-uid]");
+        var versionInput = panel.Find("[data-testid=lifecycle-replacement-version]");
+        Assert.AreEqual("36", uidInput.GetAttribute("maxlength"));
+        Assert.AreEqual("128", versionInput.GetAttribute("maxlength"));
+        Assert.AreEqual("Replacement resource UID", panel.Find($"label[for='{uidInput.Id}']").TextContent.Trim());
+        Assert.AreEqual("Replacement version", panel.Find($"label[for='{versionInput.Id}']").TextContent.Trim());
+        uidInput.Input(replacement.Uid.ToString("D"));
+        versionInput.Input(replacement.Version!);
         panel.FindAll("button").Single(item => item.TextContent.Trim() == "Check replacement").Click();
         Assert.IsEmpty(client.Changes);
         StringAssert.Contains(panel.Markup, "successor");
+        versionInput.Input("");
+        Assert.IsFalse(panel.FindAll("button").Any(item => item.TextContent.Trim() == "Set replacement"));
+        Assert.IsTrue(panel.FindAll("button").Single(item => item.TextContent.Trim() == "Check replacement").HasAttribute("disabled"));
+        versionInput.Input(replacement.Version!);
+        panel.FindAll("button").Single(item => item.TextContent.Trim() == "Check replacement").Click();
         panel.FindAll("button").Single(item => item.TextContent.Trim() == "Set replacement").Click();
 
         Assert.AreEqual(new ResourceLifecycleChange(target, ResourceLifecycleOperation.SetReplacement, replacement), client.Changes.Single().Change);

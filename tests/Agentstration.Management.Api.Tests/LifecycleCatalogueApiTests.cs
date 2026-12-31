@@ -15,20 +15,29 @@ using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Contracts;
 using Agentstration.Stores;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class LifecycleCatalogueApiTests : ModelManagementApiTestBase
 {
+    private static WebApplicationFactory<Program> factory = null!;
+
     public TestContext TestContext { get; set; } = null!;
+
+    [ClassInitialize]
+    public static void InitializeHost(TestContext _) => factory = Factory();
+
+    [ClassCleanup]
+    public static async Task DisposeHostAsync() => await factory.DisposeAsync();
 
     [TestMethod]
     public async Task PublicationChoicesExcludeUnlistedParentsAndRevisionsWhileHistoryAndExactReadsRetainThem()
     {
         var token = TestContext.CancellationToken;
-        await using var factory = Factory();
         var request = await GetBootstrapContextAsync(factory);
         var owner = ResourceScopeRef.Workspace(request.WorkspaceId);
         var ns = ResourceNamespace.Parse("catalogue.fixture");
@@ -144,7 +153,6 @@ public sealed class LifecycleCatalogueApiTests : ModelManagementApiTestBase
     public async Task DefinitionListsApplyLifecycleBeforeTakingPagesAndExactReadsRetainUnlistedValues()
     {
         var token = TestContext.CancellationToken;
-        await using var factory = Factory();
         var request = await GetBootstrapContextAsync(factory);
         var owner = ResourceScopeRef.Workspace(request.WorkspaceId);
         var ns = ResourceNamespace.Parse("aa.catalogue");
@@ -217,7 +225,6 @@ public sealed class LifecycleCatalogueApiTests : ModelManagementApiTestBase
     public async Task SecretVaultAndDataSourceCataloguesFilterBothScopedChoicesAndOrdinaryLists()
     {
         var token = TestContext.CancellationToken;
-        await using var factory = Factory();
         var request = await GetBootstrapContextAsync(factory);
         var owner = ResourceScopeRef.Workspace(request.WorkspaceId);
         using var client = factory.CreateClient();

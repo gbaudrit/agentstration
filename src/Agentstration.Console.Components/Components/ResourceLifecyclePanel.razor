@@ -44,10 +44,14 @@
                 <details>
                     <summary>@Labels["ChooseReplacement"]</summary>
                     <FormGrid>
-                        <label>@Labels["ReplacementUid"] <input type="text" @bind="replacementUid" @bind:event="oninput" @bind:after="ClearCandidate" disabled="@Busy" maxlength="36" /></label>
+                        <FormField Label="@Labels["ReplacementUid"]">
+                            <ClearableText @bind-Value="replacementUid" @bind-Value:after="ClearCandidate" Disabled="@Busy" maxlength="36" data-testid="lifecycle-replacement-uid" />
+                        </FormField>
                         @if (state.Target.Version is not null)
                         {
-                            <label>@Labels["ReplacementVersion"] <input type="text" @bind="replacementVersion" @bind:event="oninput" @bind:after="ClearCandidate" disabled="@Busy" maxlength="128" /></label>
+                            <FormField Label="@Labels["ReplacementVersion"]">
+                                <ClearableText @bind-Value="replacementVersion" @bind-Value:after="ClearCandidate" Disabled="@Busy" maxlength="128" data-testid="lifecycle-replacement-version" />
+                            </FormField>
                         }
                     </FormGrid>
                     <FormActions>
