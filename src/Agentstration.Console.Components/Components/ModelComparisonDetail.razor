@@ -4,7 +4,10 @@
 
 <div class="comparison-body" @ref="comparisonBody">
     <div class="comparison-summary">
-        <strong class="comparison-count">@T(Comparison.Truncated ? "RetainedReplacementCount" : "ReplacementCount", Comparison.Parts.Sum(part => part.Changes.Count))</strong>
+        @if (Comparison.Parts.Count != 0 || !Comparison.Partial)
+        {
+            <strong class="comparison-count">@T(Comparison.Truncated ? "RetainedReplacementCount" : Comparison.Partial ? "AvailableReplacementCount" : "ReplacementCount", Comparison.Parts.Sum(part => part.Changes.Count))</strong>
+        }
         @if (lengthChange is { } total)
         {
             <strong class="comparison-length-total @LengthStyle(total)" title="@T("CompareLengthHelp")" data-testid="comparison-length-total">@T("CompareTotalLengthChange", Signed(total))</strong>
@@ -42,7 +45,7 @@
         }
         @if (comparisonView == AllMessagesView)
         {
-            @if (Comparison.Parts.Count == 0) { <p class="muted comparison-empty" role="status">@T("CompareEmpty")</p> }
+            @if (Comparison.Parts.Count == 0) { <p class="muted comparison-empty" role="status">@T(EmptyComparisonLabel)</p> }
             @foreach (var part in Comparison.Parts)
             {
                 <section class="comparison-section">
@@ -141,7 +144,7 @@
         }
         else
         {
-            <p class="muted comparison-empty" role="status">@T(Comparison.Parts.Count == 0 ? "CompareEmpty"
+            <p class="muted comparison-empty" role="status">@T(Comparison.Parts.Count == 0 ? EmptyComparisonLabel
                 : !Comparison.Partial && !Comparison.Interrupted && !Comparison.Truncated && Comparison.Parts.All(part => part.Before == part.Sent)
                     ? "CompareUnchanged" : Comparison.Truncated ? "CompareRetainedMessages" : "CompareNoFields")</p>
         }
@@ -168,6 +171,7 @@
     private long? lengthChange;
     private ElementReference comparisonBody;
     private readonly string tabId = $"model-comparison-{Guid.NewGuid():N}";
+    private string EmptyComparisonLabel => Comparison.Partial ? "CompareEmptyUnavailable" : "CompareEmpty";
     private string PanelId => $"{tabId}-panel";
     private const string ChangedFieldsView = "changes";
     private const string AllMessagesView = "messages";

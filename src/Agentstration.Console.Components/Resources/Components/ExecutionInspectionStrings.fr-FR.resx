@@ -103,6 +103,7 @@
   <data name="CompareInterrupted" xml:space="preserve"><value>Cet appel au modèle a été interrompu. Seules les entrées enregistrées sont disponibles.</value></data>
   <data name="ComparePartial" xml:space="preserve"><value>Comparaison partielle. Certains contenus sont exclus, protégés ou indisponibles.</value></data>
   <data name="CompareEmpty" xml:space="preserve"><value>Aucun contenu comparable n’a été conservé.</value></data>
+  <data name="CompareEmptyUnavailable" xml:space="preserve"><value>Aucun contenu comparable n’est disponible.</value></data>
   <data name="CompareUnchanged" xml:space="preserve"><value>Les entrées comparées sont identiques.</value></data>
   <data name="CompareMessage" xml:space="preserve"><value>Message {0} · partie {1}</value></data>
   <data name="CompareTool" xml:space="preserve"><value>Résultat de l’outil</value></data>
@@ -134,6 +135,7 @@
   <data name="ReferenceOriginal" xml:space="preserve"><value>Valeur d’origine</value></data>
   <data name="ReferenceSent" xml:space="preserve"><value>Référence envoyée</value></data>
   <data name="RetainedReplacementCount" xml:space="preserve"><value>Remplacements conservés · {0:N0}</value></data>
+  <data name="AvailableReplacementCount" xml:space="preserve"><value>Remplacements disponibles · {0:N0}</value></data>
   <data name="CompareCaptureTruncated" xml:space="preserve"><value>Capture tronquée</value></data>
   <data name="CompareCaptureLimits" xml:space="preserve"><value>Limites de la capture</value></data>
   <data name="CompareObservationLengthLimit" xml:space="preserve"><value>Plafond de collecte avant comparaison · {0:N0} unités UTF-16 pour les entrées et le détail des remplacements</value></data>

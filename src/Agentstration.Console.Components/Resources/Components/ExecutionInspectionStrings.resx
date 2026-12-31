@@ -103,6 +103,7 @@
   <data name="CompareInterrupted" xml:space="preserve"><value>This model call was interrupted. Only recorded input is available.</value></data>
   <data name="ComparePartial" xml:space="preserve"><value>Partial comparison. Some content was excluded, protected or unavailable.</value></data>
   <data name="CompareEmpty" xml:space="preserve"><value>No comparable content was retained.</value></data>
+  <data name="CompareEmptyUnavailable" xml:space="preserve"><value>No comparable content is available.</value></data>
   <data name="CompareUnchanged" xml:space="preserve"><value>The compared inputs are identical.</value></data>
   <data name="CompareMessage" xml:space="preserve"><value>Message {0} · part {1}</value></data>
   <data name="CompareTool" xml:space="preserve"><value>Tool result</value></data>
@@ -134,6 +135,7 @@
   <data name="ReferenceOriginal" xml:space="preserve"><value>Original value</value></data>
   <data name="ReferenceSent" xml:space="preserve"><value>Reference sent</value></data>
   <data name="RetainedReplacementCount" xml:space="preserve"><value>Retained replacements · {0:N0}</value></data>
+  <data name="AvailableReplacementCount" xml:space="preserve"><value>Available replacements · {0:N0}</value></data>
   <data name="CompareCaptureTruncated" xml:space="preserve"><value>Capture truncated</value></data>
   <data name="CompareCaptureLimits" xml:space="preserve"><value>Capture limits</value></data>
   <data name="CompareObservationLengthLimit" xml:space="preserve"><value>Collection limit before comparison · {0:N0} UTF-16 units shared by the retained inputs and replacement details</value></data>

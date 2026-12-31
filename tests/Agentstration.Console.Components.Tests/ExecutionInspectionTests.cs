@@ -622,6 +622,24 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "No comparable content is available.")]
+    [DataRow("fr-FR", "Aucun contenu comparable n’est disponible.")]
+    public void PartialComparisonWithNoAvailablePartsDoesNotReportZeroReplacements(string cultureName, string unavailable)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var comparison = new ModelInputComparison(Guid.NewGuid(), null, true, "v1", true, false, false, []);
+        var rendered = context.Render<ModelComparisonDetail>(parameters => parameters.Add(value => value.Comparison, comparison));
+
+        Assert.IsEmpty(rendered.FindAll(".comparison-count"));
+        Assert.AreEqual(unavailable, rendered.Find(".comparison-empty").TextContent.Trim());
+        rendered.FindAll("[role=tab]")[1].Click();
+        Assert.AreEqual(unavailable, rendered.Find(".comparison-empty").TextContent.Trim());
+    }
+
+    [TestMethod]
     public void LongFieldKeepsItsValuesAndPagesReferencesAndFullPartChanges()
     {
         using var culture = new TestCultureScope("fr-FR");
