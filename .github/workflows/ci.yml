@@ -38,12 +38,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          path: .ci-conflict-probe
           sparse-checkout: scripts/ci/branch_conflict.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Confirm a merge conflict for the pushed commit
         if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !github.event.deleted
         id: confirm
+        working-directory: .ci-conflict-probe
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/branch_conflict.py
