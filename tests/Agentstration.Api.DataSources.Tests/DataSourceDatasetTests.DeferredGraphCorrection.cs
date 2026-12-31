@@ -223,7 +223,8 @@ public sealed partial class DataSourceDatasetTests
             var arguments = Knowledge ? new Dictionary<string, object?> { ["query"] = new { }, ["pageSize"] = 10 }
                 : new Dictionary<string, object?> { ["message"] = value };
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent(value, toolName!, arguments)])) { FinishReason = ChatFinishReason.ToolCalls });
+                [new FunctionCallContent(value, toolName!, arguments)]))
+            { FinishReason = ChatFinishReason.ToolCalls });
         }
 
         private Task<ChatResponse> Valid() => Final(JsonSerializer.Serialize(new { message = Summary }));
