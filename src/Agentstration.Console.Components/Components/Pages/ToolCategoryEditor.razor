@@ -43,7 +43,13 @@ else
         <DefinitionContent Context="path"><ResourceDefinitionForm @key="model" @ref="definitionForm" EditContext="formContext" FieldLabels="FieldLabels" Id="category-resource-form" FormName="tool-category-editor"
             Sections="presentations" SectionState="sectionState" SectionContent="DefinitionSection" SectionRequested="ShowSection" OnValidSubmit="SaveAsync"
             InvalidInputChanged="value => invalidInput = value" Busy="busy" ReadOnly="@(!CanManage)" data-interactive="@(interactive ? "true" : "false")" /></DefinitionContent>
-        <Actions>@if (CanManage) { <button class="button-danger" type="button" disabled="@(busy || refreshing)" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
+        <Actions>
+            @if (BootstrapDeleteHref is { } href)
+            {
+                <a class="button-secondary" href="@href" data-testid="category-bootstrap-delete">@T("PlanBootstrapDeletion")</a>
+            }
+            @if (CanManage) { <button class="button-danger" type="button" disabled="@(busy || refreshing)" @onclick="() => confirmDelete = true">@T("Delete")</button> }
+        </Actions>
         <DraftActions><button type="button" class="button-secondary" disabled="@(busy || refreshing)" @onclick="Discard">@Shared["Discard"]</button>@if (!sectionState.Is("yaml")) { <button type="submit" form="category-resource-form" class="button-primary" disabled="@(busy || refreshing)" data-testid="category-save">@(busy ? T("Saving") : T("Save"))</button> }</DraftActions>
     </ConsoleResourceDetailsTemplate>
 }
@@ -143,6 +149,7 @@ else
     private string? etag, message, loadedKey;
     private string search = "", baseline = "";
     private bool busy, refreshing, failed, confirmDelete, interactive, loading = true, invalidInput;
+    private bool canApproveBootstrap;
     private long loadVersion;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private EditContext formContext = null!;
@@ -153,6 +160,18 @@ else
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/tools/categories", Services);
     private string? NavigationScope => ResourceOwnershipContext.TryGetCurrent(Services)?.Value ?? (Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState)?.Current?.SelectedScopeRef;
     private bool CanManage => IsNew || category is not null && category.ScopeRef is not null && !category.Governance.IsManaged && ResourceOwnershipContext.CanManage(category.ScopeRef, Services);
+    private string? BootstrapDeleteHref => canApproveBootstrap && CanManage && !busy && !refreshing && !HasDraft
+        && category is { ScopeRef: { Kind: ResourceScopeKind.Workspace } owner, Governance.Origin.Kind: ResourceOriginKind.User } exact
+        && exact.Uid != Guid.Empty
+        ? Navigation.GetUriWithQueryParameters("/settings/bootstrap", new Dictionary<string, object?>
+        {
+            ["maintenance"] = "delete",
+            ["maintenanceScope"] = owner.Value,
+            ["maintenanceUid"] = exact.Uid.ToString("D"),
+            ["maintenanceNamespace"] = exact.Namespace.Value,
+            ["maintenanceName"] = exact.Name
+        })
+        : null;
     private string Fingerprint => JsonSerializer.Serialize(new { model.Name, model.DisplayName, model.Description, model.Namespace, model.ScopeRef, SelectionKeys = model.SelectedKeys.Order(StringComparer.Ordinal).ToArray() });
     private bool HasDraft => !loading && baseline.Length > 0 && (Fingerprint != baseline || invalidInput);
     private string SavedYaml => category is null ? string.Empty : ResourceManifestSerializer.ToYaml(category);
@@ -212,7 +231,7 @@ else
     private void Clear()
     {
         category = null; newerSnapshot = null; etag = null; model = new(); baseline = string.Empty; tools = []; providers = []; savedMembers = missingMembers = [];
-        busy = refreshing = failed = confirmDelete = invalidInput = false; NewContext();
+        busy = refreshing = failed = confirmDelete = invalidInput = canApproveBootstrap = false; NewContext();
     }
     private async Task LoadAsync()
     {
@@ -241,12 +260,28 @@ else
             await Task.WhenAll(categoryTask, membersTask); if (version != loadVersion) return;
             var snapshot = categoryTask.Result; var known = membersTask.Result;
             if (snapshot.Value.Namespace != ns || snapshot.Value.Name != Name || snapshot.Value.ScopeRef is null || requestedOwner is { } owner && snapshot.Value.ScopeRef != owner) throw new InvalidOperationException(T("ScopeMismatch"));
+            var bootstrapAuthority = await ReadBootstrapAuthorityAsync(snapshot.Value);
+            if (version != loadVersion) return;
+            canApproveBootstrap = bootstrapAuthority;
             Apply(new(snapshot.Value, snapshot.ETag, known, catalog, discoveredProviders));
             loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (version == loadVersion) { Clear(); if (IsNew) { failed = true; message = exception.Message; } loadState = Failure(exception); } }
         finally { if (version == loadVersion) loading = false; }
+    }
+
+    private async Task<bool> ReadBootstrapAuthorityAsync(ToolCategoryResource resource)
+    {
+        if (resource is not { ScopeRef.Kind: ResourceScopeKind.Workspace, Governance.Origin.Kind: ResourceOriginKind.User, Governance.IsManaged: false }
+            || Services.GetService(typeof(IIdentityAdministrationApiClient)) is not IIdentityAdministrationApiClient identity)
+            return false;
+
+        try { return (await identity.GetCapabilitiesAsync(cancellation.Token)).IsPlatformAdministrator; }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException or JsonException)
+        {
+            return false;
+        }
     }
     private sealed record ToolCategorySnapshot(ToolCategoryResource Resource, string ETag, IReadOnlyList<ToolCategoryMember> Members, IReadOnlyList<ToolResource> Tools, IReadOnlyList<ToolProviderResource> Providers);
     private void Apply(ToolCategorySnapshot snapshot)
