@@ -138,6 +138,73 @@ public sealed class BootstrapDeclarativePlanPreviewTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Delete permanently", "permanently deletes", "Tools in the category are preserved.")]
+    [DataRow("fr-FR", "Supprimer définitivement", "supprime définitivement", "Les outils de la catégorie sont conservés.")]
+    public void RendersExactDeletionAndItsObservedImpact(string culture, string label, string effect, string impactBasis)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var workspace = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var target = new ResourceLifecycleTarget(Guid.NewGuid(), new(workspace, ResourceNamespace.Default, "ToolCategory", "archive"));
+        var revision = previous.Actions[1].ExpectedRevision! with { Uid = target.Uid, Version = null };
+        var action = new BootstrapDeclarativePlanAction("delete-category", BootstrapDeclarativeActionKind.Delete, target.Address.Address,
+            workspace, null, revision, ResourceGovernance.User, [], ["selected"])
+        {
+            Delete = new(target, "tool-category-presentation-only",
+                new("category", "graph-digest", [new(["category", "observed-reference"], "recorded-dependency-review")], false, false, false, []))
+        };
+        var plan = previous with { Actions = [action], Issues = [new("bootstrap_delete_in_use", action.Id)], Profiles = [] };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        Assert.Contains(label, cut.Find(".plan-actions summary").TextContent);
+        var contents = cut.Find(".plan-actions").TextContent;
+        Assert.Contains(effect, contents);
+        Assert.Contains(impactBasis, contents);
+        Assert.Contains(workspace.Value, contents);
+        Assert.Contains(target.Uid.ToString("D"), contents);
+        Assert.Contains("category → observed-reference", cut.Find(".plan-impact-paths li").TextContent);
+        Assert.HasCount(1, cut.FindAll(".plan-issues li[role=alert]"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Incompatible", "Publications retaining the current schema")]
+    [DataRow("fr-FR", "Incompatible", "Publications qui conservent le schéma actuel")]
+    public void RendersSchemaMigrationCompatibilityAndPinnedPublications(string culture, string compatibility, string pinnedLabel)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var owner = ResourceScopeRef.Instance;
+        var publication = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default, "SchemaVersion", "atlas-v1"), "1.0.0");
+        var successor = publication.Address with { Name = "atlas-next-v2" };
+        var consumer = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default, "DataSource", "airport-feed"));
+        var migration = new BootstrapSchemaMigrationPreview(new(publication, consumer), BootstrapSchemaMigrationStatus.Incompatible,
+            successor, "2.0.0", "successor-hash", null, null, null, [new(["atlas-v1", "exact-query-publication"], "historical-publication")]);
+        var action = new BootstrapDeclarativePlanAction("withdraw-atlas", BootstrapDeclarativeActionKind.Unlist, publication.Address.Address,
+            owner, null, null, ResourceGovernance.User, [], ["replacement"])
+        {
+            Unlist = new(publication, "lifecycle-etag", "state-digest", new("atlas-v1", "graph-digest", [], false, false, false, []))
+            { SchemaMigration = migration }
+        };
+        var plan = previous with { Actions = [action], Issues = [], Profiles = [] };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        var contents = cut.Find(".plan-actions").TextContent;
+        Assert.Contains(compatibility, contents);
+        Assert.Contains("1.0.0", contents);
+        Assert.Contains("2.0.0", contents);
+        Assert.Contains("airport-feed", contents);
+        Assert.Contains(consumer.Uid.ToString("D"), contents);
+        Assert.AreEqual(pinnedLabel, cut.Find(".plan-actions h5").TextContent);
+        Assert.Contains("atlas-v1 → exact-query-publication", cut.Find(".plan-impact-paths li").TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Planned successor", "after confirming creation")]
     [DataRow("fr-FR", "Successeur prévu", "après confirmation de la création")]
     public void RendersTheSuccessorAndOrderOfAReplacementPlan(string culture, string label, string reason)

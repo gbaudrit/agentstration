@@ -21,7 +21,10 @@ public partial class BootstrapDeclarativePlanPreview
 
     private bool UsesRemoteProvider => Plan.Profiles.Any(profile => profile.Aep is not null || profile.ProvisionalAep is not null)
         || Plan.Actions.Any(action => action.Kind is BootstrapDeclarativeActionKind.Discover or BootstrapDeclarativeActionKind.Enroll
-            || action.StoreToolActivation is not null || (action.Manifest?.Catalog ?? action.UnboundPublication?.Pin)?.Aep is not null);
+            || action.StoreToolActivation is not null || CataloguePin(action)?.Aep is not null);
+
+    private static BootstrapCatalogUnitPin? CataloguePin(BootstrapDeclarativePlanAction action) =>
+        action.Manifest?.Catalog ?? action.UnboundPublication?.Pin ?? action.Unlist?.AepPredecessor;
 
     private IEnumerable<PlanFact> ProfileEvidence(BootstrapProfileRevisionEvidence profile)
     {
@@ -64,7 +67,7 @@ public partial class BootstrapDeclarativePlanPreview
         else if (Plan.Target.PlannedWorkspace is { } workspace)
             yield return Fact("Target", T("PlanSymbolicAction", workspace.Name), false);
 
-        var catalog = action.Manifest?.Catalog ?? action.UnboundPublication?.Pin;
+        var catalog = CataloguePin(action);
         var source = action.Manifest?.Source ?? action.UnboundPublication?.Source;
         var pack = action.ExpectedPack ?? action.UnboundPublication?.Pack;
         var governance = action.ExpectedGovernance;
@@ -176,6 +179,20 @@ public partial class BootstrapDeclarativePlanPreview
         if (action.Unlist?.SuccessorActionId is { } successorId
             && Plan.Actions.FirstOrDefault(candidate => candidate.Id == successorId)?.Manifest is { Target: var successor })
             yield return Fact("PlanReplacementSuccessor", successor.ToString());
+        if (action.Delete is { ImpactBasis: "tool-category-presentation-only" })
+            yield return Fact("PlanDeleteImpactBasis", T("PlanDeleteToolCategoryImpact"), false);
+    }
+
+    private IEnumerable<PlanFact> SchemaMigrationFacts(BootstrapSchemaMigrationPreview migration)
+    {
+        var previous = migration.Selection.PreviousPublication;
+        var consumer = migration.Selection.Consumer;
+        yield return Fact("PlanSchemaCompatibility", T($"PlanSchemaCompatibility.{migration.Status}"), false);
+        yield return Fact("PlanPreviousSchemaPublication", $"{previous.Address} · {previous.Version}");
+        yield return Fact("PlanSuccessorSchemaPublication", $"{migration.SuccessorPublication} · {migration.SuccessorVersion}");
+        yield return Fact("PlanSchemaConsumer", $"{consumer.Address} · {consumer.Uid:D}");
+        if (migration.Selection.ApplyRebind)
+            yield return Fact("PlanSchemaMigrationAction", T("PlanSchemaRebindRequested"), false);
     }
 
     private static bool HasPackVariantChange(BootstrapApprovedPackDeployment deployment) =>

@@ -102,21 +102,23 @@
                             @if (action.Deferred) { <StatusBadge Text="@T("PlanDeferredCheck")" Status="UiStatus.Warning" /> }
                         </summary>
                         @Facts(ActionFacts(action))
-                        @if (action.Unlist is { } unlist)
+                        @if ((action.Unlist?.Impact ?? action.Delete?.ObservedGraph) is { } impact)
                         {
                             <h4>@T("PlanUnlistImpact")</h4>
-                            <p>@T("PlanUnlistEffect")</p>
-                            @if (!unlist.Impact.GloballyComplete) { <p>@T("PlanUnlistPartialImpact")</p> }
-                            @if (unlist.Impact.Truncated) { <p>@T("PlanUnlistTruncatedImpact")</p> }
-                            @if (unlist.Impact.HasCycles) { <p>@T("PlanUnlistCyclicImpact")</p> }
-                            @if (unlist.Impact.Paths.Count > 0)
+                            <p>@T(action.Delete is not null ? "PlanDeleteEffect" : "PlanUnlistEffect")</p>
+                            @if (!impact.GloballyComplete) { <p>@T("PlanUnlistPartialImpact")</p> }
+                            @if (impact.Truncated) { <p>@T("PlanUnlistTruncatedImpact")</p> }
+                            @if (impact.HasCycles) { <p>@T("PlanUnlistCyclicImpact")</p> }
+                            @ImpactPaths(impact.Paths)
+                        }
+                        @if (action.Unlist?.SchemaMigration is { } migration)
+                        {
+                            <h4>@T("PlanSchemaMigration")</h4>
+                            @Facts(SchemaMigrationFacts(migration))
+                            @if (migration.PinnedPublications.Count > 0)
                             {
-                                <ul class="plan-impact-paths">
-                                    @foreach (var path in unlist.Impact.Paths)
-                                    {
-                                        <li><span>@ImpactAssessment(path.Assessment)</span> <code>@string.Join(" → ", path.Nodes)</code></li>
-                                    }
-                                </ul>
+                                <h5>@T("PlanPinnedSchemaPublications")</h5>
+                                @ImpactPaths(migration.PinnedPublications)
                             }
                         }
                         @if (action.Deferred) { <p>@T("PlanDeferredExplanation")</p> }
@@ -151,6 +153,18 @@
 </section>
 
 @code {
+    private RenderFragment ImpactPaths(IReadOnlyList<BootstrapUnlistImpactPath> paths) => @<text>
+        @if (paths.Count > 0)
+        {
+            <ul class="plan-impact-paths">
+                @foreach (var path in paths)
+                {
+                    <li><span>@ImpactAssessment(path.Assessment)</span> <code>@string.Join(" → ", path.Nodes)</code></li>
+                }
+            </ul>
+        }
+    </text>;
+
     private RenderFragment Facts(IEnumerable<PlanFact> facts) => @<dl class="plan-facts">
         @foreach (var fact in facts)
         {

@@ -221,11 +221,25 @@
   <data name="PlanAction.Unlist"><value>Retirer de la découverte</value></data>
   <data name="PlanAction.Delete"><value>Supprimer définitivement</value></data>
   <data name="PlanUnlistEffect"><value>Les références autorisées existantes continuent d’utiliser la ressource exacte.</value></data>
+  <data name="PlanDeleteEffect"><value>L’approbation supprime définitivement cette ressource exacte.</value></data>
+  <data name="PlanDeleteImpactBasis"><value>Périmètre de la suppression</value></data>
+  <data name="PlanDeleteToolCategoryImpact"><value>La catégorie est retirée du catalogue. Les outils de la catégorie sont conservés.</value></data>
   <data name="PlanUnlistImpact"><value>Chemins de dépendance observés</value></data>
   <data name="PlanUnlistPartialImpact"><value>Le graphe couvre les relations visibles par le compte actuel et les types de ressources pris en charge.</value></data>
   <data name="PlanUnlistTruncatedImpact"><value>Le graphe a atteint sa limite de recherche. D’autres chemins peuvent exister.</value></data>
   <data name="PlanUnlistCyclicImpact"><value>Le graphe contient un cycle.</value></data>
   <data name="PlanReplacementSuccessor"><value>Successeur prévu</value></data>
+  <data name="PlanSchemaMigration"><value>Migration du schéma de sortie de la source de données</value></data>
+  <data name="PlanSchemaCompatibility"><value>Compatibilité</value></data>
+  <data name="PlanSchemaCompatibility.Unverified"><value>Non vérifiée</value></data>
+  <data name="PlanSchemaCompatibility.Compatible"><value>Compatible</value></data>
+  <data name="PlanSchemaCompatibility.Incompatible"><value>Incompatible</value></data>
+  <data name="PlanPreviousSchemaPublication"><value>Publication actuelle du schéma</value></data>
+  <data name="PlanSuccessorSchemaPublication"><value>Publication proposée du schéma</value></data>
+  <data name="PlanSchemaConsumer"><value>Source de données à rattacher</value></data>
+  <data name="PlanSchemaMigrationAction"><value>Action demandée</value></data>
+  <data name="PlanSchemaRebindRequested"><value>Rattacher la sortie de la source de données au schéma proposé</value></data>
+  <data name="PlanPinnedSchemaPublications"><value>Publications qui conservent le schéma actuel</value></data>
   <data name="PlanImpactAssessment.recorded-dependency-review"><value>Dépendance enregistrée</value></data>
   <data name="PlanImpactAssessment.historical-publication"><value>Publication historique</value></data>
   <data name="PlanImpactAssessment.dynamic-selection-review"><value>Sélection dynamique à vérifier</value></data>
@@ -259,6 +273,8 @@
   <data name="PlanRegistration"><value>Révision de l’enregistrement</value></data>
   <data name="PlanEnrollment"><value>Révision de l’inscription</value></data>
   <data name="PlanSourceVersion"><value>Révision Source exacte</value></data>
+  <data name="PlanIssue.bootstrap_delete_in_use"><value>Une dépendance enregistrée bloque la suppression.</value></data>
+  <data name="PlanIssue.bootstrap_delete_impact_unknown"><value>Le graphe de dépendances n’a pas permis d’établir l’impact de la suppression.</value></data>
   <data name="PlanIssue.Unrecognized"><value>Examinez le diagnostic de planification {0}.</value></data>
   <data name="PlanPreviewUnavailable"><value>L’aperçu exact du plan est indisponible. Demandez un nouvel aperçu.</value></data>
   <data name="PackCatalogue" xml:space="preserve"><value>Retour aux profils du Pack</value></data>
