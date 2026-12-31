@@ -224,7 +224,8 @@ public sealed class ToolGovernanceAuditReader(
         {
             var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
             var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
-            if (stored is null || !await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken))
+            if (stored is null || stored.Value.Scope.AccessScopeRef != scope.AccessScopeRef
+                || !await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken))
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         else

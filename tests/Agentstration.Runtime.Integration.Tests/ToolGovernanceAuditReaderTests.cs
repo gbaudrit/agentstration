@@ -160,6 +160,42 @@ public sealed class ToolGovernanceAuditReaderTests
         });
     }
 
+    [TestMethod]
+    public async Task FlowModelPromptReadRequiresTheRecordedLogicalScope()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var template = FlowRun();
+            var flow = (await flowRuns.CreateRunAsync(template with
+            {
+                Scope = template.Scope with { LogicalScopeRef = ResourceScopeRef.Tenant(Tenant) }
+            }, default)).Value;
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var callId = Guid.NewGuid();
+            const string text = "fixture prompt";
+            await captures.StoreModelPromptAsync(ToolExecutionOwnerKind.FlowRun, flow.ExecutionScopeRef, flow.Id,
+                callId, new(text, text.Length), DateTimeOffset.UnixEpoch, default);
+            var context = CurrentContext();
+            var actor = new RequestContext(Principal, Tenant, Workspace.Value);
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ToolExecutionOwnerKind.FlowRun,
+                ScopeRef = flow.ExecutionScopeRef,
+                RunId = flow.Id
+            };
+
+            using (context.PushTenantAdministration(actor))
+            {
+                var capture = await reader.GetModelPromptAsync(query, callId);
+                Assert.IsNotNull(capture);
+                Assert.AreEqual(text, capture.Content);
+            }
+            using (context.Push(actor))
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetModelPromptAsync(query, callId));
+        });
+    }
+
     private sealed class GraphToolFixture(FlowToolReference tool, ResourceScopeRef scope) : IFlowToolExecutor, IFlowToolSetResolver
     {
         public FlowToolExecutionRequest? Request { get; private set; }
