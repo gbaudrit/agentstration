@@ -231,7 +231,7 @@ jobs:
           - lane: Integration-B
             solution: CoverageB
             minimum-tests: 904
-            parallel-modules: 2
+            parallel-modules: 3
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
