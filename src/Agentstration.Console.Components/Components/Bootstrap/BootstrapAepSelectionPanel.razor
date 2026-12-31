@@ -1,0 +1,82 @@
+@implements IDisposable
+@using Agentstration.Web.Components.Pages
+@inject IBootstrapProfilesApiClient Client
+@inject IExtensionsClient Extensions
+@inject NavigationManager Navigation
+@inject BootstrapAepSelectionHandoff Handoff
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExtensionStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> BootstrapLabels
+
+<section class="panel resource-section" data-testid="aep-declarative-selection">
+    <h3>@T("Title")</h3>
+    @if (error is { } problem) { <p class="form-alert form-alert-danger" role="alert">@T(problem)</p> }
+    @if (loading) { <p role="status">@T("Reading")</p> }
+    @if (targets.Count > 1 && StageId is null)
+    {
+        <FormField Label="@T("Target")"><ChildContent>
+            <ClearableSelect TValue="string" Value="@(target?.Scope.Value ?? string.Empty)" ValueChanged="SelectTargetAsync"
+                disabled="@loading" data-testid="aep-declaration-target">
+                @foreach (var choice in targets) { <option value="@choice.Scope.Value">@choice.Label</option> }
+            </ClearableSelect>
+        </ChildContent></FormField>
+    }
+    @if (catalogue is null && !loading && target is not null)
+    {
+        <button type="button" class="button-secondary" @onclick="LoadCatalogueAsync">@T("Retry")</button>
+    }
+    @if (catalogue is { } available && target is { } current)
+    {
+        <FormSection Title="@T("Profiles")"><ChildContent>
+            @if (available.Profiles.Count == 0) { <p>@T("NoProfiles")</p> }
+            @foreach (var profile in available.Profiles)
+            {
+                var name = ProfileName(profile);
+                <div @key="profile">
+                    <label class="aep-profile-option">
+                        <FormCheckbox Value="@profileRoots.Contains(profile)" ValueChanged="value => SetProfileAsync(profile, value)"
+                            disabled="@(!profileRoots.Contains(profile) && profileRoots.Count >= 16)" data-aep-profile="@name" />
+                        <span><strong>@(profiles.GetValueOrDefault(profile)?.DisplayName ?? name)</strong>
+                            <small>@ProfileOrigin(profile)</small></span>
+                    </label>
+                    @if (profileReads.ContainsKey(profile)) { <small role="status">@T("ReadingProfile")</small> }
+                    @if (profiles.GetValueOrDefault(profile)?.Description is { Length: > 0 } description) { <p>@description</p> }
+                </div>
+            }
+        </ChildContent></FormSection>
+        @if (peers.Count > 0)
+        {
+            <FormSection Title="@T("OtherOrigin")"><ChildContent>
+                <FormField Label="@T("DependencyCatalogue")"><ChildContent>
+                    <ClearableSelect TValue="string" Value="@(peerId?.ToString("D") ?? string.Empty)" ValueChanged="SelectPeerAsync"
+                        data-testid="aep-dependency-catalogue">
+                        <option value="">@T("NoOtherOrigin")</option>
+                        @foreach (var peer in peers) { <option value="@peer.EnrollmentInstanceId!.Value.ToString("D")">@peer.DisplayName (@peer.ExtensionId)</option> }
+                    </ClearableSelect>
+                </ChildContent></FormField>
+            </ChildContent></FormSection>
+        }
+        <BootstrapSourceDependencyChoice @key="current" Target="@current.Scope" TenantId="@current.Target?.TenantId"
+            CandidatesChanged="SetSourceCandidates" LoadingChanged="SetSourceLoading" />
+        @if (selection is { } draft)
+        {
+            <BootstrapResourceSelector Selection="@draft" Target="@current.Scope" Catalogue="@available.Units"
+                RootsChanged="RecordRoots" Review="Review" />
+        }
+        @if (history.Count > 0)
+        {
+            <h4>@T("Applications")</h4>
+            <ul>
+                @foreach (var application in history)
+                {
+                    <li><a href="@ScopedBootstrapApplicationDetails.Path(application.Id, application.Scope, "/settings/bootstrap/applied")">@application.StartedAt.ToLocalTime().ToString("g")</a>
+                        · @BootstrapLabels[$"ApplicationStatus.{application.Status}"]</li>
+                }
+            </ul>
+        }
+        @if (ExactStage is { } stage)
+        {
+            <FormActions><button type="button" class="button-secondary" disabled="@loading" data-testid="aep-discard-stage"
+                @onclick="() => CancelStageAsync(stage)">@T("DiscardStage")</button></FormActions>
+        }
+    }
+</section>

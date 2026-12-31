@@ -29,7 +29,8 @@ public sealed class BootstrapStartupCoordinator(
     BootstrapStartupState startup,
     ILogger<BootstrapStartupCoordinator> logger,
     AdditionalSettingsSnapshot? additionalSettings = null,
-    BootstrapVersionHistory? versionHistory = null)
+    BootstrapVersionHistory? versionHistory = null,
+    BootstrapProfileManagementService? applicationsService = null)
 {
     private sealed record InitialApplication(
         IReadOnlyList<string> Profiles, string TargetLevel, IReadOnlyList<LoadedBootstrapProfile> Snapshot,
@@ -69,7 +70,7 @@ public sealed class BootstrapStartupCoordinator(
             if (block.ExtensionDependencyTimeout < TimeSpan.FromSeconds(1)
                 || block.ExtensionDependencyTimeout > TimeSpan.FromMinutes(30))
                 throw new DeclarativeBootstrapException("Bootstrap ExtensionDependencyTimeout must be between one second and thirty minutes.");
-            if (block.InitialApplications.Count + block.ProfileReferences.Count > 16)
+            if (block.InitialApplications.Count + block.ProfileReferences.Count + block.AepDependencyPlans.Count > 16)
                 throw new DeclarativeBootstrapException("Bootstrap supports at most sixteen additional initial applications per source.");
             if (block.InitialProfiles.Count > 0)
                 await PreparePendingAsync(applications, Paths(block, block.InitialProfiles), "/instance", [], cancellationToken);
@@ -105,12 +106,16 @@ public sealed class BootstrapStartupCoordinator(
             foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
                 await ApplyPhaseAsync(application, new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Policies, correlation, cancellationToken);
             await automaticEnrollment.ActivateAsync(cancellationToken);
-            if (applications.Count == 0)
+            if (applications.Count == 0 && blocks.All(block => block.AepDependencyPlans.Count == 0))
             {
                 startup.MoveTo("finalization");
                 return;
             }
             startup.EnableAdministration();
+            foreach (var block in blocks)
+                foreach (var policyPlan in block.AepDependencyPlans)
+                    await (applicationsService ?? throw new DeclarativeBootstrapException("bootstrap_policy_service_unavailable"))
+                        .RunAutomaticAepPlanAsync(policyPlan, block.ExtensionDependencyTimeout, cancellationToken);
 
             var targets = new List<(BootstrapProfileSelection Selection, ScopedResourceAddress Completion)>();
             foreach (var application in applications)

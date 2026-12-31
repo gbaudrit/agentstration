@@ -454,8 +454,17 @@ internal sealed class SourceEndpoints : IManagementEndpoint
 
     private static Task<IResult> BrowseLocalManifestCatalogAsync(
         IResourceManifestCatalog catalog,
+        IInstallationIdentity installation,
+        HttpContext context,
         CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.BrowseAsync(cancellationToken)));
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var index = await catalog.BrowseAsync(cancellationToken);
+            var origin = await installation.ReadAsync(cancellationToken);
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Agentstration-Installation-Uid"] = origin.Value.ToString("D");
+            return Results.Ok(index);
+        });
 
     private static Task<IResult> ReadLocalManifestAsync(
         string kind,

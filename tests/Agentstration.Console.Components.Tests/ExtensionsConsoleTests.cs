@@ -226,7 +226,7 @@ public sealed partial class ExtensionsConsoleTests
             var card = rendered.Find("[data-testid='enrollment-card']");
             _ = card.QuerySelector(".enrollment-details-heading .status-badge") ?? throw new AssertFailedException("The enrollment status stack is missing.");
             _ = card.QuerySelector(".enrollment-action-layout") ?? throw new AssertFailedException("The enrollment action layout is missing.");
-            Assert.AreEqual("Enrôler l’extension", card.QuerySelector("button.button-primary")?.TextContent.Trim());
+            Assert.AreEqual("Enrôler uniquement", card.QuerySelector("button.button-primary")?.TextContent.Trim());
             Assert.IsNull(card.QuerySelector(".enrollment-actions details"), "Enrollment commands must be directly available.");
             StringAssert.Contains(rendered.Find(".collection-identity-versions")!.TextContent, "1.0.0");
             Assert.AreEqual("/extensions/llama-cpp-local?namespace=default&scopeRef=%2Finstance&context=%2Finstance", rendered.Find("a.resource-name-link")?.GetAttribute("href"));
@@ -241,6 +241,7 @@ public sealed partial class ExtensionsConsoleTests
             StringAssert.Contains(rendered.Markup, "Disponible");
             Assert.IsFalse(rendered.Markup.Contains("123456789", StringComparison.Ordinal));
             Assert.IsGreaterThanOrEqualTo(3, client.EnrollmentCalls);
+            Assert.AreEqual(1, client.EnrollmentOnlyCalls);
         }, TimeSpan.FromSeconds(5));
         await rendered.InvokeAsync(() =>
         {
@@ -1104,11 +1105,14 @@ public sealed partial class ExtensionsConsoleTests
     private sealed class FakeExtensionsClient(bool configured, AepEnrollmentSettingsSnapshot? settings = null, bool completesPairing = false, bool source = false, bool availableEnrollment = false) : IExtensionsClient
     {
         private readonly Guid enrollmentId = Guid.NewGuid();
+        private readonly Guid enrollmentWorkspace = Guid.NewGuid();
+        private readonly Guid enrollmentTenant = Guid.NewGuid();
         private bool codeRotated;
         private bool unenrolled;
         private int postRotateReads;
         public int EnrollmentCalls { get; private set; }
         public int RotateCalls { get; private set; }
+        public int EnrollmentOnlyCalls { get; private set; }
         public int ExtensionCalls { get; private set; }
         public int UnenrollmentCalls { get; private set; }
         public (bool PairingCodeEnabled, bool SharedKeyFileEnabled, string? ETag)? UpdatedSettings { get; private set; }
@@ -1196,6 +1200,14 @@ public sealed partial class ExtensionsConsoleTests
             return Task.FromResult(new AepPairingCodeResult(enrollmentId, "123456789", DateTimeOffset.UtcNow.AddMinutes(1)));
         }
 
+        public Task AssignEnrollmentOnlyAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(enrollmentId, requestId);
+            Assert.AreEqual(ResourceScopeRef.Workspace(enrollmentWorkspace), scopeRef);
+            EnrollmentOnlyCalls++;
+            return Task.CompletedTask;
+        }
+
         public Task UnenrollExtensionAsync(Guid requestId, CancellationToken cancellationToken)
         {
             UnenrollmentCalls++;
@@ -1212,14 +1224,15 @@ public sealed partial class ExtensionsConsoleTests
             Definition = new AepEnrollmentRequestProperties
             {
                 InstanceId = enrollmentId,
-                TargetScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()),
-                TargetTenantId = Guid.NewGuid(),
+                TargetScopeRef = ResourceScopeRef.Workspace(enrollmentWorkspace),
+                TargetTenantId = enrollmentTenant,
                 ExtensionId = "Agentstration.Extensions.Test",
                 ExtensionName = "Test extension",
                 ExtensionVersion = "1.0.0",
                 Endpoint = new Uri("http://localhost:5260/"),
                 PairingUri = new Uri("http://localhost:5260/aep/enrollment/pair"),
                 State = state,
+                ProvisioningState = AepEnrollmentProvisioningState.NotRequested,
                 AnnouncedAt = DateTimeOffset.UtcNow,
                 CodeExpiresAt = state == AepEnrollmentState.CodeIssued ? DateTimeOffset.UtcNow.AddMinutes(1) : null
             }

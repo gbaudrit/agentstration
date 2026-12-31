@@ -50,6 +50,8 @@ public partial class ExtensionDetails
     private bool HasDefinitionDraft => SavedResource is not null && baseline is not null && (Fingerprint != baseline || invalidInput);
     private string Fingerprint => JsonSerializer.Serialize(form);
     private bool CanAdminister => contextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
+    private bool CanProvisionExtension => CanAdminister && registration is { Value.ScopeRef: not null }
+        && item is { EnrollmentStatus: AepEnrollmentState.Available, EnrollmentInstanceId: not null };
     private bool CanEditRegistration => RegistrationName is not null && CanAdminister && registration is { Value.ScopeRef: not null }
         && registration.Value.Definition.Source == ExtensionRegistrationSource.Manual && !registration.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
@@ -86,7 +88,9 @@ public partial class ExtensionDetails
     private IReadOnlyList<ResourceNavigationItem> AdditionalSections =>
     [
         new("installation", T("Installation.Title"), "adjustments"), new("enrollment", T("DetailTab.Enrollment"), "key"), new("contributions", T("DetailTab.Contributions"), "puzzle"),
-        new("resources", T("DetailTab.Resources"), "stack"), new("options", T("DetailTab.Options"), "adjustments"), new("usages", T("DetailTab.Usages"), "list")
+        new("resources", T("DetailTab.Resources"), "stack"),
+        .. (CanProvisionExtension ? new ResourceNavigationItem[] { new("provisioning", T("Provisioning.Title"), "stack") } : []),
+        new("options", T("DetailTab.Options"), "adjustments"), new("usages", T("DetailTab.Usages"), "list")
     ];
     private IReadOnlyList<ResourceNavigationItem> OperationalSections => [new("overview", Shared["Overview"], "layout-dashboard"), .. AdditionalSections];
     private sealed record ConfigurationEntry(string Label, string Value, string? Href = null);

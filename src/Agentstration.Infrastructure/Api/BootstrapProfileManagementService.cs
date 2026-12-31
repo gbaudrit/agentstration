@@ -3,7 +3,9 @@ using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Extensions.Aep;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
@@ -43,7 +45,11 @@ public sealed partial class BootstrapProfileManagementService(
     Agentstration.Flows.Application.FlowService? planFlows = null,
     Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null,
     IBootstrapExtensionReferenceResolver? planExtensionReferences = null,
-    BootstrapPackApplication? packApplication = null) : IBootstrapProfileApiService
+    BootstrapPackApplication? packApplication = null,
+    AepEnrollmentService? provisionalEnrollments = null,
+    AepDeclarativeCatalogueReader? aepCatalogues = null,
+    ExtensionEnrollmentPolicyService? aepPolicies = null,
+    AepAutomaticEnrollmentService? automaticEnrollment = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

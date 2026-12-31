@@ -267,6 +267,10 @@ else
                     @foreach (var catalog in channel.Catalogs)
                     {
                         <section class="catalog-card"><div><strong>@catalog.DisplayName</strong><small><code>@catalog.Provenance.CatalogKind/@catalog.Provenance.CatalogName</code> · @catalog.Provenance.CatalogPath</small>@if (catalog.Description is not null) { <p>@catalog.Description</p> }</div>
+                            @if (catalog.ManifestIndex is not null)
+                            {
+                                <a class="button-secondary" href="@BootstrapUnitsUrl(catalog.Provenance)">@T("SelectUnitResources")</a>
+                            }
                             @foreach (var entry in catalog.BootstrapEntries)
                             {
                                 <div class="catalog-entry"><span><strong>@entry.Name</strong><small>@F("Locales", string.Join(", ", entry.Variants.Select(value => value.Locale))) · @F("SelectedLocale", entry.ResolvedLocale)@if (entry.ResolvedLocale != catalogLocale) { <em> · @F("FallbackFrom", catalogLocale)</em> }</small><code>@entry.ResolvedPath</code></span><a class="button-primary" href="@BootstrapUrl(channel, catalog, entry)">@T("PreviewAndApply")</a></div>
@@ -532,6 +536,16 @@ else
     private string BootstrapUrl(SourceConsoleChannelView channel, SourceCatalogView catalog, SourceBootstrapEntryView entry)
     {
         var query = new Dictionary<string, string> { ["sourceScope"] = ScopeRefValue!, ["publisher"] = Publisher!, ["source"] = Name!, ["versionUid"] = detail!.SelectedVersion.Uid.ToString("D"), ["channel"] = channel.Definition.Name, ["snapshotUid"] = channel.Status.Refresh!.Definition.CurrentSnapshotUid!.Value.ToString("D"), ["catalog"] = catalog.Provenance.CatalogName, ["entry"] = entry.Name, ["locale"] = entry.ResolvedLocale, ["path"] = entry.ResolvedPath };
+        return "/settings/bootstrap?" + string.Join("&", query.Select(value => $"{Uri.EscapeDataString(value.Key)}={Uri.EscapeDataString(value.Value)}"));
+    }
+    private string BootstrapUnitsUrl(SourceCatalogProvenance provenance)
+    {
+        var query = new Dictionary<string, string>
+        {
+            ["units"] = "true", ["sourceScope"] = ScopeRefValue!, ["publisher"] = Publisher!, ["source"] = Name!,
+            ["versionUid"] = provenance.SourceVersionUid.ToString("D"), ["channel"] = provenance.Channel,
+            ["snapshotUid"] = provenance.SnapshotUid.ToString("D"), ["catalog"] = provenance.CatalogName
+        };
         return "/settings/bootstrap?" + string.Join("&", query.Select(value => $"{Uri.EscapeDataString(value.Key)}={Uri.EscapeDataString(value.Value)}"));
     }
     private string Origin(SourceConsoleListItem value) => value.Source.Configuration.Definition.Origin?.Url ?? T("PastedManifest");

@@ -34,14 +34,18 @@ public sealed class ExtensionEnrollmentPolicyBootstrapHandler(ExtensionEnrollmen
         var definition = Read(resource);
         if (await policies.GetAsync(resource.Metadata.Name, cancellationToken) is not null)
             return BootstrapResourceApplyResult.Skipped;
-        await policies.CreateAsync(new ExtensionEnrollmentPolicyResource
+        var policy = new ExtensionEnrollmentPolicyResource
         {
             ApiVersion = resource.ApiVersion,
             Kind = Kind,
             Metadata = resource.Metadata,
             ScopeRef = ResourceScopeRef.Instance,
             Definition = definition
-        }, cancellationToken);
+        };
+        if (definition.DeclarativeProvisioning is not null && operation.StartupResourceId is not null && operation.StartupProfileDigest is not null)
+            await policies.CreateConfiguredDeclarativeAsync(policy, cancellationToken);
+        else
+            await policies.CreateAsync(policy, cancellationToken);
         return BootstrapResourceApplyResult.Created;
     }
 

@@ -278,4 +278,16 @@
   <data name="InfrastructureRetry"><value>Check models again</value></data>
   <data name="InfrastructureRole.ToolChat"><value>Tool-enabled chat</value></data>
   <data name="InfrastructureRole.JsonClassification"><value>JSON classification</value></data>
+  <data name="SelectUnitResources" xml:space="preserve"><value>Select individual resources</value></data>
+  <data name="LoadingUnitCatalogues" xml:space="preserve"><value>Reading authorized resource catalogs…</value></data>
+  <data name="UnitCataloguesUnavailable" xml:space="preserve"><value>Some resource catalogs are unavailable. Check your access and the exact published snapshot.</value></data>
+  <data name="UnitCompanionProfiles" xml:space="preserve"><value>Optional fixed workspace profiles</value></data>
+  <data name="AepSelectionUnavailable"><value>The extension selection is no longer available. Open the catalogue again to review it.</value></data>
+  <data name="CancelAepEnrollment"><value>Cancel staged enrollment</value></data>
+  <data name="ApproveAepEnrollment"><value>Enroll and apply plan</value></data>
+  <data name="ApproveAepApplication"><value>Apply exact plan</value></data>
+  <data name="ApproveAepEnrollmentText"><value>Enroll {0} and apply this exact plan to {1}.</value></data>
+  <data name="PlanAepStage"><value>Provisional enrollment</value></data>
+  <data name="PlanAepStageExpiry"><value>Staged access expires</value></data>
+  <data name="AepStageCancellationUnavailable"><value>The staged enrollment could not be cancelled. Reopen the extension to check its current state.</value></data>
 </root>

@@ -125,6 +125,20 @@ internal static class BootstrapDeclarativeJournal
     internal static void ValidateReceipt(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction action,
         BootstrapDeclarativeEffectReceipt receipt)
     {
+        if (action.ProvisionalCatalogues is { Count: > 0 } catalogues)
+        {
+            if (action.Kind != BootstrapDeclarativeActionKind.Enroll || receipt.AepEnrollment is not { } enrollment
+                || receipt.Address is not null || receipt.Revision is not null || receipt.CreatedWorkspace is not null
+                || receipt.WorkspaceName is not null || receipt.Derived is not null || receipt.ProviderReceipt is not null
+                || !BootstrapProvisionalAepPlan.MatchesInstallation(catalogues[0].Installation, enrollment.Installation))
+                throw Invalid("bootstrap_execution_aep_receipt_mismatch");
+            var confirmed = new Dictionary<Guid, BootstrapAepInstallationPin>(BootstrapProvisionalAepPlan.ConfirmedInstallations(record))
+            { [catalogues[0].Installation.StageId] = enrollment.Installation };
+            if (enrollment.Plan is { } mapped && !BootstrapProvisionalAepPlan.Equivalent(record.ApprovedPlan, mapped, confirmed))
+                throw Invalid("bootstrap_execution_aep_receipt_mismatch");
+            return;
+        }
+        if (receipt.AepEnrollment is not null) throw Invalid("bootstrap_execution_aep_receipt_mismatch");
         if (action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace)
         {
             var target = record.ApprovedPlan.Target.PlannedWorkspace;

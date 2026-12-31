@@ -11,6 +11,12 @@ public interface IBootstrapProfileApiService
     Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(BootstrapProfileSelection selection,
         Guid actorPrincipalId, CancellationToken cancellationToken);
     Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, Guid actorPrincipalId, CancellationToken cancellationToken);
+    Task<BootstrapAepSelectionCatalogue> BrowseAepCatalogueAsync(BootstrapAepCatalogueBrowseRequest request, Guid actorPrincipalId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<bool> CancelAepCatalogueAsync(BootstrapAepCatalogueCancellation request, Guid actorPrincipalId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<BootstrapProfileSummary> GetAepProfileAsync(BootstrapAepProfilePreviewRequest request, Guid actorPrincipalId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, Guid actorPrincipalId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(

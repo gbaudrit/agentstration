@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Extensions.Aep;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -49,7 +50,8 @@ public sealed class BootstrapCompositionLoader
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
         BootstrapVersionedComposition composition, BootstrapApplicationTarget? target, CancellationToken cancellationToken,
-        bool prepareResources = true, string? variant = null)
+        bool prepareResources = true, string? variant = null,
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null)
     {
         ValidateComposition(composition);
         var targetScope = composition.Scope switch
@@ -61,7 +63,7 @@ public sealed class BootstrapCompositionLoader
                 && owner != Guid.Empty && workspace != Guid.Empty => ResourceScopeRef.Workspace(workspace),
             _ => throw Invalid("The composition requires a concrete target matching its scope.")
         };
-        return await LoadWithScopeAsync(composition, targetScope, prepareResources, prospective: false, variant, cancellationToken);
+        return await LoadWithScopeAsync(composition, targetScope, prepareResources, prospective: false, variant, cancellationToken, findPolicyUnit);
     }
 
     internal Task<LoadedBootstrapSelection> InspectWorkspacePlanAsync(BootstrapVersionedComposition composition,
@@ -73,9 +75,21 @@ public sealed class BootstrapCompositionLoader
         return LoadWithScopeAsync(composition, tenant, prepareResources: false, prospective: true, variant, cancellationToken);
     }
 
+    internal async Task<BootstrapProfileSummary> ReadAepProfileSummaryAsync(BootstrapAepProfilePreviewRequest request, ResourceScopeRef target,
+        CancellationToken cancellationToken)
+    {
+        if (aepReader is null || (request.Enrolled is null) == (request.Provisional is null))
+            throw Invalid("Choose one exact staged or enrolled AEP profile.");
+        if (request.Provisional is { } provisional && BootstrapAepCompositionReader.IsValid(provisional))
+            return (await aepReader.ReadProfileAsync(provisional, target, MaximumExpandedBytes, cancellationToken)).Native.Summary;
+        if (request.Enrolled is { } enrolled && BootstrapAepCompositionReader.IsValid(enrolled))
+            return (await aepReader.ReadProfileAsync(enrolled, target, MaximumExpandedBytes, cancellationToken)).Native.Summary;
+        throw Invalid("The AEP profile does not identify an exact catalogue revision.");
+    }
+
     internal async Task<BootstrapProfileSummary> ReadPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken)
     {
-        if (selection is not { Pack: { } pack, LocalProfile: null, Source: null, Aep: null })
+        if (selection is not { Pack: { } pack, LocalProfile: null, Source: null, Aep: null, ProvisionalAep: null })
             throw Invalid("Choose one exact Pack profile.");
         var target = pack.Build?.Owner ?? pack.Selection?.Source?.Selection?.ScopeRef ?? ResourceScopeRef.Instance;
         var profile = await (loadPack ?? throw Invalid("Pack profile selection is unavailable."))
@@ -95,12 +109,13 @@ public sealed class BootstrapCompositionLoader
     }
 
     private async Task<LoadedBootstrapSelection> LoadWithScopeAsync(BootstrapVersionedComposition composition, ResourceScopeRef targetScope,
-        bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken)
+        bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken,
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null)
     {
         var retained = new List<LoadedBootstrapSelection>();
         try
         {
-            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, prospective, variant, cancellationToken);
+            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, prospective, variant, findPolicyUnit, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -111,6 +126,8 @@ public sealed class BootstrapCompositionLoader
                 throw new DeclarativeBootstrapException($"A composition Source pin failed validation ({sourceError.Code}).", sourceError);
             if (exception is AepProtocolException aepError)
                 throw new DeclarativeBootstrapException($"A composition AEP pin failed validation ({aepError.Code}).", aepError);
+            if (exception is AepEnrollmentException enrollment)
+                throw new DeclarativeBootstrapException(enrollment.Code, enrollment);
             if (exception is BootstrapDependencyException dependency)
                 throw new DeclarativeBootstrapException($"A composition dependency is unavailable ({dependency.Code}).", dependency);
             if (exception is ResourceNotFoundException)
@@ -121,7 +138,8 @@ public sealed class BootstrapCompositionLoader
 
     private async Task<LoadedBootstrapSelection> LoadCoreAsync(
         BootstrapVersionedComposition composition, ResourceScopeRef target,
-        List<LoadedBootstrapSelection> retained, bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken)
+        List<LoadedBootstrapSelection> retained, bool prepareResources, bool prospective, string? variant,
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit, CancellationToken cancellationToken)
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -135,17 +153,22 @@ public sealed class BootstrapCompositionLoader
         foreach (var pin in composition.Profiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (pin is null || !HasSingleOrigin(pin.LocalProfile is not null, pin.Source is not null, pin.Pack is not null, pin.Aep is not null)
+            if (pin is null || !HasSingleOrigin(pin.LocalProfile is not null, pin.Source is not null, pin.Pack is not null,
+                pin.Aep is not null, pin.ProvisionalAep is not null)
                 || string.IsNullOrEmpty(pin.Version) || !ProfileDigest(pin.Digest)
                 || !(pin.Pack is null ? BootstrapProfileCatalog.IsVersion(pin.Version) : SourceSemanticVersion.TryParse(pin.Version, out _)))
                 throw Invalid("Each profile requires one exact Local, Source, Pack or enrolled AEP selection, a version and a content digest.");
             if (pin.Aep is { } aepPin && (!BootstrapAepCompositionReader.IsValid(aepPin) || aepPin.Version != pin.Version))
                 throw Invalid("An AEP profile requires an exact installation, catalogue release, profile version, locale and digest.");
-            if (pin.Aep is not null && !prepareResources && !prospective)
+            if (pin.ProvisionalAep is { } provisionalPin && (!BootstrapAepCompositionReader.IsValid(provisionalPin)
+                || provisionalPin.Version != pin.Version))
+                throw Invalid("A provisional AEP profile requires an exact stage, catalogue release, profile version, locale and digest.");
+            if ((pin.Aep is not null || pin.ProvisionalAep is not null) && !prepareResources && !prospective)
                 throw Invalid("AEP profiles are available through composition preview.");
             LoadedBootstrapProfile profile;
             BootstrapSourceProvenance? origin = null;
             BootstrapAepProfileEvidence? aep = null;
+            BootstrapProvisionalAepProfileEvidence? provisional = null;
             string? aepIndexDigest = null;
             if (pin.Source is { } source)
             {
@@ -160,6 +183,9 @@ public sealed class BootstrapCompositionLoader
             else if (pin.Aep is { } aepProfile)
                 (profile, aep, aepIndexDigest) = await (aepReader ?? throw Invalid("AEP profile selection is unavailable."))
                     .ReadProfileAsync(aepProfile, target, MaximumExpandedBytes - length, cancellationToken);
+            else if (pin.ProvisionalAep is { } stagedProfile)
+                (profile, provisional, aepIndexDigest) = await (aepReader ?? throw Invalid("AEP profile selection is unavailable."))
+                    .ReadProfileAsync(stagedProfile, target, MaximumExpandedBytes - length, cancellationToken);
             else
                 profile = await catalog.LoadPinnedAsync(pin.LocalProfile!, MaximumExpandedBytes - length, cancellationToken);
             if (pin.Version != profile.Summary.Version || pin.Digest != profile.Summary.Digest)
@@ -174,15 +200,19 @@ public sealed class BootstrapCompositionLoader
             CheckBudget(declared, length);
             if (aep is not null)
                 unitRoots = BootstrapAepCompositionReader.ResolveProfileUnitRoots(unitRoots, aep.Pin.Catalogue, aepIndexDigest, composition.UnitRoots);
+            else if (provisional is not null)
+                unitRoots = BootstrapAepCompositionReader.ResolveProfileUnitRoots(unitRoots, provisional.Pin.Catalogue, aepIndexDigest, composition.UnitRoots);
             var packIntent = pin.Pack is null ? (BootstrapPackDistributionIntent?)null : BootstrapPackDistributionIntent.PackDeployment;
             var revisionDigest = aep is not null
                 ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Aep = aep })
+                : provisional is not null
+                    ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, ProvisionalAep = provisional })
                 : pin.Pack is null
                     ? Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Source = origin })
                     : Digest(new { composition.Format, profile.Summary.Scope, profile.Summary.Name, pin.Version, pin.Digest, Pack = pin.Pack, PackIntent = packIntent });
             var revision = new BootstrapProfileRevisionEvidence(profile.Summary.Name, pin.Version, pin.Digest,
                 revisionDigest, origin, unitRoots)
-            { Pack = pin.Pack, PackIntent = packIntent, Aep = aep };
+            { Pack = pin.Pack, PackIntent = packIntent, Aep = aep, ProvisionalAep = provisional };
             profiles.Add(profile with
             {
                 CompositionRevision = revision,
@@ -221,10 +251,15 @@ public sealed class BootstrapCompositionLoader
         for (var index = 0; index < profiles.Count; index++)
         {
             var profile = profiles[index];
-            if (profile.CompositionRevision?.Aep is not { } aep || profile.SelectedVariant is not { UnitRoots: { Count: > 0 } activeRoots } active)
-                continue;
-            var exact = BootstrapAepCompositionReader.ResolveProfileUnitRoots(activeRoots, aep.Pin.Catalogue,
-                profile.AepIndexDigest, composition.UnitRoots);
+            if (profile.SelectedVariant is not { UnitRoots: { Count: > 0 } activeRoots } active) continue;
+            var exact = profile.CompositionRevision switch
+            {
+                { Aep: { } aep } => BootstrapAepCompositionReader.ResolveProfileUnitRoots(activeRoots, aep.Pin.Catalogue,
+                    profile.AepIndexDigest, composition.UnitRoots),
+                { ProvisionalAep: { } staged } => BootstrapAepCompositionReader.ResolveProfileUnitRoots(activeRoots, staged.Pin.Catalogue,
+                    profile.AepIndexDigest, composition.UnitRoots),
+                _ => activeRoots
+            };
             profiles[index] = profile with { SelectedVariant = active with { UnitRoots = exact } };
         }
         var profileUnits = profiles.SelectMany(BootstrapVariantSelection.UnitRoots).ToArray();
@@ -286,7 +321,7 @@ public sealed class BootstrapCompositionLoader
         }
         if (!prepareResources)
         {
-            if (allPins.Any(pin => pin.Aep is not null))
+            if (allPins.Any(pin => pin.Aep is not null || pin.ProvisionalAep is not null))
                 throw Invalid("AEP unit roots are available through composition preview.");
             foreach (var pin in allPins)
             {
@@ -307,7 +342,7 @@ public sealed class BootstrapCompositionLoader
                     new ScopedResourceAddress(target, source.Resource.Metadata.Namespace, source.Resource.Kind, source.Resource.Metadata.Name))
                 .Concat(allPins.Select(pin => new ScopedResourceAddress(target, pin.Reference.Manifest.Namespace,
                     pin.Reference.Manifest.Kind, pin.Reference.Manifest.Name))).ToHashSet();
-            dependencyCatalog = new(target, candidates, selected, declaredRoots, ReadDependencyAsync, bindings, ChargeBytes);
+            dependencyCatalog = new(target, candidates, selected, declaredRoots, ReadDependencyAsync, bindings, ChargeBytes, findPolicyUnit);
         }
 
         async Task<BootstrapLoadedUnit> ReadDependencyAsync(BootstrapCatalogUnitPin pin, ResourceScopeRef scope, CancellationToken token)
@@ -334,7 +369,8 @@ public sealed class BootstrapCompositionLoader
                     : await bindings.PrepareForGraphAsync(manifest, target, overrides.GetValueOrDefault(pin), selected.GetValueOrDefault(pin),
                         dependencyCatalog, cancellationToken);
                 var evidence = new BootstrapCompositionRootEvidence(prepared.Target, pin.ContentDigest, pin, loaded.Source,
-                    loaded.Source is null && pin.Aep is null ? null : manifest.Entry.Path, manifest.Entry.ManagementIntent, prepared.EvidenceDigest);
+                    loaded.Source is null && pin.Aep is null && pin.ProvisionalAep is null ? null : manifest.Entry.Path,
+                    manifest.Entry.ManagementIntent, prepared.EvidenceDigest);
                 unit = (prepared.Document, evidence, Math.Max(Encoding.UTF8.GetByteCount(manifest.Manifest.GetRawText()),
                     Encoding.UTF8.GetByteCount(prepared.Document.Definition.GetRawText())));
                 loadedUnits.Add(pin, unit);
@@ -393,8 +429,10 @@ public sealed class BootstrapCompositionLoader
     private async Task<BootstrapLoadedUnit> ReadPinnedUnitAsync(
         BootstrapCatalogUnitPin pin, ResourceScopeRef target, CancellationToken cancellationToken, bool prospective = false)
     {
-        var read = prospective ? loadProspectiveUnit ?? throw Invalid("Prospective catalogue reads are unavailable.") : loadUnit;
-        var loaded = await read(pin, target, cancellationToken);
+        var read = prospective ? loadProspectiveUnit : loadUnit;
+        var loaded = pin.ProvisionalAep is not null
+            ? await (aepReader ?? throw Invalid("A provisional AEP catalogue is unavailable.")).ReadUnitAsync(pin, target, cancellationToken)
+            : await (read ?? throw Invalid("Prospective catalogue reads are unavailable."))(pin, target, cancellationToken);
         var manifest = loaded.Manifest;
         if (manifest.Catalog != new ResourceManifestCatalogPin(pin.Reference.Catalog, pin.IndexDigest)
             || manifest.Entry.Identity != pin.Reference.Manifest || manifest.Entry.ContentDigest != pin.ContentDigest
@@ -451,7 +489,7 @@ public sealed class BootstrapCompositionLoader
     private static void ValidatePin(BootstrapCatalogUnitPin? pin)
     {
         if (pin?.Reference is not { Catalog: not null, Manifest: not null }
-            || !HasSingleOrigin(pin.LocalInstallationUid is not null, pin.Source is not null, pin.Aep is not null)
+            || !HasSingleOrigin(pin.LocalInstallationUid is not null, pin.Source is not null, pin.Aep is not null, pin.ProvisionalAep is not null)
             || pin.LocalInstallationUid == Guid.Empty
             || !CatalogDigest(pin.IndexDigest) || !CatalogDigest(pin.ContentDigest) || !CatalogDigest(pin.CanonicalDigest))
             throw Invalid("Each unit root requires a fully qualified reference, digest pins and one concrete origin.");
@@ -463,6 +501,9 @@ public sealed class BootstrapCompositionLoader
         if (pin.Aep is { } aep && (!BootstrapAepCompositionReader.IsValid(aep)
             || pin.Reference.Catalog.Provider != $"aep.{aep.Installation.ExtensionId}"))
             throw Invalid("An AEP unit requires an exact enrolled installation and catalogue release for its logical provider.");
+        if (pin.ProvisionalAep is { } staged && (!BootstrapAepCompositionReader.IsValid(staged)
+            || pin.Reference.Catalog.Provider != $"aep.{staged.Installation.ExtensionId}"))
+            throw Invalid("A provisional AEP unit requires an exact stage and catalogue release for its logical provider.");
     }
 
     private static bool HasSingleOrigin(params bool[] origins) => origins.Count(present => present) == 1;

@@ -8,7 +8,7 @@
 
 <div class="bootstrap-management-page">
 <PageTitle>@T("PageTitle")</PageTitle>
-@if (screen == BootstrapScreen.Prepare && PackProfileLink is null)
+@if (screen == BootstrapScreen.Prepare && PackProfileLink is null && !UnitMode && AepSelectionId is null)
 {
 <div class="bootstrap-catalog" tabindex="-1" role="region" aria-label="@T("Title")" @ref="catalogRegion">
 <ResourceCollectionTemplate TItem="BootstrapProfileSummary" Title="@T("Title")" Description="@T("Description")"
@@ -26,7 +26,7 @@
             <MetricCard Label="@T("Applications")" Value="@view.Applications.Count.ToString()" Detail="@T("LatestRetainedRuns")" Status="@(view.Applications.Any(item => item.Definition.Status is BootstrapApplicationStatus.Failed or BootstrapApplicationStatus.PartiallyApplied or BootstrapApplicationStatus.Interrupted) ? UiStatus.Warning : UiStatus.Success)" />
         }
     </Metrics>
-    <Actions><a class="button-secondary" href="/settings/bootstrap/applied">@T("AppliedProfiles")</a><button type="button" class="button-secondary" @onclick="() => configurationOpen = true">@T("CatalogConfiguration")</button></Actions>
+    <Actions><a class="button-secondary" href="/settings/bootstrap?units=true">@T("SelectUnitResources")</a><a class="button-secondary" href="/settings/bootstrap/applied">@T("AppliedProfiles")</a><button type="button" class="button-secondary" @onclick="() => configurationOpen = true">@T("CatalogConfiguration")</button></Actions>
     <Feedback>
         @if (view is not null && !denied && error is not null) { <p class="error-panel" role="alert">@error</p> }
     </Feedback>
@@ -35,13 +35,22 @@
 }
 else
 {
-    <PageHeader Title="@(screen == BootstrapScreen.Prepare ? T("SelectProfiles") : screen == BootstrapScreen.Preview ? T("Preview") : T("ApplicationTitle"))" Description="@ProfilePreparationDescription">
+    <PageHeader Title="@(screen == BootstrapScreen.Prepare ? T(UnitMode ? "SelectUnitResources" : "SelectProfiles") : screen == BootstrapScreen.Preview ? T("Preview") : T("ApplicationTitle"))" Description="@(UnitMode ? null : ProfilePreparationDescription)">
         <Actions>
-            @if (screen != BootstrapScreen.Prepare) { <button type="button" class="button-secondary" disabled="@busy" @onclick="BackToPreparation">@T("BackToSelection")</button> }
+            @if (aepSelection is not null)
+            {
+                <button type="button" class="button-secondary" disabled="@busy" @onclick="ReturnToAepSelectionAsync">
+                    @T(AepEnrollmentStage(AuthoritativePlan) is null ? "BackToSelection" : "CancelAepEnrollment")
+                </button>
+            }
+            else if (AepSelectionId is not null) { <a class="button-secondary" href="/extensions">@T("BackToSelection")</a> }
+            else if (screen != BootstrapScreen.Prepare) { <button type="button" class="button-secondary" disabled="@busy" @onclick="BackToPreparation">@T("BackToSelection")</button> }
+            @if (UnitMode && screen == BootstrapScreen.Prepare) { <a class="button-secondary" href="/settings/bootstrap">@T("SelectProfiles")</a> }
             @if (PackProfileLink is not null) { <a class="button-secondary" href="@PackCatalogueHref">@T("PackCatalogue")</a> }
         </Actions>
     </PageHeader>
     @if (denied && PackProfileLink is not null) { <p class="error-panel" role="alert">@T("PackProfileUnavailable")</p> }
+    else if (denied && UnitMode) { <p class="error-panel" role="alert">@T("UnitCataloguesUnavailable")</p> }
     else if (error is not null) { <p class="error-panel" role="alert">@error</p> }
 }
 @if (view is not null && !denied)
@@ -49,6 +58,9 @@ else
     <div class="bootstrap-workflow">
     @if (screen == BootstrapScreen.Prepare)
     {
+        @if (UnitMode) { @UnitPreparation }
+        else
+        {
         @if (selectedProfiles.Count > 0)
         {
             @if (UsesProfileWizard)
@@ -87,13 +99,14 @@ else
         }
     </ChildContent></FormSection>
     }
+        }
 
 
     }
     else if (screen == BootstrapScreen.Preview && preview is not null)
     {
-        @if (preview.Profiles.Count > 0 && (!ExpectsDeclarativePlan || AuthoritativePlan is { } sourcePlan
-            && sourcePlan.Profiles.All(profile => profile.Pack is null && profile.Aep is null)))
+        @if (!UnitMode && preview.Profiles.Count > 0 && (!ExpectsDeclarativePlan || AuthoritativePlan is { } sourcePlan
+            && sourcePlan.Profiles.All(profile => profile.Pack is null && profile.Aep is null && profile.ProvisionalAep is null)))
         {
             <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
                 @foreach (var profile in preview.Profiles)
@@ -107,14 +120,19 @@ else
             <BootstrapConfigurationInputs Inputs="@otherInputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy" />
             <FormActions><button class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("ReviewInputs")</button></FormActions>
         }
+        @if (aepSelection is not null && inputsChanged && OtherConfigurationInputs.Count == 0)
+        {
+            <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("PreviewApplication")</button></FormActions>
+        }
         @if (AuthoritativePlan is { } plan)
         {
             <FormSection Title="@T("Preview")"><ChildContent>
                 <BootstrapDeclarativePlanPreview Plan="@plan" />
-                @if (plan.Target.Scope == BootstrapProfileScope.Workspace)
+                @if (SupportsDeclarativeApproval(plan, previewSelection))
                 {
-                    <FormActions><button type="button" class="button-primary" disabled="@(!CanApplyWorkspacePreview)"
-                        data-testid="bootstrap-workspace-approval-open" @onclick="() => confirmApply = true">@WorkspaceApprovalButton(plan)</button></FormActions>
+                    <FormActions><button type="button" class="button-primary" disabled="@(!CanApplyDeclarativePreview)"
+                        data-testid="@(plan.Target.Scope == BootstrapProfileScope.Workspace ? "bootstrap-workspace-approval-open" : "bootstrap-aep-approval-open")"
+                        @onclick="() => confirmApply = true">@ApprovalButton(plan)</button></FormActions>
                 }
             </ChildContent></FormSection>
         }
@@ -218,10 +236,10 @@ else
 @if (confirmApply && preview is not null)
 {
     <ModalFrame IsOpen="true" Busy="@applying" TitleId="bootstrap-confirm-title" OnClose="() => confirmApply = false">
-            @if (AuthoritativePlan is { Target.Scope: BootstrapProfileScope.Workspace } approved)
+            @if (AuthoritativePlan is { } approved)
             {
-                <h2 id="bootstrap-confirm-title">@WorkspaceApprovalButton(approved)</h2>
-                <p>@T(approved.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(approved.Target))</p>
+                <h2 id="bootstrap-confirm-title">@ApprovalButton(approved)</h2>
+                <p>@ApprovalText(approved)</p>
                 <p><code>@approved.Fingerprint</code></p>
             }
             else
@@ -231,10 +249,16 @@ else
                 <p><strong>@string.Join(" → ", selectedProfiles)</strong><br />@string.Join(" · ", PreviewTargets.Select(item => item.TargetLabel))</p>
             }
             <FormActions Class="dialog-actions">
-                <button type="button" class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button>
+                @if (aepSelection is not null && AepEnrollmentStage(AuthoritativePlan) is not null)
+                {
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="ReturnToAepSelectionAsync">@T("CancelAepEnrollment")</button>
+                }
+                else
+                {
+                    <button type="button" class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button>
+                }
                 <button type="button" class="button-primary" disabled="@(!CanConfirmPreview || applying)" @onclick="ApplyAsync">
-                    @(applying ? T("Applying") : AuthoritativePlan is { Target.Scope: BootstrapProfileScope.Workspace } plan
-                        ? WorkspaceApprovalButton(plan) : T("ApplyProfiles"))
+                    @(applying ? T("Applying") : AuthoritativePlan is { } plan ? ApprovalButton(plan) : T("ApplyProfiles"))
                 </button>
             </FormActions>
     </ModalFrame>
@@ -243,6 +267,42 @@ else
 </div>
 
 @code {
+
+    private RenderFragment UnitPreparation => @<div tabindex="-1" @ref="unitPreparationRegion" data-testid="bootstrap-unit-preparation">
+        <FormSection Title="@T("PlanTargets")"><ChildContent>
+            <FormField Label="@T("Workspace")" Required="true"><ChildContent>
+                <ClearableSelect TValue="string" Value="@(unitTarget?.WorkspaceId.ToString("D") ?? string.Empty)" ValueChanged="SetUnitTarget"
+                    data-testid="bootstrap-unit-target">
+                    <option value="">@T("SelectWorkspace")</option>
+                    @foreach (var target in UnitTargets) { <option value="@target.WorkspaceId.ToString("D")">@target.TenantDisplayName / @target.WorkspaceDisplayName</option> }
+                </ClearableSelect>
+            </ChildContent></FormField>
+        </ChildContent></FormSection>
+        @if (loadingUnitCatalogues) { <p role="status">@T("LoadingUnitCatalogues")</p> }
+        @if (missingUnitCatalogues)
+        {
+            <p class="form-alert form-alert-warning" role="alert">@T("UnitCataloguesUnavailable")</p>
+            <button type="button" class="button-secondary" @onclick="RetryUnitCataloguesAsync">@T("Retry")</button>
+        }
+        @if (unitTarget is { } workspace && unitSelection is { } selection && !loadingUnitCatalogues)
+        {
+            @if (UnitProfiles.Count > 0)
+            {
+                <FormSection Title="@T("UnitCompanionProfiles")"><ChildContent>
+                    @foreach (var profile in UnitProfiles)
+                    {
+                        <label class="bootstrap-profile-card" @key="profile.Name">
+                            <FormCheckbox Value="@unitProfiles.Contains(profile)" ValueChanged="value => SetUnitProfile(profile, value)"
+                                disabled="@(!unitProfiles.Contains(profile) && unitProfiles.Count >= 16)" data-unit-profile="@profile.Name" />
+                            <span>@profile.DisplayName · @profile.Version</span>
+                        </label>
+                    }
+                </ChildContent></FormSection>
+            }
+            <BootstrapResourceSelector Selection="@selection" Target="@ResourceScopeRef.Workspace(workspace.WorkspaceId)" Catalogue="@unitCatalogue"
+                RootsChanged="RecordUnitRoots" Review="ReviewUnitSelection" />
+        }
+    </div>;
 
     private RenderFragment PreparationTargets => @<div>
         <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
@@ -506,7 +566,9 @@ else
     {
         if (view is not null && (PackProfileLink != loadedPackLink || PackProfileLink is null && TrySourceSelection() != sourceSelection))
             await LoadAsync();
+        if (view is not null && !denied) await ReadUnitCataloguesAsync();
         ReadCatalogQuery();
+        if (view is not null && !denied) ReadAepHandoff();
         var previous = screen;
         screen = ApplicationId is not null ? BootstrapScreen.Application : Stage == "preview" && preview is not null ? BootstrapScreen.Preview : BootstrapScreen.Prepare;
         focusCatalog |= previous != BootstrapScreen.Prepare && screen == BootstrapScreen.Prepare;
@@ -519,7 +581,8 @@ else
     {
         if (!focusCatalog || screen != BootstrapScreen.Prepare) return;
         focusCatalog = false;
-        if (PackProfileLink is null) await catalogRegion.FocusAsync(preventScroll: true);
+        if (PackProfileLink is null && !UnitMode) await catalogRegion.FocusAsync(preventScroll: true);
+        if (UnitMode && view is not null && !denied) await unitPreparationRegion.FocusAsync(preventScroll: true);
     }
 
     private async Task LoadAsync()
@@ -713,11 +776,12 @@ else
 
     private async Task PreviewAsync()
     {
-        if (busy || replacementSelection is null && !CanPreview) return;
+        var pinned = replacementSelection ?? aepSelection?.Selection.Selection;
+        if (busy || pinned is null && (UnitMode ? unitPreviewSelection is null : !CanPreview)) return;
         busy = previewing = true; error = null; lastApplication = null; confirmApply = false;
         try
         {
-            if (replacementSelection is null && InfrastructureProfiles.Count > 0)
+            if (!UnitMode && pinned is null && InfrastructureProfiles.Count > 0)
             {
                 await ReadInfrastructureModelsAsync();
                 if (!CanPreview)
@@ -728,8 +792,12 @@ else
                     return;
                 }
             }
-            var selection = replacementSelection is { } replacement ? replacement with { Inputs = inputSelections } : WithInfrastructure(Selection());
-            preview = await Client.PreviewAsync(selection, lifetime.Token); previewPage = 1; requestId = Guid.NewGuid();
+            var unitRequest = unitPreviewSelection;
+            var selection = pinned is not null ? pinned with { Inputs = inputSelections }
+                : UnitMode ? Selection() : WithInfrastructure(Selection());
+            var planned = await Client.PreviewAsync(selection, lifetime.Token);
+            if (unitRequest is not null && (!UnitMode || unitPreviewSelection != unitRequest)) return;
+            preview = planned; previewPage = 1; requestId = Guid.NewGuid();
             previewSelection = selection;
             inputsChanged = false;
             screen = BootstrapScreen.Preview;
@@ -753,6 +821,7 @@ else
             lastApplication = selectedApplication = accepted;
             replacementSelection = null; supersedesApplicationId = null;
             confirmApply = false; preview = null;
+            ClearAepHandoff();
             UpdateApplication(lastApplication);
             PinApplication(lastApplication.Metadata.Name);
         }
@@ -762,13 +831,18 @@ else
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            error = ApplicationError(exception.Message);
+            var code = (exception as AgentstrationApiException)?.ProblemCode ?? exception.Message;
+            error = ApplicationError(code);
             confirmApply = false;
-            if (exception.Message is "bootstrap_plan_approval_stale" or "bootstrap_plan_blocked" or "bootstrap_plan_scope_or_budget_invalid")
+            if (code is "bootstrap_plan_approval_stale" or "bootstrap_plan_blocked" or "bootstrap_plan_scope_or_budget_invalid")
             {
-                preview = null;
-                previewSelection = null;
-                BackToPreparation();
+                if (aepSelection is not null) inputsChanged = true;
+                else
+                {
+                    preview = null;
+                    previewSelection = null;
+                    BackToPreparation();
+                }
             }
         }
         finally { busy = applying = false; }
@@ -794,7 +868,7 @@ else
     private void PinApplication(string applicationId)
     {
         screen = BootstrapScreen.Application;
-        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["stage"] = null, ["applicationId"] = applicationId }), replace: true);
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["stage"] = null, ["applicationId"] = applicationId, ["aepSelection"] = null }), replace: true);
     }
 
     private async Task CancelApplicationAsync()
@@ -881,6 +955,7 @@ else
     }
     private BootstrapProfileSelection Selection()
     {
+        if (UnitMode && unitPreviewSelection is { } unitSelection) return unitSelection with { Inputs = inputSelections };
         if (packSelection is not null) return SelectPackProfile();
         var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
         var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
@@ -893,7 +968,7 @@ else
         SelectedTarget(name)?.Target, Bindings().Where(binding => binding.Profile == name).ToArray(), SelectedTarget(name)?.Planned)).ToArray();
     private BootstrapSourceProfileSelection? TrySourceSelection()
     {
-        if (!ResourceScopeRef.TryParse(SourceScope, out var scope) || string.IsNullOrWhiteSpace(SourcePublisher) || string.IsNullOrWhiteSpace(SourceName)
+        if (UnitMode || !ResourceScopeRef.TryParse(SourceScope, out var scope) || string.IsNullOrWhiteSpace(SourcePublisher) || string.IsNullOrWhiteSpace(SourceName)
             || SourceVersionUid is null || string.IsNullOrWhiteSpace(SourceChannel) || SourceSnapshotUid is null
             || string.IsNullOrWhiteSpace(SourceCatalog) || string.IsNullOrWhiteSpace(SourceEntry)
             || string.IsNullOrWhiteSpace(SourceLocale) || string.IsNullOrWhiteSpace(SourcePath)) return null;

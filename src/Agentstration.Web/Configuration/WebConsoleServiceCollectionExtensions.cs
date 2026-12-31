@@ -1,5 +1,6 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Agentstration.Web.Features.Flows.Designer;
@@ -28,6 +29,7 @@ public static class WebConsoleServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.TryAddSingleton(TimeProvider.System);
         services.AddAgentstrationConsoleComponents();
+        services.AddScoped<BootstrapAepSelectionHandoff>();
         services.AddAgentstrationConsoleApiClients(configured);
         services.AddAgentstrationConsoleRealtime(configured);
         // Authentication and authorization belong to the authoritative Identity API composition.

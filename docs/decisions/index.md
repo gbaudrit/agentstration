@@ -523,3 +523,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 369. [ADR-0369 — Bootstrap declarative preview pins approved effects](0369-bootstrap-declarative-preview-pins-approved-effects.md)
 
 370. [ADR-0370 — Bootstrap executes approved revisions with native receipts](0370-bootstrap-executes-approved-revisions-with-native-receipts.md)
+
+378. [ADR-0378 — AEP enrollment separates installation trust from provisioning](0378-aep-enrollment-separates-installation-trust-from-provisioning.md)
+
+383. [ADR-0383 — Administrators pin AEP declarative provisioning](0383-administrators-pin-aep-declarative-provisioning.md)

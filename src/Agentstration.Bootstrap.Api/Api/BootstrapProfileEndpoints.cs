@@ -85,6 +85,24 @@ public static class BootstrapProfileEndpoints
         group.MapPost("/source-profile", GetSourceProfileAsync);
         group.MapPost("/pack-profile", GetPackProfileAsync).Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403)
             .WithSummary("Read an exact verified Pack Bootstrap profile");
+        group.MapPost("/aep-catalogue", async (BootstrapAepCatalogueBrowseRequest request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, HttpContext http, CancellationToken token) =>
+            await ExecuteAsync(async () =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(await service.BrowseAepCatalogueAsync(request, context.Current.PrincipalId, token));
+            })).Produces<BootstrapAepSelectionCatalogue>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Browse resource units and profile versions for one authorized staged or enrolled AEP installation");
+        group.MapPost("/aep-catalogue/cancel", async (BootstrapAepCatalogueCancellation request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, CancellationToken token) =>
+            await ExecuteAsync(async () => Results.Ok(await service.CancelAepCatalogueAsync(request, context.Current.PrincipalId, token))))
+            .Produces<bool>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Discard one exact unapproved AEP catalogue stage");
+        group.MapPost("/aep-profile", async (BootstrapAepProfilePreviewRequest request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, CancellationToken token) =>
+            await ExecuteAsync(async () => Results.Ok(await service.GetAepProfileAsync(request, context.Current.PrincipalId, token))))
+            .Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Read the Bootstrap profile for an exact staged or enrolled AEP selection");
         group.MapPost("/binding-targets", GetBindingTargetsAsync);
         group.MapPost("/profiles/preview", PreviewAsync);
         group.MapPost("/workspace-destination/preview", PreviewWorkspaceDestinationAsync)

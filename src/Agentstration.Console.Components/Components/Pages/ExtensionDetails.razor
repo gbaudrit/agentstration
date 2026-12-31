@@ -1,6 +1,7 @@
 @page "/extensions/{RegistrationName}"
 @page "/extensions/enrollment/{EnrollmentInstanceId:guid}"
 @implements IDisposable
+@using Agentstration.Web.Components.Bootstrap
 @inject IExtensionsClient Client
 @inject IModelProfilesClient ProfilesClient
 @inject NotificationState Notifications
@@ -92,6 +93,11 @@ else
     private RenderFragment DefinitionSection(string path) => path == "definition/identity" ? IdentityFields : ConfigurationFields;
     private RenderFragment FamilySection(string path) => @<div class="resource-editor-view">@if (item is not null)
     {
+    @if (path == "provisioning" && CanProvisionExtension && registration is { Value.ScopeRef: { } provisioningOwner } saved)
+    {
+        <BootstrapAepSelectionPanel ExtensionId="@item.ExtensionId" Owner="@provisioningOwner" InstanceId="@item.EnrollmentInstanceId"
+            RegistrationUid="@saved.Value.Uid" ContextKey="@($"{RouteKey}|{saved.ETag}")" />
+    }
     @if (path == "installation")
     {
         @if (registration?.Value.ScopeRef == ResourceScopeRef.Instance && ResourceOwnershipContext.TryGetCurrent(Services) == ResourceScopeRef.Instance)
@@ -153,6 +159,8 @@ else
                 <dl class="resource-details">
                     <dt>@T("EnrollmentInstance")</dt><dd><code>@enrollment.Definition.InstanceId</code></dd>
                     <dt>@T("EnrollmentState")</dt><dd><StatusBadge Text="@EnrollmentStatusLabel(enrollment.Definition.State)" Status="@EnrollmentStatus(enrollment.Definition.State)" /></dd>
+                    @if (enrollment.Definition.ProvisioningState is { } provisioning)
+                    { <dt>@T("Provisioning.State")</dt><dd>@T($"Provisioning.State.{provisioning}")</dd> }
                     <dt>@T("AepEndpoint")</dt><dd><a href="@enrollment.Definition.Endpoint.AbsoluteUri" target="_blank" rel="noopener noreferrer">@enrollment.Definition.Endpoint</a></dd>
                     @if (enrollment.Definition.PairingUri is { } pairingUri) { <dt>@T("PairingForm")</dt><dd><a href="@pairingUri.AbsoluteUri" target="_blank" rel="noopener noreferrer">@pairingUri</a></dd> }
                     <dt>@T("AnnouncedAt")</dt><dd>@FormatDate(enrollment.Definition.AnnouncedAt)</dd>

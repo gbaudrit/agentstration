@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Resources" xml:space="preserve"><value>Ressources disponibles</value></data>
+  <data name="FilterResources" xml:space="preserve"><value>Filtrer par ressource, origine ou version</value></data>
+  <data name="ResolvingDependencies" xml:space="preserve"><value>Vérification des ressources requises…</value></data>
+  <data name="Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="ClosureUnavailable" xml:space="preserve"><value>L’aperçu des dépendances est indisponible. Réessayez avant de consulter le plan.</value></data>
+  <data name="ClosureDenied" xml:space="preserve"><value>Vous ne pouvez pas prévisualiser cette sélection dans cet espace de travail. Vérifiez la cible et vos droits.</value></data>
+  <data name="ClosureRefused" xml:space="preserve"><value>Le serveur a refusé cette sélection. Vérifiez que les versions, origines et liaisons choisies sont compatibles avec la cible.</value></data>
+  <data name="ClosureReady" xml:space="preserve"><value>Les ressources requises ont été résolues.</value></data>
+  <data name="ClosureNeedsAttention" xml:space="preserve"><value>Certaines exigences de cette sélection doivent être vérifiées.</value></data>
+  <data name="ClosureIssues" xml:space="preserve"><value>Problèmes de dépendance et de planification</value></data>
+  <data name="RequirementForKind" xml:space="preserve"><value>Exigence {0} ({1})</value></data>
+  <data name="Available" xml:space="preserve"><value>Disponible</value></data>
+  <data name="Explicit" xml:space="preserve"><value>Sélectionnée</value></data>
+  <data name="Required" xml:space="preserve"><value>Requise</value></data>
+  <data name="Installed" xml:space="preserve"><value>Déjà installée</value></data>
+  <data name="RequiredBy" xml:space="preserve"><value>Requise par {0} ({1})</value></data>
+  <data name="SelectedByProfile" xml:space="preserve"><value>Incluse dans le profil {0}</value></data>
+  <data name="ManifestVersion" xml:space="preserve"><value>Version {0} · {1}</value></data>
+  <data name="LocalOrigin" xml:space="preserve"><value>Catalogue local {0}</value></data>
+  <data name="SourceOrigin" xml:space="preserve"><value>Source {0} · catalogue {1} · {2} · instantané {3}</value></data>
+  <data name="ExtensionOrigin" xml:space="preserve"><value>Extension {0} · catalogue {1} {2}</value></data>
+  <data name="StagedExtensionOrigin" xml:space="preserve"><value>Extension en préparation {0} · catalogue {1} {2}</value></data>
+  <data name="NoResources" xml:space="preserve"><value>Aucune ressource n’est disponible dans ces catalogues.</value></data>
+  <data name="NoMatchingResources" xml:space="preserve"><value>Aucune ressource ne correspond à ce filtre.</value></data>
+  <data name="ReviewPlan" xml:space="preserve"><value>Consulter le plan</value></data>
+  <data name="IssueConflict" xml:space="preserve"><value>Plusieurs publications pourraient satisfaire cette exigence. Sélectionnez une version et une origine exactes et compatibles.</value></data>
+  <data name="IssueIncompatible" xml:space="preserve"><value>Sélectionnez une publication compatible avec l’exigence et la cible.</value></data>
+  <data name="IssueBinding" xml:space="preserve"><value>Vérifiez la liaison requise par cette ressource.</value></data>
+  <data name="IssueCycle" xml:space="preserve"><value>Un cycle de dépendances empêche l’exécution. Modifiez la sélection ou les liaisons.</value></data>
+  <data name="IssueBudget" xml:space="preserve"><value>Cette sélection dépasse le nombre d’effets autorisés. Réduisez la sélection.</value></data>
+  <data name="IssueInput" xml:space="preserve"><value>Renseignez le champ requis dans l’aperçu du plan avant de l’approuver.</value></data>
+  <data name="IssueUnresolved" xml:space="preserve"><value>Une exigence est indisponible ou non vérifiée. Vérifiez les catalogues compatibles et la cible.</value></data>
+</root>

@@ -72,6 +72,90 @@ Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**
 select the version and exact target to read the recorded outcomes, including
 partial attempts. After a resource is deleted the row remains, with no live link.
 
+## Approve an AEP catalogue before enrollment
+
+The `POST /api/aep/enrollments/{requestId}/assign-enrollment-only` endpoint
+establishes the authenticated installation without applying catalogue resources.
+An operator can later select exact profiles or units from the installed catalogue.
+
+Use `POST /api/aep/enrollments/{requestId}/stage-catalogue` when the operator
+wants to approve resource effects before enrollment. Its response identifies a
+short-lived stage. Read the verified releases through
+`GET /api/aep/enrollments/catalogue/stages/{stageId}`. The opening actor and
+target scope remain part of the approval. Shared-key and pairing-code stages
+permit catalogue reads for at most ten minutes, within credential validity.
+An expired, cancelled or restarted stage must be opened again.
+
+In a versioned composition, use `provisionalAep` for selected profiles or units
+from that stage. Submit the selection to
+`POST /api/bootstrap/profiles/preview` with declaration plan options.
+The preview includes an enrollment action and the exact resource effects that
+depend on it. Submit the unchanged selection, plan fingerprint and request ID
+to `POST /api/bootstrap/applications` to approve those effects.
+
+Bootstrap records enrollment separately from resource outcomes. Before applying
+resources it checks that the installed catalogue, target and native effects
+match the approved preview. If the effects change, approve a fresh preview.
+An installation that completed remains enrolled. If enrollment cannot be
+confirmed after an interruption, inspect its exact outcome before resuming.
+Resume the same approval through `POST /api/bootstrap/applications/{applicationId}/resume`.
+
+To populate an installed or staged selection panel, call
+`POST /api/bootstrap/aep-catalogue` with the exact extension ID, target, and
+one installation ID or stage ID. The response exposes authorized manifest
+index pins and exact profile versions. Read the selected profile summary through
+`POST /api/bootstrap/aep-profile` before adding its content digest to the plan.
+Both requests leave the installation and resources unchanged. A staged draft can
+be discarded through `POST /api/bootstrap/aep-catalogue/cancel` with its exact
+stage pin. See the [delivery candidate and migration inventory](../qualification/declarative-provisioning-candidate.md).
+
+## Select individual resources and review their dependencies
+
+On **System > Bootstrap profiles**, choose **Select individual resources** and
+select an existing Workspace. The **Content** tab of a Source opens the same
+selector for an exact Channel Snapshot catalogue. That view combines the pinned
+Source entries with the local catalogue. Fixed local Workspace profiles without
+provider or binding choices can join the same selection.
+
+Checked resources are explicit roots. The read-only Bootstrap preview returns the
+required closure, including choices inherited from profiles and already installed
+compatible resources. Required rows stay checked while a root still needs them.
+Removing a root only changes the draft and removes no installed resources. If a
+requirement has several possible publications, use the displayed version and
+origin to choose an exact resource. Unavailable requirements and conflicts block
+approval. **Review plan** opens the normal approval preview with its exact
+fingerprint.
+
+Clients use `unitRoots` for explicit pins and `dependencyCandidates` for other
+authorized publications in `POST /api/bootstrap/profiles/preview`. The response
+provides dependency evidence and the declarative plan described in
+[ADR-0367](../decisions/0367-resolve-native-dependencies-from-pinned-candidates.md)
+and [ADR-0369](../decisions/0369-bootstrap-declarative-preview-pins-approved-effects.md).
+The Platform Admin GET `/api/resource-manifest-catalog` also returns
+`X-Agentstration-Installation-Uid`, which identifies the concrete local
+installation for an exact unit pin. The JSON catalog shape remains compatible.
+This Console capability requires a server that provides the installation header
+and the declarative preview. It requires no database migration or external service.
+
+### Extension resources and profiles
+
+An available enrolled extension offers **Resource provisioning** on its details
+page. Pick an authorized target, select individual catalogue entries and add any
+applicable Bootstrap profiles. The same preview resolves the combined closure.
+Another enrolled extension or an exact retained Source Snapshot can supply
+dependencies. A Source contributes candidates after its published version,
+Channel, Snapshot and catalogue have been selected. Compatible installed resources
+appear as satisfied. Application
+history links refer to the exact extension registration and target.
+
+For eligible enrollment requests, **Enroll only** performs enrollment. **Prepare
+enrollment with resources** instead prepares the exact provisional catalogue.
+PairingCode requires completing the existing pairing form before the provisional
+catalogue becomes available. The selector sends the pinned selection to the common
+Bootstrap preview, where enrollment and resource effects are listed together.
+The preview handoff lives in the current Console session. Reloading the page
+requires opening the selection again.
+
 ## Initial topology
 
 An initial local topology is composed from four independent resources. The Platform administrator is intentionally first because it is global to the instance and does not belong to a Tenant or Workspace.

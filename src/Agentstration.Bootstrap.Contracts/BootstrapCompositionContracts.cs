@@ -20,6 +20,8 @@ public sealed record BootstrapPinnedProfile(string Version, string Digest,
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepProfilePin? Aep { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapProvisionalAepProfilePin? ProvisionalAep { get; init; }
 }
 
 public sealed record BootstrapPackBuildOrigin(ResourceScopeRef Owner, Guid ProjectUid, Guid BuildUid);
@@ -50,6 +52,8 @@ public sealed record BootstrapCatalogUnitPin(ResourceCatalogReference Reference,
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepCataloguePin? Aep { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapProvisionalAepCataloguePin? ProvisionalAep { get; init; }
 }
 
 public sealed record BootstrapProfileUnitRoot(BootstrapCatalogUnitPin Pin, IReadOnlyList<ResourceManifestBindingSelection>? Bindings = null);
@@ -75,6 +79,8 @@ public sealed record BootstrapProfileRevisionEvidence(string Profile, string Ver
     public BootstrapPackDistributionIntent? PackIntent { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepProfileEvidence? Aep { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapProvisionalAepProfileEvidence? ProvisionalAep { get; init; }
 }
 
 public sealed record BootstrapCompositionRootEvidence(ScopedResourceAddress Target, string ContentDigest,

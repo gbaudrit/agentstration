@@ -84,13 +84,18 @@ public sealed partial class SourceTests
             using var deniedSource = await client.GetAsync(selectedSourcePath);
             Assert.AreEqual(HttpStatusCode.Forbidden, deniedLocal.StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, deniedSource.StatusCode);
+            Assert.IsFalse(deniedLocal.Headers.Contains("X-Agentstration-Installation-Uid"));
 
             var caller = await client.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
             Assert.IsNotNull(caller);
             var identityStore = application.Services.GetRequiredService<IIdentityStore>();
             await identityStore.AddPlatformAdministratorAsync(new(caller.Context.PrincipalId, DateTimeOffset.UnixEpoch), default);
 
-            var index = await client.GetFromJsonAsync<ResourceManifestCatalogIndex>("/api/resource-manifest-catalog");
+            using var localBrowse = await client.GetAsync("/api/resource-manifest-catalog");
+            localBrowse.EnsureSuccessStatusCode();
+            var installation = await application.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default);
+            Assert.AreEqual(installation.Value.ToString("D"), localBrowse.Headers.GetValues("X-Agentstration-Installation-Uid").Single());
+            var index = await localBrowse.Content.ReadFromJsonAsync<ResourceManifestCatalogIndex>();
             Assert.IsNotNull(index);
             var localQuery = $"?catalogName={index.Pin.Identity.Name}&indexDigest={Uri.EscapeDataString(index.Pin.IndexDigest)}";
             var localJson = await client.GetFromJsonAsync<JsonElement>(localPath + localQuery + $"&locale={entry.Locale}");

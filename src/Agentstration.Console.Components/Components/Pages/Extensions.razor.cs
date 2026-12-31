@@ -95,7 +95,7 @@ public partial class Extensions
         {
             if (disposed) return;
             var retainRegistration = catalogContextKey == CurrentCatalogContext && catalogContext?.HasPermission(AuthorizationPermissions.ResourcesRead) == true;
-            ++registrationRevision; saving = false;
+            ++registrationRevision; saving = pairingBusy = false;
             inventory = null; registrations = null; enrollments = null; sourceProviders = []; enrollmentSettings = null;
             if (!retainRegistration) ResetRegistrationEditor();
             pendingDelete = null; migrationPreview = null; pendingUnenrollment = null;
@@ -266,25 +266,7 @@ public partial class Extensions
         try
         {
             if (!await AssignIfRequiredAsync(enrollment)) return;
-            var result = await Client.RotateEnrollmentCodeAsync(enrollment.Definition.InstanceId, cancellation.Token);
-            var pairingUri = enrollment.Definition.PairingUri
-                ?? throw new InvalidOperationException("A PairingCode enrollment has no pairing URI.");
-            activePairingCode = result.Code;
-            activePairingExpiry = result.ExpiresAt;
-            activePairingUri = pairingUri;
-            activeEnrollmentId = enrollment.Definition.InstanceId;
-            var opened = await JavaScript.InvokeAsync<bool>(
-                "agentstrationEnrollment.postAndOpen",
-                cancellation.Token,
-                result.Code,
-                pairingUri.AbsoluteUri);
-            clipboardFallback = !opened;
-            if (opened)
-            {
-                activePairingCode = null;
-                activePairingExpiry = null;
-                activePairingUri = null;
-            }
+            await IssuePairingCodeAsync(enrollment);
             await LoadAsync();
         }
         catch (JSException) { clipboardFallback = true; }
@@ -302,10 +284,10 @@ public partial class Extensions
 
     private async Task<bool> AssignIfRequiredAsync(AepEnrollmentRequestResource enrollment)
     {
-        if (enrollment.Definition.TargetScopeRef is not null && enrollment.Definition.State != AepEnrollmentState.Unpaired) return true;
+        if (enrollment.Definition is { TargetScopeRef: not null, ProvisionalStageId: not null }) return true;
         var scope = EnrollmentScope(enrollment);
         if (scope is null) return false;
-        await Client.AssignEnrollmentAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
+        await Client.AssignEnrollmentOnlyAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
         return true;
     }
 
@@ -317,7 +299,7 @@ public partial class Extensions
         {
             var scope = EnrollmentScope(enrollment);
             if (scope is null) return;
-            await Client.AssignEnrollmentAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
+            await Client.AssignEnrollmentOnlyAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
             await LoadAsync();
         }
         catch (AgentstrationApiException exception) { error = exception; }

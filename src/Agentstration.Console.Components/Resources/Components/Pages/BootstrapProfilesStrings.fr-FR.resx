@@ -278,4 +278,16 @@
   <data name="InfrastructureRetry"><value>Vérifier à nouveau les modèles</value></data>
   <data name="InfrastructureRole.ToolChat"><value>Conversation avec outils</value></data>
   <data name="InfrastructureRole.JsonClassification"><value>Classification JSON</value></data>
+  <data name="SelectUnitResources" xml:space="preserve"><value>Sélectionner des ressources individuelles</value></data>
+  <data name="LoadingUnitCatalogues" xml:space="preserve"><value>Lecture des catalogues de ressources autorisés…</value></data>
+  <data name="UnitCataloguesUnavailable" xml:space="preserve"><value>Certains catalogues de ressources sont indisponibles. Vérifiez vos droits et l’instantané publié exact.</value></data>
+  <data name="UnitCompanionProfiles" xml:space="preserve"><value>Profils fixes facultatifs pour l’espace de travail</value></data>
+  <data name="AepSelectionUnavailable"><value>La sélection de l’extension a expiré. Rouvrez le catalogue pour la vérifier.</value></data>
+  <data name="CancelAepEnrollment"><value>Annuler l’inscription préparée</value></data>
+  <data name="ApproveAepEnrollment"><value>Inscrire et appliquer le plan</value></data>
+  <data name="ApproveAepApplication"><value>Appliquer le plan exact</value></data>
+  <data name="ApproveAepEnrollmentText"><value>Inscrivez {0} et appliquez ce plan exact à {1}.</value></data>
+  <data name="PlanAepStage"><value>Inscription provisoire</value></data>
+  <data name="PlanAepStageExpiry"><value>Expiration de l’accès provisoire</value></data>
+  <data name="AepStageCancellationUnavailable"><value>Impossible d’annuler l’inscription préparée. Rouvrez l’extension pour vérifier son état actuel.</value></data>
 </root>

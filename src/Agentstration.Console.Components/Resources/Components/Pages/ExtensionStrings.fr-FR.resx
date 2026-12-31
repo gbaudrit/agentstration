@@ -100,4 +100,45 @@
 <data name="Installation.Readiness" xml:space="preserve"><value>Disponibilité fonctionnelle</value></data>
 <data name="Installation.Ready" xml:space="preserve"><value>Prête</value></data>
 <data name="Installation.NotReady" xml:space="preserve"><value>Non prête pour une utilisation fonctionnelle</value></data>
+  <data name="Provisioning.Title" xml:space="preserve"><value>Provisionnement des ressources</value></data>
+  <data name="Provisioning.PrepareSelection" xml:space="preserve"><value>Préparer l’enrôlement avec des ressources</value></data>
+  <data name="Provisioning.EnrollOnly" xml:space="preserve"><value>Enrôler uniquement</value></data>
+  <data name="Provisioning.ExistingIntentConflict" xml:space="preserve"><value>Cette demande a été préparée avec une autre intention de provisionnement. Annulez-la et relancez un enrôlement seul.</value></data>
+  <data name="Provisioning.ContinuePairing" xml:space="preserve"><value>Poursuivre le jumelage pour accéder au catalogue</value></data>
+  <data name="Provisioning.PendingApproval" xml:space="preserve"><value>Le catalogue est prêt pour la sélection. L’enrôlement avec ressources attend l’approbation.</value></data>
+  <data name="Provisioning.State" xml:space="preserve"><value>Provisionnement</value></data>
+  <data name="Provisioning.State.NotRequested" xml:space="preserve"><value>Non demandé</value></data>
+  <data name="Provisioning.State.PendingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
+  <data name="Provisioning.State.Approved" xml:space="preserve"><value>Approuvé</value></data>
+  <data name="Provisioning.Reading" xml:space="preserve"><value>Lecture du catalogue autorisé…</value></data>
+  <data name="Provisioning.Target" xml:space="preserve"><value>Cible de l’application</value></data>
+  <data name="Provisioning.TargetUnavailable" xml:space="preserve"><value>La cible exacte de l’application est indisponible.</value></data>
+  <data name="Provisioning.Instance" xml:space="preserve"><value>Instance</value></data>
+  <data name="Provisioning.Retry" xml:space="preserve"><value>Revérifier l’accès au catalogue</value></data>
+  <data name="Provisioning.Profiles" xml:space="preserve"><value>Profils Bootstrap facultatifs</value></data>
+  <data name="Provisioning.NoProfiles" xml:space="preserve"><value>Ce catalogue ne publie aucun profil Bootstrap.</value></data>
+  <data name="Provisioning.ReadingProfile" xml:space="preserve"><value>Vérification du profil sélectionné…</value></data>
+  <data name="Provisioning.ProfileUnavailable" xml:space="preserve"><value>Le profil sélectionné n’a pas pu être vérifié pour cette cible.</value></data>
+  <data name="Provisioning.OtherOrigin" xml:space="preserve"><value>Dépendances d’une autre extension</value></data>
+  <data name="Provisioning.DependencyCatalogue" xml:space="preserve"><value>Catalogue de dépendances supplémentaire</value></data>
+  <data name="Provisioning.NoOtherOrigin" xml:space="preserve"><value>Aucun autre catalogue d’extension</value></data>
+  <data name="Provisioning.PeerUnavailable" xml:space="preserve"><value>Le catalogue de dépendances supplémentaire est indisponible pour cette cible.</value></data>
+  <data name="Provisioning.Applications" xml:space="preserve"><value>Applications pour cette cible</value></data>
+  <data name="Provisioning.DiscardStage" xml:space="preserve"><value>Abandonner l’enrôlement préparé</value></data>
+  <data name="Provisioning.CannotDiscardStage" xml:space="preserve"><value>L’enrôlement préparé a changé. Actualisez son état avant de l’abandonner.</value></data>
+  <data name="Provisioning.AccessDenied" xml:space="preserve"><value>Vous n’avez pas accès à ces choix de provisionnement.</value></data>
+  <data name="Provisioning.Unavailable" xml:space="preserve"><value>Aucun catalogue autorisé de cette extension n’est disponible pour la cible sélectionnée.</value></data>
+  <data name="Provisioning.StageUnavailable" xml:space="preserve"><value>Le catalogue préparé est indisponible. Vérifiez que le jumelage est terminé et que la préparation est toujours valide.</value></data>
+  <data name="EnrollmentStatus.ProvisionalCatalogue" xml:space="preserve"><value>Catalogue prêt pour la sélection</value></data>
+  <data name="Provisioning.SourceDependencyTitle" xml:space="preserve"><value>Dépendances d’une Source</value></data>
+  <data name="Provisioning.BrowseDependencySources" xml:space="preserve"><value>Parcourir les Sources autorisées</value></data>
+  <data name="Provisioning.NoDependencySources" xml:space="preserve"><value>Aucune Source n’est disponible pour cette cible.</value></data>
+  <data name="Provisioning.DependencySource" xml:space="preserve"><value>Origine du catalogue Source</value></data>
+  <data name="Provisioning.NoDependencySource" xml:space="preserve"><value>Aucun catalogue Source</value></data>
+  <data name="Provisioning.DependencySourceVersion" xml:space="preserve"><value>Version de Source publiée</value></data>
+  <data name="Provisioning.ChooseDependencySourceVersion" xml:space="preserve"><value>Choisissez une version publiée</value></data>
+  <data name="Provisioning.DependencySnapshot" xml:space="preserve"><value>Canal, catalogue et instantané exact</value></data>
+  <data name="Provisioning.ChooseDependencySnapshot" xml:space="preserve"><value>Choisissez un catalogue d’instantané</value></data>
+  <data name="Provisioning.NoDependencySnapshots" xml:space="preserve"><value>Aucun catalogue de ressources n’est conservé pour cette version.</value></data>
+  <data name="Provisioning.DependencySourceUnavailable" xml:space="preserve"><value>Le catalogue Source sélectionné n’a pas pu être vérifié pour cette cible.</value></data>
 </root>

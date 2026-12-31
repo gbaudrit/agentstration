@@ -1,0 +1,359 @@
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices;
+using Agentstration.Extensions.Aep;
+using Agentstration.Extensions.Contracts;
+using Agentstration.Flows.Application;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.ModelProviders;
+using Agentstration.Models;
+using Agentstration.Packs;
+using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Secrets.Abstractions;
+using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Stores;
+using Agentstration.Web.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
+
+namespace Agentstration.Management.Tests;
+
+public sealed partial class PackDeploymentStorageTests
+{
+    [TestMethod]
+    public async Task InspectCanonicalNantesDeclarativePlansWithNativeHandlersOffline()
+    {
+        var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
+        if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
+        var token = TestContext.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("agentstration-nantes-plans-");
+        try
+        {
+            var clock = new TestClock();
+            var useOfflineDiscovery = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
+            var useOfflineStore = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
+            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+            {
+                ContentRootPath = root.FullName,
+                EnvironmentName = "Testing",
+                DisableDefaults = true
+            });
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Agentstration:Bootstrap:DiscoveryTimeout"] = useOfflineDiscovery ? "00:00:30" : "00:00:02",
+                ["Agentstration:Bootstrap:Path"] = Path.Combine(root.FullName, "catalogue"),
+                ["Agentstration:Bootstrap:Parameters:NantesFoundryChatModel"] = "fixture-tool-chat",
+                ["Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel"] = "fixture-json-classifier"
+            });
+            var services = builder.Services;
+            services.AddSingleton(new LocalBootstrapOptions
+            {
+                TenantName = "nantes-qualification",
+                TenantDisplayName = "Nantes qualification",
+                WorkspaceName = "nantes-a",
+                WorkspaceDisplayName = "Nantes A",
+                GrantPlatformAdministrator = true
+            });
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddAgentstration(root.FullName, enableHostedServices: false);
+            services.AddHttpContextAccessor();
+            services.AddAgentstrationLocalIdentity($"Data Source={Path.Combine(root.FullName, "identity.db")}", Path.Combine(root.FullName, "identity-keys"));
+            services.AddAgentstrationModelProviders(builder.Configuration);
+            services.AddAgentstrationModelManagement();
+            services.Replace(ServiceDescriptor.Singleton<IModelProviderDiscovery, NantesModelInventory>());
+            services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver, NantesModelInventory>());
+            services.AddSingleton<IHttpMessageHandlerBuilderFilter, NoNantesNetwork>();
+            if (useOfflineStore)
+            {
+                services.AddSingleton<NantesOfflineStorageProtocol>();
+                services.AddSingleton<NantesOfflineModelValidation>();
+                services.Replace(ServiceDescriptor.Singleton<IStoreProviderValidation>(provider =>
+                    provider.GetRequiredService<NantesOfflineModelValidation>()));
+            }
+            if (useOfflineDiscovery)
+            {
+                services.AddSingleton<NantesOfflineDiscovery>();
+                services.Replace(ServiceDescriptor.Singleton<IConnectedServiceOperationDiscoveryFlowGateway>(provider =>
+                    provider.GetRequiredService<NantesOfflineDiscovery>()));
+            }
+            services.AddSingleton<ISecretVaultProvider, MetadataOnlyVault>();
+            services.AddSingleton<ExtensionConfigurationService>();
+            services.AddSingleton<IExtensionConfigurationService>(provider => provider.GetRequiredService<ExtensionConfigurationService>());
+            services.AddSingleton<IExtensionConfigurationSynchronizer>(provider => provider.GetRequiredService<ExtensionConfigurationService>());
+            services.AddSingleton<BootstrapProfileCatalog>();
+            services.AddSingleton<SourceBootstrapProfileLoader>();
+            services.AddSingleton<BootstrapApplicationLock>();
+            services.AddScoped<BootstrapModelDependencies>();
+            services.AddScoped<DeclarativeBootstrapService>();
+            services.AddScoped<BootstrapProfileManagementService>();
+            using var host = builder.Build();
+            await using var nativeScope = host.Services.CreateAsyncScope();
+            var native = nativeScope.ServiceProvider;
+            var planner = native.GetRequiredService<BootstrapProfileManagementService>();
+            var store = native.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(token);
+            await native.GetRequiredService<InstallationMetadata>().InitializeAsync(token);
+            await native.GetRequiredService<FlowService>().InitializeAsync(token);
+            await native.GetRequiredService<FlowRunService>().InitializeAsync(token);
+            var actor = await native.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(token);
+            var owner = ResourceScopeRef.Workspace(actor.WorkspaceId);
+            var tenant = ResourceScopeRef.Tenant(actor.TenantId);
+            var destination = new BootstrapApplicationTarget(actor.TenantId, actor.WorkspaceId);
+            using var caller = native.GetRequiredService<CurrentRequestContext>().Push(actor);
+            var imports = native.GetRequiredService<PackImportService>();
+            await using var stream = File.OpenRead(path);
+            var imported = await imports.ImportArchiveAsync(stream, NantesArchiveName, NantesArchiveDigest, token);
+            var retained = (await imports.ListRetainedVersionsAsync(imported.Proof.Archive.Identity, 10, null, token)).Items.Single();
+            var nantes = Select(retained, "nantes");
+            var built = await SeedNantesBuildAsync(store, native.GetRequiredService<IPackArtifactStore>(), path, owner, nantes, TimeProvider.System, token);
+            var loader = native.GetRequiredService<BootstrapCompositionLoader>();
+            await using var a = await loader.LoadAsync(Composition(built), destination, token, variant: "ollama");
+            await using var b = await loader.InspectWorkspacePlanAsync(Composition(nantes), tenant, "foundry", token);
+            await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
+            await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
+            await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"), token);
+            if (useOfflineDiscovery)
+                await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, a.Profiles.Single(), token);
+            TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
+            var existing = new BootstrapProfileSelection([], Target: destination)
+            {
+                Composition = Composition(built),
+                Variant = "ollama",
+                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64)
+            };
+            var future = new BootstrapProfileSelection([])
+            {
+                Composition = Composition(nantes),
+                Variant = "foundry",
+                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64,
+                    new(actor.TenantId, "nantes-b", "Nantes B"))
+            };
+            var existingPreview = await planner.PreviewAsync(existing, actor.PrincipalId, token);
+            ReportPlan("A/Ollama", existingPreview);
+            var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
+            ReportPlan("B/Foundry", futurePreview);
+            Assert.HasCount(33, existingPreview.Composition!.Roots);
+            Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
+            Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
+            await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
+                TestContext.WriteLine($"Offline PostgreSQL descriptor responses={storage.DescriptorResponses}, native PostgreSQL model checks={native.GetRequiredService<NantesOfflineModelValidation>().Checks}.");
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private async Task CheckNantesApprovedExecutionAsync(string name, BootstrapProfileSelection selection, BootstrapCompositionPreview preview,
+        IServiceProvider native, TestClock clock, Guid actor, bool useOfflineDiscovery, CancellationToken token)
+    {
+        var management = native.GetRequiredService<BootstrapProfileManagementService>();
+        var approval = new ApplyBootstrapProfilesRequest([], preview.Digest, selection.Target, RequestId: Guid.NewGuid())
+        {
+            Composition = selection.Composition,
+            DeclarativePlanOptions = selection.DeclarativePlanOptions,
+            Variant = selection.Variant
+        };
+        if (!preview.DeclarativePlan!.CanApprove)
+        {
+            var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => management.StartAsync(approval, actor, token));
+            Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
+            TestContext.WriteLine($"{name} exact approval was refused before journal creation.");
+            return;
+        }
+        Assert.IsTrue(preview.CanApply);
+        Assert.HasCount(33, preview.DeclarativePlan.Actions.Where(action => action.ExpectedPack is not null));
+        var application = await management.StartAsync(approval, actor, token);
+        Assert.IsNotNull(application.Definition.DeclarativeExecution);
+        Assert.IsTrue(await management.ProcessNextAsync(token));
+        var before = await management.GetApplicationAsync(application.Metadata.Name, actor, token);
+        Assert.IsNotNull(before);
+        var firstFence = before.Definition.DeclarativeExecution!.Fence;
+        clock.Advance();
+        clock.Advance();
+        clock.Advance();
+        var restarted = ActivatorUtilities.CreateInstance<BootstrapProfileManagementService>(native, new BootstrapApplicationLock());
+        var result = await DrainAsync(restarted);
+        if (useOfflineDiscovery && result.Definition is { Status: BootstrapApplicationStatus.Interrupted, DeclarativeExecution: { } blocked }
+            && blocked.Steps.Any(step => step.State == BootstrapDeclarativeStepState.Uncertain
+                && blocked.ApprovedPlan.Actions.Any(action => action.Id == step.Id && action.Resource?.Kind == "ConnectedServiceOperationDiscovery")))
+        {
+            var resumed = await restarted.ResumeDeclarativeAsync(application.Metadata.Name, new(preview.Digest), actor, token);
+            Assert.IsNotNull(resumed);
+            TestContext.WriteLine($"{name} requested native reconciliation of its interrupted discovery.");
+            result = await DrainAsync(restarted);
+        }
+        var execution = result.Definition.DeclarativeExecution!;
+        var receipts = execution.Steps.Where(step => step.Receipt is not null).ToArray();
+        Assert.HasCount(receipts.Length, receipts.Select(step => step.Key).Distinct());
+        if (selection.DeclarativePlanOptions?.PlannedWorkspace is { } planned)
+        {
+            Assert.IsNotNull(execution.CreatedWorkspace);
+            Assert.AreEqual(planned.TenantId, execution.CreatedWorkspace.TenantId);
+            Assert.AreEqual(execution.ReservedWorkspaceUid, execution.CreatedWorkspace.WorkspaceId);
+        }
+        var owner = ResourceScopeRef.Workspace((execution.CreatedWorkspace ?? selection.Target)!.WorkspaceId!.Value);
+        foreach (var receipt in receipts.Where(step => step.State == BootstrapDeclarativeStepState.Committed).Select(step => step.Receipt!))
+        {
+            if (receipt.Address is { } address) Assert.AreEqual(owner, address.ScopeRef);
+            if (receipt.Derived is { } derived) Assert.IsTrue(derived.Outputs.All(output => output.Address.ScopeRef == owner));
+        }
+        if (result.Definition.Status != BootstrapApplicationStatus.Succeeded)
+        {
+            using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var deployment = await native.GetRequiredService<PackDeploymentService>().GetAsync(owner,
+                execution.ApprovedPlan.PackDeployments!.Single().Archive.Identity, token);
+            Assert.IsNull(deployment?.Value.Definition.Active);
+        }
+        if (before.Definition.Status == BootstrapApplicationStatus.Running)
+            Assert.IsGreaterThan(firstFence, execution.Fence);
+        var replay = await restarted.StartAsync(approval, actor, token);
+        Assert.AreEqual(application.Uid, replay.Uid);
+        Assert.AreEqual(result.ETag, replay.ETag);
+        TestContext.WriteLine($"{name} native application {result.Definition.Status}; receipts={receipts.Length}, derived receipts={receipts.Count(step => step.Receipt!.Derived is not null)}; producer steps requiring attention:");
+        foreach (var step in execution.Steps.Where(step => step.Code is not null))
+            TestContext.WriteLine($"Journal: {step.Id} {step.State} {step.Code}");
+
+        async Task<BootstrapApplicationResource> DrainAsync(BootstrapProfileManagementService worker)
+        {
+            for (var remaining = preview.DeclarativePlan.Actions.Count + 1; remaining > 0; remaining--)
+            {
+                var checkpoint = await worker.GetApplicationAsync(application.Metadata.Name, actor, token);
+                Assert.IsNotNull(checkpoint);
+                if (checkpoint.Definition.Status != BootstrapApplicationStatus.Running || !await worker.ProcessNextAsync(token)) break;
+            }
+            var checkpointed = await worker.GetApplicationAsync(application.Metadata.Name, actor, token);
+            Assert.IsNotNull(checkpointed);
+            return checkpointed;
+        }
+    }
+
+    private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, CancellationToken token)
+    {
+        var instance = ResourceScopeRef.Instance;
+        using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var store = native.GetRequiredService<IResourceStore>();
+        await store.PutExactAsync(instance, new ExtensionRegistrationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = instance,
+            Kind = ExtensionKinds.ExtensionRegistration,
+            Metadata = new() { Name = "fixture-model-metadata" },
+            Generation = 1,
+            Definition = new()
+            {
+                DisplayName = "Offline deterministic model inventory",
+                Endpoint = new Uri("https://offline.invalid/"),
+                ExpectedExtensionId = "agentstration.fixture.nantes.models"
+            }
+        }, null, true, token);
+        var runtime = await store.GetExactAsync<RuntimeProfileResource>(new(instance, ResourceNamespace.Default,
+            RuntimeProfileResourceKinds.RuntimeProfile, "maf-builtin"), token);
+        Assert.IsNotNull(runtime);
+        var identity = new ResourceAccessIdentity(runtime.Value.Uid, instance, runtime.Value.Namespace, runtime.Value.Kind, runtime.Value.Generation);
+        var policyStore = native.GetRequiredService<IResourceAccessPolicyStore>();
+        var current = await policyStore.GetAsync(identity.Uid, instance, token);
+        await policyStore.PutAsync(new(identity, [.. current?.Policy.Grants ?? [],
+            new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], IncludeDescendants: true)]), current?.ETag, token);
+        await native.GetRequiredService<ModelProviderDiscoveryLifecycle>().ProcessDueAsync(token);
+        var discovery = native.GetRequiredService<ModelDiscoveryService>();
+        foreach (var (providerName, model) in new[] { ("bootstrap-ollama", "qwen3:1.7b"), ("foundry", "fixture-tool-chat"), ("foundry", "fixture-json-classifier") })
+        {
+            var provider = await store.GetExactAsync<ModelProviderResource>(new(instance, ResourceNamespace.Default, ModelResourceKinds.ModelProvider,
+                providerName), token);
+            Assert.IsNotNull(provider);
+            var observation = await native.GetRequiredService<ModelProviderDiscoveryState>().ReadAsync(provider.Value, token);
+            Assert.AreEqual("available", observation.Health);
+            Assert.IsNotNull(await discovery.FindAsync(provider.Value.Uid, model, token));
+        }
+    }
+
+    private sealed class NantesModelInventory : IModelProviderDiscovery, IModelProviderCapabilitiesResolver
+    {
+        public string ProviderType => AepModelProvider.AdapterType;
+
+        public ValueTask<ModelProviderHealth> GetHealthAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new ModelProviderHealth("available"));
+
+        public ValueTask<IReadOnlyList<DiscoveredModel>> ListModelsAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken)
+        {
+            var models = provider.Name switch
+            {
+                "bootstrap-ollama" => new[] { "qwen3:1.7b" },
+                "foundry" => new[] { "fixture-tool-chat", "fixture-json-classifier" },
+                _ => throw new AssertFailedException("Unexpected provider in the Nantes offline inventory fixture.")
+            };
+            var specification = new ModelSpecification
+            {
+                Input = [ModelContentType.Text],
+                Output = [ModelContentType.Text],
+                Features = new()
+                {
+                    Streaming = new() { Support = ModelFeatureSupport.Native },
+                    Tools = new()
+                    {
+                        Support = ModelFeatureSupport.Native,
+                        Modes = new Dictionary<ModelToolMode, ModelToolModeSpecification>
+                        { [ModelToolMode.Function] = new() }
+                    },
+                    StructuredOutput = new()
+                    {
+                        Support = ModelFeatureSupport.Native,
+                        Formats = new Dictionary<ModelStructuredOutputFormat, ModelStructuredOutputFormatSpecification>
+                        { [ModelStructuredOutputFormat.JsonObject] = new(), [ModelStructuredOutputFormat.JsonSchema] = new() }
+                    }
+                }
+            };
+            return ValueTask.FromResult<IReadOnlyList<DiscoveredModel>>(
+                models.Select(model => new DiscoveredModel(model, model, "available", specification)).ToArray());
+        }
+
+        public ValueTask<ResolvedModelProviderCapabilities> ResolveCapabilitiesAsync(ModelProviderConfiguration provider,
+            ModelDeploymentConfiguration deployment, CancellationToken cancellationToken)
+        {
+            var capabilities = new AgentRuntimeCapabilities
+            {
+                Streaming = new(CapabilitySupport.Native),
+                StructuredOutput = new(CapabilitySupport.Native),
+                Tools = new(CapabilitySupport.Native)
+            };
+            return ValueTask.FromResult(new ResolvedModelProviderCapabilities(capabilities, capabilities, capabilities));
+        }
+    }
+
+    private void ReportPlan(string name, BootstrapCompositionPreview preview)
+    {
+        var plan = preview.DeclarativePlan!;
+        TestContext.WriteLine($"{name} CanApprove={plan.CanApprove}, CanApply={preview.CanApply}, actions={plan.Actions.Count}, issues={plan.Issues.Count}, native rows={preview.Resources.Count}.");
+        foreach (var issue in plan.Issues)
+            TestContext.WriteLine($"Plan issue: {issue.Code} {issue.ActionId}");
+        foreach (var issue in preview.Composition?.Dependencies?.Issues ?? [])
+            TestContext.WriteLine($"Graph issue: {issue.Code} {issue.Resource.Kind}/{issue.Resource.Name} {issue.TargetKind} {issue.Requirement} {issue.SourceField}");
+        foreach (var resource in preview.Resources.Where(resource => resource.Disposition == BootstrapResourceDisposition.Invalid))
+            TestContext.WriteLine($"Native issue: {resource.Kind}/{resource.Name} {resource.Message}");
+    }
+
+    private sealed class NoNantesNetwork(IServiceProvider services) : IHttpMessageHandlerBuilderFilter
+    {
+        public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
+        {
+            next(builder);
+            builder.PrimaryHandler = new NoNantesNetworkMessageHandler(services.GetService<NantesOfflineStorageProtocol>());
+        };
+    }
+
+    private sealed class NoNantesNetworkMessageHandler(NantesOfflineStorageProtocol? storage) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(storage?.RespondToDiscovery(request)
+                ?? throw new HttpRequestException("Outbound HTTP is disabled in this Nantes qualification fixture."));
+    }
+}

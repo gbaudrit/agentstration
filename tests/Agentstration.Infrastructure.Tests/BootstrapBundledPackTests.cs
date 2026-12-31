@@ -64,19 +64,21 @@ public sealed class BootstrapBundledPackTests
         Assert.Contains("pack_profile_resource_invalid", invalid.Message);
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("bundled-pack-");
         private readonly BootstrapProfileCatalog catalog;
         private readonly string path;
         internal string Profile => "workspace-tools";
-        internal Guid Tenant { get; } = Guid.NewGuid();
-        internal Guid Workspace { get; } = Guid.NewGuid();
+        internal Guid Tenant { get; }
+        internal Guid Workspace { get; }
         internal BootstrapPackCompositionReader Reader { get; }
         internal BootstrapCompositionLoader Loader { get; }
 
-        internal Fixture()
+        internal Fixture(Guid? tenant = null, Guid? workspace = null)
         {
+            Tenant = tenant ?? Guid.NewGuid();
+            Workspace = workspace ?? Guid.NewGuid();
             path = Directory.CreateDirectory(Path.Combine(root.FullName, Profile)).FullName;
             File.WriteAllText(Path.Combine(path, "profile.yaml"), """
                 apiVersion: agentstration.io/v1

@@ -70,6 +70,11 @@ public sealed partial class DeclarativeBootstrapService(
         Guid? actorPrincipalId = null) =>
         PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken, actorPrincipalId: actorPrincipalId);
 
+    internal Task<BootstrapProfileSummary> ReadAepProfileSummaryAsync(BootstrapAepProfilePreviewRequest request, ResourceScopeRef target,
+        CancellationToken cancellationToken) =>
+        (compositions ?? throw new DeclarativeBootstrapException("bootstrap_aep_profile_selection_unavailable"))
+            .ReadAepProfileSummaryAsync(request, target, cancellationToken);
+
     internal async Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(
         BootstrapProfileSelection selection, CancellationToken cancellationToken)
     {
@@ -537,6 +542,16 @@ public sealed partial class DeclarativeBootstrapService(
         }).ToArray());
     }
 
+    internal async Task<BootstrapCompositionDependencyEvidence> DiscoverPolicyDependenciesAsync(BootstrapProfileSelection selection,
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>> findUnit, CancellationToken cancellationToken)
+    {
+        if (selection.Composition is not { } composition || compositions is null)
+            throw new DeclarativeBootstrapException("bootstrap_plan_composition_unavailable");
+        await using var loaded = await compositions.LoadAsync(composition, selection.Target, cancellationToken,
+            findPolicyUnit: findUnit);
+        return loaded.Composition?.Dependencies ?? throw new DeclarativeBootstrapException("bootstrap_plan_dependencies_unavailable");
+    }
+
     internal async Task<BootstrapVersionedComposition?> PinBundledSelectionAsync(
         BootstrapProfileSelection selection, CancellationToken cancellationToken)
     {
@@ -774,6 +789,7 @@ public sealed class DeclarativeBootstrapOptions
     public TimeSpan ExtensionDependencyTimeout { get; set; } = TimeSpan.FromMinutes(10);
     public TimeSpan ModelDependencyTimeout { get; set; } = TimeSpan.FromMinutes(2);
     public List<BootstrapInitialApplication> InitialApplications { get; set; } = [];
+    public List<string> AepDependencyPlans { get; set; } = [];
 }
 
 public static class DeclarativeBootstrapServiceProviderExtensions

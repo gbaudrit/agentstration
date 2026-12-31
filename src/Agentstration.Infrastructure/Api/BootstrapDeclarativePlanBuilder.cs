@@ -22,6 +22,7 @@ internal static class BootstrapDeclarativePlanBuilder
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(target);
         ValidateOptions(options);
+        actions = BootstrapProvisionalAepPlan.AddEnrollment(actions, profiles);
         if (actor == Guid.Empty || !Enum.IsDefined(target.Scope) || actions.Count > MaximumActions
             || !ValidTarget(options, target))
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
@@ -74,7 +75,9 @@ internal static class BootstrapDeclarativePlanBuilder
 
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {
-        if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects)
+        if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects
+            || options.AepPolicy is { } policy && (string.IsNullOrWhiteSpace(policy) || policy.Length > 256
+                || options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null))
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
     }
 

@@ -107,4 +107,5 @@
   <data name="BindingTargetKind.KnowledgeBinding" xml:space="preserve"><value>Knowledge binding</value></data>
   <data name="BindingTargetKind.StoreProfile" xml:space="preserve"><value>Store profile</value></data>
   <data name="NoBindingTarget" xml:space="preserve"><value>No available target in this scope</value></data>
+  <data name="SelectUnitResources" xml:space="preserve"><value>Select individual resources</value></data>
 </root>

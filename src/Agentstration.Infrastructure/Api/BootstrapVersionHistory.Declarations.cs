@@ -98,18 +98,23 @@ public sealed partial class BootstrapVersionHistory
         if (link.ResourceUid is { } resource)
             return execution.Steps.Any(step => step.Receipt?.Revision?.Uid == resource);
         var registration = link.ExtensionRegistrationUid;
-        return execution.ApprovedPlan.Profiles.Any(profile => profile.Aep?.Pin.Catalogue.Installation.Registration.Uid == registration
+        return execution.Steps.Any(step => step.Receipt?.AepEnrollment?.Installation.Registration.Uid == registration)
+            || execution.ApprovedPlan.Profiles.Any(profile => profile.Aep?.Pin.Catalogue.Installation.Registration.Uid == registration
                    || profile.UnitRoots.Any(root => root.Pin.Aep?.Installation.Registration.Uid == registration))
             || execution.ApprovedPlan.Actions.Any(action =>
                 (action.Manifest?.Catalog?.Aep ?? action.UnboundPublication?.Pin?.Aep)?.Installation.Registration.Uid == registration);
     }
+
+    private static IReadOnlyList<BootstrapProfileRevisionEvidence> DeclarationRevisions(BootstrapDeclarativeExecution execution) =>
+        execution.Steps.FirstOrDefault(step => step.Receipt?.AepEnrollment?.Plan is not null)?.Receipt?.AepEnrollment?.Plan?.Profiles
+            ?? execution.ApprovedPlan.Profiles;
 
     private static ScopedBootstrapApplication ProjectDeclaration(BootstrapApplicationResource application, ResourceScopeRef scope)
     {
         var definition = application.Definition;
         var execution = definition.DeclarativeExecution!;
         var plan = execution.ApprovedPlan;
-        var versions = plan.Profiles.Select(revision => new AppliedBootstrapVersion(DeclarativeProfileId(revision), revision.Version,
+        var versions = DeclarationRevisions(execution).Select(revision => new AppliedBootstrapVersion(DeclarativeProfileId(revision), revision.Version,
             plan.Target.Scope, revision.ContentDigest, definition.StartedAt, revision.Source)
         { Composition = revision }).ToArray();
         var effects = plan.Actions.Join(execution.Steps, action => action.Id, step => step.Id,

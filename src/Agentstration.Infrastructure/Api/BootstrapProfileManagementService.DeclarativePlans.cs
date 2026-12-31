@@ -25,7 +25,9 @@ public sealed partial class BootstrapProfileManagementService
             BootstrapProfileScope.Workspace when selection.Target is { TenantId: not null, WorkspaceId: { } workspace } => ResourceScopeRef.Workspace(workspace),
             _ => throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid")
         };
-        using var operationScope = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actor, cancellationToken));
+        var context = await ResolveTargetContextAsync(selection.Target, actor, cancellationToken);
+        using var operationScope = BootstrapProvisionalAepPlan.UsesStage(composition)
+            ? PushStagedActorScope(target, actor, context) : PushTargetScope(context);
         var request = selection with { Composition = composition with { DependencyCandidates = composition.DependencyCandidates ?? [] } };
         var preview = await bootstrap.PreviewAsync(request, cancellationToken, actor);
         var proof = preview.Composition ?? throw new DeclarativeBootstrapException("bootstrap_plan_composition_unavailable");
@@ -104,6 +106,8 @@ public sealed partial class BootstrapProfileManagementService
         }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
             proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest, packDeployments);
+        if (options.AepPolicy is { } policy && plan.CanApprove)
+            plan = await AuthorizeExplicitAepPlanAsync(plan, policy, cancellationToken);
         return preview with { Digest = plan.Fingerprint, DeclarativePlan = plan };
 
         IReadOnlyList<BootstrapPackConsumer>? PreflightPackConsumers(IEnumerable<BootstrapCompositionDependencyEdge> edges, string? supplier) =>

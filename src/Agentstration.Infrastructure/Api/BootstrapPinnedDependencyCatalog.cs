@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Client;
+using Agentstration.Extensions.Aep;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceGraph.Contracts;
@@ -20,7 +21,9 @@ internal sealed class BootstrapPinnedDependencyCatalog(
     IReadOnlySet<ScopedResourceAddress> roots,
     Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>> loadUnit,
     ResourceManifestBindingPreparer bindings,
-    Action<int> chargeBytes) : IResourceGraphDependencyCatalog, IResourceManifestBindingDeclarationResolver
+    Action<int> chargeBytes,
+    Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null)
+    : IResourceGraphDependencyCatalog, IResourceManifestBindingDeclarationResolver
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ILookup<ScopedResourceAddress, BootstrapCatalogUnitPin> pins = candidates.Distinct().ToLookup(pin =>
@@ -36,7 +39,7 @@ internal sealed class BootstrapPinnedDependencyCatalog(
         if (reference.ScopeRef is { } exact && exact != target || lookup.Consumer.ScopeRef != target || !lookup.VisibleScopes.Contains(target))
             return new(ResourceGraphCatalogState.Unavailable);
         var address = new ScopedResourceAddress(target, reference.Namespace ?? lookup.Consumer.Namespace, lookup.TargetKind, reference.Name);
-        var authorized = await ReadAuthorizedAsync(address, cancellationToken);
+        var authorized = await ReadAuthorizedAsync(address, cancellationToken, lookup.Reference.Version);
         if (authorized.Count != 1)
             return new(authorized.Count == 0 ? ResourceGraphCatalogState.Unavailable : ResourceGraphCatalogState.Ambiguous);
         if (!resolved.TryGetValue(address, out var prepared))
@@ -46,7 +49,7 @@ internal sealed class BootstrapPinnedDependencyCatalog(
             {
                 var result = await bindings.PrepareForGraphAsync(unit.Manifest, target, null, selections.GetValueOrDefault(pin), this, cancellationToken);
                 var evidence = new BootstrapCompositionRootEvidence(address, pin.ContentDigest, pin, unit.Source,
-                    unit.Source is null && pin.Aep is null ? null : unit.Manifest.Entry.Path,
+                    unit.Source is null && pin.Aep is null && pin.ProvisionalAep is null ? null : unit.Manifest.Entry.Path,
                     unit.Manifest.Entry.ManagementIntent, result.EvidenceDigest);
                 chargeBytes(Encoding.UTF8.GetByteCount(result.Document.Definition.GetRawText()));
                 prepared = new(result.Document, evidence);
@@ -69,12 +72,17 @@ internal sealed class BootstrapPinnedDependencyCatalog(
     }
 
     private async Task<IReadOnlyList<(BootstrapCatalogUnitPin Pin, BootstrapLoadedUnit Unit)>> ReadAuthorizedAsync(
-        ScopedResourceAddress address, CancellationToken cancellationToken)
+        ScopedResourceAddress address, CancellationToken cancellationToken, string? version = null)
     {
         var result = new List<(BootstrapCatalogUnitPin Pin, BootstrapLoadedUnit Unit)>();
-        foreach (var pin in pins[address])
+        IEnumerable<BootstrapCatalogUnitPin> eligible = pins[address];
+        if (!pins.Contains(address) && findPolicyUnit is not null
+            && await findPolicyUnit(address, version, cancellationToken) is { } policyPin)
+            eligible = [policyPin];
+        foreach (var pin in eligible)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (version is not null && version != pin.Reference.Manifest.Version) continue;
             if (!reads.TryGetValue(pin, out var unit))
             {
                 try
@@ -83,7 +91,8 @@ internal sealed class BootstrapPinnedDependencyCatalog(
                 }
                 catch (Exception exception) when (exception is AuthorizationDeniedException or ResourceScopeAccessDeniedException
                     or ResourceValidationException or SourceValidationException
-                    || pin.Aep is not null && exception is (AepProtocolException or BootstrapDependencyException))
+                    || (pin.Aep is not null || pin.ProvisionalAep is not null)
+                        && exception is (AepProtocolException or BootstrapDependencyException or AepEnrollmentException))
                 {
                     unit = null;
                 }

@@ -19,7 +19,7 @@ public partial class BootstrapDeclarativePlanPreview
         actionPage = 1;
     }
 
-    private bool UsesRemoteProvider => Plan.Profiles.Any(profile => profile.Aep is not null)
+    private bool UsesRemoteProvider => Plan.Profiles.Any(profile => profile.Aep is not null || profile.ProvisionalAep is not null)
         || Plan.Actions.Any(action => action.Kind is BootstrapDeclarativeActionKind.Discover or BootstrapDeclarativeActionKind.Enroll
             || (action.Manifest?.Catalog ?? action.UnboundPublication?.Pin)?.Aep is not null);
 
@@ -30,6 +30,11 @@ public partial class BootstrapDeclarativePlanPreview
             yield return Fact("PlanOrigin", T("PlanOriginAep"), false);
             foreach (var fact in AepEvidence(aep.Catalogue)) yield return fact;
             yield return Fact("PlanPath", $"{aep.Name}/{aep.Version}/{aep.Locale}");
+        }
+        else if (profile.ProvisionalAep is { Pin: var staged })
+        {
+            foreach (var fact in AepStageEvidence(staged.Catalogue)) yield return fact;
+            yield return Fact("PlanPath", $"{staged.Name}/{staged.Version}/{staged.Locale}");
         }
         else if (profile.Pack is { } pack)
         {
@@ -71,6 +76,15 @@ public partial class BootstrapDeclarativePlanPreview
         {
             yield return Fact("PlanOrigin", T("PlanOriginAep"), false);
             foreach (var fact in AepEvidence(aep)) yield return fact;
+        }
+        else if (catalog?.ProvisionalAep is { } staged)
+        {
+            foreach (var fact in AepStageEvidence(staged)) yield return fact;
+        }
+        else if (action.ProvisionalCatalogues is { Count: > 0 } releases)
+        {
+            foreach (var release in releases)
+                foreach (var fact in AepStageEvidence(release)) yield return fact;
         }
         else if (source is not null || catalog?.Source is not null)
         {
@@ -172,6 +186,17 @@ public partial class BootstrapDeclarativePlanPreview
         yield return Fact("PlanEnrollment", RevisionLabel(aep.Installation.Enrollment));
         yield return Fact("PlanCatalogue", $"{aep.Namespace}@{aep.Version}");
         yield return Fact("PlanCatalogueDigest", aep.Digest);
+    }
+
+    private IEnumerable<PlanFact> AepStageEvidence(BootstrapProvisionalAepCataloguePin release)
+    {
+        var stage = release.Installation;
+        yield return Fact("PlanOrigin", T("PlanOriginAep"), false);
+        yield return Fact("PlanAepStage", $"{stage.ExtensionId}@{stage.ExtensionVersion} · {stage.StageId:D}");
+        yield return Fact("PlanAepStageExpiry", stage.ExpiresAt.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture), false);
+        yield return Fact("PlanPublicationScope", stage.TargetScope.Value);
+        yield return Fact("PlanCatalogue", $"{release.Namespace}@{release.Version}");
+        yield return Fact("PlanCatalogueDigest", release.Digest);
     }
 
     private static string RevisionLabel(BootstrapAepResourceRevision revision) =>

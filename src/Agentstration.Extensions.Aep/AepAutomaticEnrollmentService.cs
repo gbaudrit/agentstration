@@ -24,6 +24,16 @@ public sealed partial class AepAutomaticEnrollmentService(
         active = true;
     }
 
+    public async Task<AepProvisionalEnrollmentSession> StageDeclarativeAsync(RequestContext actor,
+        ExtensionDeclarativePolicyDecision decision, string enrollmentETag, CancellationToken cancellationToken)
+    {
+        if (!active || decision.Request.Operation != ExtensionDeclarativeOperation.Enroll)
+            throw new AepEnrollmentException("enrollment_policy_denied", "An active administrator policy must authorize staged enrollment.", 403);
+        using (scopes.PushSystem())
+            await policies.RevalidateDeclarativeAsync(decision, cancellationToken);
+        return await enrollment.StagePolicyCatalogueAsync(actor, decision, enrollmentETag, cancellationToken);
+    }
+
     public async Task ProcessPendingAsync(CancellationToken cancellationToken, IReadOnlySet<string>? requiredExtensionIds = null)
     {
         if (!active) return;

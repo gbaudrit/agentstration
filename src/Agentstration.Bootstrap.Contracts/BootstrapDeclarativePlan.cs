@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -16,7 +17,11 @@ public enum BootstrapDeclarativeSelectionMode
 public sealed record BootstrapProspectiveWorkspace(Guid TenantId, string Name, string? DisplayName = null);
 
 public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode Mode,
-    int MaximumEffects, BootstrapProspectiveWorkspace? PlannedWorkspace = null);
+    int MaximumEffects, BootstrapProspectiveWorkspace? PlannedWorkspace = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AepPolicy { get; init; }
+}
 
 public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
     BootstrapProspectiveWorkspace? PlannedWorkspace);
@@ -40,6 +45,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public BootstrapSymbolicPublication? UnboundPublication { get; init; }
     public BootstrapPackProfilePin? ExpectedPack { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapProvisionalAepCataloguePin>? ProvisionalCatalogues { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapPackConsumer>? PackConsumers { get; init; }
 }
 
@@ -58,6 +65,13 @@ public sealed record BootstrapSymbolicPublication(string ContentDigest, Bootstra
 
 public sealed record BootstrapDeclarativePlanIssue(string Code, string? ActionId = null, bool BlocksApproval = true);
 
+public sealed record BootstrapAepConnectionPrerequisite(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);
+
+public sealed record BootstrapAutomaticAepApproval(string PlanFingerprint, DateTimeOffset ExpiresAt,
+    IReadOnlyList<ExtensionDeclarativePolicyDecision> Decisions, IReadOnlyList<BootstrapAepConnectionPrerequisite> ConnectionPrerequisites);
+
+public sealed record BootstrapExplicitAepApproval(string PlanFingerprint, IReadOnlyList<ExtensionDeclarativePolicyDecision> Decisions);
+
 public sealed record BootstrapDeclarativePlan(string Format, string Fingerprint, Guid ActorPrincipalId,
     BootstrapDeclarativeSelectionMode Mode, BootstrapDeclarativePlanTarget Target, string? Variant, int MaximumEffects,
     IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapDeclarativePlanAction> Actions,
@@ -65,5 +79,9 @@ public sealed record BootstrapDeclarativePlan(string Format, string Fingerprint,
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapApprovedPackDeployment>? PackDeployments { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAutomaticAepApproval? AutomaticAep { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapExplicitAepApproval? ExplicitAep { get; init; }
     public bool CanApprove => Issues.All(issue => !issue.BlocksApproval);
 }

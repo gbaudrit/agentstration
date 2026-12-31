@@ -1,0 +1,72 @@
+@implements IDisposable
+@inject IBootstrapProfilesApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapResourceSelectorStrings> Localizer
+
+<section class="resource-selector" aria-label="@T("Resources")" aria-busy="@pending.ToString().ToLowerInvariant()" data-testid="bootstrap-resource-selector">
+    <h3>@T("Resources")</h3>
+    <FormField Label="@T("FilterResources")"><ChildContent>
+        <input type="search" value="@filter" @oninput="eventArgs => filter = eventArgs.Value?.ToString() ?? string.Empty" />
+    </ChildContent></FormField>
+    @if (pending) { <p role="status">@T("ResolvingDependencies")</p> }
+    @if (failure is { } problem)
+    {
+        <p role="alert" class="form-alert form-alert-danger">@T(problem)</p>
+        <button type="button" class="button-secondary" @onclick="RefreshAsync">@T("Retry")</button>
+    }
+    @if (result?.Preview.Composition?.Dependencies is { } closure && result.Preview.DeclarativePlan is { } plan)
+    {
+        <p role="status">@T(closure.IsComplete && plan.CanApprove ? "ClosureReady" : "ClosureNeedsAttention")</p>
+        @if (closure.Issues.Count > 0 || plan.Issues.Count > 0)
+        {
+            <ul class="resource-selector-issues" aria-label="@T("ClosureIssues")">
+                @foreach (var finding in closure.Issues.Distinct())
+                {
+                    <li><code>@finding.Resource.Address</code> · @T("RequirementForKind", finding.Requirement, finding.TargetKind)
+                        <span>@Issue(finding.Code)</span></li>
+                }
+                @foreach (var code in plan.Issues.Select(issue => issue.Code).Distinct().Except(closure.Issues.Select(issue => issue.Code)))
+                {
+                    <li>@Issue(code)</li>
+                }
+            </ul>
+        }
+    }
+    @if (VisibleRows is { Length: > 0 } rows)
+    {
+        <ul class="resource-selector-list">
+            @foreach (var row in rows)
+            {
+                var required = row.State is BootstrapResourceSelectionState.Required or BootstrapResourceSelectionState.Installed;
+                <li @key="(row.Resource, row.Scope, row.Pin)" data-resource-name="@row.Resource.Name" data-resource-state="@row.State">
+                    <label class="resource-selector-primary">
+                        <FormCheckbox Value="@(row.State != BootstrapResourceSelectionState.Available)" disabled="@(required || !row.Selectable)"
+                            ValueChanged="value => SetRootAsync(row.Pin!, value)" />
+                        <strong><code>@row.Resource</code></strong>
+                        <StatusBadge Text="@T(row.State.ToString())" Status="@(row.Satisfied ? UiStatus.Success : UiStatus.Neutral)" />
+                        @if (row.Satisfied && row.State != BootstrapResourceSelectionState.Installed)
+                        { <StatusBadge Text="@T("Installed")" Status="UiStatus.Success" /> }
+                    </label>
+                    <p class="resource-selector-origin">
+                        @if (row.Pin is { } pin)
+                        {
+                            <span>@Origin(pin)</span>
+                            <span>@T("ManifestVersion", pin.Reference.Manifest.Version, pin.Reference.Manifest.Locale)</span>
+                        }
+                        <ResourceScopeBadge ScopeRef="@row.Scope" ShowName />
+                    </p>
+                    @if (row.Reasons.Count > 0 || row.Profiles.Count > 0)
+                    {
+                        <ul class="resource-selector-reasons">
+                            @foreach (var reason in row.Reasons.Select(edge => (edge.Consumer, edge.Requirement)).Distinct())
+                            { <li>@T("RequiredBy", reason.Consumer.Address, reason.Requirement)</li> }
+                            @foreach (var profile in row.Profiles) { <li>@T("SelectedByProfile", profile)</li> }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    else { <p>@T(string.IsNullOrWhiteSpace(filter) ? "NoResources" : "NoMatchingResources")</p> }
+    <FormActions><button type="button" class="button-primary" data-testid="bootstrap-resource-review" disabled="@(!CanReview)"
+        @onclick="ReviewAsync">@T("ReviewPlan")</button></FormActions>
+</section>

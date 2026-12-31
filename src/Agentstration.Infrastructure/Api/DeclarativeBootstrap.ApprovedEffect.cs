@@ -1,4 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -80,6 +82,8 @@ public sealed partial class DeclarativeBootstrapService
             var planning = new BootstrapPlanningContext();
             if (resourcePreparation is not null)
             {
+                if (address.Kind == DataSourceResourceKinds.DataSource)
+                    RegisterCommittedDiscoveryDependencies(execution, action, address.ScopeRef, profiles, resolved, planning);
                 var prepared = await resourcePreparation.PrepareAsync(document, operation, planning, applying: true, [], fingerprints, cancellationToken);
                 if (prepared.Deferred) throw new BootstrapApprovedPreflightException("bootstrap_plan_dependency_unresolved", awaitingProvider: true);
                 document = prepared.Document;
@@ -147,6 +151,28 @@ public sealed partial class DeclarativeBootstrapService
         {
             applicationScope?.Dispose();
             if (loaded is not null) await loaded.DisposeAsync();
+        }
+    }
+
+    private static void RegisterCommittedDiscoveryDependencies(BootstrapDeclarativeExecution execution,
+        BootstrapDeclarativePlanAction action, ResourceScopeRef owner, IReadOnlyList<LoadedBootstrapProfile> profiles,
+        IReadOnlyList<BootstrapBindingSelection> bindings, BootstrapPlanningContext planning)
+    {
+        foreach (var prerequisite in execution.Steps.Where(step => action.DependsOn.Contains(step.Id, StringComparer.Ordinal)))
+        {
+            if (prerequisite.State is not (BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained)
+                || prerequisite.Receipt is not
+                {
+                    Address: { Kind: ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery } dependency,
+                    Derived: { Kind: ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, Outputs.Count: > 0 }
+                }
+                || dependency.ScopeRef != owner)
+                continue;
+            var profile = profiles.SingleOrDefault(item => item.Resources.Single().Resource is { } resource
+                && resource.Kind == dependency.Kind && resource.Metadata.Namespace == dependency.Namespace && resource.Metadata.Name == dependency.Name)
+                ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_approval_stale");
+            var declared = ResolveResource(profile.Resources.Single(), profile, bindings);
+            planning.Register(dependency.Kind, dependency.Name, dependency.Namespace.Value, declared);
         }
     }
 

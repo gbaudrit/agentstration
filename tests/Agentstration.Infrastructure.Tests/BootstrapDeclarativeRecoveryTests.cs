@@ -148,7 +148,7 @@ public sealed class BootstrapDeclarativeRecoveryTests
             Definition = new() { DisplayName = target.Name, ValueType = ParameterValueType.Text, Value = JsonSerializer.SerializeToElement("Retain this") }
         }, null, true, token);
 
-    private static ServiceProvider CreateHost(string connection, bool postgres, TimeProvider clock)
+    internal static ServiceProvider CreateHost(string connection, bool postgres, TimeProvider clock)
     {
         var services = new ServiceCollection()
             .AddSingleton(clock)

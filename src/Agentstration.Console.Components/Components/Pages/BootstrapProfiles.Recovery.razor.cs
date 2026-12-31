@@ -20,8 +20,9 @@ public partial class BootstrapProfiles
         selectedApplication?.Definition is
         {
             Status: BootstrapApplicationStatus.Interrupted or BootstrapApplicationStatus.PartiallyApplied or BootstrapApplicationStatus.Failed,
-            CancellationRequested: false, Selection.Composition: not null, DeclarativeExecution: { ApprovedPlan.Target.Scope: BootstrapProfileScope.Workspace } execution
+            CancellationRequested: false, Selection: { Composition: not null } selection, DeclarativeExecution: { } execution
         }
+        && SupportsDeclarativeApproval(execution.ApprovedPlan, selection)
         && !SelectedApplicationNeedsReconciliation
         && execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.AwaitingApproval
             or BootstrapDeclarativeStepState.Failed or BootstrapDeclarativeStepState.Blocked);
@@ -84,6 +85,19 @@ public partial class BootstrapProfiles
         {
             if (ConfirmedWorkspaceId(active) != created.WorkspaceId) return;
             selection = selection with { Target = created, DeclarativePlanOptions = options with { PlannedWorkspace = null } };
+        }
+        if (AepEnrollmentStage(execution.ApprovedPlan) is { } stage)
+        {
+            var enrollment = execution.ApprovedPlan.Actions.Single(action => action.Kind == BootstrapDeclarativeActionKind.Enroll);
+            var step = execution.Steps.SingleOrDefault(value => value.Id == enrollment.Id);
+            if (step is { State: BootstrapDeclarativeStepState.Committed })
+            {
+                if (step.Receipt is not { AepEnrollment: { } receipt } evidence || evidence.ActionKey != step.Key
+                    || receipt.Installation.InstanceId != stage.RequestId || receipt.Installation.Enrollment.Uid != stage.EnrollmentUid
+                    || receipt.Installation.ExtensionId != stage.ExtensionId || receipt.Installation.ExtensionVersion != stage.ExtensionVersion)
+                    return;
+                selection = selection with { Composition = receipt.Composition };
+            }
         }
         replacementSelection = selection;
         supersedesApplicationId = execution.ApplicationId;

@@ -194,7 +194,7 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
         string version, CancellationToken cancellationToken)
     {
         var existing = await ListProfileApplicationsAsync(scope, profileId, version, cancellationToken);
-        var declarations = await MatchDeclarationsAsync(scope, execution => execution.ApprovedPlan.Profiles.Any(profile =>
+        var declarations = await MatchDeclarationsAsync(scope, execution => DeclarationRevisions(execution).Any(profile =>
             profile.Version == version && DeclarativeProfileId(profile) == profileId), cancellationToken);
         return existing.Concat(declarations.Select(value => value with
         {
@@ -291,6 +291,12 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
 
     private static string ProfileId(string profile, BootstrapProfileRevisionEvidence? revision, BootstrapSourceProvenance? source)
     {
+        if (revision?.ProvisionalAep?.Pin is { } staged)
+        {
+            var installation = staged.Catalogue.Installation;
+            return Id("aep-provisional", installation.ExtensionId, installation.StageId.ToString("N"),
+                staged.Catalogue.Namespace, staged.Name, staged.Locale);
+        }
         if (revision?.Aep?.Pin is { } aep)
         {
             var installation = aep.Catalogue.Installation;

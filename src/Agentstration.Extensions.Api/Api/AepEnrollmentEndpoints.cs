@@ -25,6 +25,20 @@ public static class AepEnrollmentEndpoints
             ExecuteAsync(() => service.ReadyAsync(body, token)))
             .Produces<AepEnrollmentReadyResponse>()
             .WithSummary("Complete AEP pairing and identity verification");
+        publicEndpoints.MapPost("/catalogue/claim", (AepEnrollmentClaim body, HttpResponse response, AepEnrollmentService service, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return ExecuteAsync(() => service.ClaimProvisionalCatalogueAsync(body, token));
+        }).Produces<AepProvisionalCatalogueGrant>().WithSummary("Claim a provisional AEP catalogue grant");
+        publicEndpoints.MapPost("/catalogue/ready", (AepProvisionalCatalogueLease body, AepEnrollmentService service, CancellationToken token) =>
+            ExecuteNoContentAsync(() => service.ConfirmProvisionalCatalogueAsync(body, token)))
+            .Produces(StatusCodes.Status204NoContent).WithSummary("Confirm the extension is ready to serve a provisional catalogue");
+        publicEndpoints.MapPost("/catalogue/lease", (AepProvisionalCatalogueLease body, HttpResponse response, AepEnrollmentService service, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return ExecuteAsync(() => service.ReadProvisionalLeaseAsync(body, token));
+        }).RequireRateLimiting("aep-catalogue-lease").Produces<AepProvisionalCatalogueLeaseStatus>()
+            .WithSummary("Verify the current status of a provisional catalogue lease");
 
         var administration = endpoints.MapGroup("/api/aep/enrollments").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         administration.MapGet("/settings", (AepEnrollmentSettingsService service, CancellationToken token) =>
@@ -35,6 +49,22 @@ public static class AepEnrollmentEndpoints
             ExecuteAsync(() => service.UpdateAsync(current.Current, body.PairingCodeEnabled, body.SharedKeyFileEnabled, body.ETag, token)))
             .Produces<AepEnrollmentSettingsSnapshot>()
             .WithSummary("Enable or disable configurable AEP enrollment modes");
+        administration.MapGet("/declarative-policies/{name}", (string name, HttpResponse response, ICurrentRequestContext current,
+            ExtensionEnrollmentPolicyService service, CancellationToken token) => ExecuteAsync(async () =>
+        {
+            var stored = await service.GetAdministratorDeclarativeAsync(current.Current, name, token);
+            response.Headers.ETag = stored.ETag;
+            return stored.Value;
+        })).Produces<ExtensionEnrollmentPolicyResource>().WithSummary("Read an administrator's AEP declarative provisioning policy");
+        administration.MapPut("/declarative-policies/{name}", (string name, ExtensionEnrollmentPolicyProperties body, HttpRequest request,
+            HttpResponse response, ICurrentRequestContext current, ExtensionEnrollmentPolicyService service, CancellationToken token) => ExecuteAsync(async () =>
+        {
+            var expected = request.Headers.IfMatch.ToString();
+            var stored = await service.SaveAdministratorDeclarativeAsync(current.Current, name, body,
+                string.IsNullOrWhiteSpace(expected) ? null : expected, token);
+            response.Headers.ETag = stored.ETag;
+            return stored.Value;
+        })).Produces<ExtensionEnrollmentPolicyResource>().WithSummary("Save an exact administrator policy for AEP declarative provisioning");
         administration.MapGet("/", (ICurrentRequestContext current, AepEnrollmentService service, CancellationToken token) =>
             ExecuteAsync(() => service.ListAsync(current.Current, token)))
             .Produces<IEnumerable<AepEnrollmentRequestResource>>()
@@ -52,6 +82,18 @@ public static class AepEnrollmentEndpoints
             ExecuteNoContentAsync(() => service.AssignAsync(current.Current, requestId, body.ScopeRef, token)))
             .Produces(StatusCodes.Status204NoContent)
             .WithSummary("Assign an AEP enrollment request to an instance, tenant, or workspace scope");
+        administration.MapPost("/{requestId:guid}/assign-enrollment-only", (Guid requestId, AssignAepEnrollmentRequest body, ICurrentRequestContext current, AepEnrollmentService service, CancellationToken token) =>
+            ExecuteNoContentAsync(() => service.AssignEnrollmentOnlyAsync(current.Current, requestId, body.ScopeRef, token)))
+            .Produces(StatusCodes.Status204NoContent)
+            .WithSummary("Assign an AEP installation without applying contributed resources");
+        administration.MapPost("/{requestId:guid}/stage-catalogue", (Guid requestId, AssignAepEnrollmentRequest body, ICurrentRequestContext current, AepEnrollmentService service, CancellationToken token) =>
+            ExecuteAsync(() => service.StageCatalogueAsync(current.Current, requestId, body.ScopeRef, token)))
+            .Produces<AepProvisionalEnrollmentSession>().WithSummary("Stage exact-scope AEP catalogue discovery");
+        administration.MapGet("/catalogue/stages/{stageId:guid}", (Guid stageId, HttpResponse response, ICurrentRequestContext current, AepEnrollmentService service, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return ExecuteAsync(() => service.BrowseProvisionalAsync(current.Current, stageId, token));
+        }).Produces<AepProvisionalCatalogueOverview>().WithSummary("Browse an authenticated provisional AEP catalogue");
         administration.MapPost("/{requestId:guid}/rotate", (Guid requestId, ICurrentRequestContext current, AepEnrollmentService service, CancellationToken token) =>
             ExecuteAsync(() => service.RotateAsync(current.Current, requestId, token)))
             .Produces<AepPairingCodeResult>()

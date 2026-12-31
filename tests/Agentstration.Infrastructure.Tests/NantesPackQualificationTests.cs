@@ -35,6 +35,8 @@ public sealed class NantesPackQualificationTests
         "provider", "reference", "resource", "resourceRef", "runtimeProfile", "schema", "storage", "store", "target",
         "technicalAdaptation"
     };
+    private const string MainRelease = "1.0.1";
+    private const string MarkerVersion = "1.0.0";
     private const string MainRoot = "profiles/nantes/";
     private const string SecondRoot = "profiles/qualification-marker/";
 
@@ -91,10 +93,10 @@ public sealed class NantesPackQualificationTests
             new BootstrapInfrastructureModelRole(BootstrapModelRole.ToolChat, new("nantes-tool-chat", @namespace: Identity.Namespace)),
             new BootstrapInfrastructureModelRole(BootstrapModelRole.JsonClassification, new("nantes-json-classifier", @namespace: Identity.Namespace))
         };
-        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", new BootstrapInfrastructureChoice([
+        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", MainRelease, new BootstrapInfrastructureChoice([
             new("ollama", ollama, roles), new("foundry", foundry, roles)
         ]))));
-        fileMap.Add(SecondRoot + "profile.json", Serialize(Manifest("qualification-marker", "Nantes qualification marker", null)));
+        fileMap.Add(SecondRoot + "profile.json", Serialize(Manifest("qualification-marker", "Nantes qualification marker", MarkerVersion, null)));
         fileMap.Add(SecondRoot + "marker.json", Serialize(new BootstrapResourceDocument
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -117,7 +119,7 @@ public sealed class NantesPackQualificationTests
             {
                 Name = Identity.Name,
                 Publisher = Identity.Publisher,
-                Version = "1.0.0",
+                Version = MainRelease,
                 Purpose = PackPurpose.Sample,
                 DisplayName = "Nantes"
             },
@@ -125,8 +127,8 @@ public sealed class NantesPackQualificationTests
             {
                 TargetScope = ResourceScopeKind.Workspace,
                 Profiles = [
-                    Entry("nantes", MainRoot, [.. common, .. ollama, .. foundry]),
-                    Entry("qualification-marker", SecondRoot, [SecondRoot + "marker.json"])
+                    Entry("nantes", MainRelease, MainRoot, [.. common, .. ollama, .. foundry]),
+                    Entry("qualification-marker", MarkerVersion, SecondRoot, [SecondRoot + "marker.json"])
                 ]
             }
         }));
@@ -135,12 +137,15 @@ public sealed class NantesPackQualificationTests
         await using var repeated = Archive(fileMap);
         CollectionAssert.AreEqual(zip.ToArray(), repeated.ToArray());
         var token = TestContext.CancellationToken;
-        var archive = await new ZipPackArchiveReader().ReadAsync(zip, "nantes-1.0.0.pack.zip", token);
+        var archive = await new ZipPackArchiveReader().ReadAsync(zip, $"nantes-{MainRelease}.pack.zip", token);
         var index = archive.ProfileIndex!;
         Assert.AreEqual(Identity, index.Identity);
+        Assert.AreEqual(MainRelease, index.Version);
         Assert.HasCount(2, index.Profiles);
         var main = index.Profiles.Single(profile => profile.Identity.Name == "nantes");
         var second = index.Profiles.Single(profile => profile.Identity.Name == "qualification-marker");
+        Assert.AreEqual(MainRelease, main.Identity.Version);
+        Assert.AreEqual(MarkerVersion, second.Identity.Version);
         Assert.HasCount(35, main.Resources);
         Assert.HasCount(33, main.Resources.Select(resource => resource.Identity).Distinct().ToArray());
         Assert.AreEqual("nantes-qualification-marker", second.Resources.Single().Identity.Name);
@@ -150,6 +155,13 @@ public sealed class NantesPackQualificationTests
         var storage = stored.Single(item => item.Kind == "Storage").Definition.GetProperty("connectedService").GetProperty("resourceRef");
         Assert.AreEqual("nantes-alertes-postgresql", storage.GetProperty("name").GetString());
         Assert.AreEqual("/instance", storage.GetProperty("scopeRef").GetString());
+        var googleNews = stored.Single(item => item.Kind == "ConnectedService" && item.Metadata.Name == "rss-2-0-google-news");
+        var httpType = BootstrapCompositionDependencyPlanner.Describe(googleNews)!.Requirements
+            .Single(requirement => requirement.TargetKind == "ConnectedServiceType").References.Single();
+        Assert.AreEqual("http-endpoint", httpType.Resource.Name);
+        Assert.AreEqual(ResourceScopeRef.Instance, httpType.Resource.ScopeRef);
+        Assert.AreEqual(ResourceNamespace.Default, httpType.Resource.Namespace);
+        Assert.AreEqual("1.0.0", httpType.Version);
         Assert.IsTrue(stored.Where(item => item.Kind == "Agent").All(agent =>
             !agent.Definition.GetProperty("modelProfile").TryGetProperty("scopeRef", out _)));
 
@@ -172,6 +184,12 @@ public sealed class NantesPackQualificationTests
     {
         var document = JsonNode.Parse(original.Definition.GetRawText())!;
         Rebind(document, string.Empty, local);
+        if (original.Kind == "ConnectedService" && original.Metadata.Name == "rss-2-0-google-news")
+        {
+            var type = document["type"]!["resourceRef"]!.AsObject();
+            type["scopeRef"] = ResourceScopeRef.Instance.Value;
+            type["namespace"] = ResourceNamespace.Default.Value;
+        }
         return original with
         {
             Metadata = original.Metadata with { Namespace = Identity.Namespace },
@@ -219,7 +237,7 @@ public sealed class NantesPackQualificationTests
     private static IReadOnlyList<BootstrapResourceDocument> ReadFile(string path) =>
         ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path));
 
-    private static BootstrapResourceDocument Manifest(string name, string display, BootstrapInfrastructureChoice? infrastructure) =>
+    private static BootstrapResourceDocument Manifest(string name, string display, string version, BootstrapInfrastructureChoice? infrastructure) =>
         new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -227,15 +245,15 @@ public sealed class NantesPackQualificationTests
             Metadata = new() { Name = name, Namespace = Identity.Namespace },
             Definition = JsonSerializer.SerializeToElement(new
             {
-                version = "1.0.0",
+                version,
                 displayName = display,
                 targetScope = "workspace",
                 infrastructure
             }, Json)
         };
 
-    private static PackProfileEntry Entry(string name, string root, string[] resources) =>
-        new() { Name = name, Namespace = Identity.Namespace.Value, Version = "1.0.0", Path = root + "profile.json", Resources = resources };
+    private static PackProfileEntry Entry(string name, string version, string root, string[] resources) =>
+        new() { Name = name, Namespace = Identity.Namespace.Value, Version = version, Path = root + "profile.json", Resources = resources };
 
     private static byte[] Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Json);
 

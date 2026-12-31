@@ -5,15 +5,45 @@ namespace Agentstration.Web.Components.Pages;
 
 public partial class BootstrapProfiles
 {
-    private bool CanConfirmPreview => CanApplyLegacyPreview || CanApplyWorkspacePreview;
+    private bool CanConfirmPreview => CanApplyLegacyPreview || CanApplyDeclarativePreview;
 
-    private bool CanApplyWorkspacePreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
-        && preview is { CanApply: true, Scope: BootstrapProfileScope.Workspace }
-        && previewSelection is { } selection
-        && AuthoritativePlan is { CanApprove: true, Target.Scope: BootstrapProfileScope.Workspace } plan
-        && MatchesWorkspaceSelection(plan, selection);
+    private bool CanApplyDeclarativePreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
+        && preview is { CanApply: true } && previewSelection is { } selection
+        && AuthoritativePlan is { CanApprove: true } plan && preview.Scope == plan.Target.Scope
+        && SupportsDeclarativeApproval(plan, selection) && MatchesDeclarativeSelection(plan, selection);
 
-    private bool MatchesWorkspaceSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection)
+    private static bool SupportsDeclarativeApproval(BootstrapDeclarativePlan plan, BootstrapProfileSelection? selection) =>
+        plan.Target.Scope == BootstrapProfileScope.Workspace || IsAepSelection(selection);
+
+    private static bool IsAepSelection(BootstrapProfileSelection? selection) => selection?.Composition is { } composition
+        && (composition.Profiles.Any(profile => profile.Aep is not null || profile.ProvisionalAep is not null)
+            || composition.UnitRoots.Any(unit => unit.Aep is not null || unit.ProvisionalAep is not null));
+
+    private static bool MatchesDeclarativeSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection)
+    {
+        if (selection.Composition is { } composition)
+        {
+            var requestedStages = composition.Profiles.Select(profile => profile.ProvisionalAep?.Catalogue.Installation)
+                .Concat(composition.UnitRoots.Select(unit => unit.ProvisionalAep?.Installation))
+                .Where(stage => stage is not null).Distinct().ToArray();
+            if (requestedStages.Length > 0 && (requestedStages is not [var requested] || AepEnrollmentStage(plan) != requested))
+                return false;
+        }
+        if (plan.Target.Scope == BootstrapProfileScope.Workspace) return MatchesWorkspaceSelection(plan, selection);
+        if (plan.Target.PlannedWorkspace is not null || selection.DeclarativePlanOptions is not { PlannedWorkspace: null }
+            || plan.Actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace))
+            return false;
+        return plan.Target.Scope switch
+        {
+            BootstrapProfileScope.Instance => selection.Target is null or { TenantId: null, WorkspaceId: null }
+                && plan.Target.ExistingScope == ResourceScopeRef.Instance,
+            BootstrapProfileScope.Tenant => selection.Target is { TenantId: { } tenant, WorkspaceId: null }
+                && tenant != Guid.Empty && plan.Target.ExistingScope == ResourceScopeRef.Tenant(tenant),
+            _ => false
+        };
+    }
+
+    private static bool MatchesWorkspaceSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection)
     {
         if (plan.Target.PlannedWorkspace is { } future)
             return selection.Target is null && selection.DeclarativePlanOptions?.PlannedWorkspace == future
@@ -26,8 +56,13 @@ public partial class BootstrapProfiles
             && !plan.Actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace);
     }
 
-    private string WorkspaceApprovalButton(BootstrapDeclarativePlan plan) =>
-        T(plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspace" : "ApproveNewWorkspace");
+    private string ApprovalButton(BootstrapDeclarativePlan plan) => T(AepEnrollmentStage(plan) is not null ? "ApproveAepEnrollment"
+        : plan.Target.Scope != BootstrapProfileScope.Workspace ? "ApproveAepApplication"
+        : plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspace" : "ApproveNewWorkspace");
+
+    private string ApprovalText(BootstrapDeclarativePlan plan) => AepEnrollmentStage(plan) is { } stage
+        ? T("ApproveAepEnrollmentText", stage.ExtensionId, ApprovalTargetLabel(plan.Target))
+        : T(plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(plan.Target));
 
     private string ApprovalTargetLabel(BootstrapDeclarativePlanTarget target)
     {
@@ -36,6 +71,10 @@ public partial class BootstrapProfiles
             var tenant = view?.Tenants.FirstOrDefault(value => value.Id == workspace.TenantId)?.DisplayName ?? workspace.TenantId.ToString("D");
             return $"{tenant} / {workspace.DisplayName ?? workspace.Name}";
         }
+        if (target.Scope == BootstrapProfileScope.Instance) return T("Instance");
+        if (target.Scope == BootstrapProfileScope.Tenant)
+            return view?.Tenants.FirstOrDefault(value => value.Id == target.ExistingScope?.TargetId)?.DisplayName
+                ?? target.ExistingScope?.Value ?? string.Empty;
         var selected = view?.Workspaces.FirstOrDefault(value => value.WorkspaceId == target.ExistingScope?.TargetId);
         return selected is null ? target.ExistingScope?.Value ?? string.Empty : $"{selected.TenantDisplayName} / {selected.WorkspaceDisplayName}";
     }

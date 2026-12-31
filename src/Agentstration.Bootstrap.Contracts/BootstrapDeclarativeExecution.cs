@@ -30,6 +30,8 @@ public sealed record BootstrapDeclarativeEffectReceipt(string ActionKey, ScopedR
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapDerivedEffectReceipt? Derived { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapAepEnrollmentReceipt? AepEnrollment { get; init; }
 }
 
 public sealed record BootstrapDerivedNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);

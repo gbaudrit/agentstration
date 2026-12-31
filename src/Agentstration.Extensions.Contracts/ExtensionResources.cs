@@ -121,13 +121,24 @@ public enum AepEnrollmentState
     [JsonStringEnumMemberName("verificationFailed")] VerificationFailed,
     [JsonStringEnumMemberName("unenrolling")] Unenrolling,
     [JsonStringEnumMemberName("revoked")] Revoked,
-    [JsonStringEnumMemberName("disabled")] Disabled
+    [JsonStringEnumMemberName("disabled")] Disabled,
+    [JsonStringEnumMemberName("provisionalCatalogue")] ProvisionalCatalogue
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<AepEnrollmentProvisioningState>))]
+public enum AepEnrollmentProvisioningState
+{
+    [JsonStringEnumMemberName("notRequested")] NotRequested,
+    [JsonStringEnumMemberName("pendingApproval")] PendingApproval,
+    [JsonStringEnumMemberName("approved")] Approved
 }
 
 public sealed record AepEnrollmentRequestProperties
 {
     public string? AutomaticEnrollmentPolicy { get; init; }
     public DateTimeOffset? AutomaticEnrollmentLeaseExpiresAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ManualAssignmentLeaseExpiresAt { get; init; }
     public required Guid InstanceId { get; init; }
     public ResourceScopeRef? TargetScopeRef { get; init; }
     public Guid? TargetTenantId { get; init; }
@@ -138,6 +149,14 @@ public sealed record AepEnrollmentRequestProperties
     public Uri? PairingUri { get; init; }
     public AepEnrollmentMode EnrollmentMode { get; init; } = AepEnrollmentMode.PairingCode;
     public AepEnrollmentState State { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AepEnrollmentProvisioningState? ProvisioningState { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsProvisionalCatalogue { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ProvisionalStageId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ProvisionalActorId { get; init; }
     public DateTimeOffset AnnouncedAt { get; init; }
     public DateTimeOffset? CodeIssuedAt { get; init; }
     public DateTimeOffset? CodeExpiresAt { get; init; }

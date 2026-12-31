@@ -104,6 +104,13 @@ public sealed class BootstrapCompositionDependencyTests
 
         await using var loaded = await loader.LoadAsync(selection, target, default);
         await using var reordered = await loader.LoadAsync(selection with { DependencyCandidates = [required.Pin, unrelated.Pin] }, target, default);
+        var offers = new List<ScopedResourceAddress>();
+        await using var discovered = await loader.LoadAsync(selection with { DependencyCandidates = [] }, target, default,
+            findPolicyUnit: (address, _, _) =>
+            {
+                offers.Add(address);
+                return Task.FromResult<BootstrapCatalogUnitPin?>(address == parameter.Address ? required.Pin : null);
+            });
         var dependency = loaded.Composition!.Dependencies!;
 
         Assert.IsTrue(dependency.IsComplete, string.Join(',', dependency.Issues.Select(issue => issue.Code)));
@@ -112,9 +119,11 @@ public sealed class BootstrapCompositionDependencyTests
         Assert.AreEqual(SnapshotUid, dependency.Discovered.Single().Source?.SnapshotUid);
         Assert.Contains(edge => edge.Requirement == "type" && edge.State == "Persisted", dependency.Edges);
         Assert.Contains(edge => edge.Requirement == "parameters" && edge.State == "Declared", dependency.Edges);
-        CollectionAssert.AreEqual(new[] { root.Pin, required.Pin, root.Pin, required.Pin }, requests.ToArray());
+        CollectionAssert.AreEqual(new[] { root.Pin, required.Pin, root.Pin, required.Pin, root.Pin, required.Pin }, requests.ToArray());
+        CollectionAssert.AreEqual(new[] { parameter.Address }, offers.Distinct().ToArray());
         Assert.AreEqual(loaded.Composition.Digest, reordered.Composition!.Digest);
-        store.Verify(value => value.GetExactAsync<ConnectedServiceTypeResource>(typeAddress, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.AreEqual(loaded.Composition.Digest, discovered.Composition!.Digest);
+        store.Verify(value => value.GetExactAsync<ConnectedServiceTypeResource>(typeAddress, It.IsAny<CancellationToken>()), Times.Exactly(3));
         store.VerifyNoOtherCalls();
     }
 

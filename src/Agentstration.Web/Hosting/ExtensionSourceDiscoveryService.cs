@@ -22,7 +22,7 @@ public sealed class ExtensionSourceDiscoveryService(
     AepEnrollmentSettingsService enrollmentSettings,
     IRequestContextScopeFactory requestScopes,
     TimeProvider timeProvider,
-    IResourceStore store) : IAepEnrollmentAnnouncementProvisioner
+    IResourceStore store) : IAepEnrollmentAnnouncementProvisioner, IAepProvisionalCatalogueCredentialProvider
 {
     public AepEnrollmentMethod Method => AepEnrollmentMethod.SharedKeyFile;
 
@@ -31,15 +31,24 @@ public sealed class ExtensionSourceDiscoveryService(
         AepEnrollmentProof? proof,
         CancellationToken cancellationToken)
     {
+        using var value = await ReadCatalogueCredentialAsync(announcement, cancellationToken);
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var sharedKey = Encoding.UTF8.GetString(value.AccessValue().Span);
+        if (proof is null || proof.Timestamp < now - 300 || proof.Timestamp > now + 300
+            || !AepEnrollmentProofs.Verify(announcement, proof, sharedKey))
+            throw new AepEnrollmentException("shared_key_proof_invalid", "The SharedKeyFile announcement proof is missing, expired, or invalid.", 401);
+    }
+
+    public async Task<SecretValue> ReadCatalogueCredentialAsync(AepEnrollmentAnnouncement announcement, CancellationToken cancellationToken)
+    {
         var section = configuration.GetSection($"Agentstration:Extensions:{announcement.Extension.Id}");
-        if (EnrollmentMode(InstallationValue(section, announcement.InstanceId, "EnrollmentMode")) != AepEnrollmentMode.SharedKeyFile)
-            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment is not configured for extension '{announcement.Extension.Id}'.", 404);
-        var configuredPath = InstallationValue(section, announcement.InstanceId, "SharedKeyFile:Path");
-        if (string.IsNullOrWhiteSpace(configuredPath))
-            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment for extension '{announcement.Extension.Id}' has no configured key.", 404);
-        var path = Path.GetFullPath(configuredPath);
-        SharedKeyFileSecretVaultProvider.Validate(path);
-        await ValidateSharedKeyProofAsync(announcement, proof, path, cancellationToken);
+        var path = SharedKeyPath(section, announcement);
+        return await new SharedKeyFileSecretVaultProvider().GetAsync(
+            new SecretVaultContext(default, default, new Dictionary<string, JsonElement>
+            {
+                ["path"] = JsonSerializer.SerializeToElement(path)
+            }), "token", cancellationToken)
+            ?? throw new AepEnrollmentException("shared_key_proof_invalid", "The SharedKeyFile credential is unavailable.", 401);
     }
 
     public async Task<string> ProvisionAsync(
@@ -49,13 +58,7 @@ public sealed class ExtensionSourceDiscoveryService(
         CancellationToken cancellationToken)
     {
         var section = configuration.GetSection($"Agentstration:Extensions:{announcement.Extension.Id}");
-        if (EnrollmentMode(InstallationValue(section, announcement.InstanceId, "EnrollmentMode")) != AepEnrollmentMode.SharedKeyFile)
-            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment is not configured for extension '{announcement.Extension.Id}'.", 404);
-        var configuredPath = InstallationValue(section, announcement.InstanceId, "SharedKeyFile:Path");
-        if (string.IsNullOrWhiteSpace(configuredPath))
-            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment for extension '{announcement.Extension.Id}' has no configured key.", 404);
-        var path = Path.GetFullPath(configuredPath);
-        SharedKeyFileSecretVaultProvider.Validate(path);
+        var path = SharedKeyPath(section, announcement);
         var explicitName = InstallationValue(section, announcement.InstanceId, "RegistrationName");
         var name = string.IsNullOrWhiteSpace(explicitName) ? Slug(announcement.Extension.Id) : explicitName;
         var requests = await store.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance,
@@ -327,24 +330,16 @@ public sealed class ExtensionSourceDiscoveryService(
     private static string SharedKeyVaultName(string registrationName) => $"{registrationName}-shared-key-file";
     private static string SharedKeySecretName(string registrationName) => $"{registrationName}-shared-key";
 
-    private async Task ValidateSharedKeyProofAsync(
-        AepEnrollmentAnnouncement announcement,
-        AepEnrollmentProof? proof,
-        string path,
-        CancellationToken cancellationToken)
+    private static string SharedKeyPath(IConfigurationSection section, AepEnrollmentAnnouncement announcement)
     {
-        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
-        using var value = await new SharedKeyFileSecretVaultProvider().GetAsync(
-            new SecretVaultContext(default, default, new Dictionary<string, JsonElement>
-            {
-                ["path"] = JsonSerializer.SerializeToElement(path)
-            }),
-            "token",
-            cancellationToken);
-        var sharedKey = value is null ? null : Encoding.UTF8.GetString(value.AccessValue().Span);
-        if (proof is null || proof.Timestamp < now - 300 || proof.Timestamp > now + 300 || sharedKey is null
-            || !AepEnrollmentProofs.Verify(announcement, proof, sharedKey))
-            throw new AepEnrollmentException("shared_key_proof_invalid", "The SharedKeyFile announcement proof is missing, expired, or invalid.", 401);
+        if (EnrollmentMode(InstallationValue(section, announcement.InstanceId, "EnrollmentMode")) != AepEnrollmentMode.SharedKeyFile)
+            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment is not configured for extension '{announcement.Extension.Id}'.", 404);
+        var configuredPath = InstallationValue(section, announcement.InstanceId, "SharedKeyFile:Path");
+        if (string.IsNullOrWhiteSpace(configuredPath))
+            throw new AepEnrollmentException("shared_key_not_configured", $"SharedKeyFile enrollment for extension '{announcement.Extension.Id}' has no configured key.", 404);
+        var path = Path.GetFullPath(configuredPath);
+        SharedKeyFileSecretVaultProvider.Validate(path);
+        return path;
     }
 
     private static string Slug(string value)

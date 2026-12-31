@@ -1,6 +1,6 @@
 # Nantes Workspace Pack qualification
 
-The fixture builds one reproducible agentstration/nantes distribution at version 1.0.0. Its Nantes profile has 31 shared roots and two model roots per active variant. The archive contains four model documents, two for Ollama and two for Foundry. Selecting the qualification-marker profile adds one independent schema. The original Instance profiles remain available as separate qualification inputs.
+The fixture builds one reproducible agentstration/nantes distribution at version 1.0.1. Its Nantes profile at version 1.0.1 has 31 shared roots and two model roots per active variant. The archive contains four model documents, two for Ollama and two for Foundry. Selecting the qualification-marker profile at version 1.0.0 adds one independent schema. The original Instance profiles remain available as separate qualification inputs.
 
 The archive uses the publisher namespace agentstration.nantes. Workspace references between packaged resources use that namespace and resolve in the application target. The separate nantes-postgresql Instance profile provides the borrowed connection, Vault and Secret. The provider and runtime are authorized at their owning scopes. The Workspace model documents select them by exact reference. The Secret value is supplied by the owning deployment.
 
@@ -16,7 +16,7 @@ The archive uses the publisher namespace agentstration.nantes. Workspace referen
 | Storage rss-2-0-postgresql | Workspace, Pack | PostgreSQL JSONB storage type and borrowed connection |
 | DataMaterialization rss-items-mapping | Workspace, Pack | Published RSS JSON schema |
 | Store rss-2-0-articles | Workspace, Pack | Workspace storage and RSS materialization |
-| ConnectedService rss-2-0-google-news | Workspace, Pack | HTTP endpoint contribution |
+| ConnectedService rss-2-0-google-news | Workspace, Pack | Exact Instance `default/http-endpoint@1.0.0` type |
 | ConnectedServiceOperationDiscovery rss-2-0-google-news-operations | Workspace, verified Pack command | Google News service and exact RSS operation output |
 | DataSource rss-2-0-actualites | Workspace, Pack | RSS operation, materialization, Store and technical adaptation |
 | ConnectedService nantes-metropole-openapi | Workspace, Pack | Nantes Metropole OpenAPI contribution |
@@ -47,3 +47,5 @@ The archive uses the publisher namespace agentstration.nantes. Workspace referen
 Workspace A uses the existing target and selects Ollama. Workspace B selects Foundry and starts as a symbolic name under the authorized Tenant. Acquisition uses deterministic model inventories and data fixtures by default. Live provider and acquisition runs retain their own evidence. The separate nantes-alertes profile remains the historical raw-acquisition witness with its own local publication and PostgreSQL evidence.
 
 The NantesPackQualificationTests fixture builds the same verified ZIP twice and compares the bytes. Setting AGENTSTRATION_TEST_NANTES_PACK_OUTPUT to a file path writes that exact archive for import qualification. The archive includes the independent qualification-marker profile.
+
+`InspectCanonicalNantesDeclarativePlansWithNativeHandlersOffline` runs both approved plans with SQLite-backed journals and native extension descriptors. Set `AGENTSTRATION_TEST_NANTES_CANONICAL_PACK` to the verified ZIP. `AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE=1` supplies deterministic typed operation manifests while keeping all outbound HTTP disabled. `AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE=1` also exposes the PostgreSQL descriptor through an in-process handler and runs the PostgreSQL provider’s CSDL validation locally. The test records the approved roots, native receipts and the steps that stop in the offline environment.

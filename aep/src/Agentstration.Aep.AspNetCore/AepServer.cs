@@ -81,8 +81,9 @@ public static partial class AepServerExtensions
     public static IEndpointRouteBuilder MapAgentstrationAep(this IEndpointRouteBuilder endpoints)
     {
         var protocolEndpoints = new List<IEndpointConventionBuilder>();
-        var declarativeCatalogue = MapDeclarativeCatalogue(endpoints, protocolEndpoints);
-        protocolEndpoints.Add(endpoints.MapGet(AepProtocol.DiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
+        var catalogueEndpoints = new List<IEndpointConventionBuilder>();
+        var declarativeCatalogue = MapDeclarativeCatalogue(endpoints, catalogueEndpoints);
+        catalogueEndpoints.Add(endpoints.MapGet(AepProtocol.DiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
             Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.LegacyDiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
             Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
@@ -163,6 +164,11 @@ public static partial class AepServerExtensions
         endpoints.MapHealthChecks("/health").AllowAnonymous();
         if (endpoints.ServiceProvider.GetService<AepPairingCoordinator>() is { } pairing)
         {
+            endpoints.MapPost(AepEnrollmentProtocol.CatalogueActivationPath,
+                async (AepProvisionalCatalogueActivation activation, AepProvisionalPairingCatalogue catalogue, CancellationToken token) =>
+                    await catalogue.ActivateAsync(activation, token)
+                        ? Results.Ok(new AepCredentialLifecycleResponse("activated")) : Results.Unauthorized())
+                .AllowAnonymous();
             endpoints.MapGet(AepPairingBrand.MarkPath, () =>
                 Results.Stream(AepPairingBrand.OpenMark(), "image/png"))
                 .AllowAnonymous();
@@ -194,6 +200,8 @@ public static partial class AepServerExtensions
         {
             foreach (var endpoint in protocolEndpoints)
                 endpoint.RequireAuthorization(AepAuthenticationDefaults.Policy);
+            foreach (var endpoint in catalogueEndpoints)
+                endpoint.WithMetadata(new AepCatalogueReadEndpoint()).RequireAuthorization(AepAuthenticationDefaults.CataloguePolicy);
         }
         return endpoints;
     }

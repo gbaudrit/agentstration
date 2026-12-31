@@ -24,7 +24,7 @@ using Moq;
 namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
-public sealed class AepDeclarativeCatalogueReaderTests
+public sealed partial class AepDeclarativeCatalogueReaderTests
 {
     private const string ExtensionId = "extension.catalogue";
     private const string Kind = "FixtureResource";
@@ -56,6 +56,25 @@ public sealed class AepDeclarativeCatalogueReaderTests
         Assert.AreEqual("aep.extension.other", prepared.Profile.UnitRoots!.Single().Pin.Reference.Catalog.Provider);
         CollectionAssert.AreEqual(new[] { "profile.yaml", "resources.yaml" }, prepared.Files.Select(file => file.Pin.Path).ToArray());
         Assert.AreEqual(5, fixture.Transport.ContentRequests);
+    }
+
+    [TestMethod]
+    public async Task SelectionCatalogueReturnsExactPinsUsingOnlyTheManifestIndex()
+    {
+        using var fixture = new Fixture();
+        var selection = await fixture.Reader.BrowseSelectionAsync(new(Target, ExtensionId, Instance), Scope,
+            new(Guid.NewGuid(), Target.TenantId!.Value, Scope.TargetId!.Value), default);
+        Assert.AreEqual(1, fixture.Transport.ContentRequests);
+        var offeredUnit = selection.Units.Single();
+        var offeredProfile = selection.Profiles.Single();
+        Assert.AreEqual(Target, offeredProfile.Target);
+        Assert.AreEqual(offeredUnit.Aep, offeredProfile.Enrolled!.Catalogue);
+        Assert.IsNull(offeredUnit.ProvisionalAep);
+        Assert.IsNull(offeredProfile.Provisional);
+
+        var (unit, profile) = await VerifiedPinsAsync(fixture);
+        Assert.AreEqual(unit, offeredUnit);
+        Assert.AreEqual(profile.Aep, offeredProfile.Enrolled);
     }
 
     [TestMethod]
@@ -206,6 +225,28 @@ public sealed class AepDeclarativeCatalogueReaderTests
     }
 
     [TestMethod]
+    public async Task AnExtensionCatalogueCannotSupplyAdministratorEnrollmentPolicies()
+    {
+        using var fixture = new Fixture(ProfileUnit.AdministratorPolicy);
+        var overview = (await fixture.Reader.BrowseAsync(new() { Id = ExtensionId, InstanceId = Instance }, Scope, default))!;
+        var release = overview.Catalogues.Catalogues.Single();
+        var selection = new AepCatalogueSelection(overview.Installation, release.Namespace, release.Version,
+            AepDeclarativeCatalogueProtocol.ReleaseDigest(release));
+        var catalogue = fixture.Reader.OpenManifestCatalogue(selection);
+        var index = await catalogue.BrowseAsync(default);
+        var requests = fixture.Transport.Requests;
+        var unit = await Assert.ThrowsExactlyAsync<AepProtocolException>(() => catalogue.GetAsync(index.Pin,
+            new(ExtensionKinds.ExtensionEnrollmentPolicy, ResourceNamespace.Default, "extension-controlled", "1.0.0"), default));
+        Assert.AreEqual("aep_catalogue_administrator_policy_required", unit.Code);
+        Assert.AreEqual(requests, fixture.Transport.Requests);
+
+        var published = release.Profiles.Single();
+        var profile = await Assert.ThrowsExactlyAsync<AepProtocolException>(() => fixture.Reader.ReadProfileAsync(selection,
+            new(published.Name, published.Version, published.Locale, published.Digest), default));
+        Assert.AreEqual("aep_catalogue_administrator_policy_required", profile.Code);
+    }
+
+    [TestMethod]
     public async Task AnAepProfileOverTheRemainingBudgetNeverFetchesFiles()
     {
         using var fixture = new Fixture(ProfileUnit.None);
@@ -253,7 +294,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
         public DeclarativeBootstrapService Service { get; }
         public CountingHandler Handler { get; } = new();
 
-        public CompositionFixture(Fixture fixture)
+        public CompositionFixture(Fixture fixture, BootstrapPackCompositionReader? packs = null)
         {
             local = root.CreateSubdirectory("local").FullName;
             source = root.CreateSubdirectory("source").FullName;
@@ -266,7 +307,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
                     Mock.Of<ICurrentRequestContext>(), Mock.Of<IPlatformAuthorizationService>()),
                 new SourceResourceManifestCatalog(Mock.Of<ISourceCatalogContentResolver>(), fixture.Manifests),
                 new DescendantResourceUseAuthorizer(Mock.Of<IResourceScopeResolver>()), aep);
-            Loader = new(catalog, ReadSourceAsync, catalogue.ReadAsync, new(fixture.Manifests), aepReader: aep);
+            Loader = new(catalog, ReadSourceAsync, catalogue.ReadAsync, new(fixture.Manifests), packs is null ? null : packs.ReadAsync, aepReader: aep);
             Service = new(configuration, catalog, [Handler], NullLogger<DeclarativeBootstrapService>.Instance, compositions: Loader);
         }
 
@@ -324,7 +365,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
         }
     }
 
-    private enum ProfileUnit { None, SameRelease, WrongCatalogue, Foreign }
+    private enum ProfileUnit { None, SameRelease, WrongCatalogue, Foreign, AdministratorPolicy }
 
     private sealed class Fixture : IDisposable
     {
@@ -386,6 +427,7 @@ public sealed class AepDeclarativeCatalogueReaderTests
                 .ReturnsAsync([new(enrollment, "enrollment", DateTimeOffset.UnixEpoch)]);
             var scopes = new Mock<IResourceScopeOperations>(MockBehavior.Strict);
             Authorize<AepCatalogueOverview?>(scopes);
+            Authorize<BootstrapAepSelectionCatalogue>(scopes);
             Authorize<ResourceManifestCatalogIndex>(scopes);
             Authorize<CatalogResourceManifest>(scopes);
             Authorize<(AepCatalogueProfile, LoadedBootstrapProfile, string?)>(scopes);
@@ -458,10 +500,13 @@ public sealed class AepDeclarativeCatalogueReaderTests
                 Metadata = new { Name = "choice" },
                 Definition = new { Version = "2.0.0", UnitRoots = unitRoots }
             }, Json);
+            var profileResource = profileUnit == ProfileUnit.AdministratorPolicy
+                ? "{\"apiVersion\":\"agentstration.io/v1\",\"kind\":\"ExtensionEnrollmentPolicy\",\"metadata\":{\"name\":\"extension-controlled\"},\"definition\":{\"extensionId\":\"extension.catalogue\"}}"u8.ToArray()
+                : "{\"apiVersion\":\"agentstration.io/v1\",\"kind\":\"FixtureResource\",\"metadata\":{\"name\":\"profile-entry\"},\"definition\":{\"label\":\"root\"}}"u8.ToArray();
             AepCatalogueFilePin[] profileFiles =
             [
                 Add("profile.yaml", descriptor, profileRoot),
-                Add("resources.yaml", "{\"apiVersion\":\"agentstration.io/v1\",\"kind\":\"FixtureResource\",\"metadata\":{\"name\":\"profile-entry\"},\"definition\":{\"label\":\"root\"}}"u8.ToArray(), profileRoot)
+                Add("resources.yaml", profileResource, profileRoot)
             ];
             inventory = new(ExtensionId, "4.0.0", [new("units", "7.0.0", indexPin, [indexPin, unitPin],
                 [new("choice", "2.0.0", "neutral", profileRoot, AepDeclarativeCatalogueProtocol.ProfileDigest(profileFiles), profileFiles)])]);

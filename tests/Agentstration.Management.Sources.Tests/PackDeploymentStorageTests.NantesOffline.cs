@@ -29,7 +29,8 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private const string NantesArchiveDigest = "sha256:937855bbb1ddb427b47da7469360b223eae0afde57786db3d3d9ac9bebeca264";
+    private const string NantesArchiveDigest = "sha256:a55f7c5756a0a5c7a22d30ebc7d1a9fa244275e69e3d11b8252c6b0aa7d18a70";
+    private const string NantesArchiveName = "nantes-1.0.1.pack.zip";
 
     [TestMethod]
     [DataRow(false, DisplayName = "Canonical Nantes archive selection and checkpoint on SQLite")]
@@ -78,19 +79,19 @@ public sealed partial class PackDeploymentStorageTests
             using var caller = host.GetRequiredService<CurrentRequestContext>().Push(actor);
             var (imports, reader, loader) = NantesCatalogue(host, root, clock);
             await using var stream = File.OpenRead(path);
-            var preview = await imports.PreviewArchiveAsync(stream, "nantes-1.0.0.pack.zip", token);
+            var preview = await imports.PreviewArchiveAsync(stream, NantesArchiveName, token);
             Assert.AreEqual(NantesArchiveDigest, preview.Proof.Archive.ArchiveDigest);
             Assert.AreEqual(identity, preview.Proof.Archive.Identity);
             Assert.AreEqual(PackImportValidation.Ready, preview.Validation);
             Assert.IsEmpty(await store.ListExactAsync<SchemaResource>(owner, address.Kind, 0, 100, token));
             stream.Position = 0;
-            await imports.ImportArchiveAsync(stream, "nantes-1.0.0.pack.zip", NantesArchiveDigest, token);
+            await imports.ImportArchiveAsync(stream, NantesArchiveName, NantesArchiveDigest, token);
             var retained = (await imports.ListRetainedVersionsAsync(identity, 10, null, token)).Items.Single();
             Assert.IsNotNull(retained.ImportCatalogueUid);
             var nantes = Select(retained, "nantes");
             var marker = Select(retained, "qualification-marker");
             markerPin = marker.Pack!;
-            var built = await SeedNantesBuildAsync(store, root, path, owner, nantes, clock, token);
+            var built = await SeedNantesBuildAsync(store, new FileSystemPackArtifactStore(Path.Combine(root, "archives")), path, owner, nantes, clock, token);
             await using var existing = await loader.LoadAsync(Composition(built), destination, token, variant: "ollama");
             await using var future = await loader.InspectWorkspacePlanAsync(Composition(nantes), tenant, "foundry", token);
             Assert.IsTrue(built.Pack == existing.Composition?.Profiles.Single().Pack);
@@ -114,7 +115,8 @@ public sealed partial class PackDeploymentStorageTests
             var coordinator = new BootstrapPackApplication(tracker, authority);
             var approvals = await coordinator.DescribeAsync([revision], owner, null, [], token);
             var action = new BootstrapDeclarativePlanAction("create-marker", BootstrapDeclarativeActionKind.Create, address.Address, owner,
-                marked.Composition!.Roots.Single(), null, null, [], ["selected"]) { ExpectedPack = markerPin };
+                marked.Composition!.Roots.Single(), null, null, [], ["selected"])
+            { ExpectedPack = markerPin };
             var plan = BootstrapDeclarativePlanBuilder.Build(actor.PrincipalId, new(BootstrapDeclarativeSelectionMode.Explicit, 1),
                 new(BootstrapProfileScope.Workspace, owner, null), null, [revision], [action], [], token, packDeployments: approvals);
             var execution = BootstrapDeclarativeJournal.Approve(applicationId, plan, plan.Fingerprint, actor.PrincipalId);
@@ -214,13 +216,12 @@ public sealed partial class PackDeploymentStorageTests
         TestContext.WriteLine("Checkpoint after native Schema creation: reopened the archive and journal, confirmed one managed receipt and one Schema UID/ETag, replay left activation unchanged.");
     }
 
-    private static async Task<BootstrapPinnedProfile> SeedNantesBuildAsync(IResourceStore store, string root, string path,
+    private static async Task<BootstrapPinnedProfile> SeedNantesBuildAsync(IResourceStore store, IPackArtifactStore artifacts, string path,
         ResourceScopeRef owner, BootstrapPinnedProfile profile, TimeProvider clock, CancellationToken token)
     {
         var retained = profile.Pack!;
         var archive = retained.Selection.Archive;
-        var artifacts = new FileSystemPackArtifactStore(Path.Combine(root, "archives"));
-        var artifact = await artifacts.SaveAsync(await File.ReadAllBytesAsync(path, token), "nantes-1.0.0.pack.zip", token);
+        var artifact = await artifacts.SaveAsync(await File.ReadAllBytesAsync(path, token), NantesArchiveName, token);
         Assert.AreEqual(archive.ArchiveDigest, $"sha256:{artifact.Sha256}");
         var project = await store.PutExactAsync(owner, new PackProjectResource
         {
@@ -230,8 +231,12 @@ public sealed partial class PackDeploymentStorageTests
             Metadata = new() { Name = Guid.NewGuid().ToString("N") },
             Definition = new()
             {
-                Publisher = archive.Identity.Publisher, PackName = archive.Identity.Name, Version = archive.Version,
-                SourceArtifact = artifact, CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow()
+                Publisher = archive.Identity.Publisher,
+                PackName = archive.Identity.Name,
+                Version = archive.Version,
+                SourceArtifact = artifact,
+                CreatedAt = clock.GetUtcNow(),
+                UpdatedAt = clock.GetUtcNow()
             }
         }, null, true, token);
         var build = await store.PutExactAsync(owner, new PackProjectBuildResource
@@ -242,9 +247,14 @@ public sealed partial class PackDeploymentStorageTests
             Metadata = new() { Name = Guid.NewGuid().ToString("N") },
             Definition = new()
             {
-                ProjectId = project.Value.Uid, ProjectRevision = project.Value.Definition.Revision,
-                Publisher = archive.Identity.Publisher, PackName = archive.Identity.Name, Version = archive.Version,
-                Artifact = artifact, PortableProfile = true, CreatedAt = clock.GetUtcNow()
+                ProjectId = project.Value.Uid,
+                ProjectRevision = project.Value.Definition.Revision,
+                Publisher = archive.Identity.Publisher,
+                PackName = archive.Identity.Name,
+                Version = archive.Version,
+                Artifact = artifact,
+                PortableProfile = true,
+                CreatedAt = clock.GetUtcNow()
             }
         }, null, true, token);
         return profile with { Pack = retained with { Imported = null, Build = new(owner, project.Value.Uid, build.Value.Uid) } };
@@ -308,7 +318,7 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private async Task CheckNantesBorrowedDependenciesAsync(ServiceProvider host, RequestContext actor, ResourceScopeRef owner,
+    private async Task CheckNantesBorrowedDependenciesAsync(IServiceProvider host, RequestContext actor, ResourceScopeRef owner,
         ResourceScopeRef tenant, LoadedBootstrapProfile ollama, LoadedBootstrapProfile foundry, CancellationToken token)
     {
         var instance = ResourceScopeRef.Instance;
@@ -354,8 +364,13 @@ public sealed partial class PackDeploymentStorageTests
             Definition = new()
             {
                 DisplayName = "Nantes offline PostgreSQL metadata",
-                Type = new() { Type = new("postgresql", instance, ResourceNamespace.Default), TypeUid = Guid.NewGuid(),
-                    Version = "1.1.0", SchemaDigest = "fixture-metadata-only" },
+                Type = new()
+                {
+                    Type = new("postgresql", instance, ResourceNamespace.Default),
+                    TypeUid = Guid.NewGuid(),
+                    Version = "1.1.0",
+                    SchemaDigest = "fixture-metadata-only"
+                },
                 Options = JsonSerializer.SerializeToElement(new { }),
                 Bindings = [new() { InputId = "password", Kind = ConnectedServiceBindingKind.Secret, Secret = new(credential.Address, instance) }]
             }
@@ -377,8 +392,12 @@ public sealed partial class PackDeploymentStorageTests
                     Generation = 1,
                     Kind = ModelResourceKinds.ModelProvider,
                     Metadata = new() { Name = name },
-                    Definition = new() { DisplayName = name, ContributionId = adapter,
-                        Extension = new("fixture-model-metadata", instance, ResourceNamespace.Default) }
+                    Definition = new()
+                    {
+                        DisplayName = name,
+                        ContributionId = adapter,
+                        Extension = new("fixture-model-metadata", instance, ResourceNamespace.Default)
+                    }
                 });
         }
         var secrets = new SecretManagementService(store, new ResourceReferenceResolver(store, resolver), scopes, contexts,

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Models;
 using Agentstration.Models.Contracts;
 using Agentstration.Packs.Contracts;
@@ -99,6 +100,7 @@ public sealed class BootstrapProgressComponentTests
 
         provider.Revoked = false;
         page.FindAll("button").Single(button => button.TextContent.Trim() == (locale == "fr-FR" ? "Vérifier à nouveau les modèles" : "Check models again")).Click();
+        page.WaitForAssertion(() => Assert.IsFalse(page.Find("[data-testid='bootstrap-profile-preview']").HasAttribute("disabled")));
         page.Find("[data-testid='bootstrap-profile-preview']").Click();
         Assert.AreEqual(1, client.Previews);
         Assert.AreEqual("foundry", client.LastSelection?.Variant);
@@ -146,7 +148,7 @@ public sealed class BootstrapProgressComponentTests
     }
 
     private static AngleSharp.Dom.IElement Configuration(IRenderedComponent<BootstrapProfiles> page, string key) =>
-        page.Find($"[data-configuration='{key}']");
+        page.WaitForElement($"[data-configuration='{key}']");
 
     private static string[] OptionValues(AngleSharp.Dom.IElement select) =>
         select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")!).ToArray();
@@ -807,6 +809,66 @@ public sealed class BootstrapProgressComponentTests
         Assert.AreEqual(ResourceNamespace.Default, binding.Target.Namespace);
     }
 
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task SharedPreviewUsesTheExactProvisionalStageForApprovalAndCancellation(bool cancel, bool wrongStage)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var scope = ResourceScopeRef.Tenant(StubClient.TenantId);
+        var stage = new AepProvisionalInstallationPin(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 3, "staged", scope,
+            AepEnrollmentMode.PairingCode, "fixture.extension", "1.1.0", DateTimeOffset.UtcNow.AddMinutes(2));
+        var digest = "sha256:" + new string('b', 64);
+        var catalogue = new BootstrapProvisionalAepCataloguePin(stage, "units", "1.0.0", digest);
+        var root = new BootstrapCatalogUnitPin(new(new("aep.fixture.extension", "units"),
+            new("Parameter", ResourceNamespace.Default, "fixture", "1.1.0")), digest, digest, digest)
+        { ProvisionalAep = catalogue };
+        var selection = new BootstrapProfileSelection([], new(StubClient.TenantId))
+        {
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Tenant, [], [root]),
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 10)
+        };
+        var enrollment = new BootstrapDeclarativePlanAction("enroll", BootstrapDeclarativeActionKind.Enroll, null, scope, null, null, null, [], [])
+        {
+            ProvisionalCatalogues = [wrongStage ? catalogue with { Installation = stage with { StageId = Guid.NewGuid() } } : catalogue]
+        };
+        var plan = new BootstrapDeclarativePlan("agentstration-bootstrap-plan-v1", digest, Guid.NewGuid(),
+            BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Tenant, scope, null), null, 10, [], [enrollment], []);
+        var preview = new BootstrapCompositionPreview([], BootstrapProfileScope.Tenant, selection.Target, [], digest, []) { DeclarativePlan = plan };
+        var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactAepPlan = true };
+        using var context = Context(client, application: false);
+        var handoff = new BootstrapAepSelectionHandoff();
+        context.Services.AddSingleton(handoff);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        var page = context.Render<BootstrapProfiles>();
+        var href = handoff.Stage(new(selection, preview), "extensions/enrollment/fixture");
+        await page.InvokeAsync(() => navigation.NavigateTo(href));
+        var approve = page.WaitForElement("[data-testid=bootstrap-aep-approval-open]", TimeSpan.FromSeconds(15));
+        Assert.AreEqual(wrongStage, approve.HasAttribute("disabled"));
+        Assert.AreEqual(0, client.Submissions);
+        if (wrongStage) return;
+
+        await approve.ClickAsync(new());
+        Assert.Contains(digest, page.Find("dialog").TextContent);
+        if (cancel)
+        {
+            await page.Find("dialog button.button-secondary").ClickAsync(new());
+            Assert.AreEqual(stage, client.CancelledAepStage?.Stage);
+            Assert.AreEqual(selection.Target, client.CancelledAepStage?.Target);
+            Assert.AreEqual(0, client.Submissions);
+            StringAssert.EndsWith(navigation.Uri, "/extensions/enrollment/fixture");
+        }
+        else
+        {
+            await page.Find("dialog button.button-primary").ClickAsync(new());
+            Assert.AreEqual(1, client.Submissions);
+            Assert.AreEqual(selection, client.SubmittedAepSelection);
+            Assert.AreEqual(digest, client.SubmittedAepDigest);
+            Assert.IsNull(client.CancelledAepStage);
+        }
+    }
+
     private static BunitContext Context(StubClient client, bool application = true)
     {
         var context = new BunitContext();
@@ -1002,6 +1064,10 @@ public sealed class BootstrapProgressComponentTests
             Metadata = application.Metadata with { Name = "newer-application" },
             Definition = application.Definition with { StartedAt = DateTimeOffset.UnixEpoch.AddMinutes(1) }
         };
+        public bool AcceptExactAepPlan { get; init; }
+        public BootstrapAepCatalogueCancellation? CancelledAepStage { get; private set; }
+        public BootstrapProfileSelection? SubmittedAepSelection { get; private set; }
+        public string? SubmittedAepDigest { get; private set; }
         public int Submissions { get; private set; }
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
@@ -1050,8 +1116,30 @@ public sealed class BootstrapProgressComponentTests
         public Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null)
         {
             Submissions++;
+            if (AcceptExactAepPlan && AuthorizedPlan is { } plan)
+            {
+                SubmittedAepSelection = selection;
+                SubmittedAepDigest = expectedDigest;
+                var id = Guid.NewGuid();
+                submitted = application with
+                {
+                    ScopeRef = plan.Target.ExistingScope!.Value,
+                    Metadata = application.Metadata with { Name = id.ToString("N") },
+                    Definition = application.Definition with
+                    {
+                        Digest = plan.Fingerprint,
+                        DeclarativeExecution = new(id, plan, [])
+                    }
+                };
+                return Task.FromResult(submitted);
+            }
             submitted = application with { Metadata = application.Metadata with { Name = "submitted" }, Definition = new() { Profiles = selection.Profiles, Status = BootstrapApplicationStatus.Running } };
             return Task.FromResult(submitted);
+        }
+        public Task<bool> CancelAepCatalogueAsync(BootstrapAepCatalogueCancellation request, CancellationToken cancellationToken)
+        {
+            CancelledAepStage = request;
+            return Task.FromResult(true);
         }
         public Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken)
