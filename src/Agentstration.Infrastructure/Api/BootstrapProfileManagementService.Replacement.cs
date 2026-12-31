@@ -31,8 +31,14 @@ public sealed partial class BootstrapProfileManagementService
         var creationOptions = options with { Replace = null };
         var preview = await PreviewDeclarativePlanAsync(selection with { DeclarativePlanOptions = creationOptions }, creationOptions, actor, cancellationToken);
         var creationPlan = preview.DeclarativePlan!;
-        if (creationPlan is not { Actions: [{ Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } manifest,
-            Deferred: false, DependsOn: [], ExpectedPack: null } creation] }
+        if (creationPlan is not
+            {
+                Actions: [
+                {
+                    Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } manifest,
+                    Deferred: false, DependsOn: [], ExpectedPack: null
+                } creation]
+            }
             || creation.ExpectedGovernance != ResourceGovernance.User || creationPlan.Target.ExistingScope != owner
             || manifest.Target.ScopeRef != owner || manifest.Target.Kind != SchemaResourceKinds.Schema || manifest.Target == target.Address
             || preview.Inputs.Count != 0 || !preview.CanApply)

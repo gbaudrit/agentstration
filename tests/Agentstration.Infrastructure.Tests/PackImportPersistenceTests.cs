@@ -11,8 +11,8 @@ using Agentstration.Security.Contracts;
 using Agentstration.Sources.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
-using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
 using static Agentstration.TestFixtures.PackArchiveFixtures;
+using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
 
 namespace Agentstration.Infrastructure.Tests;
 

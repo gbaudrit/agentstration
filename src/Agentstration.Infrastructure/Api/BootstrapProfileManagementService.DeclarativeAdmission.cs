@@ -17,13 +17,13 @@ public sealed partial class BootstrapProfileManagementService
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         var owner = request.DeclarativePlanOptions.Unlist is { } unlist ? UnlistOwner(request.Target, unlist.Target) :
             (request.Composition!.Scope, request.DeclarativePlanOptions.PlannedWorkspace, request.Target) switch
-        {
-            (BootstrapProfileScope.Workspace, { TenantId: var tenant }, null) when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
-            (BootstrapProfileScope.Workspace, null, { TenantId: not null, WorkspaceId: { } workspace }) => ResourceScopeRef.Workspace(workspace),
-            (BootstrapProfileScope.Tenant, null, { TenantId: { } tenant, WorkspaceId: null }) => ResourceScopeRef.Tenant(tenant),
-            (BootstrapProfileScope.Instance, null, null) => ResourceScopeRef.Instance,
-            _ => throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid")
-        };
+            {
+                (BootstrapProfileScope.Workspace, { TenantId: var tenant }, null) when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
+                (BootstrapProfileScope.Workspace, null, { TenantId: not null, WorkspaceId: { } workspace }) => ResourceScopeRef.Workspace(workspace),
+                (BootstrapProfileScope.Tenant, null, { TenantId: { } tenant, WorkspaceId: null }) => ResourceScopeRef.Tenant(tenant),
+                (BootstrapProfileScope.Instance, null, null) => ResourceScopeRef.Instance,
+                _ => throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid")
+            };
         var applicationId = DeclarativeApplicationId(owner, requestId);
         var name = applicationId.ToString("N");
         if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, request.SupersedesApplicationId, cancellationToken) is { } prior)

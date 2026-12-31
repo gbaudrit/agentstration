@@ -122,7 +122,8 @@ public sealed class BootstrapDeclarativePlanPreviewTests
             new("exact-publication", "graph-digest", [new(["exact-publication", "pinned-consumer"], "historical-publication")],
                 Truncated: true, HasCycles: false, GloballyComplete: false, Limitations: []));
         var action = new BootstrapDeclarativePlanAction("unlist", BootstrapDeclarativeActionKind.Unlist, resource,
-            ResourceScopeRef.Instance, null, revision, ResourceGovernance.User, [], ["selected"]) { Unlist = approval };
+            ResourceScopeRef.Instance, null, revision, ResourceGovernance.User, [], ["selected"])
+        { Unlist = approval };
         var plan = previous with { Actions = [action], Issues = [], Profiles = [] };
 
         var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
