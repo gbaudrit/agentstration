@@ -81,7 +81,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
-            [typeof(IResourceManifestDefinitionValidator)] = (3, ServiceLifetime.Singleton),
+            [typeof(IResourceManifestDefinitionValidator)] = (4, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
@@ -140,7 +140,8 @@ public sealed class RegistrationContractTests
         {
             typeof(Agentstration.Parameters.ParameterManifestDefinitionValidator),
             typeof(FlowCatalogManifestDefinitionValidator),
-            typeof(Agentstration.ConnectedServices.ConnectedServiceManifestDefinitionValidator)
+            typeof(Agentstration.ConnectedServices.ConnectedServiceManifestDefinitionValidator),
+            typeof(Agentstration.ConnectedServices.ConnectedServiceTypeManifestDefinitionValidator)
         }, services.Where(descriptor => descriptor.ServiceType == typeof(IResourceManifestDefinitionValidator))
             .Select(descriptor => descriptor.ImplementationType).ToArray());
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));

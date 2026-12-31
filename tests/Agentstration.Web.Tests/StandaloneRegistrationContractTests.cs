@@ -33,7 +33,7 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class StandaloneRegistrationContractTests
 {
-    private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService"];
+    private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType"];
 
     [TestMethod]
     [DataRow("Sqlite", "Deterministic", false)]
@@ -165,7 +165,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
             [typeof(IPackResourceHandler)] = 14,
             [typeof(ISourceCatalogHandler)] = 2,
-            [typeof(IResourceManifestDefinitionValidator)] = 3,
+            [typeof(IResourceManifestDefinitionValidator)] = ManifestKinds.Length,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,

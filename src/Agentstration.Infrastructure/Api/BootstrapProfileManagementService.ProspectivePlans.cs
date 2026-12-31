@@ -72,6 +72,11 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_plan_native_resource_unresolved", id));
                 continue;
             }
+            if (BootstrapResourceDependencyFamilies.RequestsCombinedStoreProfilePublication(prepared.Kind, prepared.Definition))
+            {
+                issues.Add(new(BootstrapResourceDependencyFamilies.CombinedStoreProfilePublication, id));
+                continue;
+            }
             var prerequisites = new List<string> { CreateWorkspaceAction };
             foreach (var requirement in description.Requirements)
             {
@@ -209,7 +214,7 @@ public sealed partial class BootstrapProfileManagementService
         ResourceGraphReference reference, string targetKind, CancellationToken cancellationToken)
     {
         if (planDependencyReader is null || reference.Output is not null
-            || targetKind == StoreProfileKinds.Definition && reference.Resource.ScopeRef is null
+            || reference.Resource.ScopeRef is null && BootstrapExistingDependencyResolver.DefaultsToConsumer(consumer.Kind, targetKind)
             || reference.Resource.ScopeRef is { } exact && exact != tenant && exact != ResourceScopeRef.Instance)
             return null;
         ResourceGraphExternalTarget? target;

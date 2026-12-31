@@ -8,6 +8,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage;
+using Agentstration.Stores;
 using NativeGraph = Agentstration.ResourceGraph.ResourceGraph;
 
 namespace Agentstration.Web.Hosting;
@@ -60,15 +61,21 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
             graph.Add(new(target, resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name), GraphDefinition(resource));
         }
         var plan = await graph.ResolveDependencyClosureAsync(catalogue, cancellationToken);
-        return new(plan.IsComplete, plan.Order.Select(node => node.Address).ToArray(),
+        var issues = plan.Validation.Issues.Select(issue => new BootstrapCompositionDependencyIssue(issue.Resource, issue.Requirement, issue.SourceField,
+            issue.ExpectedKind, issue.Code)).ToList();
+        var combinedPublications = plan.Order.Where(node => BootstrapResourceDependencyFamilies.RequestsCombinedStoreProfilePublication(
+            node.Address.Kind, node.NativeDefinition)).ToArray();
+        foreach (var node in combinedPublications)
+            issues.Add(new(node.Address, "publication", "definition.publish", StoreProfileKinds.Version,
+                BootstrapResourceDependencyFamilies.CombinedStoreProfilePublication));
+        return new(plan.IsComplete && combinedPublications.Length == 0, plan.Order.Select(node => node.Address).ToArray(),
             plan.Order.Where(node => node.CatalogPublicationFingerprint is not null)
                 .Select(node => catalogue.Resolved[node.Address].Evidence).ToArray(),
             plan.Validation.Bindings.Select(binding => new BootstrapCompositionDependencyEdge(binding.Source, binding.Requirement,
                 binding.TargetId, binding.State.ToString(), binding.OrdersApplication,
                 binding.Evidence is { } revision ? new(revision.Uid, revision.Generation, revision.ETag, revision.Version) : null)
             { TargetAddress = binding.TargetAddress }).ToArray(),
-            plan.Validation.Issues.Select(issue => new BootstrapCompositionDependencyIssue(issue.Resource, issue.Requirement, issue.SourceField,
-                issue.ExpectedKind, issue.Code)).ToArray(), plan.Dependencies.Cycles);
+            issues, plan.Dependencies.Cycles);
     }
 
     private sealed class Leaf(string kind) : IResourceGraphFamily

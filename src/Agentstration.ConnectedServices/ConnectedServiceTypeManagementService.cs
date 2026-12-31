@@ -155,27 +155,7 @@ public sealed class ConnectedServiceTypeManagementService(
             || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ConnectedServiceTypeValidationException("Invalid ConnectedServiceType resource envelope.");
         ValidateName(resource.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service type display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service type descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        if (resource.Definition.Versions is null || resource.Definition.Versions.Count == 0)
-            throw new ConnectedServiceTypeValidationException("Connected Service types require at least one version.");
-        if (resource.Definition.Versions.Count > MaximumVersions)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service types may contain at most {MaximumVersions} versions.");
-        if (resource.Definition.Versions.Any(value => value is null))
-            throw new ConnectedServiceTypeValidationException("Connected Service type versions cannot be null.");
-        if (resource.Definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal)
-            .Any(group => group.Count() > 1))
-            throw new ConnectedServiceTypeValidationException("Connected Service type versions must be unique.");
-        if (resource.Definition.Versions.All(value =>
-            !string.Equals(value.Version, resource.Definition.PreferredVersion, StringComparison.Ordinal)))
-            throw new ConnectedServiceTypeValidationException("The preferred Connected Service type version was not published.");
-        foreach (var version in resource.Definition.Versions) ValidateVersion(version);
+        ValidateDefinitionShape(resource.Definition);
         if (existing is not null)
             foreach (var previous in existing.Definition.Versions)
             {
@@ -189,6 +169,28 @@ public sealed class ConnectedServiceTypeManagementService(
             ?? throw new ConnectedServiceTypeValidationException("Connected Service types require an exact scope.");
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
         await useAuthorizer.ValidateAsync(scopeRef, resource.Definition.UsePolicy, cancellationToken);
+    }
+
+    internal static void ValidateDefinitionShape(ConnectedServiceTypeProperties? definition)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName) || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service type display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service type descriptions cannot exceed {MaximumDescriptionLength} characters.");
+        if (definition.Versions is null || definition.Versions.Count == 0)
+            throw new ConnectedServiceTypeValidationException("Connected Service types require at least one version.");
+        if (definition.Versions.Count > MaximumVersions)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service types may contain at most {MaximumVersions} versions.");
+        if (definition.Versions.Any(value => value is null))
+            throw new ConnectedServiceTypeValidationException("Connected Service type versions cannot be null.");
+        if (definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            throw new ConnectedServiceTypeValidationException("Connected Service type versions must be unique.");
+        if (definition.Versions.All(value => !string.Equals(value.Version, definition.PreferredVersion, StringComparison.Ordinal)))
+            throw new ConnectedServiceTypeValidationException("The preferred Connected Service type version was not published.");
+        foreach (var version in definition.Versions) ValidateVersion(version);
     }
 
     private static void ValidateVersion(ConnectedServiceTypeVersionDescriptor version)
@@ -239,7 +241,7 @@ public sealed class ConnectedServiceTypeManagementService(
         if (discovery is null) return;
         var flow = discovery.Flow
             ?? throw new ConnectedServiceTypeValidationException("Operation discovery requires an exact Flow reference.");
-        if (flow.Flow.ScopeRef is null || flow.FlowUid == Guid.Empty
+        if (flow.Flow?.ScopeRef is null || flow.FlowUid == Guid.Empty
             || string.IsNullOrWhiteSpace(flow.Version) || string.IsNullOrWhiteSpace(flow.DefinitionHash))
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery Flow references require an exact scope, UID, version and definition hash.");
@@ -249,7 +251,7 @@ public sealed class ConnectedServiceTypeManagementService(
         if (discovery.ProducedTypes is null || discovery.ProducedTypes.Count == 0)
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery must declare at least one produced operation type.");
-        if (discovery.ProducedTypes.Any(reference => reference.Type.ScopeRef is null
+        if (discovery.ProducedTypes.Any(reference => reference is not { Type.ScopeRef: not null }
                 || reference.TypeUid == Guid.Empty || string.IsNullOrWhiteSpace(reference.Version)
                 || string.IsNullOrWhiteSpace(reference.SchemaDigest)))
             throw new ConnectedServiceTypeValidationException(

@@ -39,6 +39,8 @@ internal static class SecurityServiceCollectionExtensions
             Agentstration.Infrastructure.Provisioning.FlowCatalogManifestDefinitionValidator>();
         services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
             ConnectedServiceManifestDefinitionValidator>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ConnectedServiceTypeManifestDefinitionValidator>();
         services.AddSingleton<IParameterResolver>(provider => provider.GetRequiredService<ParameterManagementService>());
         services.AddSingleton<ConnectedServiceManagementService>();
         services.AddSingleton<ConnectedServiceTypeManagementService>();

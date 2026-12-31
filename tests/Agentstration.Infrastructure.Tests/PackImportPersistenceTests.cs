@@ -101,6 +101,34 @@ public sealed class PackImportPersistenceTests
     }
 
     [TestMethod]
+    public async Task AvailableVersionPageSkipsWithdrawnArchivesAcrossPackHistories()
+    {
+        await using var fixture = new Fixture();
+        await fixture.Resources.InitializeAsync(default);
+        using var owner = fixture.EnterInstance();
+        using var first = Archive("1.0.0", packName: "first");
+        using var second = Archive("1.0.0", packName: "second");
+        using var third = Archive("1.0.0", packName: "third");
+        await fixture.ImportAsync(first, await fixture.PreviewAsync(first));
+        await fixture.ImportAsync(second, await fixture.PreviewAsync(second));
+        await fixture.ImportAsync(third, await fixture.PreviewAsync(third));
+        var reader = fixture.Service();
+        var catalogue = await reader.ListRetainedVersionsAsync(null, 1, null, default);
+        var withdrawn = catalogue.Items.Single();
+        Assert.AreEqual("first", withdrawn.Archive.Identity.Name);
+        var lifecycle = fixture.LifecycleService();
+        var state = await lifecycle.GetAsync(withdrawn.ImportCatalogueUid!.Value, withdrawn.Archive.Version, default);
+        await lifecycle.ChangeAsync(new(state.State.Target, CatalogueOperation.Unlist), state.ETag, default);
+
+        var page = await reader.ListRetainedVersionsAsync(null, 1, null, default);
+        Assert.AreEqual("second", page.Items.Single().Archive.Identity.Name);
+        Assert.IsNotNull(page.Next);
+        var continuation = await reader.ListRetainedVersionsAsync(null, 1, page.Next, default);
+        Assert.AreEqual("third", continuation.Items.Single().Archive.Identity.Name);
+        Assert.IsNull(continuation.Next);
+    }
+
+    [TestMethod]
     public async Task ReviewAndReplayPreserveArtifactsAndActiveVersionsAcrossTwoWorkspacesAndRestart()
     {
         await using var fixture = new Fixture();
@@ -229,13 +257,14 @@ public sealed class PackImportPersistenceTests
         }
     }
 
-    private static MemoryStream Archive(string packVersion, string attachment = "unclaimed", string descriptorName = "Example") => CreateZip(
+    private static MemoryStream Archive(string packVersion, string attachment = "unclaimed", string descriptorName = "Example",
+        string packName = "example") => CreateZip(
         new Dictionary<string, string>
         {
             ["pack.yaml"] = $$"""
                 apiVersion: agentstration.io/v1
                 kind: Pack
-                metadata: { name: example, publisher: fixture, version: {{packVersion}} }
+                metadata: { name: {{packName}}, publisher: fixture, version: {{packVersion}} }
                 definition:
                   profiles:
                     - { name: service, namespace: fixture.service, version: 2.0.0, locale: fr-FR, path: profile.yaml, resources: [] }

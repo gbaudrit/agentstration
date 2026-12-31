@@ -26,7 +26,7 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
     {
         ResourceGraphExternalTarget? resolved = null;
         var owner = lookup.Reference.Resource.ScopeRef
-            ?? (lookup.TargetKind == StoreProfileKinds.Definition ? lookup.Consumer.ScopeRef : (ResourceScopeRef?)null);
+            ?? (DefaultsToConsumer(lookup.Consumer.Kind, lookup.TargetKind) ? lookup.Consumer.ScopeRef : (ResourceScopeRef?)null);
         foreach (var scope in lookup.VisibleScopes.Where(scope => owner is null || scope == owner).Distinct())
         {
             var address = new ScopedResourceAddress(scope, lookup.Reference.Resource.Namespace ?? lookup.Consumer.Namespace,
@@ -47,6 +47,9 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
         }
         return resolved;
     }
+
+    internal static bool DefaultsToConsumer(string consumerKind, string targetKind) => targetKind == StoreProfileKinds.Definition
+        || consumerKind == StoreProfileKinds.Definition && targetKind == StorageResourceKinds.Storage;
 
     private async Task<ResourceGraphExternalTarget?> ResolveExactAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
         CancellationToken cancellationToken)
@@ -71,6 +74,10 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 var operation = await store.GetExactAsync<ConnectedServiceOperationResource>(address, cancellationToken);
                 return operation is { Value.Enabled: true }
                     ? await AuthorizedAsync(operation, lookup, address, [], cancellationToken) : null;
+            case StorageResourceKinds.Storage:
+                var backend = await store.GetExactAsync<StorageResource>(address, cancellationToken);
+                return backend is { Value.Definition.Enabled: true }
+                    ? await AuthorizedAsync(backend, lookup, address, [], cancellationToken) : null;
             case StorageResourceKinds.StorageType:
                 var storage = await store.GetExactAsync<StorageTypeResource>(address, cancellationToken);
                 if (storage is not { Value.Definition.Enabled: true }

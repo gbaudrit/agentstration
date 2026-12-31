@@ -5,6 +5,7 @@ using Agentstration.DataSources;
 using Agentstration.Knowledge;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Schemas;
+using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using static Agentstration.ResourceGraph.Contracts.ResourceGraphNativeReference;
 
@@ -12,6 +13,11 @@ namespace Agentstration.Web.Hosting;
 
 internal static class BootstrapResourceDependencyFamilies
 {
+    internal const string CombinedStoreProfilePublication = "bootstrap_store_profile_publication_requires_separate_action";
+
+    internal static bool RequestsCombinedStoreProfilePublication(string kind, JsonElement definition) =>
+        kind == StoreProfileKinds.Definition && Field(definition, "publish").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);
+
     internal static IReadOnlyList<IResourceGraphFamily> All { get; } =
     [
         new Family("Agent", Agent, new AgentResourceGraphFamily()),
@@ -23,6 +29,10 @@ internal static class BootstrapResourceDependencyFamilies
         new Family("DataSourceQueryExposure", QueryExposure),
         new Family("DataMaterialization", Materialization),
         new Family("Store", Store),
+        new Family(StoreProfileKinds.Definition, definition => new([
+            Requirement("storage", "Storage implementing the Store profile.", StorageResourceKinds.Storage,
+                "definition.storage", Field(definition, "storage"))
+        ])),
         new Family("StoreProducerBinding", ProducerBinding),
         new Family("Knowledge", definition => new([]) { Publications = Publications(definition, "publish") }),
         new Family("KnowledgeBinding", KnowledgeBinding)
