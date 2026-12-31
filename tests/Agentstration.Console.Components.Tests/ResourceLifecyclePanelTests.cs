@@ -124,9 +124,9 @@ public sealed class ResourceLifecyclePanelTests
         var rowLink = inventory.FindAll("a[href]").Single(link => link.GetAttribute("href")!.Contains(target.Uid.ToString("D"), StringComparison.Ordinal));
         var href = rowLink.GetAttribute("href")!;
         var address = QueryHelpers.ParseQuery(navigation.ToAbsoluteUri(href).Query);
-        inventory.Render(parameters => parameters
-            .Add(item => item.Uid, Guid.Parse(address["uid"].ToString()))
-            .Add(item => item.Version, address["version"].ToString()));
+        Assert.AreEqual(target.Uid, Guid.Parse(address["uid"].ToString()));
+        Assert.AreEqual(target.Version, address["version"].ToString());
+        await inventory.InvokeAsync(() => navigation.NavigateTo(href));
         inventory.WaitForAssertion(() => Assert.IsNotNull(inventory.Find("[data-testid=lifecycle-state]")));
         inventory.FindAll("button").Single(item => item.TextContent.Trim() == "Relist").Click();
         Assert.AreEqual(new ResourceLifecycleChange(target, ResourceLifecycleOperation.List), client.Changes.Single().Change);
