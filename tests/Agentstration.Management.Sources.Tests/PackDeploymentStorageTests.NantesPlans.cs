@@ -17,7 +17,6 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
-using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Stores;
@@ -98,7 +97,11 @@ public sealed partial class PackDeploymentStorageTests
             if (provisionHindsight)
                 services.AddSingleton(new NantesOfflineHindsightTransport(useEmbeddedCatalogue));
             if (useEmbeddedCatalogue)
+            {
                 services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, NantesHindsightMasterKey>());
+                services.AddSingleton<AepEnrollmentSettingsService>();
+                services.AddSingleton<AepEnrollmentService>();
+            }
             if (useOfflineStore)
             {
                 services.AddSingleton<NantesOfflineStorageProtocol>();
@@ -138,7 +141,7 @@ public sealed partial class PackDeploymentStorageTests
             var destination = new BootstrapApplicationTarget(actor.TenantId, actor.WorkspaceId);
             using var caller = native.GetRequiredService<CurrentRequestContext>().Push(actor);
             vault.AllowFixtureStatus = useEmbeddedCatalogue;
-            var hindsight = useEmbeddedCatalogue ? await ProvisionEmbeddedNantesHindsightAsync(native, tenant, actor.PrincipalId, token) : null;
+            var hindsight = useEmbeddedCatalogue ? await ProvisionEmbeddedNantesHindsightAsync(native, tenant, actor, token) : null;
             var imports = native.GetRequiredService<PackImportService>();
             await using var stream = File.OpenRead(path);
             var imported = await imports.ImportArchiveAsync(stream, NantesArchiveName, NantesArchiveDigest, token);
@@ -198,9 +201,6 @@ public sealed partial class PackDeploymentStorageTests
             }
             if (hindsight is not null)
             {
-                if (useEmbeddedCatalogue)
-                    Assert.IsNull(await store.GetExactAsync<SecretResource>(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
-                        SecretResourceKinds.Secret, NantesHindsightTransportSecret), token));
                 var physical = StoreProfileManagementService.Reference(hindsight.Value).Address;
                 using var outsider = native.GetRequiredService<IRequestContextScopeFactory>().PushTenant(actor.PrincipalId, deniedTenant);
                 Assert.IsNull(await store.GetExactAsync<StoreProfileVersionResource>(physical, token));

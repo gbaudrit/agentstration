@@ -1,12 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Extensions.Hindsight;
 using Agentstration.Identity.Contracts;
@@ -29,11 +29,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class PackDeploymentStorageTests
 {
     private const string NantesHindsightCatalogueVersion = "1.2.0";
-    private const string NantesHindsightTransportSecret = "nantes-hindsight-transport";
     private const string NantesHindsightIndexDigest = "sha256:5ae1772ea90a579e90a2963efd2125d7655bbce29e42fb37836d88edf942d95b";
 
     private async Task<StoredResource<StoreProfileVersionResource>> ProvisionEmbeddedNantesHindsightAsync(IServiceProvider native,
-        ResourceScopeRef tenant, Guid actor, CancellationToken token)
+        ResourceScopeRef tenant, RequestContext actor, CancellationToken token)
     {
         var instance = ResourceScopeRef.Instance;
         var ns = ResourceNamespace.Default;
@@ -42,54 +41,42 @@ public sealed partial class PackDeploymentStorageTests
         using var system = context.PushSystem();
         var transport = native.GetRequiredService<NantesOfflineHindsightTransport>();
         var extension = transport.Manifest.Extension;
-        var secrets = native.GetRequiredService<SecretManagementService>();
-        var transportBinding = await CreateSecretAsync(NantesHindsightTransportSecret, "local");
-        using (var value = new SecretValue(Encoding.UTF8.GetBytes(transport.Credentials.AccessToken)))
-            await secrets.SetValueExactAsync(instance, transportBinding.Name, value, token);
-        var downstreamToken = await CreateSecretAsync(NantesHindsightRegistration, "nantes-offline");
-
-        // Seed the exact already enrolled fixture installation. Catalogue reads and tool discovery
-        // authenticate against its native Secret, and Bootstrap owns all its subsequent writes.
-        var registration = await store.PutExactAsync(instance, new ExtensionRegistrationResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ExtensionKinds.ExtensionRegistration,
-            ScopeRef = instance,
-            Metadata = new() { Name = NantesHindsightRegistration },
-            Generation = 1,
-            Definition = new()
-            {
-                DisplayName = "Offline Hindsight catalogue",
-                Endpoint = transport.Endpoint,
-                ExpectedExtensionId = extension.Id,
-                EnrollmentMode = AepEnrollmentMode.PairingCode,
-                AuthenticationMode = AepTransportAuthenticationMode.StaticBearer,
-                Credential = new(transportBinding.Name, instance, ns)
-            }
-        }, null, true, token);
+        var extensionNamespace = ResourceNamespace.Parse(HindsightContracts.Id);
         var installationId = Guid.NewGuid();
-        var enrolled = await store.PutExactAsync(instance, new AepEnrollmentRequestResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ExtensionKinds.AepEnrollmentRequest,
-            ScopeRef = instance,
-            Metadata = new() { Name = installationId.ToString("N") },
-            Generation = 1,
-            Definition = new()
-            {
-                InstanceId = installationId,
-                TargetScopeRef = instance,
-                ExtensionId = extension.Id,
-                ExtensionName = extension.Name,
-                ExtensionVersion = extension.Version,
-                Endpoint = transport.Endpoint,
-                EnrollmentMode = AepEnrollmentMode.PairingCode,
-                State = AepEnrollmentState.Available,
-                ProvisioningState = AepEnrollmentProvisioningState.NotRequested,
-                RegistrationName = registration.Value.Name,
-                AnnouncedAt = DateTimeOffset.UnixEpoch
-            }
-        }, null, true, token);
+        var enrollment = native.GetRequiredService<AepEnrollmentService>();
+        await enrollment.AnnounceAsync(new(installationId, extension, transport.Endpoint,
+            new(transport.Endpoint, AepEnrollmentProtocol.PairingPath)), token);
+        await enrollment.AssignEnrollmentOnlyAsync(actor, installationId, instance, token);
+        var code = await enrollment.RotateAsync(actor, installationId, token);
+        var credential = await enrollment.ClaimAsync(new(installationId, installationId, code.Code), token);
+        transport.EnrollmentAccessToken = credential.AccessToken;
+        Assert.AreEqual("available", (await enrollment.ReadyAsync(new(installationId, installationId, credential.CompletionToken), token)).State);
+
+        var enrolled = await store.GetExactAsync<AepEnrollmentRequestResource>(new(instance, ns,
+            ExtensionKinds.AepEnrollmentRequest, installationId.ToString("N")), token);
+        Assert.IsNotNull(enrolled);
+        Assert.AreEqual(AepEnrollmentState.Available, enrolled.Value.Definition.State);
+        Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrolled.Value.Definition.ProvisioningState);
+        var registrationName = enrolled.Value.Definition.RegistrationName;
+        Assert.IsNotNull(registrationName);
+        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(new(instance, ns,
+            ExtensionKinds.ExtensionRegistration, registrationName), token);
+        Assert.IsNotNull(registration);
+        Assert.IsNull(await store.GetExactAsync<ConnectedServiceTypeResource>(new(instance, extensionNamespace,
+            ConnectedServiceResourceKinds.ConnectedServiceType, HindsightContracts.Service.Id), token));
+        Assert.IsNull(await store.GetExactAsync<StorageTypeResource>(new(instance, extensionNamespace,
+            StorageResourceKinds.StorageType, HindsightContracts.StorageTypeId), token));
+        Assert.IsNull(await store.GetExactAsync<ToolProviderResource>(new(instance, ns,
+            ToolResourceKinds.ToolProvider, registrationName), token));
+        TestContext.WriteLine("Hindsight enrollment established authenticated technical trust with no type or Tool provisioning.");
+
+        var transportCredential = registration.Value.Definition.Credential;
+        Assert.IsNotNull(transportCredential);
+        using (context.Push(actor))
+            Assert.IsNull(await store.GetExactAsync<SecretResource>(new(instance, ns,
+                SecretResourceKinds.Secret, transportCredential.Name), token));
+        var secrets = native.GetRequiredService<SecretManagementService>();
+        var downstreamToken = await CreateDownstreamSecretAsync();
         var pin = new BootstrapAepInstallationPin(extension.Id, extension.Version, installationId,
             new(registration.Value.Uid, registration.Value.Generation, registration.ETag),
             new(enrolled.Value.Uid, enrolled.Value.Generation, enrolled.ETag));
@@ -120,35 +107,59 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(entry.ContentDigest, verified.Entry.ContentDigest);
         }
         TestContext.WriteLine("The exact enrolled Hindsight installation served the embedded 1.2.0 index, five entries and memory profile.");
-        var connection = index.Entries.Single(entry => entry.Identity.Kind == ConnectedServiceResourceKinds.ConnectedService);
-        var connectionPin = new BootstrapCatalogUnitPin(new(index.Pin.Identity, connection.Identity), index.Pin.IndexDigest,
-            connection.ContentDigest, connection.CanonicalDigest)
-        { Aep = cataloguePin };
+        var connectionPin = UnitPin(ConnectedServiceResourceKinds.ConnectedService);
+        var serviceTypePin = UnitPin(ConnectedServiceResourceKinds.ConnectedServiceType);
+        BootstrapUnitBindingSelections[] bindings =
+        [
+            new(connectionPin,
+            [
+                new("endpoint", new(Literal: JsonSerializer.SerializeToElement("http://127.0.0.1:9/"))),
+                new("token", new(Reference: new(instance, ns, SecretResourceKinds.Secret, downstreamToken.Name)))
+            ])
+        ];
+        var minimal = await ExecuteNantesHindsightPlanAsync(native, new([])
+        {
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance, [], [connectionPin], bindings)
+            { DependencyCandidates = [serviceTypePin] },
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.DependenciesOnly, 2)
+        }, actor.PrincipalId, token);
+        CollectionAssert.AreEquivalent(new[] { ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService },
+            minimal.ApprovedPlan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Create)
+                .Select(action => action.Resource?.Kind).ToArray());
+        var typeCreation = minimal.ApprovedPlan.Actions.Single(action => action.Resource?.Kind == ConnectedServiceResourceKinds.ConnectedServiceType);
+        var connectionCreation = minimal.ApprovedPlan.Actions.Single(action => action.Resource?.Kind == ConnectedServiceResourceKinds.ConnectedService);
+        Assert.Contains(typeCreation.Id, connectionCreation.DependsOn);
+        Assert.IsTrue(connectionCreation.Deferred);
+        var minimalReceipts = minimal.Steps.Where(step => step.State == BootstrapDeclarativeStepState.Committed)
+            .Select(step => step.Receipt!).ToArray();
+        Assert.HasCount(2, minimalReceipts);
+        Assert.IsNull(await store.GetExactAsync<StorageResource>(new(instance, ns, StorageResourceKinds.Storage, "hindsight-development"), token));
+        Assert.IsNull(await store.GetExactAsync<StoreProfileDefinitionResource>(new(instance, ns,
+            StoreProfileKinds.Definition, NantesHindsightProfile), token));
+        TestContext.WriteLine("The two-effect Hindsight dependency-only plan created the connection and only its exact type prerequisite.");
         var pinned = new BootstrapPinnedProfile(summary.Version, profile.Profile.Digest)
         {
             Aep = new(cataloguePin, summary.Name, summary.Version, summary.Locale, summary.Digest)
         };
         var catalogue = await ExecuteNantesHindsightPlanAsync(native, new([])
         {
-            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance, [pinned], [],
-            [
-                new(connectionPin,
-                [
-                    new("endpoint", new(Literal: JsonSerializer.SerializeToElement("http://127.0.0.1:9/"))),
-                    new("token", new(Reference: new(instance, ns, SecretResourceKinds.Secret, downstreamToken.Name)))
-                ])
-            ]),
-            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 5)
-        }, actor, token);
-        Assert.HasCount(5, catalogue.ApprovedPlan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Create));
-        Assert.HasCount(5, catalogue.Steps.Where(step => step.State == BootstrapDeclarativeStepState.Committed
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance, [pinned], [], bindings),
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 3)
+        }, actor.PrincipalId, token);
+        Assert.HasCount(3, catalogue.ApprovedPlan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Create));
+        var retainedConnection = catalogue.ApprovedPlan.Actions.Single(action => action.Id == connectionCreation.Id);
+        Assert.AreEqual(BootstrapDeclarativeActionKind.Retain, retainedConnection.Kind);
+        Assert.IsFalse(retainedConnection.Deferred);
+        Assert.HasCount(3, catalogue.Steps.Where(step => step.State == BootstrapDeclarativeStepState.Committed
             && step.Receipt?.Address?.ScopeRef == instance));
-        var retained = catalogue.Steps.Single(step => step.State == BootstrapDeclarativeStepState.Retained);
-        Assert.AreEqual(new ScopedResourceAddress(instance, ns, downstreamToken.Kind, downstreamToken.Name), retained.Receipt?.Address);
+        var retainedSteps = catalogue.Steps.Where(step => step.State == BootstrapDeclarativeStepState.Retained).ToArray();
+        Assert.HasCount(3, retainedSteps);
+        foreach (var original in minimalReceipts)
+            Assert.AreEqual(original.Revision, retainedSteps.Single(step => step.Receipt?.Address == original.Address).Receipt?.Revision);
+        var retained = retainedSteps.Single(step => step.Receipt?.Address == new ScopedResourceAddress(instance, ns, downstreamToken.Kind, downstreamToken.Name));
         Assert.AreEqual(downstreamToken.Uid, retained.Receipt?.Revision?.Uid);
         Assert.AreEqual(downstreamToken.Generation, retained.Receipt?.Revision?.Generation);
-        TestContext.WriteLine("Bootstrap committed five embedded Hindsight catalogue roots and retained the referenced Instance Secret.");
-        var extensionNamespace = ResourceNamespace.Parse(HindsightContracts.Id);
+        TestContext.WriteLine("The complete Hindsight profile added three roots and retained the exact connection, service type and Instance Secret.");
         var connectedType = await GetAndGrantAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType,
             extensionNamespace, HindsightContracts.Service.Id);
         var storageType = await GetAndGrantAsync<StorageTypeResource>(StorageResourceKinds.StorageType,
@@ -171,7 +182,7 @@ public sealed partial class PackDeploymentStorageTests
                 {
                     MaterializeAepTool = new(pin, operation)
                 }
-            }, actor, token);
+            }, actor.PrincipalId, token);
             var tool = await store.GetExactAsync<ToolResource>(address, token);
             Assert.IsNotNull(tool);
             Assert.IsFalse(tool.Value.Definition.Enabled);
@@ -181,18 +192,24 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(tool.ETag, receipt.Receipt?.Revision?.ETag);
             TestContext.WriteLine($"Bootstrap materialized the exact disabled Hindsight {operation} Tool.");
         }
-        TestContext.WriteLine("The enrolled Hindsight catalogue 1.2.0 wrote five exact Instance roots and Bootstrap materialized recall and retain.");
-        return await PublishAndActivateNantesHindsightAsync(native, tenant, actor, registration.Value, draft, token);
+        return await PublishAndActivateNantesHindsightAsync(native, tenant, actor.PrincipalId, registration.Value, draft, token);
 
-        async Task<SecretResource> CreateSecretAsync(string name, string provider)
+        BootstrapCatalogUnitPin UnitPin(string kind)
         {
+            var entry = index.Entries.Single(candidate => candidate.Identity.Kind == kind);
+            return new(new(index.Pin.Identity, entry.Identity), index.Pin.IndexDigest, entry.ContentDigest, entry.CanonicalDigest) { Aep = cataloguePin };
+        }
+
+        async Task<SecretResource> CreateDownstreamSecretAsync()
+        {
+            const string name = NantesHindsightRegistration;
             var vault = await secrets.CreateVaultAsync(new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = SecretResourceKinds.Vault,
                 ScopeRef = instance,
                 Metadata = new() { Name = name },
-                Definition = new() { DisplayName = name, ProviderType = provider }
+                Definition = new() { DisplayName = name, ProviderType = "nantes-offline" }
             }, token);
             return (await secrets.CreateSecretAsync(new()
             {
@@ -264,7 +281,7 @@ public sealed partial class PackDeploymentStorageTests
         TestContext.WriteLine($"Nantes {execution.ApprovedPlan.Variant} committed the memory Agent and the classified-record Store binding in its own Workspace.");
     }
 
-    private sealed class NantesHindsightMasterKey : IMasterKeyProvider
+    private sealed class NantesHindsightMasterKey : IMasterKeyProvider, IMasterKeyInitializer
     {
         private readonly byte[] key = RandomNumberGenerator.GetBytes(32);
 
@@ -272,6 +289,12 @@ public sealed partial class PackDeploymentStorageTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(key.ToArray());
+        }
+
+        public Task<SecretVaultInitializationResult> InitializeAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new SecretVaultInitializationResult(false, string.Empty));
         }
     }
 

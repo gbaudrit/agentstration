@@ -12,6 +12,12 @@ Catalogue `hindsight@1.3.0` offers `hindsight-recall@1.0.0` in every configurati
 
 With `Hindsight:ReflectEnabled` enabled, catalogue `hindsight@1.4.0` offers `hindsight-reflect@1.0.0`. It uses `hindsight-bank` with both `recall` and `reflect`. Both catalogues reuse the connection inputs above. Publish the selected draft and activate its Tools through the separate approved operations.
 
+## Migrate an installation to catalogue delivery
+
+For a new installation, select **Enroll only** to establish authenticated AEP discovery. Use the resulting exact installation pin for subsequent Bootstrap approvals. A dependency-only composition can select the Connected Service unit and offer the ConnectedServiceType unit as its exact prerequisite. Approve a complete profile separately to add the Storage and the selected Store profile draft. Review the additional publication and Tool effects before approving them. [Bootstrap catalogue and approval contracts](../../../docs/reference/declarative-bootstrap.md)
+
+For an existing installation, keep its registration, owning scope, protected credentials and bank identity key. Retain the existing exact Store profile publications and Storage that current Stores already adopted. Review any new catalogue selection against those native identities before approval. An explicit compatible migration can change a mutable selection, while existing Stores continue to use their adopted publication and bank locator. [Store profile adoption](../../../docs/decisions/0311-store-profiles-select-storage-and-store-type.md)
+
 ## Develop with Aspire
 
 ```sh

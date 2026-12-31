@@ -126,6 +126,7 @@ public sealed partial class DeclarativeBootstrapService(
         var planning = new BootstrapPlanningContext();
         var inputs = new List<BootstrapConfigurationInput>();
         var resources = new List<BootstrapResourcePreview>();
+        var retainedTargets = new HashSet<ScopedResourceAddress>();
         var orderedProfiles = selection.DeclarativePlanOptions is null ? profiles : OrderPlanProfiles(loadedSelection, scope,
             BootstrapExtensionReferencePreparation.ConsumerScope(new("@composition", string.Empty, scope, selection.Target)));
         foreach (var profile in orderedProfiles)
@@ -167,7 +168,7 @@ public sealed partial class DeclarativeBootstrapService(
                 try
                 {
                     var original = resource;
-                    var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget);
+                    var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget, retainedTargets);
                     if (!deferred && resourcePreparation is not null)
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
                     var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
@@ -179,6 +180,8 @@ public sealed partial class DeclarativeBootstrapService(
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
                         plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
                     { ExactTarget = exactTarget, ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
+                    if (plan.Disposition == BootstrapResourceDisposition.Skip && exactTarget is { } retained)
+                        retainedTargets.Add(retained);
                 }
                 catch (AepProtocolException exception) when (startupTargetLevel is not null && exception.Code == "aep_discovery_timeout")
                 {

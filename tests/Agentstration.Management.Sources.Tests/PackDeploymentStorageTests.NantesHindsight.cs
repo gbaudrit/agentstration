@@ -274,15 +274,15 @@ public sealed partial class PackDeploymentStorageTests
     {
         private readonly NantesEmbeddedHindsightRelease? catalogue = embedded ? new() : null;
         internal Uri Endpoint { get; } = new("https://nantes-offline-hindsight.invalid/");
-        internal AepIssuedStaticBearerCredential Credentials { get; } = AepStaticBearerCredentials.Generate("nantes-bootstrap");
+        internal string? EnrollmentAccessToken { get; set; }
         internal AepManifest Manifest { get; } = ReadManifest(embedded);
 
         internal async Task<HttpResponseMessage?> RespondAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.RequestUri is not { } target || target.GetLeftPart(UriPartial.Authority) != Endpoint.GetLeftPart(UriPartial.Authority))
                 return null;
-            if (catalogue is not null && (request.Headers.Authorization?.Scheme != "Bearer"
-                || request.Headers.Authorization.Parameter != Credentials.AccessToken))
+            if (catalogue is not null && (EnrollmentAccessToken is null || request.Headers.Authorization?.Scheme != "Bearer"
+                || request.Headers.Authorization.Parameter != EnrollmentAccessToken))
                 return new(HttpStatusCode.Unauthorized);
             if (request.Method == HttpMethod.Get && target.AbsolutePath == AepProtocol.DiscoveryPath)
                 return Reply(Manifest);
