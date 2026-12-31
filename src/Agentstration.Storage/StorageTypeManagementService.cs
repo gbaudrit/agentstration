@@ -15,16 +15,25 @@ public sealed class StorageTypeManagementService(
     IStorageTypeAvailabilityProvider availability,
     IRequestContextScopeFactory requestScopes,
     IResourceAccessPolicyService accessPolicies,
-    ICurrentRequestContext requestContext)
+    ICurrentRequestContext requestContext,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public async Task<IReadOnlyList<StoredResource<StorageTypeResource>>> ListAsync(
         ResourceScopeRef scopeRef, int skip, int take, CancellationToken token)
     {
-        var resources = await store.ListVisibleAsync<StorageTypeResource>(scopeRef, StorageResourceKinds.StorageType, skip, take, token);
+        var resources = await lifecycle.ListPageAsync<StorageTypeResource>((offset, limit, ct) =>
+            store.ListVisibleAsync<StorageTypeResource>(scopeRef, StorageResourceKinds.StorageType, offset, limit, ct), skip, take,
+            lifecycle is null ? null : ProjectVersionsAsync, token);
         var result = new List<StoredResource<StorageTypeResource>>();
         foreach (var resource in resources) result.Add(await ObserveAsync(resource, token));
         return result;
     }
+
+    private Task<IReadOnlyList<StoredResource<StorageTypeResource>>> ProjectVersionsAsync(
+        IReadOnlyList<StoredResource<StorageTypeResource>> candidates, CancellationToken token) =>
+        lifecycle.ProjectListedVersionsAsync<StorageTypeResource, StorageTypeVersionDescriptor>(candidates, ResourceLifecycleKinds.StorageTypeVersion,
+            type => (type.Definition.PreferredVersion, type.Definition.Versions), version => (version.Version, version.Deprecated),
+            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, token);
 
     public async Task<StoredResource<StorageTypeResource>?> GetExactAsync(
         ResourceScopeRef scopeRef, ResourceNamespace ns, string name, CancellationToken token)

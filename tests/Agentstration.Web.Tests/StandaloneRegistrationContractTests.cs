@@ -94,6 +94,8 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            CollectionAssert.AreEquivalent(new[] { "Parameter", "Flow", "ConnectedService" },
+                provider.GetServices<IResourceManifestDefinitionValidator>().Select(validator => validator.Kind).ToArray());
             const string snapshotRelay = "datasource.queries.execute-snapshot";
             var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
                 .Single(item => item.Definition.Name == snapshotRelay).Definition;
@@ -161,6 +163,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
             [typeof(IPackResourceHandler)] = 14,
             [typeof(ISourceCatalogHandler)] = 2,
+            [typeof(IResourceManifestDefinitionValidator)] = 3,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,

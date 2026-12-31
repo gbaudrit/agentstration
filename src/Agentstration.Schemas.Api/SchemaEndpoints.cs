@@ -32,8 +32,8 @@ internal static class SchemaEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
     }
 
-    private static async Task<IResult> ListAsync(SchemaManagementService service, CancellationToken token) =>
-        Results.Ok(new ValueResponse<SchemaResource>((await service.ListAsync(token))
+    private static async Task<IResult> ListAsync(SchemaManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+        Results.Ok(new ValueResponse<SchemaResource>((await lifecycle.FilterListedAsync(await service.ListAsync(token), token))
             .Select(value => value.Value).ToArray()));
 
     private static async Task<IResult> ListFormatsAsync(
@@ -96,9 +96,12 @@ internal static class SchemaEndpoints
             request.Headers.IfMatch.FirstOrDefault(), token), response, StatusCodes.Status200OK));
 
     private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string scopeRef,
-        SchemaManagementService service, CancellationToken token) => ExecuteAsync(async () => Results.Ok(
-            new ValueResponse<SchemaVersionResource>((await service.ListVersionsAsync(ResourceScopeRef.Parse(scopeRef),
-                ResourceNamespace.Parse(resourceNamespace), name, token)).Select(value => value.Value).ToArray())));
+        SchemaManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var versions = await service.ListVersionsAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, token);
+        var listed = await lifecycle.FilterListedAsync(versions, token);
+        return Results.Ok(new ValueResponse<SchemaVersionResource>(listed.Select(value => value.Value).ToArray()));
+    });
 
     private static Task<IResult> GetVersionAsync(string name, string version, string? resourceNamespace,
         string scopeRef, SchemaManagementService service, CancellationToken token) => ExecuteAsync(async () =>

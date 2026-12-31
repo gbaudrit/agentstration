@@ -1,0 +1,271 @@
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.SystemGraph;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Security.Contracts;
+using Agentstration.SystemGraph;
+using Agentstration.SystemGraph.Contracts;
+using Agentstration.Web.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+
+namespace Agentstration.Infrastructure.Tests;
+
+[TestClass]
+public sealed class BootstrapUnlistTests
+{
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ApprovedUnlistConfirmsItsWriteOrObservesExactConvergenceWithoutRepeatingIt(bool loseReceipt, bool lifecycleDrift)
+    {
+        using var root = new TestDatabase();
+        string applicationId;
+        string fingerprint;
+        string nativeETag;
+        ResourceLifecycleTarget target;
+        await using (var host = root.Open())
+        {
+            (target, nativeETag) = await SeedAsync(host);
+            var service = root.CreateWorker(host, loseReceipt, nativeGraph: true);
+            var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1) { Unlist = new(target) };
+            var preview = await service.PreviewAsync(new([]) { DeclarativePlanOptions = options }, root.Actor, default);
+            var action = preview.DeclarativePlan!.Actions.Single();
+            Assert.AreEqual(BootstrapDeclarativeActionKind.Unlist, action.Kind);
+            Assert.AreEqual(nativeETag, action.ExpectedRevision?.ETag);
+            Assert.IsFalse(action.Unlist!.Impact.GloballyComplete);
+            Assert.AreEqual("historical-publication", action.Unlist.Impact.Paths.Single().Assessment);
+            Assert.IsNull(await host.GetRequiredService<IResourceLifecycleStore>().GetAsync(target, default));
+            root.Clock.Advance(TimeSpan.FromSeconds(1));
+            fingerprint = (await service.PreviewAsync(new([]) { DeclarativePlanOptions = options }, root.Actor, default)).Digest;
+            Assert.AreEqual(preview.Digest, fingerprint);
+            var request = new ApplyBootstrapProfilesRequest([], fingerprint, RequestId: Guid.NewGuid()) { DeclarativePlanOptions = options };
+            applicationId = (await service.StartAsync(request, root.Actor, default)).Name;
+            Assert.IsTrue(await service.ProcessNextAsync(default));
+            var status = (await service.GetApplicationAsync(applicationId, root.Actor, default))!.Definition.Status;
+            Assert.AreEqual(loseReceipt ? BootstrapApplicationStatus.Interrupted : BootstrapApplicationStatus.Succeeded, status);
+            Assert.AreEqual(1, root.Writes);
+        }
+
+        var graphReads = root.GraphReads;
+        await using var reopened = root.Open();
+        var resumed = root.CreateWorker(reopened, nativeGraph: true);
+        if (lifecycleDrift)
+        {
+            var lifecycle = reopened.GetRequiredService<IResourceLifecycleStore>();
+            var observed = (await lifecycle.GetAsync(target, default))!;
+            await lifecycle.PutAsync(observed.State with { IsDeprecated = true }, observed.ETag, default);
+            var error = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => resumed.ResumeDeclarativeAsync(
+                applicationId, new(fingerprint), root.Actor, default));
+            Assert.AreEqual("bootstrap_execution_reconciliation_required", error.Message);
+            Assert.IsFalse(await resumed.ProcessNextAsync(default));
+            var stopped = (await resumed.GetApplicationAsync(applicationId, root.Actor, default))!.Definition;
+            Assert.IsNull(stopped.DeclarativeExecution!.Steps.Single().Receipt);
+            Assert.AreEqual(1, root.Writes);
+            Assert.AreEqual(graphReads, root.GraphReads);
+            return;
+        }
+        Assert.IsNotNull(await resumed.ResumeDeclarativeAsync(applicationId, new(fingerprint), root.Actor, default));
+        if (loseReceipt) Assert.IsTrue(await resumed.ProcessNextAsync(default));
+        Assert.IsFalse(await resumed.ProcessNextAsync(default));
+        var application = (await resumed.GetApplicationAsync(applicationId, root.Actor, default))!.Definition;
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Status);
+        var step = application.DeclarativeExecution!.Steps.Single();
+        Assert.AreEqual(1, step.Attempts);
+        Assert.AreEqual(target.Address, step.Receipt?.Address);
+        Assert.AreEqual(nativeETag, step.Receipt?.Revision?.ETag);
+        Assert.AreEqual(loseReceipt, step.Receipt?.Unlist?.Observed);
+        using var system = reopened.GetRequiredService<CurrentRequestContext>().PushSystem();
+        var current = await reopened.GetRequiredService<IResourceLifecycleStore>().GetAsync(target, default);
+        Assert.IsFalse(current!.State.IsListed);
+        Assert.AreEqual(current.ETag, step.Receipt?.Unlist?.LifecycleETag);
+        Assert.AreEqual(nativeETag, (await reopened.GetRequiredService<IResourceStore>()
+            .GetExactAsync<SchemaResource>(target.Address, default))?.ETag);
+        Assert.AreEqual(1, root.Writes);
+        Assert.AreEqual(graphReads, root.GraphReads);
+    }
+
+    [TestMethod]
+    public async Task HiddenGraphTargetCannotBeApprovedForUnlist()
+    {
+        using var root = new TestDatabase { CanDiscoverGraphTarget = false };
+        await using var host = root.Open();
+        var (target, _) = await SeedAsync(host);
+        var service = root.CreateWorker(host, nativeGraph: true);
+        var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1) { Unlist = new(target) };
+        var error = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => service.PreviewAsync(
+            new([]) { DeclarativePlanOptions = options }, root.Actor, default));
+        Assert.AreEqual("bootstrap_unlist_impact_unavailable", error.Message);
+        Assert.IsTrue(root.GraphReads > 0);
+        Assert.AreEqual(0, root.Writes);
+    }
+
+    [TestMethod]
+    public async Task ChangedImpactBlocksTheApprovedUnlistBeforeTheNativeWriter()
+    {
+        using var root = new TestDatabase();
+        await using var host = root.Open();
+        var (target, _) = await SeedAsync(host);
+        root.SetImpact(target);
+        var service = root.CreateWorker(host);
+        var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1) { Unlist = new(target) };
+        var preview = await service.PreviewAsync(new([]) { DeclarativePlanOptions = options }, root.Actor, default);
+        var application = await service.StartAsync(new([], preview.Digest, RequestId: Guid.NewGuid()) { DeclarativePlanOptions = options }, root.Actor, default);
+        root.ImpactClassification = "changed";
+        Assert.IsTrue(await service.ProcessNextAsync(default));
+        var recorded = (await service.GetApplicationAsync(application.Name, root.Actor, default))!.Definition;
+        Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, recorded.DeclarativeExecution?.Steps.Single().State);
+        Assert.AreEqual("bootstrap_unlist_impact_changed", recorded.DeclarativeExecution?.Steps.Single().Code);
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => service.ResumeDeclarativeAsync(application.Name, new(preview.Digest), root.Actor, default));
+        Assert.AreEqual(0, root.Writes);
+        Assert.IsNull(await host.GetRequiredService<IResourceLifecycleStore>().GetAsync(target, default));
+    }
+
+    [TestMethod]
+    public async Task ManagedTargetsAndAnEmptyOrdinaryCompositionAreRefused()
+    {
+        using var root = new TestDatabase();
+        await using var host = root.Open();
+        var (target, _) = await SeedAsync(host, ResourceGovernance.Pack("fixture-manager", "fixture.pack", "1.0.0"));
+        var service = root.CreateWorker(host);
+        var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1);
+        var managed = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => service.PreviewAsync(
+            new([]) { DeclarativePlanOptions = options with { Unlist = new(target) } }, root.Actor, default));
+        Assert.AreEqual("bootstrap_unlist_authority_required", managed.Message);
+        await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => service.PreviewAsync(
+            new([]) { DeclarativePlanOptions = options }, root.Actor, default));
+        Assert.AreEqual(0, root.GraphReads);
+        Assert.AreEqual(0, root.Writes);
+    }
+
+    private static async Task<(ResourceLifecycleTarget Target, string ETag)> SeedAsync(IServiceProvider host, ResourceGovernance? managed = null)
+    {
+        var store = host.GetRequiredService<IResourceStore>();
+        using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+        await store.InitializeAsync(default);
+        using var authority = managed is null ? null : host.GetRequiredService<IResourceGovernanceContext>().Push(managed);
+        var content = JsonSerializer.SerializeToElement(new { type = "object" });
+        var created = await store.PutExactAsync(ResourceScopeRef.Instance, new SchemaResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SchemaResourceKinds.Schema,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "unlist-fixture" },
+            Generation = 1,
+            Definition = new() { DisplayName = "Fixture", Format = SchemaFormatIds.JsonSchema, Content = content }
+        }, null, true, default);
+        await store.CreateImmutableAsync(new SchemaVersionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SchemaResourceKinds.SchemaVersion,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "unlist-fixture-v1" },
+            Generation = 1,
+            SchemaUid = created.Value.Uid,
+            SchemaName = created.Value.Name,
+            SchemaNamespace = created.Value.Namespace,
+            SchemaGeneration = created.Value.Generation,
+            Version = "1.0.0",
+            Format = SchemaFormatIds.JsonSchema,
+            Content = content,
+            DefinitionHash = ResourceManifestCatalogReader.CanonicalDigest(content),
+            PublishedAt = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero)
+        }, default);
+        return (new(created.Value.Uid, new(ResourceScopeRef.Instance, created.Value.Namespace, created.Value.Kind, created.Value.Name)), created.ETag);
+    }
+
+    private sealed class TestDatabase : IDisposable
+    {
+        private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("bootstrap-unlist-");
+        private readonly Mock<ISystemGraphImpactService> graph = new(MockBehavior.Strict);
+        private CurrentRequestContext? graphScopes;
+        public FakeTimeProvider Clock { get; } = new();
+        public Guid Actor { get; } = Guid.NewGuid();
+        public int Writes { get; private set; }
+        public int GraphReads { get; private set; }
+        public bool CanDiscoverGraphTarget { get; init; } = true;
+        public string ImpactClassification { get; set; } = "observed";
+
+        public ServiceProvider Open() => BootstrapDeclarativeRecoveryTests.CreateHost($"Data Source={Path.Combine(root.FullName, "app.db")};Pooling=False", postgres: false, Clock);
+
+        public void SetImpact(ResourceLifecycleTarget target)
+        {
+            var id = SystemGraphIds.Definition(target.Uid);
+            var identity = new SystemGraphIdentity(target.Uid, target.Address.ScopeRef, target.Address.Namespace, target.Address.Kind, target.Address.Name);
+            graph.Setup(value => value.AnalyzeAsync(It.Is<SystemGraphImpactQuery>(query => query.Root == id), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    ObserveGraphScope();
+                    return new SystemGraphImpactResult([new(id, identity, ImpactClassification)], [], "snapshot", Clock.GetUtcNow(),
+                        false, false, false, ["authorized-partial-observation"]);
+                });
+        }
+
+        public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false)
+        {
+            var scopes = host.GetRequiredService<CurrentRequestContext>();
+            graphScopes = scopes;
+            var identities = host.GetRequiredService<IIdentityStore>();
+            var store = host.GetRequiredService<IResourceStore>();
+            var platform = new Mock<IPlatformAuthorizationService>();
+            platform.Setup(value => value.IsPlatformAdministratorAsync(Actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var operations = new ResourceScopeOperationService(scopes, scopes, Mock.Of<IAuthorizationService>(), platform.Object,
+                identities, host.GetRequiredService<IResourceScopeResolver>());
+            var lifecycle = new CountingStore(host.GetRequiredService<IResourceLifecycleStore>(), loseReceipt, () => Writes++);
+            var native = new ResourceIdentityCatalog(store, []);
+            var audit = Mock.Of<ISecurityAuditWriter>();
+            var service = new ResourceLifecycleService(native, lifecycle, operations, Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict),
+                host.GetRequiredService<IResourceGovernanceContext>(), audit);
+            return new(null!, null!, null!, identities, platform.Object, scopes, store, audit, Clock, new(),
+                resourceLifecycle: service, lifecycleState: lifecycle, lifecycleIdentities: native,
+                lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes) : graph.Object);
+        }
+
+        private ISystemGraphImpactService CreateNativeGraph(IResourceStore store, CurrentRequestContext scopes)
+        {
+            var authorization = new Mock<ISystemGraphAuthorization>(MockBehavior.Strict);
+            authorization.Setup(value => value.GetContextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            {
+                ObserveGraphScope();
+                return new SystemGraphReadContext("instance-fixture", [ResourceScopeRef.Instance]);
+            });
+            authorization.Setup(value => value.EvaluateAsync(It.IsAny<SystemGraphIdentity>(), It.IsAny<SystemGraphReadContext>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new SystemGraphAccess(CanDiscoverGraphTarget, CanDiscoverGraphTarget));
+            return new SystemGraphQueryService([new SchemaSystemGraphContributor(store)], authorization.Object, Clock, new SystemGraphReadScope(scopes));
+        }
+
+        private void ObserveGraphScope()
+        {
+            Assert.AreEqual(ControlPlaneAccessMode.Instance, graphScopes?.AccessMode);
+            Assert.AreEqual(Actor, graphScopes?.ActorPrincipalId);
+            GraphReads++;
+        }
+
+        public void Dispose() => root.Delete(recursive: true);
+    }
+
+    private sealed class CountingStore(IResourceLifecycleStore inner, bool loseReceipt, Action written) : IResourceLifecycleStore
+    {
+        public Task<ResourceLifecycleSnapshot?> GetAsync(ResourceLifecycleTarget target, CancellationToken ct) => inner.GetAsync(target, ct);
+
+        public async Task<ResourceLifecycleSnapshot> PutAsync(ResourceLifecycleState state, string? ifMatch, CancellationToken ct)
+        {
+            var result = await inner.PutAsync(state, ifMatch, ct);
+            written();
+            if (loseReceipt) throw new ResourceConcurrencyException("Injected loss of acknowledgement after lifecycle commit.");
+            return result;
+        }
+
+        public Task<IReadOnlySet<Guid>> FindUnlistedAsync(IReadOnlyCollection<Guid> candidates, CancellationToken ct) => inner.FindUnlistedAsync(candidates, ct);
+        public Task<IReadOnlySet<ResourceLifecycleTarget>> FindUnlistedTargetsAsync(IReadOnlyCollection<ResourceLifecycleTarget> candidates, CancellationToken ct) =>
+            inner.FindUnlistedTargetsAsync(candidates, ct);
+        public Task<IReadOnlyList<ResourceLifecycleSnapshot>> ListAsync(ResourceScopeRef scopeRef, int skip, int take, CancellationToken ct) => inner.ListAsync(scopeRef, skip, take, ct);
+    }
+}

@@ -1,0 +1,190 @@
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.SystemGraph;
+using Agentstration.SystemGraph.Contracts;
+using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
+
+namespace Agentstration.Web.Hosting;
+
+public sealed partial class BootstrapProfileManagementService
+{
+    private async Task<BootstrapCompositionPreview> PreviewUnlistAsync(BootstrapProfileSelection selection,
+        BootstrapDeclarativePlanOptions options, Guid actor, CancellationToken cancellationToken)
+    {
+        var unlist = options.Unlist!;
+        BootstrapDeclarativePlanBuilder.ValidateOptions(options);
+        if (options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null || options.AepPolicy is not null
+            || selection.Composition is not null || selection.Profiles.Count != 0 || selection.Source is not null || selection.Variant is not null
+            || selection.Bindings is { Count: > 0 } || selection.Applications is { Count: > 0 } || selection.Inputs is { Count: > 0 }
+            || selection.ExpectedProfiles is { Count: > 0 })
+            throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
+        var owner = UnlistOwner(selection.Target, unlist);
+        var scope = owner.Kind switch
+        {
+            ResourceScopeKind.Workspace => BootstrapProfileScope.Workspace,
+            ResourceScopeKind.Tenant => BootstrapProfileScope.Tenant,
+            _ => BootstrapProfileScope.Instance
+        };
+        try
+        {
+            using var actorScope = PushStagedActorScope(owner, actor, await ResolveTargetContextAsync(selection.Target, actor, cancellationToken));
+            var current = await ReadUnlistTargetAsync(unlist.Target, cancellationToken);
+            if (!current.State.IsListed) throw new BootstrapApprovedPreflightException("bootstrap_unlist_already_unlisted");
+            var impact = await ReadUnlistImpactAsync(unlist.Target, cancellationToken);
+            var action = new BootstrapDeclarativePlanAction(Agentstration.ResourceGraph.ResourceGraph.Id(unlist.Target.Address),
+                BootstrapDeclarativeActionKind.Unlist, unlist.Target.Address.Address, owner, null, current.Revision, current.Governance, [], ["selected"])
+            {
+                Unlist = new(unlist.Target, current.ETag, LifecycleDigest(current.State with { IsListed = false }), impact)
+            };
+            var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(scope, owner, null), null, [], [action], [], cancellationToken);
+            return new([], scope, selection.Target, [], plan.Fingerprint, []) { DeclarativePlan = plan };
+        }
+        catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
+    }
+
+    private static ResourceScopeRef UnlistOwner(BootstrapApplicationTarget? selection, BootstrapUnlistRequest request)
+    {
+        var owner = selection switch
+        {
+            null => ResourceScopeRef.Instance,
+            { TenantId: { } tenant, WorkspaceId: { } workspace } when tenant != Guid.Empty && workspace != Guid.Empty => ResourceScopeRef.Workspace(workspace),
+            { TenantId: { } tenant, WorkspaceId: null } when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
+            _ => throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid")
+        };
+        if (request.Target is not { Uid: var uid, Version: null, Address: { } address } || uid == Guid.Empty || address.ScopeRef != owner
+            || string.IsNullOrWhiteSpace(address.Kind) || string.IsNullOrWhiteSpace(address.Name))
+            throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
+        return owner;
+    }
+
+    private async Task<BootstrapDeclarativeEffectReceipt> ExecuteUnlistAsync(BootstrapApplicationResource application,
+        BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, string key, Guid actor, CancellationToken cancellationToken)
+    {
+        var approval = action.Unlist ?? throw new BootstrapApprovedPreflightException("bootstrap_unlist_selection_invalid");
+        using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
+            await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
+        await VerifyUnlistPreflightAsync(action, cancellationToken);
+        await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
+        await VerifyUnlistTargetAsync(action, cancellationToken);
+        var changed = await resourceLifecycle!.ChangeAsync(new(approval.Target, CatalogueOperation.Unlist), approval.ExpectedLifecycleETag, cancellationToken);
+        var result = await ObserveUnlistAsync(action, key, observed: false, cancellationToken);
+        if (result?.Unlist?.LifecycleETag != changed.ETag || result is null)
+            throw new ResourceConcurrencyException("The approved unlist effect changed before its receipt could be confirmed.");
+        return result;
+    }
+
+    private async Task<BootstrapDeclarativeEffectReceipt?> ObserveUnlistAsync(BootstrapDeclarativePlanAction action,
+        string key, bool observed, CancellationToken cancellationToken)
+    {
+        if (action.Unlist is not { } approval) return null;
+        var current = await ReadUnlistTargetAsync(approval.Target, cancellationToken);
+        if (current.Revision != action.ExpectedRevision || current.Governance != action.ExpectedGovernance
+            || current.State.IsListed || LifecycleDigest(current.State) != approval.ExpectedUnlistedStateDigest
+            || string.IsNullOrWhiteSpace(current.ETag) || current.ETag == approval.ExpectedLifecycleETag)
+            return null;
+        return new(key, approval.Target.Address, current.Revision) { Unlist = new(current.ETag, observed) };
+    }
+
+    private async Task<BootstrapDeclarativeEffectReceipt?> ReconcileUnlistAsync(BootstrapApplicationResource application,
+        BootstrapDeclarativePlanAction action, string key, Guid actor, CancellationToken cancellationToken)
+    {
+        if (action.Unlist is not { } approval) return null;
+        try
+        {
+            using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
+                await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
+            return await ObserveUnlistAsync(action, key, observed: true, cancellationToken);
+        }
+        catch (Exception exception) when (exception is BootstrapApprovedPreflightException or DeclarativeBootstrapException or ResourceScopeAccessDeniedException)
+        { return null; }
+    }
+
+    private async Task VerifyUnlistResumeAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
+        Guid actor, CancellationToken cancellationToken)
+    {
+        if (execution.ApprovedPlan.Actions is not [var action] || action.Unlist is not { } approval) return;
+        var step = execution.Steps.Single();
+        if (step.State is BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain)
+        {
+            if (await ReconcileUnlistAsync(application, action, step.Key, actor, cancellationToken) is null)
+                throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
+        }
+        else if (step.State is BootstrapDeclarativeStepState.Pending or BootstrapDeclarativeStepState.AwaitingProvider)
+        {
+            try
+            {
+                using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
+                    await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
+                await VerifyUnlistPreflightAsync(action, cancellationToken);
+            }
+            catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
+        }
+    }
+
+    private async Task VerifyUnlistPreflightAsync(BootstrapDeclarativePlanAction action, CancellationToken cancellationToken)
+    {
+        await VerifyUnlistTargetAsync(action, cancellationToken);
+        var approval = action.Unlist!;
+        var impact = await ReadUnlistImpactAsync(approval.Target, cancellationToken);
+        if (impact.Digest != approval.Impact.Digest)
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_changed");
+    }
+
+    private async Task VerifyUnlistTargetAsync(BootstrapDeclarativePlanAction action, CancellationToken cancellationToken)
+    {
+        var approval = action.Unlist ?? throw new BootstrapApprovedPreflightException("bootstrap_unlist_selection_invalid");
+        var current = await ReadUnlistTargetAsync(approval.Target, cancellationToken);
+        if (current.Revision != action.ExpectedRevision || current.Governance != action.ExpectedGovernance || !current.State.IsListed
+            || current.ETag != approval.ExpectedLifecycleETag || LifecycleDigest(current.State with { IsListed = false }) != approval.ExpectedUnlistedStateDigest)
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+    }
+
+    private async Task<UnlistTarget> ReadUnlistTargetAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken)
+    {
+        if (resourceLifecycle is null || lifecycleState is null || lifecycleIdentities is null)
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_unavailable");
+        try
+        {
+            var visible = await resourceLifecycle.GetAsync(target.Uid, target.Version, cancellationToken);
+            var native = await lifecycleIdentities.GetLifecycleIdentityAsync(target.Uid, target.Version, cancellationToken);
+            if (visible.State.Target != target || native is null || native.Identity.Uid != target.Uid
+                || new ScopedResourceAddress(native.Identity.ScopeRef, native.Identity.Namespace, native.Identity.Kind, native.Identity.Name) != target.Address
+                || native.Version != target.Version || native.Identity.Generation < 1 || string.IsNullOrWhiteSpace(native.Identity.ETag))
+                throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+            if (!visible.CanManage || native.Governance.ManagedBy is not null)
+                throw new BootstrapApprovedPreflightException("bootstrap_unlist_authority_required");
+            var state = await lifecycleState.GetAsync(target, cancellationToken);
+            if (state?.ETag != visible.ETag || state is not null && state.State.Target != target)
+                throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+            return new(new(native.Identity.Uid, native.Identity.Generation, native.Identity.ETag, native.Version),
+                native.Governance, state?.State ?? new(target), state?.ETag);
+        }
+        catch (ResourceLifecycleException exception) { throw new BootstrapApprovedPreflightException(exception.Code, exception); }
+    }
+
+    private async Task<BootstrapUnlistImpact> ReadUnlistImpactAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken)
+    {
+        if (lifecycleImpact is null) throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_unavailable");
+        var root = SystemGraphIds.Definition(target.Uid);
+        try
+        {
+            var impact = await lifecycleImpact.AnalyzeAsync(new(root), cancellationToken);
+            if (!impact.Nodes.Any(node => node.Id == root && node.Identity == new SystemGraphIdentity(target.Uid,
+                target.Address.ScopeRef, target.Address.Namespace, target.Address.Kind, target.Address.Name)))
+                throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_unavailable");
+            var digest = Digest(new { Root = root, impact.Nodes, impact.Paths, impact.Truncated, impact.HasCycles, impact.GloballyComplete, impact.Limitations });
+            return new(root, digest, impact.Paths.Select(path => new BootstrapUnlistImpactPath(path.Nodes, path.Assessment)).ToArray(),
+                impact.Truncated, impact.HasCycles, impact.GloballyComplete, impact.Limitations);
+        }
+        catch (SystemGraphException exception) { throw new BootstrapApprovedPreflightException(exception.Code, exception); }
+    }
+
+    private static string LifecycleDigest(ResourceLifecycleState state) => Digest(state);
+
+    private static string Digest<T>(T value) => ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web));
+
+    private sealed record UnlistTarget(BootstrapCompositionDependencyRevision Revision, ResourceGovernance Governance, ResourceLifecycleState State, string? ETag);
+}

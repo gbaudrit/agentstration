@@ -42,6 +42,7 @@ public sealed partial class BootstrapProfileManagementService
                 throw new DeclarativeBootstrapException("bootstrap_execution_requires_new_approval");
             try { await RequireDeclarativeAepAuthorityAsync(application, execution.ApprovedPlan, cancellationToken); }
             catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
+            await VerifyUnlistResumeAsync(application, execution, actorPrincipalId, cancellationToken);
             return await SaveDeclarativeStateAsync(application, execution with { Lease = null }, BootstrapApplicationStatus.Running,
                 null, cancellationToken);
         }
@@ -168,6 +169,8 @@ public sealed partial class BootstrapProfileManagementService
         await RequireDeclarativeAepAuthorityAsync(application, execution.ApprovedPlan, cancellationToken);
         if (action.ProvisionalCatalogues is { Count: > 0 })
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
+        if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
+            return await ExecuteUnlistAsync(application, claim, action, key, actor, cancellationToken);
 
         var selection = application.Definition.Selection ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
         var (nativeSelection, nativeExecution, nativeAction) = ReadAepExecutionSelection(selection, execution, action);
@@ -243,6 +246,10 @@ public sealed partial class BootstrapProfileManagementService
         if (action.ProvisionalCatalogues is { Count: > 0 })
         {
             observed = await ObserveApprovedAepEnrollmentAsync(application, execution, action, step.Key, actor, cancellationToken);
+        }
+        else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
+        {
+            observed = await ReconcileUnlistAsync(application, action, step.Key, actor, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace && execution.ReservedWorkspaceUid is { } uid
             && execution.ApprovedPlan.Target.PlannedWorkspace is { } planned)

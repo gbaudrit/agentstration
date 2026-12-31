@@ -27,20 +27,29 @@ public sealed class DataSourceProfileService(
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IResourceGovernanceContext? governanceContext = null)
+    IResourceGovernanceContext? governanceContext = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumConfigurationSchemaBytes = 64 * 1024;
 
     public async Task<IReadOnlyList<StoredResource<DataSourceProfileResource>>> ListAsync(CancellationToken cancellationToken)
     {
-        var resources = await store.ListAllAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, cancellationToken);
+        var resources = await lifecycle.FilterListedAsync(
+            await store.ListAllAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, cancellationToken), cancellationToken);
         var latest = new Dictionary<Guid, string>();
-        foreach (var batch in resources.Where(value => value.Value.ActiveVersion is null).Select(value => value.Value.Uid).Distinct().Chunk(200))
-            foreach (var publication in await store.FindLatestDataSourceProfileVersionsAsync(batch, cancellationToken))
-                latest.Add(publication.Key, publication.Value);
-        return resources.Select(stored => stored with
+        foreach (var batch in resources.Where(value => lifecycle is not null || value.Value.ActiveVersion is null)
+                     .Select(value => value.Value.Uid).Distinct().Chunk(200))
         {
-            Value = stored.Value with { PublishedVersion = stored.Value.ActiveVersion ?? latest.GetValueOrDefault(stored.Value.Uid) }
+            var publications = lifecycle is null ? await store.FindLatestDataSourceProfileVersionsAsync(batch, cancellationToken)
+                : await store.FindPreferredDataSourceProfileVersionsAsync(batch, cancellationToken);
+            foreach (var publication in publications)
+                latest.Add(publication.Key, publication.Value);
+        }
+        return resources.Select(stored =>
+        {
+            var preferred = latest.GetValueOrDefault(stored.Value.Uid);
+            var active = lifecycle is null || stored.Value.ActiveVersion == preferred ? stored.Value.ActiveVersion : null;
+            return stored with { Value = stored.Value with { ActiveVersion = active, PublishedVersion = active ?? preferred } };
         }).ToArray();
     }
 

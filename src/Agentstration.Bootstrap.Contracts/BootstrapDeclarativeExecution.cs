@@ -35,7 +35,11 @@ public sealed record BootstrapDeclarativeEffectReceipt(string ActionKey, ScopedR
     /// <summary>Canonical native Store state before a separately approved producer binding, excluding storage version fields.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NativeStateDigest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapUnlistReceipt? Unlist { get; init; }
 }
+
+public sealed record BootstrapUnlistReceipt(string LifecycleETag, bool Observed);
 
 public sealed record BootstrapDerivedNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);
 

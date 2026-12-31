@@ -21,6 +21,8 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AepPolicy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapUnlistRequest? Unlist { get; init; }
 }
 
 public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
@@ -34,7 +36,8 @@ public enum BootstrapDeclarativeActionKind
     [JsonStringEnumMemberName("retain")] Retain,
     [JsonStringEnumMemberName("createWorkspace")] CreateWorkspace,
     [JsonStringEnumMemberName("discover")] Discover,
-    [JsonStringEnumMemberName("enroll")] Enroll
+    [JsonStringEnumMemberName("enroll")] Enroll,
+    [JsonStringEnumMemberName("unlist")] Unlist
 }
 
 public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarativeActionKind Kind,
@@ -48,7 +51,19 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public IReadOnlyList<BootstrapProvisionalAepCataloguePin>? ProvisionalCatalogues { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapPackConsumer>? PackConsumers { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapUnlistApproval? Unlist { get; init; }
 }
+
+public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
+
+public sealed record BootstrapUnlistImpactPath(IReadOnlyList<string> Nodes, string Assessment);
+
+public sealed record BootstrapUnlistImpact(string Root, string Digest, IReadOnlyList<BootstrapUnlistImpactPath> Paths,
+    bool Truncated, bool HasCycles, bool GloballyComplete, IReadOnlyList<string> Limitations);
+
+public sealed record BootstrapUnlistApproval(ResourceLifecycleTarget Target, string? ExpectedLifecycleETag,
+    string ExpectedUnlistedStateDigest, BootstrapUnlistImpact Impact);
 
 public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile);
 

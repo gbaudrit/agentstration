@@ -129,6 +129,17 @@ internal static class BootstrapDeclarativeJournal
         var requiresStoreState = BootstrapPackStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
         if (requiresStoreState ? !BootstrapPackStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
             throw Invalid("bootstrap_execution_store_state_mismatch");
+        if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
+        {
+            if (action.Unlist is not { } approval || receipt.Unlist is not { } unlist || receipt.Address != approval.Target.Address
+                || receipt.Revision is not { } native || native != action.ExpectedRevision || native.Uid != approval.Target.Uid
+                || !ValidNativeRevision(native) || string.IsNullOrWhiteSpace(unlist.LifecycleETag)
+                || unlist.LifecycleETag == approval.ExpectedLifecycleETag || receipt.CreatedWorkspace is not null || receipt.WorkspaceName is not null
+                || receipt.Derived is not null || receipt.AepEnrollment is not null || receipt.ProviderReceipt is not null)
+                throw Invalid("bootstrap_execution_unlist_receipt_mismatch");
+            return;
+        }
+        if (receipt.Unlist is not null) throw Invalid("bootstrap_execution_unlist_receipt_mismatch");
         if (action.ProvisionalCatalogues is { Count: > 0 } catalogues)
         {
             if (action.Kind != BootstrapDeclarativeActionKind.Enroll || receipt.AepEnrollment is not { } enrollment

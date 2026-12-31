@@ -10,6 +10,7 @@ public static class ResourcesApiModule
     {
         ResourceScopeEndpoints.Map(endpoints);
         ResourceAccessPolicyEndpoints.Map(endpoints);
+        ResourceLifecycleEndpoints.Map(endpoints);
         return endpoints;
     }
 }

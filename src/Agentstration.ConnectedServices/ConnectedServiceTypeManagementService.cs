@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.ConnectedServices;
@@ -12,7 +13,8 @@ public sealed class ConnectedServiceTypeManagementService(
     IResourceStore store,
     IResourceScopeOperations scopeOperations,
     DescendantResourceUseAuthorizer useAuthorizer,
-    IResourceGovernanceContext governance)
+    IResourceGovernanceContext governance,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumDisplayNameLength = 200;
     public const int MaximumDescriptionLength = 2_000;
@@ -26,13 +28,19 @@ public sealed class ConnectedServiceTypeManagementService(
         SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-");
 
     public async Task<IReadOnlyList<StoredResource<ConnectedServiceTypeResource>>> ListAsync(
-        CancellationToken cancellationToken) =>
-        (await store.ListAllAsync<ConnectedServiceTypeResource>(
-            ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken))
-        .OrderBy(value => value.Value.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(value => value.Value.Namespace.Value, StringComparer.Ordinal)
-        .ThenBy(value => value.Value.Name, StringComparer.Ordinal)
-        .ToArray();
+        CancellationToken cancellationToken)
+    {
+        var candidates = await store.ListAllAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken);
+        var listed = await lifecycle.FilterListedAsync(candidates, cancellationToken);
+        var catalogue = await lifecycle.ProjectListedVersionsAsync<ConnectedServiceTypeResource, ConnectedServiceTypeVersionDescriptor>(
+            listed, ResourceLifecycleKinds.ConnectedServiceTypeVersion, type => (type.Definition.PreferredVersion, type.Definition.Versions),
+            version => (version.Version, version.Deprecated),
+            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, cancellationToken);
+        return catalogue.OrderBy(value => value.Value.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(value => value.Value.Namespace.Value, StringComparer.Ordinal)
+            .ThenBy(value => value.Value.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
 
     public Task<StoredResource<ConnectedServiceTypeResource>?> GetExactAsync(
         ResourceScopeRef scopeRef,

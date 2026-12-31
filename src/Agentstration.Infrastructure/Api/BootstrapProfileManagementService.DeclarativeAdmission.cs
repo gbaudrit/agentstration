@@ -13,9 +13,10 @@ public sealed partial class BootstrapProfileManagementService
         Guid actor, CancellationToken cancellationToken)
     {
         if (request.RequestId is not { } requestId || requestId == Guid.Empty || string.IsNullOrWhiteSpace(request.ExpectedDigest)
-            || request.Composition is null || request.DeclarativePlanOptions is null)
+            || request.DeclarativePlanOptions is null || request.Composition is null && request.DeclarativePlanOptions.Unlist is null)
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
-        var owner = (request.Composition.Scope, request.DeclarativePlanOptions.PlannedWorkspace, request.Target) switch
+        var owner = request.DeclarativePlanOptions.Unlist is { } unlist ? UnlistOwner(request.Target, unlist) :
+            (request.Composition!.Scope, request.DeclarativePlanOptions.PlannedWorkspace, request.Target) switch
         {
             (BootstrapProfileScope.Workspace, { TenantId: var tenant }, null) when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
             (BootstrapProfileScope.Workspace, null, { TenantId: not null, WorkspaceId: { } workspace }) => ResourceScopeRef.Workspace(workspace),
@@ -33,6 +34,7 @@ public sealed partial class BootstrapProfileManagementService
         {
             Composition = request.Composition,
             Variant = request.Variant,
+            ExpectedProfiles = request.DeclarativePlanOptions.Unlist is null ? null : request.ExpectedProfiles,
             DeclarativePlanOptions = request.DeclarativePlanOptions
         };
         BootstrapInputSelectionValidation.Validate(selection.Inputs);

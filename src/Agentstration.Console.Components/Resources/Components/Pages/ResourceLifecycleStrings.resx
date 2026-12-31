@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Lifecycle</value></data>
+  <data name="Loading" xml:space="preserve"><value>Loading lifecycle…</value></data>
+  <data name="Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>Lifecycle information is unavailable.</value></data>
+  <data name="Listed" xml:space="preserve"><value>Listed</value></data>
+  <data name="Unlisted" xml:space="preserve"><value>Unlisted</value></data>
+  <data name="Deprecated" xml:space="preserve"><value>Deprecated</value></data>
+  <data name="Current" xml:space="preserve"><value>Current</value></data>
+  <data name="Replacement" xml:space="preserve"><value>Replacement</value></data>
+  <data name="NoReplacement" xml:space="preserve"><value>No replacement</value></data>
+  <data name="Unlist" xml:space="preserve"><value>Unlist</value></data>
+  <data name="List" xml:space="preserve"><value>Relist</value></data>
+  <data name="Deprecate" xml:space="preserve"><value>Deprecate</value></data>
+  <data name="Undeprecate" xml:space="preserve"><value>Remove deprecation</value></data>
+  <data name="ClearReplacement" xml:space="preserve"><value>Remove replacement</value></data>
+  <data name="ChooseReplacement" xml:space="preserve"><value>Choose a replacement</value></data>
+  <data name="ReplacementUid" xml:space="preserve"><value>Replacement resource UID</value></data>
+  <data name="ReplacementVersion" xml:space="preserve"><value>Replacement version</value></data>
+  <data name="CheckReplacement" xml:space="preserve"><value>Check replacement</value></data>
+  <data name="SetReplacement" xml:space="preserve"><value>Set replacement</value></data>
+  <data name="ReadOnly" xml:space="preserve"><value>Lifecycle changes are unavailable in this context.</value></data>
+  <data name="InvalidReplacement" xml:space="preserve"><value>The replacement could not be resolved to a matching exact resource.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>The lifecycle changed. Review the current state and try again.</value></data>
+  <data name="ChangeFailed" xml:space="preserve"><value>The lifecycle change could not be saved.</value></data>
+  <data name="Inventory" xml:space="preserve"><value>Lifecycle inventory</value></data>
+  <data name="InventoryDescription" xml:space="preserve"><value>Review resources and publications with lifecycle settings in this scope.</value></data>
+  <data name="InventoryEmpty" xml:space="preserve"><value>No lifecycle settings</value></data>
+  <data name="InventoryEmptyMessage" xml:space="preserve"><value>No resources in this scope have recorded lifecycle settings.</value></data>
+  <data name="Resource" xml:space="preserve"><value>Resource</value></data>
+  <data name="Listing" xml:space="preserve"><value>Listing</value></data>
+  <data name="Deprecation" xml:space="preserve"><value>Deprecation</value></data>
+  <data name="ViewSettings" xml:space="preserve"><value>View settings</value></data>
+</root>

@@ -6,6 +6,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -68,7 +69,7 @@ public sealed partial class DeclarativeBootstrapTests
 
     [TestMethod]
     [Timeout(180_000)]
-    public async Task PackBootstrapIsRememberedPerWorkspaceAndRerunsWhenTheArchiveChanges()
+    public async Task StartupRemembersDirectProfilesPerWorkspaceAndRefusesAnUnapprovedPack()
     {
         using var directory = new TemporaryDirectory();
         var topology = Directory.CreateDirectory(Path.Combine(directory.Path, "topology")).FullName;
@@ -76,18 +77,21 @@ public sealed partial class DeclarativeBootstrapTests
         await File.WriteAllTextAsync(Path.Combine(topology, "10-topology.yaml"), string.Join("\n---\n",
             PlatformAdministrator(), Tenant("pack-tenant", "Pack Tenant"),
             Workspace("first", "First", "pack-tenant"), Workspace("second", "Second", "pack-tenant")));
-        var profile = Directory.CreateDirectory(Path.Combine(directory.Path, "workspace-pack")).FullName;
+        var profile = Directory.CreateDirectory(Path.Combine(directory.Path, "workspace-direct")).FullName;
         var descriptor = Path.Combine(profile, "profile.yaml");
-        await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.0");
-        await File.WriteAllTextAsync(Path.Combine(profile, "10-pack.yaml"), """
+        await File.WriteAllTextAsync(descriptor, Profile("workspace-direct", "workspace") + "\n  version: 1.0.0");
+        var manifest = Path.Combine(profile, "10-schema.yaml");
+        await File.WriteAllTextAsync(manifest, StartupSchema("Startup fixture"));
+        var bundle = Directory.CreateDirectory(Path.Combine(directory.Path, "workspace-pack")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(bundle, "profile.yaml"), Profile("workspace-pack", "workspace") + "\n  version: 1.0.0");
+        await File.WriteAllTextAsync(Path.Combine(bundle, "10-pack.yaml"), """
             apiVersion: agentstration.io/v1
             kind: PackInstallation
             metadata: {name: startup-fixture}
             definition:
               source: {path: pack.zip}
             """);
-        var archivePath = Path.Combine(profile, "pack.zip");
-        await WriteStartupPackAsync(archivePath, 0);
+        await WriteStartupPackAsync(Path.Combine(bundle, "pack.zip"));
         WebApplicationFactory<Program> CreateFactory(bool addSecondWorkspace = false) =>
             new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
             {
@@ -102,11 +106,11 @@ public sealed partial class DeclarativeBootstrapTests
                 builder.UseSetting("Agentstration:Bootstrap:Path", directory.Path);
                 builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", "topology");
                 builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
-                builder.UseSetting("Agentstration:Bootstrap:InitialApplications:0:Profiles:0", "workspace-pack");
+                builder.UseSetting("Agentstration:Bootstrap:InitialApplications:0:Profiles:0", "workspace-direct");
                 builder.UseSetting("Agentstration:Bootstrap:InitialApplications:0:TargetLevel", "/tenants/pack-tenant/workspaces/first");
                 if (addSecondWorkspace)
                 {
-                    builder.UseSetting("Agentstration:Bootstrap:InitialApplications:1:Profiles:0", "workspace-pack");
+                    builder.UseSetting("Agentstration:Bootstrap:InitialApplications:1:Profiles:0", "workspace-direct");
                     builder.UseSetting("Agentstration:Bootstrap:InitialApplications:1:TargetLevel", "/tenants/pack-tenant/workspaces/second");
                 }
             });
@@ -116,7 +120,7 @@ public sealed partial class DeclarativeBootstrapTests
             var firstSnapshot = first.Services.GetRequiredService<BootstrapStartupState>().Read();
             Assert.IsTrue(firstSnapshot.Ready, firstSnapshot.Failure?.Code);
             Assert.AreEqual(1, firstSnapshot.Created);
-            await AssertPackApplicationAsync(first, "first", "1.0.0", BootstrapResourceDisposition.Create);
+            await AssertDirectApplicationAsync(first, "first", "1.0.0", BootstrapResourceDisposition.Create);
         }
 
         await using var restart = CreateFactory(addSecondWorkspace: true);
@@ -133,23 +137,41 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsTrue(snapshot.Ready);
         Assert.IsFalse(snapshot.AdministrationReady);
         Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
-        await AssertPackApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
-        await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertDirectApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertDirectApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
 
-        await WriteStartupPackAsync(archivePath, 1);
+        await File.WriteAllTextAsync(manifest, StartupSchema("Changed startup fixture"));
         var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => RunStartupAttemptAsync(services, startup));
         StringAssert.Contains(failure.Message, "version '1.0.0' already has different content");
 
-        await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.1");
+        await File.WriteAllTextAsync(descriptor, Profile("workspace-direct", "workspace") + "\n  version: 1.0.1");
         await RunStartupAttemptAsync(services, startup);
         snapshot = startup.Read();
         Assert.IsTrue(snapshot.Ready);
         Assert.AreEqual(2, snapshot.Skipped);
         Assert.AreEqual(2, startup.ReadResources(new(snapshot.AttemptId))!.Total);
-        await AssertPackApplicationAsync(restart, "first", "1.0.1", BootstrapResourceDisposition.Skip);
-        await AssertPackApplicationAsync(restart, "second", "1.0.1", BootstrapResourceDisposition.Skip);
-        await AssertPackApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
-        await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertDirectApplicationAsync(restart, "first", "1.0.1", BootstrapResourceDisposition.Skip);
+        await AssertDirectApplicationAsync(restart, "second", "1.0.1", BootstrapResourceDisposition.Skip);
+        await AssertDirectApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertDirectApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
+
+        services.GetRequiredService<IConfiguration>()["Agentstration:Bootstrap:InitialApplications:1:Profiles:0"] = "workspace-pack";
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var refused = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => RunStartupAttemptAsync(services, startup));
+            Assert.AreEqual("bootstrap_pack_declarative_plan_required", refused.Message);
+        }
+
+        await using var scope = services.CreateAsyncScope();
+        using var system = scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var target = await WorkspaceScopeAsync(scope.ServiceProvider, "second");
+        var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
+        Assert.IsEmpty(await store.ListExactAsync<InstalledPackResource>(target, PackKinds.InstalledPack, 0, 10, default));
+        Assert.IsEmpty(await store.ListExactAsync<PackDeploymentResource>(target, PackDeploymentResource.ResourceKind, 0, 10, default));
+        var packNamespace = new PackIdentity("fixture", "startup-fixture").Namespace;
+        Assert.IsNull(await store.GetExactAsync<SchemaResource>(new(target, packNamespace, SchemaResourceKinds.Schema, "startup-fixture"), default));
+        var history = scope.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>();
+        Assert.IsFalse((await history.ListProfilesAsync(default)).Any(item => item.Name == "workspace-pack"));
     }
 
     private static async Task RunStartupAttemptAsync(IServiceProvider services, BootstrapStartupState startup)
@@ -160,29 +182,46 @@ public sealed partial class DeclarativeBootstrapTests
         startup.Complete();
     }
 
-    private static async Task AssertPackApplicationAsync(WebApplicationFactory<Program> factory, string workspaceName,
+    private static async Task AssertDirectApplicationAsync(WebApplicationFactory<Program> factory, string workspaceName,
         string version, BootstrapResourceDisposition disposition)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         using var system = scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-        var identities = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
-        var tenant = await identities.FindTenantByNameAsync("pack-tenant", default);
-        var workspace = await identities.FindWorkspaceByNameAsync(tenant!.Id, workspaceName, default);
+        var target = await WorkspaceScopeAsync(scope.ServiceProvider, workspaceName);
         var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
-        var target = ResourceScopeRef.Workspace(workspace!.Id);
-        var pack = (await store.ListExactAsync<InstalledPackResource>(target, PackKinds.InstalledPack, 0, 10, default)).Single();
-        Assert.AreEqual(InstalledPackState.Installed, pack.Value.Definition.State);
+        var schema = await store.GetExactAsync<SchemaResource>(new(target, ResourceNamespace.Default, SchemaResourceKinds.Schema, "startup-fixture"), default);
+        Assert.IsNotNull(schema);
+        Assert.AreEqual("Startup fixture", schema.Value.Definition.DisplayName);
 
         var history = scope.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>();
-        var profile = (await history.ListProfilesAsync(default)).Single(item => item.Name == "workspace-pack");
+        var profile = (await history.ListProfilesAsync(default)).Single(item => item.Name == "workspace-direct");
         var application = (await history.ListHistoryAsync(target, profile.Id, version, default)).Single();
         Assert.AreEqual(BootstrapApplicationSource.Startup, application.Source);
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Status);
-        var kind = disposition == BootstrapResourceDisposition.Create ? PackKinds.InstalledPack : PackBootstrapKinds.PackInstallation;
-        Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == kind).Disposition);
+        Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == SchemaResourceKinds.Schema).Disposition);
     }
 
-    private static async Task WriteStartupPackAsync(string path, int revision)
+    private static async Task<ResourceScopeRef> WorkspaceScopeAsync(IServiceProvider services, string workspaceName)
+    {
+        var identities = services.GetRequiredService<IIdentityStore>();
+        var tenant = await identities.FindTenantByNameAsync("pack-tenant", default);
+        Assert.IsNotNull(tenant);
+        var workspace = await identities.FindWorkspaceByNameAsync(tenant.Id, workspaceName, default);
+        Assert.IsNotNull(workspace);
+        return ResourceScopeRef.Workspace(workspace.Id);
+    }
+
+    private static string StartupSchema(string displayName) => $$"""
+        apiVersion: agentstration.io/v1
+        kind: Schema
+        metadata: {name: startup-fixture}
+        definition:
+          displayName: {{displayName}}
+          format: json-schema
+          content: {type: object}
+        """;
+
+    private static async Task WriteStartupPackAsync(string path)
     {
         await using var file = File.Create(path);
         using var archive = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true);
@@ -192,14 +231,9 @@ public sealed partial class DeclarativeBootstrapTests
                 kind: Pack
                 metadata: {publisher: fixture, name: startup-fixture, version: 1.0.0}
                 definition:
-                  resources: [parameter.yaml]
+                  resources: [schema.yaml]
                 """);
-        await using (var parameter = new StreamWriter(archive.CreateEntry("parameter.yaml").Open()))
-            await parameter.WriteAsync($$"""
-                apiVersion: agentstration.io/v1
-                kind: Parameter
-                metadata: {name: startup-fixture}
-                definition: {displayName: Startup fixture, valueType: string, value: fixture-{{revision}}}
-                """);
+        await using var schema = new StreamWriter(archive.CreateEntry("schema.yaml").Open());
+        await schema.WriteAsync(StartupSchema("Pack fixture"));
     }
 }

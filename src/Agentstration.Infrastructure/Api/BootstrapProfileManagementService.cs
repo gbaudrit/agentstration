@@ -49,7 +49,11 @@ public sealed partial class BootstrapProfileManagementService(
     AepEnrollmentService? provisionalEnrollments = null,
     AepDeclarativeCatalogueReader? aepCatalogues = null,
     ExtensionEnrollmentPolicyService? aepPolicies = null,
-    AepAutomaticEnrollmentService? automaticEnrollment = null) : IBootstrapProfileApiService
+    AepAutomaticEnrollmentService? automaticEnrollment = null,
+    ResourceLifecycleService? resourceLifecycle = null,
+    IResourceLifecycleStore? lifecycleState = null,
+    IResourceIdentityCatalog? lifecycleIdentities = null,
+    Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -106,7 +110,9 @@ public sealed partial class BootstrapProfileManagementService(
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         if (selection.DeclarativePlanOptions is { } planOptions)
-            return await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            return planOptions.Unlist is null
+                ? await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken)
+                : await PreviewUnlistAsync(selection, planOptions, actorPrincipalId, cancellationToken);
         if (selection.Composition is null && selection.Applications is { Count: > 0 })
             return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
@@ -401,6 +407,8 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (selection.DeclarativePlanOptions?.Unlist is not null)
+            throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         if (selection.Composition is not null)
             throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
         if (string.IsNullOrWhiteSpace(expectedDigest))

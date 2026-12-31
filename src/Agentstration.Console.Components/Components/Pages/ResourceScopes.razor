@@ -7,7 +7,13 @@
 
 <PageTitle>@T("PageTitle")</PageTitle>
 <PageHeader Title="@T("Title")" Description="@T("Description")">
-    <Actions><button class="button-secondary" @onclick="LoadAsync" disabled="@loading">@T("Refresh")</button></Actions>
+    <Actions>
+        <button class="button-secondary" @onclick="LoadAsync" disabled="@loading">@T("Refresh")</button>
+        @if (contextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true && Services.GetService<IResourceLifecycleClient>() is not null)
+        {
+            <a class="button-secondary" href="@ResourceLifecycleLocations.Inventory(Services)">@LifecycleLabels["Inventory"]</a>
+        }
+    </Actions>
 </PageHeader>
 
 <div data-testid="distribution-resource-scopes">
@@ -135,6 +141,8 @@ else
 </ResourceCollectionPreview>
 
 @code {
+    private Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels =>
+        Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings>>();
     private ResourceCollectionPreview? preview;
     private ConsoleContextState? contextState;
     private CancellationTokenSource? pending;

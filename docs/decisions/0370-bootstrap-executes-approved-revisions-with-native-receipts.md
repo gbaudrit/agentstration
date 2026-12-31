@@ -14,6 +14,12 @@ The application state is stored as an additive property of the existing Bootstra
 
 A Pack can add one producer binding to an exact Store created by the same application and declared by the same profile. Bootstrap verifies the Store claim, rechecks the approved prerequisites and uses the Store registry with its current ETag. The Store's original receipt records a canonical state digest that excludes storage version fields. The binding receipt identifies the deterministic binding UID and final Store revision. After interruption, Bootstrap can remove the expected binding from the observed state for comparison with the original digest and confirm the effect without replay. The Pack inventory uses the final Store revision and the original Store publication fingerprint. An application can also retain an already exact Store and binding when the Pack inventory verifies that native revision.
 
+## Explicit removal from discovery
+
+An explicit Bootstrap approval can unlist one user-governed native definition in its existing owner scope when the authorized System Graph resolves that definition. The approval records its UID, native revision, lifecycle ETag and authorized impact analysis. The analysis reports its visibility and traversal limits. Bootstrap checks both the exact target and the impact again before using the resource lifecycle writer. The lifecycle ETag guards the lifecycle write. Bootstrap reads the native revision immediately before and after that write. The effect changes discovery while preserving native resources and existing references.
+
+The journal distinguishes a confirmed write from observed convergence after interruption. Recovery compares the unchanged native revision and the full expected lifecycle state, then records the observed lifecycle ETag without repeating the command. An unexpected revision or lifecycle state requires a new decision.
+
 ## Scoped history
 
 The existing scoped application endpoint projects a declarative application's immutable approval and per-action outcomes. Its profile list can be empty, contain one exact profile or contain several. Retained actions expose the observed revision and leave native creation provenance untouched. Resource and extension registration backlinks use exact UIDs under the authorized application scope. A Workspace created by the application can reopen the same record retained by its Tenant. The historical view reads the pins and receipts in the application and works when newer catalogue versions are available or the original resource has disappeared.

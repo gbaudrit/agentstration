@@ -527,3 +527,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 378. [ADR-0378 — AEP enrollment separates installation trust from provisioning](0378-aep-enrollment-separates-installation-trust-from-provisioning.md)
 
 383. [ADR-0383 — Administrators pin AEP declarative provisioning](0383-administrators-pin-aep-declarative-provisioning.md)
+
+384. [ADR-0384 — Resource listing is independent of publication](0384-resource-listing-is-independent-of-publication.md)

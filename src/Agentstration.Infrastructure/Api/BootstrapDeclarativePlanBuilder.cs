@@ -28,6 +28,11 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
         if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
             throw new DeclarativeBootstrapException("bootstrap_dependency_only_profile_roots_invalid");
+        if (options.Unlist is { } unlist
+            ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } approval }] || approval.Target != unlist.Target
+                || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
+            : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Unlist || action.Unlist is not null))
+            throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
 
         var byId = new Dictionary<string, BootstrapDeclarativePlanAction>(StringComparer.Ordinal);
         foreach (var action in actions)

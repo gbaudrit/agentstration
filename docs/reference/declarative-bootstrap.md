@@ -17,7 +17,7 @@ Agentstration treats `Agentstration:Bootstrap:Path` as the root of a profile cat
 
 Profiles use configuration order; files inside each profile use ordinal lexical order of their slash-separated relative paths. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
 
-Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents (including Pack archives), configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
+Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents, configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
 
 A changed composition or a new target runs through the usual create-only handlers. Changing the content of a registered profile requires a new profile version. Failed, interrupted, and conflicting applications remain eligible for retry. An existing database without a completion record runs the composition once to establish one. Referenced deployment values and credentials are resolved when the composition runs. Operators can use **System > Bootstrap profiles** to explicitly restore resources removed after a successful startup.
 
@@ -383,6 +383,12 @@ can be accepted while dependent resources are prepared. No activation option is 
 of one scope and an explicit target resolved after topology creation. Scoped
 applications use an existing global Platform administrator; the initial topology
 may create it first. `InitialApplications` use the same startup sequence as instance profiles.
+Profiles that declare `PackInstallation` require a reviewed Pack plan. If startup
+encounters such a profile without a completion record, it refuses it with
+`bootstrap_pack_declarative_plan_required`. Remove that profile from the startup
+configuration, then preview and approve it through **System > Bootstrap profiles**
+for the intended Workspace. A historical completion record continues to skip its
+exact matching composition.
 
 The sequence is storage, structural preparation, topology, enrollment policies,
 required contributions, resolved references, dependent resources, then readiness.
@@ -522,7 +528,7 @@ installation fails instead of replacing its connection.
 
 Each supported kind is implemented by an `IBootstrapResourceHandler`, which owns its business identity and calls the existing resource boundary. This avoids assuming that all resources use `kind + metadata.name` as their existence key.
 
-Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. They also support `PackInstallation` with a bounded local ZIP source beneath the profile directory; those contained resources retain normal Pack ownership and immutability.
+Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. A Workspace profile can declare `PackInstallation` with a bounded local ZIP source beneath its directory. The interactive preview expands the verified archive into resource roots and pins the selection, destination, and effects in a plan fingerprint. Approve that fingerprint to install the profile through the durable Bootstrap journal under Pack ownership.
 
 An approved Workspace application of verified versioned Pack profiles records the archive release and digest, selected variant, enabled profiles, and latest deployment revision in its plan. Preview only reads those records. Execution starts a native deployment attempt under the approved application lease and assigns management authority to the selected Pack profile for its exact supplied resources. Borrowed dependencies keep their native ownership. Existing managed resources can be retained when their native revision and the recorded profile materialization match.
 

@@ -120,8 +120,8 @@ internal static class ConnectedServiceEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
 
         var services = endpoints.MapGroup("/api/connected-services");
-        services.MapGet("/", async (ConnectedServiceManagementService service, CancellationToken token) =>
-            Results.Ok((await service.ListAsync(token)).Select(value => value.Value)))
+        services.MapGet("/", async (ConnectedServiceManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+            Results.Ok((await lifecycle.FilterListedAsync(await service.ListAsync(token), token)).Select(value => value.Value)))
             .Produces<IEnumerable<ConnectedServiceResource>>()
             .WithSummary("List Connected Services")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);

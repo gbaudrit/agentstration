@@ -20,12 +20,14 @@ public sealed class StorageManagementService(
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
     TimeProvider timeProvider,
-    IEnumerable<IStorageDefinitionValidator>? definitionValidators = null) : IStorageResolver
+    IEnumerable<IStorageDefinitionValidator>? definitionValidators = null,
+    IResourceLifecycleStore? lifecycle = null) : IStorageResolver
 {
     public async Task<IReadOnlyList<StoredResource<StorageResource>>> ListAsync(
         ResourceScopeRef scope, int skip, int take, CancellationToken token)
     {
-        var resources = await store.ListVisibleAsync<StorageResource>(scope, StorageResourceKinds.Storage, skip, take, token);
+        var resources = await lifecycle.ListPageAsync<StorageResource>((offset, limit, ct) =>
+            store.ListVisibleAsync<StorageResource>(scope, StorageResourceKinds.Storage, offset, limit, ct), skip, take, token);
         var result = new List<StoredResource<StorageResource>>();
         foreach (var resource in resources) result.Add(await ObservedAsync(resource, token));
         return result;
