@@ -170,8 +170,11 @@ public sealed class AwpFlowRunQueue(
 
         var fenced = await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
         if (item.RunId != fenced.Value.TargetRunId
-            || fenced.Value.DeferredBatch?.Calls is not [{ GraphToolStep: { } step, ExecutionId: { } attempt,
-                OutcomeCode: "deferred_tool_outcome_uncertain" } effect])
+            || fenced.Value.DeferredBatch?.Calls is not [
+            {
+                GraphToolStep: { } step, ExecutionId: { } attempt,
+                OutcomeCode: "deferred_tool_outcome_uncertain"
+            } effect])
             return null;
 
         return new FlowRunError("deferred_tool_outcome_uncertain", "The Tool outcome could not be confirmed.")
