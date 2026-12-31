@@ -3,6 +3,54 @@
   "baseline": "8f1645446d7ae9082ed2d00bd28cce98ebaa023a merged with previous promotion8b568e36; old captures retain recorded immutable sources",
   "frames": [
     {
+      "id": "runtime-processors-effective-rules",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RuntimeProcessors.razor",
+      "line": 19,
+      "host": "console",
+      "routes": [
+        "/settings/runtime-processors"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "EffectiveReferenceRule",
+      "identityLabel": "RuleId",
+      "scope": true,
+      "state": true,
+      "actions": true,
+      "informationKeys": [
+        "Detector",
+        "Priority",
+        "Activation"
+      ],
+      "validation": "source-reconciled; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "RuntimeProcessorsTests covers the page component. Reusable browser coverage for policies is tracked in #2858."
+      }
+    },
+    {
+      "id": "runtime-processor-rule-saved-settings",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RuntimeProcessors.razor",
+      "line": 61,
+      "host": "console",
+      "routes": [
+        "/settings/runtime-processors/{RuleId}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "RuleSetting",
+      "identityLabel": "Configuration",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [
+        "Saved"
+      ],
+      "validation": "source-reconciled; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "The overview lists saved effective settings for the selected rule. Rule detail and simulation browser coverage is tracked in #2859."
+      }
+    },
+    {
       "id": "agent-runner-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
       "line": 67,
@@ -7829,6 +7877,55 @@
     }
   ],
   "specialized": [
+    {
+      "id": "model-input-comparison-detail",
+      "source": "src/Agentstration.Console.Components/Components/ModelComparisonDetail.razor",
+      "host": "console",
+      "routes": [
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}",
+        "/run-events"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Group changed fields by model message and retain the before and sent values, references, character deltas and full-message view.",
+      "validation": "component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionInspectionTests covers the comparison components. Reusable browser coverage is tracked in #2871."
+      }
+    },
+    {
+      "id": "model-input-referenced-values",
+      "source": "src/Agentstration.Console.Components/Components/ModelInputReferenceList.razor",
+      "host": "console",
+      "routes": [
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Expand each captured path to inspect the sent references and distinguish available originals from withheld or missing values.",
+      "validation": "component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionInspectionTests covers access and availability states for the capture viewer. Reusable browser coverage is tracked in #2871."
+      }
+    },
+    {
+      "id": "runtime-reference-rule-simulation-results",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RuntimeProcessors.razor",
+      "host": "console",
+      "routes": [
+        "/settings/runtime-processors",
+        "/settings/runtime-processors/{RuleId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "List each simulated occurrence with its rule, path, offset and emitted reference alongside the policy explanations.",
+      "validation": "component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "RuntimeProcessorsTests covers the simulation UI. Reusable browser coverage is tracked in #2859."
+      }
+    },
     {
       "id": "execution-comparison-selection",
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
@@ -18844,6 +18941,31 @@
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/ModelComparisonDetail.razor",
+      "classification": "inventoried",
+      "reason": "Changed fields, full messages and their per-call replacement details form the model input comparison surface."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ModelInputReferenceList.razor",
+      "classification": "inventoried",
+      "reason": "Reference paths and original values form an expandable payload detail table."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/RuntimeProcessors.razor",
+      "classification": "inventoried",
+      "reason": "The rule catalog, saved settings and simulation results are included. Scope and origin selectors configure these surfaces."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentToolPresentations.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema fields generate presentation selectors inside the Agent Tool binding form."
+    },
+    {
+      "source": "src/Agentstration.Web.Components/ModelInputOverrideFields.razor",
+      "classification": "non-collection-control",
+      "reason": "Processor and rule switches edit the options of a single Agent or Flow execution."
+    },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
       "classification": "inventoried",
