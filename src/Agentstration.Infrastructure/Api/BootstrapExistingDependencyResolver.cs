@@ -1,9 +1,12 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Agents;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.ResourceGraph.Contracts;
@@ -23,6 +26,56 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
     DescendantResourceUseAuthorizer descendantUse, IResourceManifestBindingReferenceResolver bindings,
     IAgentResourceQueries agentRevisions, StoreProfileManagementService? storeProfiles = null) : IResourceGraphExternalResolver
 {
+    private static readonly JsonElement LegacyBuiltInHttpType = JsonSerializer.SerializeToElement(new
+    {
+        resourceRef = new
+        {
+            name = ConnectedServicePlatformResourceProvisioner.HttpTypeName,
+            @namespace = ResourceNamespace.Default.Value,
+            scopeRef = ResourceScopeRef.Instance.Value,
+            version = ConnectedServicePlatformResourceProvisioner.HttpTypeVersion
+        }
+    });
+
+    internal async Task<BootstrapResourceDocument> BindLegacyBuiltInTypeAsync(BootstrapResourceDocument document,
+        ResourceScopeRef consumerScope, CancellationToken cancellationToken)
+    {
+        var type = ResourceGraphNativeReference.Field(document.Definition, "type");
+        if (document.Kind != ConnectedServiceResourceKinds.ConnectedService || type.ValueKind != JsonValueKind.Object
+            || !JsonElement.DeepEquals(type, LegacyBuiltInHttpType))
+            return document;
+
+        var address = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServicePlatformResourceProvisioner.HttpTypeName);
+        var version = ConnectedServicePlatformResourceProvisioner.HttpTypeVersion;
+        var lookup = new ResourceGraphLookup(new(consumerScope, document.Metadata.Namespace, document.Kind, document.Metadata.Name),
+            address.Kind, new(new(address.Name, address.ScopeRef, address.Namespace), version), [address.ScopeRef]);
+        try
+        {
+            var stored = await store.GetExactAsync<ConnectedServiceTypeResource>(address, cancellationToken);
+            if (stored is not { Value.Definition.Enabled: true } || string.IsNullOrWhiteSpace(stored.ETag)
+                || stored.Value.Definition.Versions.SingleOrDefault(item => item.Version == version) is not { } publication
+                || !BuiltinHttpOperation.Owns(stored.Value, publication)
+                || !await descendantUse.CanUseAsync(address.ScopeRef, consumerScope, stored.Value.Definition.UsePolicy, cancellationToken)
+                || await AuthorizedAsync(stored, lookup, address, [version], cancellationToken) is null)
+                return document;
+
+            var definition = JsonNode.Parse(document.Definition.GetRawText())!.AsObject();
+            definition["type"] = JsonSerializer.SerializeToNode(new ConnectedServiceTypeReference
+            {
+                Type = lookup.Reference.Resource,
+                TypeUid = stored.Value.Uid,
+                Version = version,
+                SchemaDigest = publication.SchemaDigest
+            }, JsonSerializerOptions.Web);
+            return document with { Definition = JsonSerializer.SerializeToElement(definition) };
+        }
+        catch (Exception exception) when (exception is AuthorizationDeniedException or ResourceScopeAccessDeniedException)
+        {
+            return document;
+        }
+    }
+
     public async Task<ResourceGraphExternalTarget?> ResolveAsync(ResourceGraphLookup lookup, CancellationToken cancellationToken)
     {
         ResourceGraphExternalTarget? resolved = null;

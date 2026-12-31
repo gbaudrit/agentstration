@@ -156,12 +156,11 @@ public sealed class NantesPackQualificationTests
         Assert.AreEqual("nantes-alertes-postgresql", storage.GetProperty("name").GetString());
         Assert.AreEqual("/instance", storage.GetProperty("scopeRef").GetString());
         var googleNews = stored.Single(item => item.Kind == "ConnectedService" && item.Metadata.Name == "rss-2-0-google-news");
-        var httpType = BootstrapCompositionDependencyPlanner.Describe(googleNews)!.Requirements
-            .Single(requirement => requirement.TargetKind == "ConnectedServiceType").References.Single();
-        Assert.AreEqual("http-endpoint", httpType.Resource.Name);
-        Assert.AreEqual(ResourceScopeRef.Instance, httpType.Resource.ScopeRef);
-        Assert.AreEqual(ResourceNamespace.Default, httpType.Resource.Namespace);
-        Assert.AreEqual("1.0.0", httpType.Version);
+        var httpType = googleNews.Definition.GetProperty("type").GetProperty("resourceRef");
+        Assert.AreEqual("http-endpoint", httpType.GetProperty("name").GetString());
+        Assert.AreEqual(ResourceScopeRef.Instance.Value, httpType.GetProperty("scopeRef").GetString());
+        Assert.AreEqual(ResourceNamespace.Default.Value, httpType.GetProperty("namespace").GetString());
+        Assert.AreEqual("1.0.0", httpType.GetProperty("version").GetString());
         Assert.IsTrue(stored.Where(item => item.Kind == "Agent").All(agent =>
             !agent.Definition.GetProperty("modelProfile").TryGetProperty("scopeRef", out _)));
 

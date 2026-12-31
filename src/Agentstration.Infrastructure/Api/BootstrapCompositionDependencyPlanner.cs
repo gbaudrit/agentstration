@@ -28,8 +28,11 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
         Families.SingleOrDefault(family => family.Kind == document.Kind)?.Describe(GraphDefinition(document));
 
     internal static async Task<BootstrapResourceDocument> PrepareAsync(BootstrapResourceDocument resource, ResourceScopeRef consumer,
-        IBootstrapExtensionReferenceResolver? references, CancellationToken cancellationToken)
+        IBootstrapExtensionReferenceResolver? references, CancellationToken cancellationToken,
+        IResourceGraphExternalResolver? existing = null)
     {
+        if (existing is BootstrapExistingDependencyResolver native)
+            resource = await native.BindLegacyBuiltInTypeAsync(resource, consumer, cancellationToken);
         if (references is null) return resource;
         try
         {
@@ -57,7 +60,7 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
         var graph = new NativeGraph(Families, _ => allowed, existing);
         foreach (var source in profiles.SelectMany(profile => profile.Resources))
         {
-            var resource = await PrepareAsync(source.Resource, target, extensionReferences, cancellationToken);
+            var resource = await PrepareAsync(source.Resource, target, extensionReferences, cancellationToken, existing);
             graph.Add(new(target, resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name), GraphDefinition(resource));
         }
         var plan = await graph.ResolveDependencyClosureAsync(catalogue, cancellationToken);

@@ -17,6 +17,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Stores;
@@ -39,7 +40,11 @@ public sealed partial class PackDeploymentStorageTests
     public Task ProvisionedHindsightUnblocksCanonicalNantesWorkspacePlansOffline() =>
         InspectCanonicalNantesPlansAsync(provisionHindsight: true);
 
-    private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight)
+    [TestMethod]
+    public Task EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline() =>
+        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true);
+
+    private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -91,7 +96,9 @@ public sealed partial class PackDeploymentStorageTests
             services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver, NantesModelInventory>());
             services.AddSingleton<IHttpMessageHandlerBuilderFilter, NoNantesNetwork>();
             if (provisionHindsight)
-                services.AddSingleton<NantesOfflineHindsightTransport>();
+                services.AddSingleton(new NantesOfflineHindsightTransport(useEmbeddedCatalogue));
+            if (useEmbeddedCatalogue)
+                services.Replace(ServiceDescriptor.Singleton<IMasterKeyProvider, NantesHindsightMasterKey>());
             if (useOfflineStore)
             {
                 services.AddSingleton<NantesOfflineStorageProtocol>();
@@ -130,6 +137,8 @@ public sealed partial class PackDeploymentStorageTests
             var tenant = ResourceScopeRef.Tenant(actor.TenantId);
             var destination = new BootstrapApplicationTarget(actor.TenantId, actor.WorkspaceId);
             using var caller = native.GetRequiredService<CurrentRequestContext>().Push(actor);
+            vault.AllowFixtureStatus = useEmbeddedCatalogue;
+            var hindsight = useEmbeddedCatalogue ? await ProvisionEmbeddedNantesHindsightAsync(native, tenant, actor.PrincipalId, token) : null;
             var imports = native.GetRequiredService<PackImportService>();
             await using var stream = File.OpenRead(path);
             var imported = await imports.ImportArchiveAsync(stream, NantesArchiveName, NantesArchiveDigest, token);
@@ -158,7 +167,7 @@ public sealed partial class PackDeploymentStorageTests
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64,
                     new(actor.TenantId, "nantes-b", "Nantes B"))
             };
-            if (provisionHindsight)
+            if (provisionHindsight && !useEmbeddedCatalogue)
             {
                 foreach (var selection in new[] { existing, future })
                 {
@@ -181,11 +190,17 @@ public sealed partial class PackDeploymentStorageTests
                         }, actor.PrincipalId, token));
                     Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
                 }
-                vault.AllowFixtureStatus = true;
             }
-            var hindsight = provisionHindsight ? await ProvisionNantesHindsightAsync(native, tenant, actor.PrincipalId, token) : null;
+            if (provisionHindsight && !useEmbeddedCatalogue)
+            {
+                vault.AllowFixtureStatus = true;
+                hindsight = await ProvisionNantesHindsightAsync(native, tenant, actor.PrincipalId, token);
+            }
             if (hindsight is not null)
             {
+                if (useEmbeddedCatalogue)
+                    Assert.IsNull(await store.GetExactAsync<SecretResource>(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                        SecretResourceKinds.Secret, NantesHindsightTransportSecret), token));
                 var physical = StoreProfileManagementService.Reference(hindsight.Value).Address;
                 using var outsider = native.GetRequiredService<IRequestContextScopeFactory>().PushTenant(actor.PrincipalId, deniedTenant);
                 Assert.IsNull(await store.GetExactAsync<StoreProfileVersionResource>(physical, token));
@@ -213,6 +228,11 @@ public sealed partial class PackDeploymentStorageTests
                 Assert.AreEqual(owner, appliedA.ApprovedPlan.Target.ExistingScope);
                 Assert.AreNotEqual(actor.WorkspaceId, appliedB.CreatedWorkspace.WorkspaceId);
                 Assert.AreNotEqual(appliedA.ApplicationId, appliedB.ApplicationId);
+                if (useEmbeddedCatalogue)
+                {
+                    await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, actor, token);
+                    await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, actor, token);
+                }
             }
             if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
                 TestContext.WriteLine($"Offline PostgreSQL descriptor responses={storage.DescriptorResponses}, native PostgreSQL model checks={native.GetRequiredService<NantesOfflineModelValidation>().Checks}.");

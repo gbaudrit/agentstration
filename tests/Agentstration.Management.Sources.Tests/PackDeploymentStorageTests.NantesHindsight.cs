@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.AspNetCore;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
@@ -41,7 +42,6 @@ public sealed partial class PackDeploymentStorageTests
         var empty = JsonSerializer.SerializeToElement(new { });
         var use = new DescendantUsePolicy { Grants = [new(tenant, IncludeDescendants: true)] };
         var store = native.GetRequiredService<IResourceStore>();
-        var policies = native.GetRequiredService<IResourceAccessPolicyStore>();
         using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
         var transport = native.GetRequiredService<NantesOfflineHindsightTransport>();
         // Seed the existing native registration boundary. Staged enrollment and catalogue discovery are separate qualifications.
@@ -157,6 +157,19 @@ public sealed partial class PackDeploymentStorageTests
         var draft = (await profiles.CreateAsync(new(NantesHindsightProfile, new("Offline Hindsight memory",
             storageReference, choice.Type, empty, choice.Operations), instance, ns), token)).Value;
         await GrantAsync(draft);
+        return await PublishAndActivateNantesHindsightAsync(native, tenant, actor, registration, draft, token);
+
+        Task GrantAsync(Resource resource) => GrantNantesHindsightUseAsync(native, tenant, resource, token);
+    }
+
+    private async Task<StoredResource<StoreProfileVersionResource>> PublishAndActivateNantesHindsightAsync(IServiceProvider native,
+        ResourceScopeRef tenant, Guid actor, ExtensionRegistrationResource registration, StoreProfileDefinitionResource draft,
+        CancellationToken token)
+    {
+        var instance = ResourceScopeRef.Instance;
+        var ns = ResourceNamespace.Default;
+        var store = native.GetRequiredService<IResourceStore>();
+        var profiles = native.GetRequiredService<StoreProfileManagementService>();
         var definition = new ScopedResourceAddress(instance, draft.Namespace, draft.Kind, draft.Name);
         var publication = await ExecuteAsync(new(BootstrapDeclarativeSelectionMode.Explicit, 1)
         {
@@ -167,6 +180,7 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(exact.ETag, publication.Revision?.ETag);
         var reference = StoreProfileManagementService.Reference(exact.Value);
         Assert.AreEqual(reference.Address, publication.Address);
+        TestContext.WriteLine("Bootstrap published the exact Instance hindsight-memory@1.0.0 Store profile.");
         // Existing profile use is governed by the draft; the physically pinned publication also needs Discover.
         await native.GetRequiredService<IResourceAccessPolicyService>().PutAsync(new(
             new(exact.Value.Uid, instance, exact.Value.Namespace, exact.Value.Kind, exact.Value.Generation, exact.Value.Version),
@@ -189,34 +203,53 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(tool.Value.Uid, activation.Revision?.Uid);
             Assert.AreEqual(tool.ETag, activation.Revision?.ETag);
             await GrantAsync(tool.Value);
+            TestContext.WriteLine($"Bootstrap activated the exact Hindsight {operation} Tool.");
         }
-        TestContext.WriteLine("Published Instance hindsight-memory@1.0.0 through the approved journal and activated exact recall and retain Tools.");
         return exact;
 
-        async Task GrantAsync(Resource resource)
-        {
-            var current = await policies.GetAsync(resource.Uid, instance, token);
-            var identity = new ResourceAccessIdentity(resource.Uid, instance, resource.Namespace, resource.Kind, resource.Generation);
-            var grants = (current?.Policy.Grants ?? []).Where(grant => grant.TargetScopeRef != tenant);
-            await policies.PutAsync(new(identity, [.. grants, new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], IncludeDescendants: true)]),
-                current?.ETag, token);
-        }
+        Task GrantAsync(Resource resource) => GrantNantesHindsightUseAsync(native, tenant, resource, token);
 
         async Task<BootstrapDeclarativeEffectReceipt> ExecuteAsync(BootstrapDeclarativePlanOptions options)
         {
-            var planner = native.GetRequiredService<BootstrapProfileManagementService>();
-            var preview = await planner.PreviewAsync(new([]) { DeclarativePlanOptions = options }, actor, token);
-            Assert.IsTrue(preview.DeclarativePlan?.CanApprove == true);
-            var app = await planner.StartAsync(new([], preview.Digest, RequestId: Guid.NewGuid()) { DeclarativePlanOptions = options }, actor, token);
-            Assert.IsTrue(await planner.ProcessNextAsync(token));
-            var applied = await planner.GetApplicationAsync(app.Name, actor, token);
-            Assert.IsNotNull(applied);
-            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
-            var step = applied.Definition.DeclarativeExecution!.Steps.Single();
+            var execution = await ExecuteNantesHindsightPlanAsync(native, new([]) { DeclarativePlanOptions = options }, actor, token);
+            var step = execution.Steps.Single();
             Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
             Assert.IsNotNull(step.Receipt);
             return step.Receipt;
         }
+    }
+
+    private static async Task GrantNantesHindsightUseAsync(IServiceProvider native, ResourceScopeRef tenant,
+        Resource resource, CancellationToken token)
+    {
+        var instance = ResourceScopeRef.Instance;
+        var policies = native.GetRequiredService<IResourceAccessPolicyStore>();
+        var current = await policies.GetAsync(resource.Uid, instance, token);
+        var identity = new ResourceAccessIdentity(resource.Uid, instance, resource.Namespace, resource.Kind, resource.Generation);
+        var grants = (current?.Policy.Grants ?? []).Where(grant => grant.TargetScopeRef != tenant);
+        await policies.PutAsync(new(identity, [.. grants, new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], IncludeDescendants: true)]),
+            current?.ETag, token);
+    }
+
+    private static async Task<BootstrapDeclarativeExecution> ExecuteNantesHindsightPlanAsync(IServiceProvider native,
+        BootstrapProfileSelection selection, Guid actor, CancellationToken token)
+    {
+        var planner = native.GetRequiredService<BootstrapProfileManagementService>();
+        var preview = await planner.PreviewAsync(selection, actor, token);
+        var plan = preview.DeclarativePlan!;
+        Assert.IsTrue(plan.CanApprove, string.Join("\n", plan.Issues.Select(issue => $"{issue.Code} {issue.ActionId}")));
+        var app = await planner.StartAsync(new([], plan.Fingerprint, RequestId: Guid.NewGuid())
+        {
+            Composition = selection.Composition,
+            DeclarativePlanOptions = selection.DeclarativePlanOptions
+        }, actor, token);
+        for (var remaining = plan.Actions.Count; remaining > 0; remaining--)
+            if (!await planner.ProcessNextAsync(token)) break;
+        var applied = await planner.GetApplicationAsync(app.Name, actor, token);
+        Assert.IsNotNull(applied);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status,
+            string.Join("\n", applied.Definition.DeclarativeExecution!.Steps.Where(step => step.Code is not null).Select(step => $"{step.Id} {step.Code}")));
+        return applied.Definition.DeclarativeExecution!;
     }
 
     private static bool IsHindsightReferenceIssue(BootstrapCompositionDependencyIssue issue) =>
@@ -237,15 +270,24 @@ public sealed partial class PackDeploymentStorageTests
         Assert.Contains(retain.Id, agent.DependsOn);
     }
 
-    private sealed class NantesOfflineHindsightTransport
+    private sealed class NantesOfflineHindsightTransport(bool embedded)
     {
+        private readonly NantesEmbeddedHindsightRelease? catalogue = embedded ? new() : null;
         internal Uri Endpoint { get; } = new("https://nantes-offline-hindsight.invalid/");
-        internal AepManifest Manifest { get; } = HindsightContracts.CreateManifest(reflectEnabled: false, retainEnabled: true);
+        internal AepIssuedStaticBearerCredential Credentials { get; } = AepStaticBearerCredentials.Generate("nantes-bootstrap");
+        internal AepManifest Manifest { get; } = ReadManifest(embedded);
 
         internal async Task<HttpResponseMessage?> RespondAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (request.RequestUri == new Uri(Endpoint, AepProtocol.DiscoveryPath) && request.Method == HttpMethod.Get)
+            if (request.RequestUri is not { } target || target.GetLeftPart(UriPartial.Authority) != Endpoint.GetLeftPart(UriPartial.Authority))
+                return null;
+            if (catalogue is not null && (request.Headers.Authorization?.Scheme != "Bearer"
+                || request.Headers.Authorization.Parameter != Credentials.AccessToken))
+                return new(HttpStatusCode.Unauthorized);
+            if (request.Method == HttpMethod.Get && target.AbsolutePath == AepProtocol.DiscoveryPath)
                 return Reply(Manifest);
+            if (request.Method == HttpMethod.Get && catalogue is not null)
+                return catalogue.Respond(target, Manifest.Extension);
             if (request.RequestUri != new Uri(Endpoint, HindsightContracts.ServerPath)) return null;
             if (request.Method != HttpMethod.Post) return new(HttpStatusCode.MethodNotAllowed);
             var message = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken: token);
@@ -272,6 +314,18 @@ public sealed partial class PackDeploymentStorageTests
                 _ => throw new AssertFailedException("Unexpected Hindsight MCP method in the Nantes fixture.")
             };
             return Reply(new { jsonrpc = "2.0", id = message.GetProperty("id"), result });
+        }
+
+        private static AepManifest ReadManifest(bool embedded)
+        {
+            var native = HindsightContracts.CreateManifest(reflectEnabled: false, retainEnabled: true);
+            return embedded ? native with
+            {
+                Capabilities = new Dictionary<string, AepCapabilityDescriptor>(native.Capabilities, StringComparer.Ordinal)
+                {
+                    [AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path)
+                }
+            } : native;
         }
 
         private static HttpResponseMessage Reply<T>(T content) =>

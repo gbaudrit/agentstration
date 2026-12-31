@@ -2,6 +2,8 @@ using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Infrastructure.ConnectedServices;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -155,6 +157,93 @@ public sealed class BootstrapTypeDependencyPinTests
                     retained.Evidence.ETag, retained.Evidence.Version));
             }
         }
+    }
+
+    [TestMethod]
+    [DataRow("builtin", true)]
+    [DataRow("external owner", false)]
+    [DataRow("access denied", false)]
+    [DataRow("different selector", false)]
+    public async Task LegacyTypeSelectorRequiresTheAuthorizedCorePublication(string scenario, bool accepted)
+    {
+        var address = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            ConnectedTypeKind, ConnectedServicePlatformResourceProvisioner.HttpTypeName);
+        var uid = Guid.Parse("e12e107d-65d6-4d48-848b-1ceb29ec088b");
+        var schema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var schemaDigest = StorageDigests.Schema(schema);
+        var builtin = new ConnectedServiceTypeResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = address.Kind,
+            ScopeRef = address.ScopeRef,
+            Metadata = new() { Name = address.Name, Namespace = address.Namespace },
+            Uid = uid,
+            Generation = 2,
+            Governance = scenario == "external owner" ? ResourceGovernance.User
+                : ResourceGovernance.Core("connected-services.http", Version),
+            Definition = new()
+            {
+                DisplayName = "HTTP endpoint",
+                PreferredVersion = Version,
+                UsePolicy = new() { Grants = [new(Workspace)] },
+                Versions = [new(Version, schemaDigest, schema, [], [])
+                {
+                    OperationDiscovery = new()
+                    {
+                        Flow = new()
+                        {
+                            Flow = new(BuiltinHttpOperation.DiscoveryFlowName, address.ScopeRef, address.Namespace),
+                            FlowUid = Guid.Parse("317c8e86-02a6-4385-9f4d-51be81f722f8"),
+                            Version = Version,
+                            DefinitionHash = schemaDigest,
+                            Contract = "connected-service-operation-discovery"
+                        }
+                    }
+                }]
+            }
+        };
+        var store = new Mock<IResourceStore>(MockBehavior.Strict);
+        store.Setup(resources => resources.GetExactAsync<ConnectedServiceTypeResource>(address, default))
+            .ReturnsAsync(new StoredResource<ConnectedServiceTypeResource>(builtin, "builtin-etag", DateTimeOffset.UnixEpoch));
+        var scopes = new Mock<IResourceScopeResolver>(MockBehavior.Strict);
+        var instance = new ResourceScope(1, ResourceScopeRef.Instance, ResourceScopeKind.Instance, "instance", null);
+        scopes.Setup(resolver => resolver.ResolveAsync(ResourceScopeRef.Instance, default)).ReturnsAsync(new ResolvedResourceScope(instance, []));
+        scopes.Setup(resolver => resolver.ResolveAsync(Workspace, default)).ReturnsAsync(new ResolvedResourceScope(
+            new(2, Workspace, ResourceScopeKind.Workspace, Workspace.TargetId!.Value.ToString("D"), instance.Id), [instance]));
+        var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Strict);
+        access.Setup(policies => policies.EvaluateReadOnlyAsync(new(uid, address.ScopeRef, address.Namespace, address.Kind, builtin.Generation),
+            Workspace, ResourceAccessAction.Use, default)).ReturnsAsync(new ResourceAccessDecision(scenario != "access denied", "policy"));
+        var existing = new BootstrapExistingDependencyResolver(store.Object, access.Object, new(scopes.Object),
+            Mock.Of<IResourceManifestBindingReferenceResolver>(MockBehavior.Strict), Mock.Of<IAgentResourceQueries>(MockBehavior.Strict));
+        var source = Unit(ConnectedServiceResourceKinds.ConnectedService, "service", new
+        {
+            resourceRef = new
+            {
+                name = scenario == "different selector" ? "third-party" : address.Name,
+                @namespace = address.Namespace.Value,
+                scopeRef = address.ScopeRef.Value,
+                version = Version
+            }
+        });
+        var prepared = await BootstrapCompositionDependencyPlanner.PrepareAsync(source.Resource, Workspace, null, default, existing);
+        var requirements = BootstrapCompositionDependencyPlanner.Describe(prepared)!.Requirements;
+        var declaration = requirements.Single(requirement => requirement.TargetKind == address.Kind);
+        if (!accepted)
+        {
+            Assert.AreSame(source.Resource, prepared);
+            Assert.IsEmpty(declaration.References);
+        }
+        else
+        {
+            var reference = declaration.References.Single();
+            Assert.AreEqual(uid, reference.Uid);
+            Assert.AreEqual(schemaDigest, reference.TypePin?.SchemaDigest);
+            var borrowed = await existing.ResolveAsync(new(new(Workspace, Publisher, prepared.Kind, prepared.Metadata.Name),
+                address.Kind, reference, [address.ScopeRef]), default);
+            Assert.AreEqual(new ResourceGraphEvidence(uid, 2, "builtin-etag", Version), borrowed?.Evidence);
+        }
+        store.Verify(resources => resources.GetExactAsync<ConnectedServiceTypeResource>(address, default),
+            Times.Exactly(scenario == "different selector" ? 0 : accepted ? 2 : 1));
     }
 
     private static BootstrapResourceSource Unit<T>(string kind, string name, T type) => new(new()

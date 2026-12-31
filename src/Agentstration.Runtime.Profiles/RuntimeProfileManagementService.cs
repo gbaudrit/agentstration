@@ -19,7 +19,8 @@ public sealed class RuntimeProfileManagementService(
     IResourceStore store,
     ResourceScopeOperationService scopeOperations,
     IRequestContextScopeFactory requestScopes,
-    IAgentDeploymentReconciler reconciler)
+    IAgentDeploymentReconciler reconciler,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public static string ProfileId(string name) => name;
     public void ValidateForCreate(RuntimeProfileResource resource) => Validate(resource);
@@ -44,8 +45,9 @@ public sealed class RuntimeProfileManagementService(
     public Task<StoredResource<RuntimeProfileResource>?> GetExactAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
         store.GetExactAsync<RuntimeProfileResource>(ScopedResourceAddress.Create(scopeRef, @namespace, RuntimeProfileResourceKinds.RuntimeProfile, name), cancellationToken);
 
-    public Task<IReadOnlyList<StoredResource<RuntimeProfileResource>>> ListAsync(CancellationToken cancellationToken) =>
-        store.ListAllAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile, cancellationToken);
+    public async Task<IReadOnlyList<StoredResource<RuntimeProfileResource>>> ListAsync(CancellationToken cancellationToken) =>
+        await lifecycle.FilterListedAsync(
+            await store.ListAllAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile, cancellationToken), cancellationToken);
 
     public async Task<StoredResource<RuntimeProfileResource>> PutAsync(string name, RuntimeProfileProperties definition, string? ifMatch, CancellationToken cancellationToken)
         => await PutAsync(ResourceNamespace.Default, name, definition, ifMatch, cancellationToken);
