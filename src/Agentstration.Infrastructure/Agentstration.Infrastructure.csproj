@@ -60,6 +60,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.ConnectedServices.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />

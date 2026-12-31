@@ -32,6 +32,7 @@
     <InternalsVisibleTo Include="Agentstration.Api.DataSources.Rss.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Artifacts.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.ConnectedServices.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Models.Api.Tests" />
     <InternalsVisibleTo Include="Agentstration.SystemGraph.Api.Tests" />
   </ItemGroup>

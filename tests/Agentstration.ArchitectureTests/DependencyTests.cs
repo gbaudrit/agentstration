@@ -1551,6 +1551,7 @@ public sealed class DependencyTests
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
+                        or "Agentstration.ConnectedServices.Integration.Tests"
                         or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
                         or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
@@ -1617,6 +1618,7 @@ public sealed class DependencyTests
                         or "../ManagementApiTestFixtures/AwpTestWorker.cs"
                         or "../ManagementApiTestFixtures/AwpTestHostConfiguration.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
+                        or "Agentstration.ConnectedServices.Integration.Tests"
                         or "Agentstration.Management.Models.Api.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
                         or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
