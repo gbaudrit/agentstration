@@ -565,10 +565,10 @@ public partial class Extensions
     private static string? MigrationTarget(ExtensionResponse extension, ExtensionOptionUsageResponse usage)
     {
         var optionSet = extension.OptionSets.SingleOrDefault(value => string.Equals(value.Id, usage.OptionSet, StringComparison.Ordinal));
-        if (optionSet is null || string.Equals(optionSet.PreferredVersion, usage.Version, StringComparison.Ordinal)) return null;
-        return HasMigrationPath(optionSet, usage.Version, optionSet.PreferredVersion) ? optionSet.PreferredVersion : null;
+        if (optionSet?.PreferredListedVersion() is not { Version: var target } || target == usage.Version) return null;
+        return HasMigrationPath(optionSet, usage.Version, target) ? target : null;
     }
-    private static bool HasMigrationPath(ExtensionOptionSetResponse optionSet, string source, string target)
+    internal static bool HasMigrationPath(ExtensionOptionSetResponse optionSet, string source, string target)
     {
         var pending = new Queue<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal) { source };

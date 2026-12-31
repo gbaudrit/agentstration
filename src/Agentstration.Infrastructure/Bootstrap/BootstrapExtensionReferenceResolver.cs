@@ -101,7 +101,7 @@ public sealed class BootstrapExtensionReferenceResolver(
     private static bool MatchesRegistration(AepEnrollmentRequestProperties enrollment, ExtensionRegistrationResource registration) =>
         enrollment.RegistrationName == registration.Name && enrollment.TargetScopeRef == registration.ScopeRef;
 
-    private static bool MatchesInstallation(AepEnrollmentRequestProperties enrollment, ExtensionRegistrationResource registration) =>
+    internal static bool MatchesInstallation(AepEnrollmentRequestProperties enrollment, ExtensionRegistrationResource registration) =>
         registration.Namespace.IsDefault && enrollment.TargetScopeRef is not null && MatchesRegistration(enrollment, registration)
         && enrollment.EnrollmentMode is AepEnrollmentMode.PairingCode or AepEnrollmentMode.SharedKeyFile
         && enrollment.EnrollmentMode == registration.Definition.EnrollmentMode

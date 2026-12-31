@@ -10,6 +10,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExtensionStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceIdentityFieldsStrings> IdentityLocalizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels
 
 <PageTitle>@SavedDisplayName · Agentstration</PageTitle>
 @{
@@ -320,6 +321,10 @@ else
     {
         <section class="panel resource-section">
             <div class="panel-header"><div><p class="eyebrow">@T("OptionContracts")</p><h2>@T("OptionContracts")</h2><p>@T("OptionContracts.Description")</p></div><span>@T("SetCount", item.Extension?.OptionSets.Count ?? 0)</span></div>
+            @if (CanObserveOptionVersions)
+            {
+                <button class="button-secondary" type="button" @onclick="ObserveOptionVersionsAsync" disabled="@Busy">@T("ObserveOptionVersions")</button>
+            }
             @if (item.Extension?.OptionSets.Count > 0)
             {
                 <CollectionView TItem="ExtensionOptionSetResponse" Items="item.Extension.OptionSets" InformationLabels="@(new string[] { T("Target"), T("Preferred"), T("SupportedVersions") })" IdentityLabel="@T("OptionSet")">
@@ -327,8 +332,25 @@ else
 <code>@optionSet.Id</code></Identity>
         <Information Context="optionSet">
             <CollectionValue Label="@T("Target")">@optionSet.ContributionKind · <code>@optionSet.ContributionId</code> · @optionSet.Scope</CollectionValue>
-            <CollectionValue Label="@T("Preferred")">@optionSet.PreferredVersion</CollectionValue>
-            <CollectionValue Label="@T("SupportedVersions")">@foreach (var version in optionSet.Versions) { <div><strong>@version.Version</strong>@(version.Deprecated ? T("DeprecatedSuffix") : null)<br /><code>@version.SchemaDigest</code><details><summary>@T("JsonSchema")</summary><pre class="runner-json">@JsonSerializer.Serialize(version.Schema, IndentedJsonOptions)</pre></details></div> }</CollectionValue>
+            <CollectionValue Label="@T("Preferred")">@(optionSet.PreferredListedVersion()?.Version ?? "—")</CollectionValue>
+            <CollectionValue Label="@T("SupportedVersions")">
+                @foreach (var version in optionSet.Versions)
+                {
+                    <div>
+                        <strong>@version.Version</strong>@(version.Deprecated ? T("DeprecatedSuffix") : null)
+                        @if (!version.IsListed)
+                        {
+                            <StatusBadge Text="@(version.LifecycleUid is not null ? LifecycleLabels["Unlisted"] : T("OptionVersionUnverified"))" Status="UiStatus.Neutral" />
+                        }
+                        <br /><code>@version.SchemaDigest</code>
+                        @if (CanObserveOptionVersions && version.LifecycleUid is { } uid)
+                        {
+                            <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Version)">@LifecycleLabels["Title"]</a>
+                        }
+                        <details><summary>@T("JsonSchema")</summary><pre class="runner-json">@JsonSerializer.Serialize(version.Schema, IndentedJsonOptions)</pre></details>
+                    </div>
+                }
+            </CollectionValue>
         </Information>
     </CollectionView>
             }

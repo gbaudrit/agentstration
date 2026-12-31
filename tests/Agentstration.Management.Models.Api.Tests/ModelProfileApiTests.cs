@@ -6,6 +6,7 @@ using Agentstration.Aep.Abstractions;
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
@@ -246,6 +247,7 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
     [TestMethod]
     public async Task ModelProfileOptionMigrationPreviewsWithoutWritingAndAppliesWithETag()
     {
+        var optionLifecycle = new ModelOptionLifecycleFixture();
         await using var factory = Factory().WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
@@ -253,6 +255,7 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 services.RemoveAll<IExtensionOptionsMigrator>();
                 services.AddSingleton<IExtensionInspector, MigrationExtensionAdapter>();
                 services.AddSingleton<IExtensionOptionsMigrator, MigrationExtensionAdapter>();
+                services.AddSingleton<IAepOptionSetLifecycle>(optionLifecycle);
             }));
         var requestContext = await GetBootstrapContextAsync(factory);
         using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(requestContext);
@@ -280,6 +283,24 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 }
             }
         }, default);
+        var provider = await factory.Services.GetRequiredService<ModelProviderManagementService>()
+            .GetConfigurationRequiredAsync(ModelProviderManagementService.ModelProviderId("ollama-local"), default);
+        var registrationScope = provider.ExtensionScopeRef!.Value;
+        var registrationAddress = provider.Extension.Resolve(provider.Namespace, ExtensionKinds.ExtensionRegistration);
+        var registration = await factory.Services.GetRequiredService<IResourceStore>()
+            .GetExactAsync<ExtensionRegistrationResource>(ScopedResourceAddress.Create(registrationScope,
+                registrationAddress.Namespace, registrationAddress.Kind, registrationAddress.Name), default);
+        Assert.IsNotNull(registration);
+        Assert.AreEqual(registration.Value.Uid, optionLifecycle.RegistrationUid);
+        optionLifecycle.VersionUnlistedForAdoption = "1.0.0";
+        var refused = await Assert.ThrowsExactlyAsync<ModelProfileValidationException>(() => profiles.CreateAsync(stored.Value with
+        {
+            Metadata = new ResourceMetadata { Name = "unlisted-option-profile" }
+        }, default));
+        Assert.AreEqual("option_version_unlisted", refused.Code);
+        Assert.IsNull(await profiles.GetAsync("unlisted-option-profile", default));
+        stored = await profiles.PutAsync(stored.Value.Namespace, stored.Value.Name, stored.Value.ScopeRef,
+            stored.Value.Definition with { Description = "Existing option pin retained" }, stored.ETag, default);
         using var client = factory.CreateClient();
 
         using var previewResponse = await client.PostAsJsonAsync(
@@ -303,6 +324,19 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
         unchanged = await profiles.GetAsync("migration-profile", default);
         Assert.AreEqual(stored.ETag, unchanged!.ETag);
 
+        optionLifecycle.VersionUnlistedForAdoption = "2.0.0";
+        using var unlistedApply = new HttpRequestMessage(HttpMethod.Post, "/api/modelprofiles/migration-profile/option-migrations/apply")
+        {
+            Content = JsonContent.Create(new PreviewModelProfileOptionMigrationRequest("2.0.0"))
+        };
+        unlistedApply.Headers.IfMatch.Add(previewResponse.Headers.ETag!);
+        using var unlistedApplyResponse = await client.SendAsync(unlistedApply);
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, unlistedApplyResponse.StatusCode);
+        StringAssert.Contains(await unlistedApplyResponse.Content.ReadAsStringAsync(), "option_version_unlisted");
+        unchanged = await profiles.GetAsync("migration-profile", default);
+        Assert.AreEqual(stored.ETag, unchanged!.ETag);
+        optionLifecycle.VersionUnlistedForAdoption = null;
+
         using var missingPrecondition = await client.PostAsJsonAsync(
             "/api/modelprofiles/migration-profile/option-migrations/apply",
             new PreviewModelProfileOptionMigrationRequest("2.0.0"));
@@ -322,6 +356,28 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
         Assert.IsNotNull(applied);
         Assert.AreEqual("2.0.0", applied.Definition.ProviderOptions["ollama"].Version);
         Assert.AreEqual("kept", applied.Definition.ProviderOptions["ollama"].Values.GetProperty("name").GetString());
+    }
+
+    private sealed class ModelOptionLifecycleFixture : IAepOptionSetLifecycle
+    {
+        public Guid RegistrationUid { get; private set; }
+        public string? VersionUnlistedForAdoption { get; set; }
+
+        public Task<ResourceLifecycleSnapshot?> FindAsync(Guid registrationUid, string contributionKind, string contributionId,
+            string optionScope, string optionSet, string version, string schemaDigest, CancellationToken cancellationToken)
+        {
+            RegistrationUid = registrationUid;
+            Assert.AreEqual(AepContributionKinds.ModelProvider, contributionKind);
+            Assert.AreEqual(MigrationExtensionAdapter.OptionSet.ContributionId, contributionId);
+            Assert.AreEqual(ExtensionOptionScopes.ModelProfile, optionScope);
+            Assert.AreEqual(MigrationExtensionAdapter.OptionSet.Id, optionSet);
+            Assert.AreEqual(MigrationExtensionAdapter.OptionSet.Versions.Single(candidate => candidate.Version == version).SchemaDigest, schemaDigest);
+            var target = new ResourceLifecycleTarget(registrationUid, ScopedResourceAddress.Create(ResourceScopeRef.Instance,
+                ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, "ollama-extension"), version);
+            return Task.FromResult<ResourceLifecycleSnapshot?>(version == VersionUnlistedForAdoption
+                ? new(new(target, IsListed: false), null)
+                : null);
+        }
     }
 
     [TestMethod]

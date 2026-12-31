@@ -3,6 +3,7 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Security;
 
@@ -41,6 +42,17 @@ public static class AepEnrollmentEndpoints
             .WithSummary("Verify the current status of a provisional catalogue lease");
 
         var administration = endpoints.MapGroup("/api/aep/enrollments").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        var optionVersions = administration.MapGroup("/{instanceId:guid}/option-versions");
+        optionVersions.MapGet("", (Guid instanceId, string extensionId, string scopeRef, string resourceNamespace, string registrationName,
+            IAepOptionSetVersionRegistry registry, CancellationToken token) => ExecuteAsync(() =>
+            registry.ListAsync(OptionRegistration(scopeRef, resourceNamespace, registrationName), extensionId, instanceId, token)))
+            .Produces<IReadOnlyList<AepObservedOptionSetVersion>>()
+            .WithSummary("Read retained option contract versions for an exact AEP installation");
+        optionVersions.MapPost("", (Guid instanceId, string extensionId, string scopeRef, string resourceNamespace, string registrationName,
+            IAepOptionSetVersionRegistry registry, CancellationToken token) => ExecuteAsync(() =>
+            registry.ObserveAsync(OptionRegistration(scopeRef, resourceNamespace, registrationName), extensionId, instanceId, token)))
+            .Produces<IReadOnlyList<AepObservedOptionSetVersion>>()
+            .WithSummary("Verify and retain option contract versions from an exact AEP installation");
         administration.MapGet("/settings", (AepEnrollmentSettingsService service, CancellationToken token) =>
             ExecuteAsync(() => service.GetAsync(token)))
             .Produces<AepEnrollmentSettingsSnapshot>()
@@ -127,6 +139,17 @@ public static class AepEnrollmentEndpoints
             ? new(timestamp, signature)
             : null;
 
+    private static ScopedResourceAddress OptionRegistration(string scopeRef, string resourceNamespace, string registrationName)
+    {
+        if (!ResourceScopeRef.TryParse(scopeRef, out var owner) || owner.Value != scopeRef || string.IsNullOrWhiteSpace(registrationName))
+            throw new AepEnrollmentException("registration_address_invalid", "Choose an exact Extension Registration address.", 400);
+        try { return ScopedResourceAddress.Create(owner, ResourceNamespace.Parse(resourceNamespace), ExtensionKinds.ExtensionRegistration, registrationName); }
+        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        {
+            throw new AepEnrollmentException("registration_address_invalid", "Choose an exact Extension Registration address.", 400);
+        }
+    }
+
     private static async Task<IResult> ExecuteAsync<T>(Func<Task<T>> operation)
     {
         try { return Results.Ok(await operation()); }
@@ -137,6 +160,24 @@ public static class AepEnrollmentEndpoints
         catch (ResourceConcurrencyException)
         {
             return Results.Json(new { error = new AepEnrollmentError("request_changed", "The enrollment request changed; retry the operation.") }, statusCode: 409);
+        }
+        catch (ResourceLifecycleException exception)
+        {
+            var statusCode = exception.Code switch
+            {
+                "aep_option_set_attestation_changed" => StatusCodes.Status409Conflict,
+                "aep_option_set_observation_unavailable" => StatusCodes.Status502BadGateway,
+                _ => StatusCodes.Status422UnprocessableEntity
+            };
+            return Results.Json(new { error = new AepEnrollmentError(exception.Code, exception.Message) }, statusCode: statusCode);
+        }
+        catch (BootstrapDependencyException exception)
+        {
+            return Results.Json(new { error = new AepEnrollmentError(exception.Code, exception.Message) }, statusCode: 409);
+        }
+        catch (ResourceScopeAccessDeniedException)
+        {
+            return Results.Json(new { error = new AepEnrollmentError("scope_access_denied", "The owning resource scope is unavailable.") }, statusCode: 403);
         }
     }
 

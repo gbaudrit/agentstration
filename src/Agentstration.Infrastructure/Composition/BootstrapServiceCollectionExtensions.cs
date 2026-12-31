@@ -26,6 +26,10 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddSingleton<BootstrapExtensionReferenceResolver>();
         services.AddSingleton<IBootstrapExtensionReferenceResolver>(provider => provider.GetRequiredService<BootstrapExtensionReferenceResolver>());
         services.AddScoped<AepDeclarativeCatalogueReader>();
+        services.AddSingleton<AepOptionSetVersionRegistry>();
+        services.AddSingleton<Agentstration.Extensions.Contracts.IAepOptionSetVersionRegistry>(provider => provider.GetRequiredService<AepOptionSetVersionRegistry>());
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IAepOptionSetLifecycle>(provider => provider.GetRequiredService<AepOptionSetVersionRegistry>());
+        services.AddSingleton<IResourceIdentityContributor, AepOptionSetVersionRegistry.IdentityContributor>();
         services.AddScoped<BootstrapAepCompositionReader>();
         services.AddHttpClient(AepDeclarativeCatalogueReader.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(provider => AepSecureHttpMessageHandler.Create(provider.GetRequiredService<AepTransportSecurityOptions>()));

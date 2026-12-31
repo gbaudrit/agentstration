@@ -12,7 +12,8 @@ public sealed class SourceBindingManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IEnumerable<IExtensionInspector> inspectors,
-    ResourceScopeOperationService scopeOperations)
+    ResourceScopeOperationService scopeOperations,
+    IAepOptionSetLifecycle? optionLifecycle = null)
 {
     private const string Available = "available";
     private const string SourceProviderContribution = "source-provider";
@@ -88,7 +89,7 @@ public sealed class SourceBindingManagementService(
             throw Invalid("source_binding_selection_duplicate", $"Source binding '{duplicate.Key}' was selected more than once.");
 
         var declarations = version.Definition.PublishedDefinition.Bindings.ToDictionary(value => value.Name, StringComparer.Ordinal);
-        var normalized = new List<SourceBindingSelection>(selections.Count);
+        var normalized = new List<(SourceBindingSelection Selection, SourceProviderResource Provider)>(selections.Count);
         foreach (var selection in selections)
         {
             if (!declarations.TryGetValue(selection.Name, out var declaration))
@@ -114,11 +115,11 @@ public sealed class SourceBindingManagementService(
                 throw Invalid("source_binding_provider_missing", $"Source Provider '{target.Namespace}/{target.Name}' selected for binding '{selection.Name}' was not found.");
             if (selection.SecretBindings.Count > 0)
                 await ValidateSecretBindingsAsync(resolved.Value, selection.SecretBindings, cancellationToken);
-            normalized.Add(selection with
+            normalized.Add((selection with
             {
                 TargetKind = declaration.TargetKind,
                 Target = target with { ScopeRef = RequireScope(resolved.Value) }
-            });
+            }, resolved.Value));
         }
 
         var scopeRef = RequireScope(source);
@@ -132,13 +133,22 @@ public sealed class SourceBindingManagementService(
                 var current = await store.GetExactAsync<SourceConfigurationResource>(address, token)
                     ?? throw NotFound(SourceResourceKinds.SourceConfiguration, source.Name, source.Namespace.Value);
                 var merged = current.Value.Definition.Bindings.ToDictionary(value => value.Name, StringComparer.Ordinal);
+                foreach (var (selection, provider) in normalized)
+                {
+                    if (merged.TryGetValue(selection.Name, out var existing)
+                        && existing.TargetKind == selection.TargetKind && existing.Target == selection.Target)
+                        continue;
+                    var channels = version.Definition.PublishedDefinition.Channels
+                        .Where(channel => channel.Provider.Binding == selection.Name).ToArray();
+                    await SourceChannelOptionAdoption.ValidateAsync(optionLifecycle, references, provider, channels, token);
+                }
                 foreach (var declaration in declarations.Values)
                 {
                     if (merged.TryGetValue(declaration.Name, out var existing)
                         && string.Equals(existing.TargetKind, declaration.TargetKind, StringComparison.Ordinal))
                         merged.Remove(declaration.Name);
                 }
-                foreach (var selection in normalized) merged[selection.Name] = selection;
+                foreach (var (selection, _) in normalized) merged[selection.Name] = selection;
                 return await store.PutExactAsync(scopeRef, current.Value with
                 {
                     Generation = checked(current.Value.Generation + 1),

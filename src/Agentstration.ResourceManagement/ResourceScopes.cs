@@ -78,7 +78,7 @@ public static class ResourceScopePolicy
             or "DataSourceDiscovery" or "DataSourceAcquisitionTarget" => WorkspaceOnly,
         "Flow" or "FlowVersion" or "Agent" or "AgentRevision" or "System" => InstanceTenantWorkspace,
         "AgentDeployment" or "Trigger" => WorkspaceOnly,
-        "InstalledPack" or "ExtensionRegistration" or "BootstrapApplication" => InstanceTenantWorkspace,
+        "InstalledPack" or "ExtensionRegistration" or "BootstrapApplication" or ResourceLifecycleKinds.AepOptionSetVersion => InstanceTenantWorkspace,
         "PackProject" or "PackProjectBuild" => WorkspaceOnly,
         _ => WorkspaceOnly
     };

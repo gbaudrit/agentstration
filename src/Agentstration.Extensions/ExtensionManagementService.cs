@@ -4,6 +4,7 @@ using Agentstration.Extensions.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.Extensions;
@@ -57,7 +58,8 @@ public sealed class ExtensionManagementService(
     ModelProfileManagementService profiles,
     IEnumerable<IExtensionInspector> inspectors,
     ExtensionRegistrationManagementService registrations,
-    IResourceStore store)
+    IResourceStore store,
+    IAepOptionSetLifecycle? optionLifecycle = null)
 {
     public async Task<IReadOnlyList<ExtensionView>> ListAsync(CancellationToken cancellationToken)
     {
@@ -115,7 +117,7 @@ public sealed class ExtensionManagementService(
                     .Concat(installations.SelectMany(value => value.Definition.ToolBindings.Keys)
                         .Select(value => new ExtensionContribution(AepContributionKinds.Tool, value)))
                     .DistinctBy(value => (value.Kind, value.Id)).ToArray(),
-                inspection.OptionSets,
+                await WithOptionLifecycleAsync(resource.Uid, inspection.OptionSets, cancellationToken),
                 usages,
                 bindings.Select(value => new ExtensionProviderBinding(value.Name, value.Namespace.Value, value.ContributionId)).ToArray(),
                 inspection.Details,
@@ -128,6 +130,37 @@ public sealed class ExtensionManagementService(
                 installations));
         }
         return views;
+    }
+
+    private async Task<IReadOnlyList<ExtensionOptionSet>> WithOptionLifecycleAsync(Guid registrationUid,
+        IReadOnlyList<ExtensionOptionSet> sets, CancellationToken cancellationToken)
+    {
+        if (optionLifecycle is null || registrationUid == Guid.Empty || sets.Count == 0) return sets;
+        var result = new List<ExtensionOptionSet>(sets.Count);
+        foreach (var set in sets)
+        {
+            var versions = new List<ExtensionOptionSetVersion>(set.Versions.Count);
+            foreach (var version in set.Versions)
+            {
+                try
+                {
+                    var lifecycle = await optionLifecycle.FindAsync(registrationUid, set.ContributionKind, set.ContributionId,
+                        set.Scope, set.Id, version.Version, version.SchemaDigest, cancellationToken);
+                    versions.Add(lifecycle is null ? version : version with
+                    {
+                        IsListed = lifecycle.State.IsListed,
+                        Deprecated = version.Deprecated || lifecycle.State.IsDeprecated,
+                        LifecycleUid = lifecycle.State.Target.Uid
+                    });
+                }
+                catch (ResourceLifecycleException exception) when (exception.Code == "aep_option_set_attestation_changed")
+                {
+                    versions.Add(version with { IsListed = false });
+                }
+            }
+            result.Add(set with { Versions = versions });
+        }
+        return result;
     }
 
     private static ExtensionValueRequirement MapRequirement(AepValueRequirement requirement) => new(

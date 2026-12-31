@@ -142,7 +142,8 @@ public static class ExtensionEndpoints
                 version.Version,
                 version.SchemaDigest,
                 version.Schema,
-                version.Deprecated)).ToArray(),
+                version.Deprecated)
+            { IsListed = version.IsListed, LifecycleUid = version.LifecycleUid }).ToArray(),
             (optionSet.Migrations ?? []).Select(migration => new ExtensionOptionMigrationDescriptorResponse(
                 migration.FromVersion,
                 migration.ToVersion)).ToArray())).ToArray(),

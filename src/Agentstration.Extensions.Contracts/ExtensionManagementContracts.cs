@@ -44,7 +44,11 @@ public sealed record ExtensionValueRequirementResponse(
     string? Description,
     string? Format = null,
     IReadOnlyList<JsonElement>? AllowedValues = null);
-public sealed record ExtensionOptionSetVersionResponse(string Version, string SchemaDigest, JsonElement Schema, bool Deprecated);
+public sealed record ExtensionOptionSetVersionResponse(string Version, string SchemaDigest, JsonElement Schema, bool Deprecated)
+{
+    public bool IsListed { get; init; } = true;
+    public Guid? LifecycleUid { get; init; }
+}
 public sealed record ExtensionOptionMigrationDescriptorResponse(string FromVersion, string ToVersion);
 public sealed record ExtensionOptionSetResponse(
     string Id,
@@ -53,7 +57,13 @@ public sealed record ExtensionOptionSetResponse(
     string Scope,
     string PreferredVersion,
     IReadOnlyList<ExtensionOptionSetVersionResponse> Versions,
-    IReadOnlyList<ExtensionOptionMigrationDescriptorResponse> Migrations);
+    IReadOnlyList<ExtensionOptionMigrationDescriptorResponse> Migrations)
+{
+    public ExtensionOptionSetVersionResponse? PreferredListedVersion() =>
+        Versions.FirstOrDefault(version => version.IsListed && version.Version == PreferredVersion)
+        ?? Versions.FirstOrDefault(version => version.IsListed && !version.Deprecated)
+        ?? Versions.FirstOrDefault(version => version.IsListed);
+}
 public sealed record ExtensionOptionUsageResponse(
     string ProfileName,
     string ProfileNamespace,

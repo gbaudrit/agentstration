@@ -52,6 +52,10 @@ public partial class ExtensionDetails
     private bool CanAdminister => contextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
     private bool CanProvisionExtension => CanAdminister && registration is { Value.ScopeRef: not null }
         && item is { EnrollmentStatus: AepEnrollmentState.Available, EnrollmentInstanceId: not null };
+    private bool CanObserveOptionVersions => CanAdminister && registration?.Value.ScopeRef is { } owner
+        && contextState?.Current?.SelectedScopeRef == owner.Value
+        && item is { EnrollmentStatus: AepEnrollmentState.Available, EnrollmentInstanceId: not null }
+        && item.RegistrationScopeRef == owner;
     private bool CanEditRegistration => RegistrationName is not null && CanAdminister && registration is { Value.ScopeRef: not null }
         && registration.Value.Definition.Source == ExtensionRegistrationSource.Manual && !registration.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
@@ -150,6 +154,30 @@ public partial class ExtensionDetails
     protected override Task OnParametersSetAsync() => loadedKey == RouteKey ? Task.CompletedTask : LoadAsync(false);
     private bool Current(long version, string key) => !disposed && version == loadVersion && key == RouteKey;
     private Task RefreshAsync() => Busy ? Task.CompletedTask : LoadAsync(true);
+
+    private async Task ObserveOptionVersionsAsync()
+    {
+        if (!CanObserveOptionVersions || Busy || item is not { EnrollmentInstanceId: { } instance, ExtensionId: var extensionId }
+            || registration?.Value is not { ScopeRef: { } owner } saved) return;
+        var revision = loadVersion;
+        var key = RouteKey;
+        saving = true;
+        commandError = null;
+        try
+        {
+            await Client.ObserveOptionVersionsAsync(new(owner, saved.Namespace, saved.Kind, saved.Name), extensionId, instance, cancellation.Token);
+            if (!Current(revision, key)) return;
+            saving = false;
+            await LoadAsync(true);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or InvalidOperationException)
+        {
+            if (Current(revision, key)) commandError = T("OptionVersionsObservationFailed");
+        }
+        finally { if (Current(revision, key)) saving = false; }
+    }
+
     private async Task LoadAsync(bool preserveDraft)
     {
         var key = RouteKey; var revision = ++loadVersion; loadedKey = key;
@@ -412,10 +440,8 @@ public partial class ExtensionDetails
     private static string? MigrationTarget(ExtensionResponse extension, ExtensionOptionUsageResponse usage)
     {
         var optionSet = extension.OptionSets.SingleOrDefault(value => string.Equals(value.Id, usage.OptionSet, StringComparison.Ordinal));
-        if (optionSet is null || string.Equals(optionSet.PreferredVersion, usage.Version, StringComparison.Ordinal)) return null;
-        var pending = new Queue<string>(); var visited = new HashSet<string>(StringComparer.Ordinal) { usage.Version }; pending.Enqueue(usage.Version);
-        while (pending.TryDequeue(out var current)) foreach (var migration in optionSet.Migrations.Where(value => string.Equals(value.FromVersion, current, StringComparison.Ordinal))) { if (string.Equals(migration.ToVersion, optionSet.PreferredVersion, StringComparison.Ordinal)) return optionSet.PreferredVersion; if (visited.Add(migration.ToVersion)) pending.Enqueue(migration.ToVersion); }
-        return null;
+        if (optionSet?.PreferredListedVersion() is not { Version: var target } || target == usage.Version) return null;
+        return Extensions.HasMigrationPath(optionSet, usage.Version, target) ? target : null;
     }
     private static bool CanUnenroll(AepEnrollmentState state) => state is AepEnrollmentState.Available or AepEnrollmentState.Disabled or AepEnrollmentState.VerificationFailed or AepEnrollmentState.Unenrolling;
     private static UiStatus EnrollmentStatus(AepEnrollmentState state) => state switch { AepEnrollmentState.Available => UiStatus.Success, AepEnrollmentState.CodeIssued or AepEnrollmentState.CredentialIssued or AepEnrollmentState.Verifying or AepEnrollmentState.Unenrolling => UiStatus.Warning, AepEnrollmentState.Rejected or AepEnrollmentState.Cancelled or AepEnrollmentState.Expired or AepEnrollmentState.AttemptsExceeded or AepEnrollmentState.VerificationFailed or AepEnrollmentState.Revoked => UiStatus.Danger, _ => UiStatus.Neutral };

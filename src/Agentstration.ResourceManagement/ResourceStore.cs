@@ -41,6 +41,8 @@ public sealed record ResourceLifecycleIdentity(ResourceIdentitySnapshot Identity
     public static ResourceLifecycleIdentity? FromDocument(ResourceIdentitySnapshot identity, ResourceGovernance governance,
         JsonElement payload, string? requestedVersion)
     {
+        // A retained attestation requires the current installation proof supplied by its identity contributor.
+        if (identity.Kind == ResourceLifecycleKinds.AepOptionSetVersion) return null;
         var definition = payload.TryGetProperty("definition", out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
         if (requestedVersion is not null && ResourceLifecycleKinds.EmbeddedVersionKind(identity.Kind) is { } memberKind)
         {
@@ -172,6 +174,8 @@ public interface IResourceStore
             ? new(identity, ResourceGovernance.User, identity.Version) : null;
     Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope lookup.");
     Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope enumeration.");
+    Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string kind,
+        int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact namespace enumeration.");
     Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support descendant-visible enumeration.");
     Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(ResourceScopeRef scopeRef, int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException("This store does not support exact-scope inventory enumeration.");
     Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource;

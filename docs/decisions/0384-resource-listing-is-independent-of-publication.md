@@ -14,6 +14,7 @@ Operators need to withdraw a resource or an immutable publication from new selec
 - Authorize writes through the existing resource scope operation and exact management authority. Changes to replacement metadata require a deprecated source and an exact same-kind target visible and usable in the source scope. Relisting and deprecation are independent. Undeprecation clears the replacement. Record each committed lifecycle change in the audit stream.
 - Apply listing in discovery and selection. Exact reads continue to apply their existing scope, access and family validation. A replacement is an administrative reference. Runtime resolution and existing dependencies retain their pinned identities.
 - Show lifecycle metadata with the existing resource Identity and in the authorized exact-scope inventory. Lifecycle mutation compares the metadata ETag loaded by that view.
+- An administrator of the registration’s scope verifies the advertised option contracts through the authenticated enrolled installation. The local identity pins the exact registration, enrollment, contribution, option scope, set, version, and schema digest. The lifecycle overlay and publisher deprecation are read together. Renewing a stale proof requires an explicit observation of the same installed peer at the same endpoint. A descriptor with the same digest keeps its UID and lifecycle metadata across the renewal and extension software upgrades. A conflicting digest is refused.
 
 ## Consequences
 

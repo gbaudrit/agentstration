@@ -254,6 +254,10 @@ public sealed partial class PostgreSqlResourceStore(
     public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource =>
         ListScopedAsync<T>(scopeRef, kind, skip, take, visible: false, cancellationToken);
 
+    public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string kind,
+        int skip, int take, CancellationToken cancellationToken) where T : Resource =>
+        ListScopedAsync<T>(scopeRef, kind, skip, take, visible: false, cancellationToken, @namespace);
+
     public Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource =>
         ListScopedAsync<T>(targetScopeRef, kind, skip, take, visible: true, cancellationToken);
 
@@ -740,7 +744,8 @@ public sealed partial class PostgreSqlResourceStore(
         throw new InvalidOperationException("Control Plane access requires an explicit workspace or system context.");
     }
 
-    private async Task<IReadOnlyList<StoredResource<T>>> ListScopedAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, bool visible, CancellationToken cancellationToken) where T : Resource
+    private async Task<IReadOnlyList<StoredResource<T>>> ListScopedAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, bool visible, CancellationToken cancellationToken,
+        ResourceNamespace? @namespace = null) where T : Resource
     {
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
         ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
@@ -752,10 +757,16 @@ public sealed partial class PostgreSqlResourceStore(
         var scopeIds = visible ? await VisibleScopeIdsAsync(context, target, cancellationToken) : [target.Id];
         var query = context.Documents.AsNoTracking().Where(value => value.Kind == kind);
         query = query.Where(value => scopeIds.Contains(value.ScopeId));
+        if (@namespace is { } exactNamespace)
+            query = query.Where(value => value.Namespace == exactNamespace.Value);
+        if (!visible)
+        {
+            var exact = await query.Include(value => value.Scope).OrderBy(value => value.Namespace).ThenBy(value => value.Name)
+                .Skip(skip).Take(take).ToArrayAsync(cancellationToken);
+            return exact.Select(Deserialize<T>).ToArray();
+        }
         var candidates = await query.Include(value => value.Scope).OrderBy(value => value.ScopeId).ThenBy(value => value.Namespace).ThenBy(value => value.Name).ToArrayAsync(cancellationToken);
-        var documents = visible
-            ? (await FilterDiscoverableAsync(context, candidates, cancellationToken)).Skip(skip).Take(take)
-            : candidates.Skip(skip).Take(take);
+        var documents = (await FilterDiscoverableAsync(context, candidates, cancellationToken)).Skip(skip).Take(take);
         return documents.Select(Deserialize<T>).ToArray();
     }
 

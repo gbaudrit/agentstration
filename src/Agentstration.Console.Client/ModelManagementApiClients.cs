@@ -53,6 +53,10 @@ public interface IModelsClient
 
 public interface IExtensionsClient
 {
+    Task<IReadOnlyList<AepObservedOptionSetVersion>> ObserveOptionVersionsAsync(ScopedResourceAddress registration,
+        string extensionId, Guid instanceId, CancellationToken token) =>
+        throw new NotSupportedException();
+
     Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
         Task.FromResult(new ExtensionConfigurationView(false, null, null, null, false, new Dictionary<string, System.Text.Json.JsonElement>()));
     Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>
@@ -140,6 +144,20 @@ public interface IExtensionsClient
 
 public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClient
 {
+    public async Task<IReadOnlyList<AepObservedOptionSetVersion>> ObserveOptionVersionsAsync(ScopedResourceAddress registration,
+        string extensionId, Guid instanceId, CancellationToken token)
+    {
+        var path = $"api/aep/enrollments/{instanceId:D}/option-versions?extensionId={Uri.EscapeDataString(extensionId)}"
+            + $"&scopeRef={Uri.EscapeDataString(registration.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(registration.Namespace.Value)}"
+            + $"&registrationName={Uri.EscapeDataString(registration.Name)}";
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.TryAddWithoutValidation(ConsoleContextHeaders.Name, registration.ScopeRef.Value);
+        using var response = await httpClient.SendAsync(request, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<AepObservedOptionSetVersion[]>(cancellationToken: token)
+            ?? throw new InvalidOperationException("The option versions response is empty.");
+    }
+
     public Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
         ApiResponse.ReadAsync<ExtensionConfigurationView>(httpClient, $"api/extensionregistrations/{Uri.EscapeDataString(name)}/configuration?resourceNamespace={Uri.EscapeDataString(ns.Value)}", token);
     public Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>

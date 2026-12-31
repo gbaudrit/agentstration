@@ -64,7 +64,8 @@ public sealed class RegistrationContractTests
         CollectionAssert.AreEquivalent(graphContributors, services
             .Where(descriptor => descriptor.ServiceType == typeof(ISystemGraphContributor))
             .Select(descriptor => descriptor.ImplementationType).ToArray());
-        Type[] identityContributors = [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor)];
+        Type[] identityContributors =
+            [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
         CollectionAssert.AreEquivalent(identityContributors, services
             .Where(descriptor => descriptor.ServiceType == typeof(IResourceIdentityContributor))
             .Select(descriptor => descriptor.ImplementationType).ToArray());

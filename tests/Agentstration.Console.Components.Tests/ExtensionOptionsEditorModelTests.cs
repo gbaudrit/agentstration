@@ -40,13 +40,29 @@ public sealed class ExtensionOptionsEditorModelTests
             }
             """;
 
-        var editor = ExtensionOptionsEditorModel.Create("openai", Contract(), json);
+        var original = Contract();
+        var contract = original with { Versions = [original.Versions[0] with { IsListed = false }, original.Versions[1]] };
+        var editor = ExtensionOptionsEditorModel.Create("openai", contract, json);
         editor.Fields.Single().Value = "low";
         using var result = JsonDocument.Parse(editor.ToProviderOptionsJson());
 
         Assert.AreEqual("1", result.RootElement.GetProperty("openai").GetProperty("version").GetString());
         Assert.AreEqual("sha256:v1", result.RootElement.GetProperty("openai").GetProperty("schemaDigest").GetString());
         Assert.IsTrue(result.RootElement.GetProperty("other").GetProperty("opaque").GetBoolean());
+    }
+
+    [TestMethod]
+    public void NewConfigurationUsesAListedFallbackWhenThePreferredVersionIsWithdrawn()
+    {
+        var original = Contract();
+        var contract = original with { Versions = [original.Versions[0], original.Versions[1] with { IsListed = false }] };
+        var editor = ExtensionOptionsEditorModel.Create("openai", contract, null);
+        var none = ExtensionOptionsEditorModel.Create("openai",
+            contract with { Versions = contract.Versions.Select(value => value with { IsListed = false }).ToArray() }, null);
+
+        Assert.AreEqual("1", editor.Version.Version);
+        Assert.AreEqual("sha256:v1", editor.Version.SchemaDigest);
+        Assert.IsFalse(none.CanGuide);
     }
 
     [TestMethod]

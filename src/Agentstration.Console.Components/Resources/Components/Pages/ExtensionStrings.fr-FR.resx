@@ -141,4 +141,7 @@
   <data name="Provisioning.ChooseDependencySnapshot" xml:space="preserve"><value>Choisissez un catalogue d’instantané</value></data>
   <data name="Provisioning.NoDependencySnapshots" xml:space="preserve"><value>Aucun catalogue de ressources n’est conservé pour cette version.</value></data>
   <data name="Provisioning.DependencySourceUnavailable" xml:space="preserve"><value>Le catalogue Source sélectionné n’a pas pu être vérifié pour cette cible.</value></data>
+<data name="ObserveOptionVersions"><value>Vérifier les versions d’options</value></data>
+<data name="OptionVersionsObservationFailed"><value>La vérification des versions d’options a échoué. Vérifie l’extension inscrite puis réessaie.</value></data>
+<data name="OptionVersionUnverified"><value>Vérification requise</value></data>
 </root>

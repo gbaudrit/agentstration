@@ -10,6 +10,7 @@ public static class ResourceLifecycleKinds
     public const string ConnectedServiceTypeVersion = "ConnectedServiceTypeVersion";
     public const string ConnectedServiceOperationTypeVersion = "ConnectedServiceOperationTypeVersion";
     public const string PackArchiveVersion = "PackArchiveVersion";
+    public const string AepOptionSetVersion = "AepOptionSetVersion";
 
     public static IReadOnlyList<string> SharedUidKinds { get; } =
         Array.AsReadOnly(new[] { FlowVersion, StorageTypeVersion, ConnectedServiceTypeVersion, ConnectedServiceOperationTypeVersion, PackArchiveVersion });
@@ -49,3 +50,10 @@ public enum ResourceLifecycleOperation
 
 public sealed record ResourceLifecycleChange(ResourceLifecycleTarget Target, ResourceLifecycleOperation Operation,
     ResourceLifecycleTarget? Replacement = null);
+
+public interface IAepOptionSetLifecycle
+{
+    /// <summary>Reads the overlay after the native consumer has authorized the exact registration.</summary>
+    Task<ResourceLifecycleSnapshot?> FindAsync(Guid registrationUid, string contributionKind, string contributionId,
+        string optionScope, string optionSet, string version, string schemaDigest, CancellationToken cancellationToken);
+}

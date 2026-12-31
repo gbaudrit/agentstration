@@ -1,5 +1,6 @@
 using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Functions.Contracts;
@@ -36,7 +37,8 @@ namespace Agentstration.Web.Tests;
 public sealed class StandaloneRegistrationContractTests
 {
     private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType"];
-    private static readonly Type[] IdentityContributors = [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor)];
+    private static readonly Type[] IdentityContributors =
+        [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
 
     [TestMethod]
     [DataRow("Sqlite", "Deterministic", false)]
@@ -103,6 +105,7 @@ public sealed class StandaloneRegistrationContractTests
                 provider.GetServices<IResourceManifestDefinitionValidator>().Select(validator => validator.Kind).ToArray());
             CollectionAssert.AreEquivalent(IdentityContributors,
                 provider.GetServices<IResourceIdentityContributor>().Select(contributor => contributor.GetType()).ToArray());
+            Assert.AreSame<object>(provider.GetRequiredService<IAepOptionSetVersionRegistry>(), provider.GetRequiredService<IAepOptionSetLifecycle>());
             const string snapshotRelay = "datasource.queries.execute-snapshot";
             var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
                 .Single(item => item.Definition.Name == snapshotRelay).Definition;

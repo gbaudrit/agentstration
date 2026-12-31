@@ -490,6 +490,7 @@ public sealed class ModelProviderManagementService(
             RegistrationSource = extension.Value.Definition.Source,
             EndpointDisplayName = extension.Value.Definition.DisplayName,
             ExtensionScopeRef = extension.Value.ScopeRef,
+            ExtensionRegistrationUid = extension.Value.Uid,
             AuthenticationMode = extension.Value.Definition.AuthenticationMode,
             Credential = extension.Value.Definition.Credential,
             ValueBindings = resource.Definition.ValueBindings,
