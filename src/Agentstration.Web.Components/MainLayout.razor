@@ -128,7 +128,7 @@
                 }
                 <EnvironmentSwitcher />
                 <button class="icon-button" @onclick="ToggleThemeAsync" disabled="@Preferences.IsSaving" aria-label="@T("ToggleColorTheme")" data-testid="theme-toggle" title="@(Preferences.Error ?? F("ThemeValue", Preferences.Theme))"><UiIcon Name="@(Preferences.IsDarkTheme ? "theme-light" : "theme-dark")" /></button>
-                <button class="icon-button notification-button" @onclick="ToggleNotificationsAsync" aria-label="@T("Notifications")" aria-expanded="@(Notifications.IsPanelOpen ? "true" : "false")" data-testid="console-notifications-trigger"><span aria-hidden="true">♢</span>@if (UnreadNotifications > 0) { <span class="notification-count">@UnreadNotifications</span> }</button>
+                <button @ref="notificationTrigger" class="icon-button notification-button" @onclick="ToggleNotificationsAsync" aria-label="@T("Notifications")" aria-expanded="@(Notifications.IsPanelOpen ? "true" : "false")" data-testid="console-notifications-trigger"><span aria-hidden="true">♢</span>@if (UnreadNotifications > 0) { <span class="notification-count">@UnreadNotifications</span> }</button>
                 <a class="icon-button" href="/settings/profile" aria-label="@T("Nav.Profile")" title="@T("Nav.Profile")"><UiIcon Name="user-circle" /></a>
                 <a class="icon-button" href="/account/security" aria-label="@T("AccountSecurity")" title="@T("AccountSecurity")"><UiIcon Name="shield-check" /></a>
                 <a class="icon-button" href="/logout" aria-label="@T("SignOut")" title="@T("SignOut")"><UiIcon Name="log-out" /></a>
@@ -185,7 +185,7 @@
         var visibleNotifications = VisibleNotifications.ToList();
         var readerIndex = visibleNotifications.FindIndex(item => item.Id == readingNotificationId);
         <aside class="notification-panel" aria-label="@T("Notifications")" data-testid="console-notifications-panel">
-            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button class="icon-button" @onclick="CloseNotificationPanel" aria-label="@T("CloseNotifications")" data-testid="console-notifications-close">×</button></header>
+            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button @ref="notificationClose" class="icon-button" @onclick="DismissNotificationPanelAsync" aria-label="@T("CloseNotifications")" data-testid="console-notifications-close">×</button></header>
             @if (CurrentNotificationError is { } error)
             {
                 <p class="error-panel" role="alert">@T(error)</p>

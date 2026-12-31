@@ -49,7 +49,17 @@ export class AgentEditorPage {
     await expect(this.form).toHaveAttribute('data-interactive', 'true');
     if (await this.page.getByTestId("agent-sections").count()) await this.selectSection("definition/tools");
     else await this.selectCreationStep('tools');
+    await this.page.getByTestId(TestIds.agentEditor.accessibleTab).click();
+  }
+
+  public async openToolSets(): Promise<void> {
+    await this.openTools();
+    await this.page.getByTestId(TestIds.agentEditor.setsTab).click();
     await this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration).waitFor({ state: 'visible' });
+  }
+
+  public async showIndividualTools(): Promise<void> {
+    await this.page.getByTestId(TestIds.agentEditor.individualTab).click();
     await this.page.getByTestId(TestIds.agentEditor.toolConfiguration).waitFor({ state: 'visible' });
   }
 

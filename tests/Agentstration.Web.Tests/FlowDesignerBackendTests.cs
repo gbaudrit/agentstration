@@ -205,8 +205,11 @@ public sealed class FlowDesignerBackendTests
     [TestMethod]
     public async Task MapsDuplicatePublishVersionToDesignerConflict()
     {
-        using var httpClient = new HttpClient(new StubHandler(_ =>
-            new HttpResponseMessage(HttpStatusCode.Conflict)
+        var flow = new FlowResponse("sample", "Sample", null, "1.0.0", true, null,
+            new WorkflowFlowDefinition("input", [], [], []), new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        using var httpClient = new HttpClient(new StubHandler(request => request.Method == HttpMethod.Get
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(flow) }
+            : new HttpResponseMessage(HttpStatusCode.Conflict)
             {
                 Content = JsonContent.Create(new
                 {

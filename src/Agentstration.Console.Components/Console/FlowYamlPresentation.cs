@@ -21,7 +21,7 @@ public static class FlowYamlPresentation
     {
         ApiVersion = ResourceApiVersions.CoreV1,
         Kind = FlowResourceKinds.Flow,
-        Metadata = new { resource.Namespace, Name = resource.Id },
+        resource.Metadata,
         resource.ScopeRef,
         Definition = new
         {
@@ -30,7 +30,7 @@ public static class FlowYamlPresentation
             resource.Version,
             resource.Enabled,
             Spec = resource.Definition,
-            resource.Metadata,
+            Metadata = resource.Configuration,
             resource.Graph
         }
     });

@@ -154,7 +154,9 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForElement("[data-testid=knowledge-tools-published-tab]").Click();
         Assert.IsNull(handler.RequestedTool);
         Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu"));
-        Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#overview']"));
+        Assert.IsEmpty(rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#overview']"));
+        var title = rendered.Find(".knowledge-tools a.resource-name-link[data-testid=knowledge-tool-link]");
+        Assert.Contains("/tools/" + tool.Name, title.GetAttribute("href")!);
         Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#execution']"));
 
         rendered.Find("[data-testid=knowledge-tool-preview]").Click();
@@ -272,6 +274,105 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.Find(search).Input("no-matching-tool");
         Assert.IsEmpty(rendered.FindAll(publishedLink));
         Assert.IsEmpty(rendered.FindAll(".collection-pager"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "knowledge_projection_acquisition_missing", "No successful acquisition with artifacts", "Run an acquisition")]
+    [DataRow("fr-FR", "knowledge_projection_acquisition_missing", "Aucune acquisition réussie avec des artefacts", "Lancez une acquisition")]
+    [DataRow("en-US", "knowledge_projection_acquisition_stale", "exceeds the maximum age", "Run a new acquisition")]
+    [DataRow("fr-FR", "knowledge_projection_acquisition_stale", "dépasse l’âge maximal", "Lancez une nouvelle acquisition")]
+    [DataRow("en-US", "knowledge_projection_data_source_disabled", "This Data Source is disabled", "Enable it")]
+    [DataRow("fr-FR", "knowledge_projection_data_source_disabled", "Cette Data Source est désactivée", "Activez-la")]
+    public void ToolProposalShowsLocalizedReasonAndExactSourceOnce(string locale, string code, string reason, string action)
+    {
+        using var culture = new TestCultureScope(locale);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source, exposure: ExistingExposure());
+        const string diagnostic = "Private server diagnostic with a different source name.";
+        var issue = new KnowledgeProposalIssue(code,
+            new ResourceReference("reference", ResourceScopeRef.Instance, ResourceNamespace.Parse("investigation")), Guid.NewGuid());
+        var tool = new KnowledgeToolProposal
+        {
+            Route = "invoices.query_documents",
+            DefinitionName = "documentation.access.invoices.query-documents",
+            Operation = KnowledgeSourceOperation.StructuredQuery,
+            DisplayName = "Invoice query",
+            Description = "Query published invoice records",
+            InputSchema = System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object" }),
+            ContractDigest = "structure-contract",
+            Change = "unavailable",
+            Issue = diagnostic,
+            IssueDetail = issue
+        };
+        client.ToolProposal = new()
+        {
+            SourceUid = source.Uid,
+            SourceGeneration = source.Generation,
+            Digest = "proposal-a",
+            ToolSetName = source.Name + ".access",
+            Ready = false,
+            Tools = [tool],
+            Issues = [diagnostic, diagnostic],
+            IssueDetails = [issue, issue]
+        };
+
+        using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(p => p.Add(v => v.Name, source.Name));
+        DataSourceScreenTestSupport.Select(rendered, "tools");
+        var warning = rendered.WaitForElement("[data-testid=knowledge-proposal-issue]");
+        Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-proposal-issue]"));
+        Assert.Contains("/instance/investigation/DataSource/reference", warning.TextContent);
+        Assert.Contains(reason, warning.TextContent);
+        Assert.Contains(action, warning.TextContent);
+        Assert.Contains(code, warning.TextContent);
+        Assert.DoesNotContain(diagnostic, rendered.Markup);
+        Assert.DoesNotContain(reason, rendered.Find("[data-testid=knowledge-proposed-tool]").TextContent);
+        Assert.AreEqual(warning.Id, rendered.Find("[data-testid=knowledge-tool-preview]").GetAttribute("aria-describedby"));
+        Assert.IsTrue(rendered.Find("[data-testid=knowledge-publish-tools]").HasAttribute("disabled"));
+
+        // An optional binding can block only a single Tool without blocking publication.
+        client.ToolProposal = client.ToolProposal with { Ready = true, Issues = [], IssueDetails = [] };
+        rendered.Find("[data-testid=knowledge-refresh-tools]").Click();
+        rendered.WaitForAssertion(() => Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-proposal-issue]")));
+        var row = rendered.Find("[data-testid=knowledge-proposed-tool]").TextContent;
+        Assert.Contains(reason, row);
+        Assert.Contains("/instance/investigation/DataSource/reference", row);
+        Assert.Contains(code, row);
+        Assert.DoesNotContain(diagnostic, rendered.Markup);
+        Assert.IsFalse(rendered.Find("[data-testid=knowledge-tool-preview]").HasAttribute("aria-describedby"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "This operation is unavailable", "Resolve the conflict")]
+    [DataRow("fr-FR", "Cette opération est indisponible", "Résolvez le conflit")]
+    public void LegacyToolProposalPreservesCodesAndHidesFreeText(string locale, string unavailable, string conflict)
+    {
+        using var culture = new TestCultureScope(locale);
+        var source = ProjectedSource();
+        const string diagnostic = "Data Source 'private-reference' has no successful acquisition with artifacts.";
+        const string code = "knowledge_source_tool_set_conflict";
+        var client = new KnowledgeClientStub(source, exposure: ExistingExposure())
+        {
+            ToolProposal = new()
+            {
+                SourceUid = source.Uid,
+                SourceGeneration = source.Generation,
+                Digest = "proposal-a",
+                ToolSetName = source.Name + ".access",
+                Ready = false,
+                Issues = [diagnostic, code]
+            }
+        };
+        using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(p => p.Add(v => v.Name, source.Name));
+        DataSourceScreenTestSupport.Select(rendered, "tools");
+        rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.FindAll("[data-testid=knowledge-proposal-issue]")));
+        var warnings = rendered.FindAll("[data-testid=knowledge-proposal-issue]");
+        Assert.Contains(unavailable, warnings[0].TextContent);
+        Assert.IsNull(warnings[0].QuerySelector("code"));
+        Assert.Contains(conflict, warnings[1].TextContent);
+        Assert.AreEqual(code, warnings[1].QuerySelector("code")?.TextContent);
+        Assert.DoesNotContain("private-reference", rendered.Markup);
     }
 
     [TestMethod]

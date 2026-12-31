@@ -18,6 +18,6 @@ export const exerciseSharedForm: Journey<ExerciseSharedFormInput> = async (conte
   await forms.configure(context.consoleUrl, input.locale, input.theme);
   await forms.openEditor(context.consoleUrl, input.definition, input.locale, input.theme);
   await forms.assertAssociations();
-  await forms.exerciseEditorClearing(input.locale);
+  await forms.exerciseEditorClearing(input.locale, input.definition);
   await context.checkpoint({ name: Checkpoints.sharedForms.editorCleared, page: context.pages.page, target: forms.target() });
 };

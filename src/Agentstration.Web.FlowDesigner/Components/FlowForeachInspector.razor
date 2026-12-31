@@ -2,8 +2,14 @@
 
 @if (ActiveTab == FlowStepSettingsTab.Configuration)
 {
-<FormField Label="@T("Foreach.MaximumItems")"><ClearableText UpdateOnInput="false" Type="number" min="1" max="128" Disabled="@ReadOnly" Value="@Step.MaximumItems.ToString(System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="value => LimitAsync(new ChangeEventArgs { Value = value }, false)" /></FormField>
-<FormField Label="@T("ProcessConcurrency")"><ClearableText UpdateOnInput="false" Type="number" min="1" max="16" Disabled="@ReadOnly" Value="@Step.MaximumConcurrency.ToString(System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="value => LimitAsync(new ChangeEventArgs { Value = value }, true)" /></FormField>
+<FlowInspectorDraftField Step="@Step.Name" Field="maximum-items" Label="@T("Foreach.MaximumItems")"
+    InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 1, 128)"
+    Numeric ReadOnly="ReadOnly" Value="@Step.MaximumItems.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+    ValueChanged="value => LimitAsync(value, false)" TestId="foreach-maximum-items" />
+<FlowInspectorDraftField Step="@Step.Name" Field="concurrency" Label="@T("ProcessConcurrency")"
+    InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 1, 16)"
+    Numeric ReadOnly="ReadOnly" Value="@Step.MaximumConcurrency.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+    ValueChanged="value => LimitAsync(value, true)" TestId="foreach-maximum-concurrency" />
 <p>@T("Foreach.Help")</p>
 }
 @if (ActiveTab == FlowStepSettingsTab.Input)
@@ -11,8 +17,9 @@
 <FlowCollectionSourceInspector Step="Step" Choices="Choices" Drop="Drop" Owner="Owner" Namespace="Namespace" ReadOnly="ReadOnly" Changed="Changed" />
 @if (Step.Source is null)
 {
-<FormField Label="@T("Foreach.Collection")"><ClearableText UpdateOnInput="false" Multiline="true" Disabled="@ReadOnly" Value="@Step.ItemsMapping?.GetRawText()" ValueChanged="value => MappingAsync(new ChangeEventArgs { Value = value })" data-testid="foreach-collection" /></FormField>
-@if (invalidJson) { <p class="validation-error" role="alert">@T("InvalidJson")</p> }
+<FlowInspectorDraftField Step="@Step.Name" Field="items-mapping" Label="@T("Foreach.Collection")" InvalidMessage="@T("InvalidJson")"
+    IsValid="text => FlowInspectorDrafts.Json(text)" Multiline ReadOnly="ReadOnly" Value="@(Step.ItemsMapping?.GetRawText())"
+    ValueChanged="MappingAsync" TestId="foreach-collection" />
 <h3>@T("Foreach.ItemSchema")</h3>
 <SchemaDocumentEditor Value="@(Step.ItemSchema ?? JsonSerializer.Deserialize<JsonElement>("{}"))" ReadOnly="ReadOnly" ValueChanged="schema => Changed.InvokeAsync(Step with { ItemSchema = schema })" />
 }
@@ -33,18 +40,16 @@
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }
     private string T(string key) => Localizer[key];
-    private bool invalidJson;
-    private Task MappingAsync(ChangeEventArgs args)
+    private Task MappingAsync(string value) => ReadOnly ? Task.CompletedTask
+        : Changed.InvokeAsync(Step with
+        {
+            ItemsMapping = string.IsNullOrWhiteSpace(value) ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(value)
+        });
+
+    private Task LimitAsync(string text, bool concurrency)
     {
         if (ReadOnly) return Task.CompletedTask;
-        try
-        {
-            var mapping = string.IsNullOrWhiteSpace(args.Value?.ToString()) ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(args.Value!.ToString()!);
-            invalidJson = false;
-            return Changed.InvokeAsync(Step with { ItemsMapping = mapping });
-        }
-        catch (JsonException) { invalidJson = true; return Task.CompletedTask; }
+        var value = int.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        return Changed.InvokeAsync(concurrency ? Step with { MaximumConcurrency = value } : Step with { MaximumItems = value });
     }
-    private Task LimitAsync(ChangeEventArgs args, bool concurrency) => !ReadOnly && int.TryParse(args.Value?.ToString(), out var value)
-        ? Changed.InvokeAsync(concurrency ? Step with { MaximumConcurrency = value } : Step with { MaximumItems = value }) : Task.CompletedTask;
 }

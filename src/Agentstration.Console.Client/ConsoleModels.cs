@@ -20,6 +20,9 @@ public sealed record AgentSummary(string Id, string Name, string Type, string Ve
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaVersionReference? InputSchemaReference { get; init; }
+    public IReadOnlyCollection<string> DirectToolIds { get; init; } = [];
+    public IReadOnlyList<Agentstration.Agents.AgentToolSetSelection> ToolSets { get; init; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public ResourceAddress ModelProfileAddress => ResourceAddress.Create(ModelProfileNamespace, ModelResourceKinds.ModelProfile, ModelProfile);
     public string? DeploymentUrl => DeploymentId is null ? null : ConsoleResourceUrls.Deployment(Namespace, DeploymentId);
     public string DetailsUrl => ConsoleResourceUrls.Agent(Namespace, Id, ScopeRef);
@@ -47,6 +50,8 @@ public sealed record FlowSummary(string Id, string Name, string Kind, string Ver
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public ResourceScopeRef? ScopeRef { get; init; }
     public string? ActiveVersion { get; init; }
+    public ResourceMetadata Metadata { get; init; } = new();
+    public string MetadataETag { get; init; } = string.Empty;
     public string DetailsUrl => ConsoleResourceUrls.Flow(new FlowId(Id, Namespace), ScopeRef);
 }
 

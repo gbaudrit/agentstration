@@ -28,7 +28,7 @@
                 <button id="@Field?.Id" type="button" class="button-secondary model-profile-toggle" aria-expanded="@expanded.ToString().ToLowerInvariant()" aria-controls="@catalogId" @onclick="ToggleCatalog" @ref="toggle" data-testid="model-profile-toggle">
                     <UiIcon Name="search" /><span>@(expanded ? T("CloseChoices") : string.IsNullOrWhiteSpace(Value) ? T("BrowseProfiles") : T("ChangeProfile"))</span>
                 </button>
-                @if (!string.IsNullOrWhiteSpace(Value)) { <FieldClearButton Label="@Shared["ClearField", T("ModelProfile")]" OnClear="ClearAsync" /> }
+                @if (HasSelection) { <FieldClearButton Label="@Shared["ClearField", T("ModelProfile")]" OnClear="ClearAsync" /> }
             </div>
         </div>
         @if (selected is not null)
@@ -51,8 +51,12 @@
                 <FormField Label="@Shared["ProviderName"]"><ClearableText Value="@provider" ValueChanged="ProviderChanged" data-testid="model-profile-provider-filter" /></FormField>
                 <FormField Label="@Shared["Scope"]"><ClearableSelect TValue="string" Value="@ownerKind" ValueChanged="OwnerKindChanged" ValueExpression="() => ownerKind"><option value="">@Shared["All"]</option>@foreach (var kind in Enum.GetValues<ResourceScopeKind>()) { <option value="@kind">@T($"Scope.{kind}")</option> }</ClearableSelect></FormField>
             </div>
+            @if (HasSelection)
+            {
+                <button type="button" class="button-secondary model-profile-clear-selection" data-testid="model-profile-clear-selection" @onclick="ClearAsync">@T("ClearSelection")</button>
+            }
             @if (loading) { <LoadingState Message="@T("Loading")" /> }
-            else if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@Shared["LookupError"] <code>@error.ErrorId</code> <button type="button" class="text-button" @onclick="() => LoadAsync(false)">@T("Retry")</button></div> }
+            else if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@Shared[error.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized ? "CollectionForbiddenMessage" : "LookupError"] <code>@error.ErrorId</code> <button type="button" class="text-button" @onclick="() => LoadAsync(false)">@T("Retry")</button></div> }
             else
             {
                 @if (profiles.Count == 0) { <p class="model-profile-empty" role="status">@Shared[nextCursor is not null ? "ContinueSearch" : "NoMatchesPage"]</p> }
@@ -100,6 +104,7 @@
     private string? nextCursor, observedSelection;
     private int page, version;
     private bool loading, initialized, expanded, publishing, focusSearch;
+    private bool HasSelection => !string.IsNullOrWhiteSpace(Value);
     private string SelectionKey => $"{ScopeRef}|{Namespace}|{Value}";
     protected override async Task OnParametersSetAsync()
     {
@@ -151,6 +156,7 @@
     private bool IsSelected(ModelProfileSummaryResponse profile) => selected is not null && ProfileValue(selected) == ProfileValue(profile);
     private async Task ClearAsync()
     {
+        if (!HasSelection || publishing || disposed) return;
         selected = null; publishing = true; hasPublishedInitialSelection = true;
         try { await ValueChanged.InvokeAsync(string.Empty); await SelectedChanged.InvokeAsync(null); }
         finally { publishing = false; observedSelection = SelectionKey; }

@@ -19,6 +19,28 @@ export class SharedFormsPage {
     expect(response?.ok()).toBe(true);
     await this.assertConsoleAppearance(locale, theme);
     await expect(this.editableText().first()).toBeVisible();
+    await this.assertSelectorSpacing();
+  }
+
+  private async assertSelectorSpacing(): Promise<void> {
+    const selects = this.page.locator('.workspace .clearable-field > select:visible');
+    const failures = await selects.evaluateAll(controls => controls.flatMap(select => {
+      const style = getComputedStyle(select);
+      const padding = parseFloat(style.paddingRight);
+      const clear = select.parentElement!.querySelector('.field-clear');
+      const name = select.id || select.getAttribute('data-testid') || 'select';
+      const problems: string[] = [];
+      if (style.textOverflow !== 'ellipsis') problems.push(`Missing ellipsis: ${name}`);
+      if (clear?.getClientRects().length) {
+        const reserved = select.getBoundingClientRect().right - clear.getBoundingClientRect().left;
+        if (padding < reserved - 1) problems.push(`Clear action overlaps the label: ${name}`);
+      } else if (padding > parseFloat(style.fontSize)) {
+        // The native arrow consumes its own space even without an explicit end padding.
+        problems.push(`Space reserved for an absent clear action: ${name}`);
+      }
+      return problems;
+    }));
+    expect(failures).toEqual([]);
   }
 
   public async assertConsoleAppearance(locale: SupportedTestLocale, theme: FormAppearance): Promise<void> {
@@ -44,11 +66,34 @@ export class SharedFormsPage {
     await expect(this.page.locator('.workspace .form-field label button')).toHaveCount(0);
   }
 
-  public async exerciseEditorClearing(locale: SupportedTestLocale): Promise<void> {
-    const field = this.editableText().first();
+  public async exerciseEditorClearing(locale: SupportedTestLocale, definition: SharedFormCase): Promise<void> {
+    const field = definition.id === 'trigger' ? this.page.getByTestId('trigger-display-name') : this.editableText().first();
     const url = this.page.url();
-    await field.fill('UX shared draft');
+    if (definition.id === 'trigger') {
+      const technicalName = this.page.getByTestId('trigger-name');
+      await field.fill('readyprobe');
+      await expect(technicalName).toHaveValue('readyprobe');
+      await this.clearField(field, locale);
+      await expect(technicalName).toHaveValue('');
+      await field.pressSequentially('Quick typing 2719');
+      await expect(technicalName).toHaveValue('quick-typing-2719');
+      await expect(field).toHaveValue('Quick typing 2719');
+      await expect(field).toBeFocused();
+    } else {
+      await field.fill('UX shared draft');
+    }
     await this.clearField(field, locale);
+    if (definition.id === 'parameter' || definition.id === 'model-profile') {
+      // The clear button intentionally stays outside the Tab order (#1272).
+      const clear = field.locator('..').getByRole('button');
+      await field.pressSequentially('Draft');
+      await expect(clear).toBeVisible();
+      await field.press('ControlOrMeta+a');
+      await field.press('Backspace');
+      await expect(field).toHaveValue('');
+      await expect(clear).toHaveCount(0);
+      await expect(field).toBeFocused();
+    }
     await expect(this.page).toHaveURL(url);
     await this.assertWithinViewport();
   }

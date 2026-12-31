@@ -35,66 +35,113 @@ internal static class ExecutionUsageRollup
     internal const int MaxDependencyReads = 64;
     private const int MaxEdges = 256;
 
+    // Metrics stop after one window. The independent link query can resume the
+    // same breadth-first queue, preserving the global depth and candidate caps.
+    internal sealed class DependencyScan
+    {
+        private readonly Queue<(ExecutionUsageNode Parent, int Depth, Candidate Relation)> pending = new();
+        private int remainingEdges = MaxEdges;
+
+        internal Dictionary<ExecutionRunReference, ExecutionUsageNode?> Loaded { get; } = [];
+        internal Dictionary<ExecutionRunReference, ExecutionUsageNode> Included { get; } = [];
+        internal Dictionary<ExecutionUsageDependency, string?> Steps { get; } = [];
+        internal bool Incomplete { get; private set; }
+        internal bool ReadLimitReached { get; private set; }
+
+        internal DependencyScan(ExecutionUsageNode root)
+        {
+            Loaded.Add(root.Direct.Reference, root);
+            Enqueue(root, 0);
+        }
+
+        private void Enqueue(ExecutionUsageNode node, int depth)
+        {
+            if (!Included.TryAdd(node.Direct.Reference, node)) return;
+            Incomplete |= !node.Direct.JournalFullyRead;
+            foreach (var candidate in Candidates(node).Distinct())
+            {
+                if (remainingEdges == 0)
+                {
+                    Incomplete = true;
+                    break;
+                }
+                remainingEdges--;
+                pending.Enqueue((node, depth, candidate));
+            }
+        }
+
+        internal async Task<bool> ReadWindowAsync(
+            Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load,
+            bool allowContinuation, CancellationToken token)
+        {
+            var remainingReads = MaxDependencyReads;
+            while (pending.TryPeek(out var current))
+            {
+                token.ThrowIfCancellationRequested();
+                var candidate = current.Relation;
+                var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, current.Parent.Direct.Reference.Scope, candidate.RunId);
+                if (current.Depth >= MaxDepth && !Included.ContainsKey(reference))
+                {
+                    pending.Dequeue();
+                    Incomplete = true;
+                    continue;
+                }
+                if (!Loaded.TryGetValue(reference, out var child))
+                {
+                    if (remainingReads == 0)
+                    {
+                        if (allowContinuation) return true;
+                        pending.Dequeue();
+                        Incomplete = true;
+                        ReadLimitReached = true;
+                        continue;
+                    }
+                    remainingReads--;
+                    child = await LoadAsync(reference, load, token);
+                    Loaded.Add(reference, child);
+                }
+                pending.Dequeue();
+                if (child?.Flow is not { } flow || child.Scope is null || child.Scope != current.Parent.Scope
+                    || child.Direct.LogicalScope != current.Parent.Direct.LogicalScope || !Matches(current.Parent, candidate, flow))
+                {
+                    Incomplete |= candidate.DeferredTool is null || child is not null;
+                    continue;
+                }
+
+                var edge = new ExecutionUsageDependency(current.Parent.Direct.Reference, reference, candidate.Kind);
+                var step = string.IsNullOrWhiteSpace(candidate.Step) ? null : candidate.Step;
+                if (!Steps.TryAdd(edge, step) && Steps[edge] != step) Steps[edge] = null;
+                Enqueue(child, current.Depth + 1);
+            }
+            return false;
+        }
+
+        internal bool HasIncompleteLinks(ExecutionRunReference root) => Incomplete
+            || HasCycle(root, Steps.Keys.ToLookup(edge => edge.Parent), [], [])
+            || Included.Values.Any(node => node.Direct.State == ExecutionMetricsState.Collecting || HasUnknownPreparation(node));
+    }
+
+    private static bool HasUnknownPreparation(ExecutionUsageNode node) => node.HasLegacyPreparation
+        || node.Facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.UnknownPreparation
+            || fact.Kind == ExecutionCausalEvidenceKind.AttributedPreparation && string.IsNullOrWhiteSpace(fact.FlowRunId));
+
     public static async Task<ExecutionInclusiveMetrics> ReadAsync(ExecutionUsageNode root,
         Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
     {
         var rootRef = root.Direct.Reference;
-        var loaded = new Dictionary<ExecutionRunReference, ExecutionUsageNode?> { [rootRef] = root };
-        var included = new Dictionary<ExecutionRunReference, ExecutionUsageNode> { [rootRef] = root };
-        var pending = new Queue<(ExecutionUsageNode Node, int Depth)>();
-        var edges = new HashSet<ExecutionUsageDependency>();
-        pending.Enqueue((root, 0));
-        var incomplete = false;
-        var readLimitReached = false;
-        var remainingEdges = MaxEdges;
-        while (pending.TryDequeue(out var current))
-        {
-            token.ThrowIfCancellationRequested();
-            incomplete |= !current.Node.Direct.JournalFullyRead;
-            foreach (var candidate in Candidates(current.Node).Distinct())
-            {
-                if (remainingEdges-- <= 0)
-                {
-                    incomplete = true;
-                    break;
-                }
-                var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, rootRef.Scope, candidate.RunId);
-                if (current.Depth >= MaxDepth && !included.ContainsKey(reference))
-                {
-                    incomplete = true;
-                    continue;
-                }
-                if (!loaded.TryGetValue(reference, out var child))
-                {
-                    if (loaded.Count > MaxDependencyReads)
-                    {
-                        incomplete = true;
-                        readLimitReached = true;
-                        continue;
-                    }
-                    child = await LoadAsync(reference, load, token);
-                    loaded.Add(reference, child);
-                }
-                if (child?.Flow is not { } flow || child.Scope is null || child.Scope != current.Node.Scope
-                    || child.Direct.LogicalScope != current.Node.Direct.LogicalScope || !Matches(current.Node, candidate, flow))
-                {
-                    incomplete |= candidate.DeferredTool is null || child is not null;
-                    continue;
-                }
-
-                edges.Add(new(current.Node.Direct.Reference, reference, candidate.Kind));
-                if (included.TryAdd(reference, child)) pending.Enqueue((child, current.Depth + 1));
-            }
-        }
-
+        var scan = new DependencyScan(root);
+        await scan.ReadWindowAsync(load, allowContinuation: false, token);
+        var loaded = scan.Loaded;
+        var included = scan.Included;
+        var edges = scan.Steps.Keys;
+        var incomplete = scan.Incomplete;
+        var readLimitReached = scan.ReadLimitReached;
         var outgoing = edges.ToLookup(edge => edge.Parent);
         incomplete |= HasCycle(rootRef, outgoing, [], []);
         var preparationRefs = PreparationDescendants(edges, outgoing, rootRef);
         var nodes = included.Values.ToArray();
         var facts = nodes.SelectMany(node => node.Facts).ToArray();
-        var unknownPreparation = nodes.Any(node => node.HasLegacyPreparation)
-            || facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.UnknownPreparation
-                || fact.Kind == ExecutionCausalEvidenceKind.AttributedPreparation && string.IsNullOrWhiteSpace(fact.FlowRunId));
+        var unknownPreparation = nodes.Any(HasUnknownPreparation);
         var collecting = nodes.Any(node => node.Direct.State == ExecutionMetricsState.Collecting);
         var partial = incomplete || unknownPreparation || collecting;
         var components = OverlapComponents(nodes.Select(node => node.Direct));

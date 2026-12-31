@@ -13,7 +13,7 @@ Programme [#1089](https://github.com/gbaudrit/agentstration/issues/1089), branch
 | Protection des brouillons | `UnsavedNavigationGuard`, `FormDraftMonitor`, comparaison avec l’état enregistré dans les éditeurs |
 | Navigation de fiche | `ResourcePageTabs`, panneaux conservés après leur première ouverture, onglets métier préservés |
 | Collections | `ResourceToolbar`, `SearchBox`, `CollectionPager`, `DataGrid` et cartes mobiles existants |
-| Choix d’une référence | `ModelProfilePicker` intégré à la page, recherche serveur, filtres, pagination et référence exacte |
+| Choix d’une référence | `ModelProfilePicker` intégré à la page, recherche serveur, filtres, pagination et référence exacte. « Retirer la sélection » apparaît après les filtres si un profil est sélectionné. Cette action retire la référence du brouillon et replace le focus dans la recherche. |
 | Dialogue | `ModalFrame` natif partagé par `ConfirmationDialog` et l’installation de Pack ; focus, Échap, attente et retour au déclencheur |
 | Thèmes futurs | Variables sémantiques, couleurs de texte sur les actions, états de champ, espacements et rayons ; préférence clair/sombre/système compatible |
 

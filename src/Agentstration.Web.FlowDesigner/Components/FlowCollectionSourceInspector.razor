@@ -17,7 +17,7 @@
                 var unit = units[index];
                 @if (Visible(unit))
                 {
-                    <option value="@index">@unit.Resource.Name / @unit.Name</option>
+                    <option value="@index">@ResourceLabel(unit.Resource) / @unit.Name</option>
                 }
             }
         </ClearableSelect>
@@ -38,7 +38,7 @@
 else if (ReadOnly && Step.Source is { } source)
 {
     <dl>
-        <dt>@T("Foreach.SourceUnit")</dt><dd>@source.Resource.Name / @source.Output</dd>
+        <dt>@T("Foreach.SourceUnit")</dt><dd>@ResourceLabel(source.Resource) / @source.Output</dd>
         <dt>@T("Foreach.SourceOffer")</dt><dd>@(Selection?.Label ?? source.Operation)</dd>
     </dl>
 }
@@ -52,11 +52,10 @@ else if (ReadOnly && Step.Source is { } source)
             <button type="button" class="button button-secondary" @onclick="RemoveSourceAsync">@T("Foreach.RemoveSource")</button>
         }
     }
-    <FormField Label="@T("Foreach.SourceArguments")">
-        <ClearableText UpdateOnInput="false" Multiline="true" Disabled="@ReadOnly" Value="@(binding.Arguments?.GetRawText() ?? "{}")"
-                       ValueChanged="UpdateArgumentsAsync" data-testid="foreach-source-arguments" />
-    </FormField>
-    @if (invalidArguments) { <p class="validation-error" role="alert">@T("InvalidJson")</p> }
+    <FlowInspectorDraftField Step="@Step.Name" Field="source-arguments" Label="@T("Foreach.SourceArguments")"
+        InvalidMessage="@T("Validation.CollectionArguments")" IsValid="text => FlowInspectorDrafts.Json(text, requireObject: true)"
+        Multiline ReadOnly="ReadOnly" Value="@(binding.Arguments?.GetRawText() ?? "{}")"
+        ValueChanged="UpdateArgumentsAsync" TestId="foreach-source-arguments" />
     @if (Selection is { } selected)
     {
         <details>
@@ -99,10 +98,10 @@ else if (ReadOnly && Step.Source is { } source)
         </FormField>
         @if (binding.Mode == FlowCollectionReadMode.Paged)
         {
-            <FormField Label="@T("Foreach.SourceMaximumPages")">
-                <ClearableText UpdateOnInput="false" Type="number" min="1" max="@FlowCollectionSource.MaximumPageCount"
-                    Value="@binding.MaximumPages.ToString(CultureInfo.InvariantCulture)" ValueChanged="SetPageLimitAsync" />
-            </FormField>
+            <FlowInspectorDraftField Step="@Step.Name" Field="source-pages" Label="@T("Foreach.SourceMaximumPages")"
+                InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 1, FlowCollectionSource.MaximumPageCount)"
+                Numeric Value="@binding.MaximumPages.ToString(CultureInfo.InvariantCulture)" ValueChanged="SetPageLimitAsync"
+                TestId="foreach-source-maximum-pages" />
         }
     }
 }
@@ -123,7 +122,7 @@ else if (ReadOnly && Step.Source is { } source)
     private FlowCollectionSource? displayedSource;
     private IReadOnlyList<FlowCollectionSourceChoice>? displayedChoices;
     private string selectedUnit = "";
-    private bool invalidArguments;
+    [CascadingParameter] private FlowInspectorDrafts? InspectorDrafts { get; set; }
 
     private FlowCollectionSourceChoice? Selection => Step.Source is { } source
         && Choices.Where(choice => choice.Matches(source, Owner, Namespace)).Take(2).ToArray() is [var choice] ? choice : null;
@@ -166,13 +165,14 @@ else if (ReadOnly && Step.Source is { } source)
         var index = Selection is { } selected && (Drop?.Resource is null || selected.Resource == Drop.Resource)
             ? Array.IndexOf(units, (selected.Resource, selected.Unit)) : -1;
         selectedUnit = index >= 0 ? index.ToString(CultureInfo.InvariantCulture) : "";
-        invalidArguments = false;
     }
 
     private bool Visible((ResourceReference Resource, string Name) unit) =>
         (Drop?.Resource is null || Drop.Resource == unit.Resource) && (search.Length == 0
             || unit.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
-            || unit.Resource.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
+            || ResourceLabel(unit.Resource).Contains(search, StringComparison.CurrentCultureIgnoreCase));
+
+    private string ResourceLabel(ResourceReference resource) => FlowInspectorPresentation.CollectionResourceLabel(Localizer, resource, Owner, Namespace);
 
     private string T(string key) => Localizer[key];
     private string PathName(IReadOnlyList<string> path) => path.Count == 0 ? T("Foreach.SourceRootArray") : string.Join(" / ", path);
@@ -193,6 +193,7 @@ else if (ReadOnly && Step.Source is { } source)
     private Task ApplyOfferAsync(FlowCollectionSourceChoice choice)
     {
         if (Step.Source is { } source && choice.Matches(source, Owner, Namespace)) return Task.CompletedTask;
+        ClearSourceFields();
         var path = FlowCollectionSourceContract.Arrays(choice.ResultSchema) is [var only] ? only.Path : [];
         return Changed.InvokeAsync(Step with
         {
@@ -205,31 +206,39 @@ else if (ReadOnly && Step.Source is { } source)
         });
     }
 
-    private Task RemoveSourceAsync() => ReadOnly ? Task.CompletedTask : Changed.InvokeAsync(Step with
+    private void ClearSourceFields()
     {
-        Source = null, ItemsMapping = JsonSerializer.SerializeToElement("${transition.output}")
-    });
+        InspectorDrafts?.Set(Step.Name, "source-arguments", null);
+        InspectorDrafts?.Set(Step.Name, "source-pages", null);
+    }
+
+    private Task RemoveSourceAsync()
+    {
+        if (ReadOnly) return Task.CompletedTask;
+        ClearSourceFields();
+        return Changed.InvokeAsync(Step with
+        {
+            Source = null, ItemsMapping = JsonSerializer.SerializeToElement("${transition.output}")
+        });
+    }
 
     private Task SelectArrayAsync(string? value) => !ReadOnly && Step.Source is { } binding
         && int.TryParse(value, out var index) && index >= 0 && index < Arrays.Count
         ? SetSourceAsync(binding with { ArrayPath = Arrays[index].Path }) : Task.CompletedTask;
 
-    private Task UpdateArgumentsAsync(string? value)
+    private Task UpdateArgumentsAsync(string value) => Step.Source is { } binding
+        ? SetSourceAsync(binding with { Arguments = JsonSerializer.Deserialize<JsonElement>(string.IsNullOrWhiteSpace(value) ? "{}" : value) })
+        : Task.CompletedTask;
+
+    private Task SetModeAsync(FlowCollectionReadMode mode)
     {
-        if (Step.Source is not { } binding || ReadOnly) return Task.CompletedTask;
-        try
-        {
-            var json = JsonSerializer.Deserialize<JsonElement>(string.IsNullOrWhiteSpace(value) ? "{}" : value);
-            invalidArguments = json.ValueKind != JsonValueKind.Object;
-            if (!invalidArguments) return SetSourceAsync(binding with { Arguments = json });
-        }
-        catch (JsonException) { invalidArguments = true; }
-        return Task.CompletedTask;
+        if (ReadOnly || Step.Source is not { } binding) return Task.CompletedTask;
+        if (mode != FlowCollectionReadMode.Paged) InspectorDrafts?.Set(Step.Name, "source-pages", null);
+        return SetSourceAsync(binding with { Mode = mode });
     }
 
-    private Task SetModeAsync(FlowCollectionReadMode mode) => Step.Source is { } binding
-        ? SetSourceAsync(binding with { Mode = mode }) : Task.CompletedTask;
-    private Task SetPageLimitAsync(string? value) => Step.Source is { } binding && int.TryParse(value, out var pages)
-        && pages is >= 1 and <= FlowCollectionSource.MaximumPageCount ? SetSourceAsync(binding with { MaximumPages = pages }) : Task.CompletedTask;
+    private Task SetPageLimitAsync(string value) => Step.Source is { } binding
+        ? SetSourceAsync(binding with { MaximumPages = int.Parse(value, CultureInfo.InvariantCulture) })
+        : Task.CompletedTask;
     private Task SetSourceAsync(FlowCollectionSource binding) => ReadOnly ? Task.CompletedTask : Changed.InvokeAsync(Step with { Source = binding });
 }

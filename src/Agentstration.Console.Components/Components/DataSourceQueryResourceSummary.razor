@@ -15,17 +15,23 @@
             <AdditionalContent>@if (Resource.ScopeRef is { } owner) { <ExtensionManagedResourcePanel Governance="Resource.Governance" ScopeRef="owner" Namespace="Resource.Namespace" Kind="@Resource.Kind" Name="@Resource.Name" Uid="Resource.Uid" Embedded /> }</AdditionalContent>
         </ResourceIdentitySummary>
     }
-    <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" Collapsible InitiallyCollapsed="ConfigurationInitiallyCollapsed" TestId="data-source-query-configuration-summary">
-        <CollectionView TItem="ConfigurationEntry" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })" ShowViewSwitch="ShowConfigurationViewSwitch">
-            <Identity Context="entry"><strong class="configuration-key">@entry.Label</strong></Identity>
-            <Information Context="entry"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@entry.Value</span></CollectionValue></Information>
-        </CollectionView>
+    <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" Collapsible InitiallyCollapsed="ConfigurationInitiallyCollapsed" TestId="@ConfigurationTestId">
+        @if (Configuration is not null) { @Configuration }
+        else
+        {
+            <CollectionView TItem="ConfigurationEntry" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })" ShowViewSwitch="ShowConfigurationViewSwitch">
+                <Identity Context="entry"><strong class="configuration-key">@entry.Label</strong></Identity>
+                <Information Context="entry"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@entry.Value</span></CollectionValue></Information>
+            </CollectionView>
+        }
     </FormSection>
 </ResourceSummary>
 
 @code {
     [Parameter, EditorRequired] public DataSourceQueryResource Resource { get; set; } = null!;
     [Parameter] public RenderFragment? Identity { get; set; }
+    [Parameter] public RenderFragment? Configuration { get; set; }
+    [Parameter] public string ConfigurationTestId { get; set; } = "data-source-query-configuration-summary";
     [Parameter] public RenderFragment? QuickActions { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;

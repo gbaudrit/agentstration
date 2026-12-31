@@ -36,7 +36,9 @@ public sealed partial class FlowDetailsDesignerTests
         Assert.AreSame(state, form.SectionState);
         Assert.AreSame(declarations, form.Sections);
         Assert.HasCount(1, page.FindAll("[data-testid='flow-orchestration-identity'] [data-testid='labels-editor']"));
-        Assert.HasCount(0, page.FindAll("[data-testid='label-add']"));
+        Assert.HasCount(1, page.FindAll("[data-testid='label-add']"));
+        Assert.HasCount(1, page.FindAll("[data-testid='flow-annotation-add']"));
+        page.Find("[data-testid='label-value']").Input("reviewers");
         page.Find("[data-testid='flow-definition-display-name']").Input("Pending identity");
         state.Select("definition/configuration");
         page.Render();
@@ -44,6 +46,7 @@ public sealed partial class FlowDetailsDesignerTests
         state.Select("definition/identity");
         page.Render();
         Assert.AreEqual("Pending identity", page.Find("[data-testid='flow-definition-display-name']").GetAttribute("value"));
+        Assert.AreEqual("reviewers", page.Find("[data-testid='label-value']").GetAttribute("value"));
         Assert.AreEqual(string.Empty, page.Find("[data-testid='flow-definition-version']").GetAttribute("value"));
         Assert.AreSame(form.EditContext, page.FindComponent<ResourceDefinitionForm>().Instance.EditContext);
         Assert.IsTrue(page.Instance.HasUnsavedChanges);

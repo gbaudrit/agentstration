@@ -27,7 +27,7 @@ Pass `CollectionHref` and a localized destination `CollectionLabel` through eith
 
 `ResourceIdentitySummary` uses stacked full-width facts, wrapping long values with copy controls in reserved space. Use the same body font, size and weight for fact values (including technical names, namespaces, UUIDs and badge values); reserve the smaller muted typography for labels and copy feedback. Pass the saved `ResourceUid` to show a copyable UUID as the first fact in the list; omit unknown/empty UUIDs and do not repeat them in `AdditionalDetails`. The Console adapter forwards this value automatically; direct shared-template consumers supply it explicitly. Standard Overview sets `HeaderOwnsIdentity`: order UUID, technical name, namespace, complete description, then labels and additional facts, while the saved display name and scope are already in the header. Creation/review cards retain their full identity. `CopyFacts` enables copying all inspectable facts in the quick-view. `CopyableValue` reveals its reserved copy button on hover or keyboard focus on desktop, and keeps it visible on touch devices. Keep version counters in the header instead of repeating them as Overview metrics (Trigger and Flow pilots).
 
-Supply actual saved resource labels. A known empty dictionary renders the localized No labels state; unavailable labels render a dash in standard Overview. Verify legacy projections before mapping a metadata dictionary: Flow publishes its draft `Tags` as `FlowResponse.Metadata` (`FlowDraftService`), so this saved dictionary supplies Flow identity labels, including the functional reserved key `flow.contract`. Do not substitute unrelated execution/configuration metadata for resource labels.
+Supply actual saved resource labels. A known empty dictionary renders the localized No labels state. Unavailable labels render a dash in standard Overview. For Flows, use `FlowResponse.Metadata.Tags` from the saved owner. The [functional configuration](../concepts/flow-modes.md#resource-metadata-and-published-versions) contains `flow.contract` and stays outside the label list.
 
 The shared layout change applies automatically to its adopters. Screens supplying their own buttons still require a bounded adaptation to supply their collection destination and organize family actions. Trigger and Flow demonstrate this wiring; Agent retains its existing refresh command inside overflow because its draft/conflict workflow uses it. Do not rewrite navigation or permissions to infer these commands centrally. The collection shortcut is the final command, after the optional overflow menu. It stays available in loading, failed, missing and forbidden states whenever the family already knows its destination; no private snapshot or write permission is required to navigate to a collection.
 
@@ -90,7 +90,10 @@ shared Web template stays neutral and owns no graph client. The Console layout
 composes the generic graph slot with the common resource Preview host; family
 Preview/Summary components remain independent of graph types and keep their own
 clients and authorization. Add future preview dispatch in `ConsoleResourcePreview`,
-not in the graph or individual resource editor. See the
+not in the graph or individual resource editor. Knowledge shares the selected
+published version between its version details and Relations. A switch requested
+from Relations confirms discard of an active binding draft and preserves an
+independent definition draft. See the
 [resource relations contract](../reference/resource-relations.md) for authorized
 context, identity, coverage and deferred UX scenario details.
 
@@ -103,6 +106,22 @@ Declared section actions render in the content column below the section and befo
 Existing adopters using `Content` and `Sections` remain supported during migration. Do not combine that compatibility contract with standard region content. Agent demonstrates the standard contract; this increment does not migrate other resource families or creation flows.
 
 Bootstrap creation provenance appears in the same Identity content slot through `BootstrapResourceProvenance`. It reads `AppliedBy` from the saved resource and shows the profile, immutable version, and relative manifest location. Platform administrators can follow the link to the exact version, application and target. Pack origin remains visible alongside Bootstrap provenance. Use the same component in previews and legacy Identity layouts for resources that carry `AppliedBy`.
+
+### Storage, freshness and published Tools
+
+For a saved Data Source dataset or Data Projection, place `#definition/freshness` immediately after `#definition/storage`. Keep the same edit model across both children. Creation groups these controls in its existing wizard. Data Source controls apply to acquisitions and Data Projection controls apply to Snapshots.
+
+Store Overview shows the current adopted model. `#definition/model` follows Identity and Configuration and accepts old `#model` bookmarks. Keep schema inspection and authorized adoption outside the disabled identity form. Provisioned Stores add `#lifecycle` and `#producers` before Access. Opening either section leaves the Store unchanged. Only a completed inventory check can establish that a Store has no producers. Use the shared editing drawer to add or edit a single binding.
+
+ToolSet Overview lists the latest immutable publication above Identity and Configuration. Use its pinned members and the same presentation as the version history. Draft membership stays in Configuration.
+
+### Agent assignments and editing drawers
+
+Within `#definition/tools`, use local `ResourcePageTabs` for accessible Tools, published ToolSets and individual Tools. Keep selections on the Agent draft across tab changes. Combine the current Knowledge and private Store preview with direct references and pinned members, showing every source for a shared Tool. Category actions apply only to visible, assignable individual Tools. Inherited selections remain checked and locked until their last granting ToolSet is removed. Preserve any pre-existing direct selection. Categories never become grants. See [ADR-0150](../decisions/0150-toolsets-compose-governed-tools.md).
+
+Keep published operations with their Knowledge binding under `#definition/knowledge`. Show the Agent's private Stores separately under `#definition/memory`, even when a Store uses a Knowledge prefix. Read both previews from the current Agent draft and scope. Discard superseded responses. A change to a binding or memory is part of the Agent draft until the Agent is saved.
+
+Use `EditingDrawer` for local edits to a selected item. Supply a localized `Title`, optional `Subtitle`, scrollable `ChildContent` and persistent `Actions`. The caller owns a separate draft, handles `OnClose` as cancellation and validates before applying. Use explicit button types inside an existing form. Pass `Busy` during writes and guard the caller's handlers against reentry. Keep the opener mounted for focus restoration. The underlying `ModalFrame` handles keyboard navigation, Escape and backdrop dismissal. Continue to use `ResourcePreviewPanel` for collection previews.
 
 ## Extensions adoption
 
@@ -230,7 +249,7 @@ Whole-definition read-only state cascades to `ResourceDefinitionForm`, locks the
 
 The Agent pilot consumes the component merged in PR #1237. The template places one `ResourceNavigation` instance in its sticky right rail, separated from the content by the existing `--space-6` gutter and its shared `ResourceNavigationTrigger` in the header. The external trigger reuses the same drawer, localized label, expansion state and focus-return behavior; no second navigation engine or modal is created.
 
-Agent hierarchy: Overview; grouping-only Definition with Identity, Configuration, Model and execution, Tools, Knowledge, Contracts; Access when manageable; independent final YAML. Stable destinations are `#overview`, `#definition/identity`, `#definition/configuration`, `#definition/model-execution`, `#definition/tools`, `#definition/knowledge`, `#definition/contracts`, `#access`, `#yaml`. Identity contains common fields and labels in one panel. Configuration retains Handler and Instructions; Model and execution retains the profile pickers. Each visited subview remains mounted in the same form. Invalid submission selects the section owning the first invalid field, including incomplete label rows in Identity.
+The Agent screen starts with Overview. Definition groups Identity, Configuration, Model and execution, Tools, Knowledge, Memory and Contracts. Access appears when manageable and YAML comes last. Stable destinations are `#overview`, `#definition/identity`, `#definition/configuration`, `#definition/model-execution`, `#definition/tools`, `#definition/knowledge`, `#definition/memory`, `#definition/contracts`, `#access`, `#yaml`. Identity contains common fields and labels in one panel. Configuration retains Handler and Instructions. Model and execution retains the profile pickers. Each visited subview remains mounted in the same form. Invalid submission selects the section owning the first invalid field, including incomplete label rows in Identity.
 
 The adopted selection model is fragments only, never obsolete `view`/`tab` selectors. Preserve canonical resource paths and the `namespace`, `scopeRef`, `context` coordinates. Unknown/unauthorized destinations must use #1233's authorized fallback. Keep existing leave-resource/context guards.
 
@@ -301,6 +320,10 @@ For an existing snapshot, Refreshing and Failed with `HasContent=true` keep the 
 
 Evaluate whether the definition is dirty when the refresh response arrives. A pristine form may adopt the new snapshot. A draft keeps its model, `EditContext`, parser state, baseline and original ETag; refresh is never an implicit save. If the server version changed, Agent retains the newer snapshot separately and displays a localized warning. Save still uses the draft's original ETag; explicit Discard adopts the newer snapshot. A failed refresh leaves every draft and its leave guard available for Retry. This guarantee concerns the in-app Refresh action; a full browser reload does not persist drafts.
 
+Knowledge definition refresh and retry follow the same rule, including edits made while a read is pending. In `#definition/configuration`, select operations for each unit and show the resolved source Tool as read-only. Configure the exposed names and descriptions in `#definition/tool-offer` and publish the offer as a whole. Show the selected publication, local binding and published offer together in `#versions`.
+
+The shared Knowledge panel owns a separate draft for the selected local binding or its Tool offer. Report it through `HasAdditionalDraft` so leaving the resource uses the shared guard. Switching resource sections retains the editor. Closing the editor or selecting another version or binding requires explicit confirmation before dropping edits. Saving or discarding a definition does not commit or clear a binding. A managed definition stays read-only and can still have an independently authorized local binding. Managed bindings remain read-only.
+
 ## Verification and delivery
 
 ### Localized form validation
@@ -310,6 +333,8 @@ Agent creation and editing use `LocalizedDataAnnotationsValidator` for annotatio
 The validator owns its `ValidationMessageStore`, validates changed fields without showing untouched-field errors, and validates the model on submission. It preserves parsing/schema/label errors owned by other stores, custom explicit messages and `IValidatableObject` results, and detaches when the edit context changes or is disposed. Explicit/custom messages retain their existing localization responsibility. This component does not validate arbitrary nested object graphs or translate API/JSON-schema failures; those specialized paths remain separate migration work.
 
 Render each field's `ValidationMessage` in `FormField.Validation`, using an expression for the actual edit-model property. `FormField` owns uniform error styling, its polite live region and the input's descriptive link. Agent identity fields supply explicit model expressions. Its Model Profile picker is wrapped in `FormField` with its duplicate internal heading suppressed and the error linked to the selection group. Field labels and rules remain in their respective catalogs/model; avoid duplicate field errors in a page summary. Keep genuine form-level/business failures in the existing general feedback surface.
+
+Snapshot query authoring associates validation messages with policy fields and retains the input while the policy is incomplete. Check the same rules at the write boundary for creation, duplication, editing and publication. History retains the displayed rows and next cursor during temporary errors. A version change, an access failure or an invalid continuation clears the old page and cursor. Starting discovery again requests the first page. The query collection and detail actions use the latest published definition to determine eligibility for managed Tool exposure. Existing exposures can be withdrawn, and Snapshot offers keep their explicit publication action.
 
 Use focused component checks for template states/optional slots, retained form instances, localized rendering, authorized/read-only behavior and save/discard routing. Maintain existing browser regressions and smoke-test the executable at desktop/mobile widths, both appearances, long identities/values and keyboard/touch use. Check save actions against both navigation regions and safe areas.
 
@@ -324,6 +349,8 @@ The [#1257 adoption matrix](collection-previews-1257.md) records all 42 adopted 
 Wrap new family Summaries in `ResourceSummary` to share section spacing, bounded configuration columns and long-value wrapping across full details and the Preview panel. This presentation wrapper owns no data, commands or disclosure state.
 
 Configure Identity and Configuration disclosure independently. Preview starts both open, keeps children mounted when folded and hides the configuration selector without suppressing automatic mobile cards. The initial authentication/loading phase preserves an exact incoming fragment; enabled context replacement closes its old Preview. Embedded hosts mount outside lazy section content. The shared navigation bridge routes native Preview pushes through guarded Blazor navigation and observes accepted entries; never fill a Preview by scanning collection pages or copying a draft into URL state.
+
+Step inspectors in the Flow Designer keep invalid collection arguments, numeric limits and Agent constraint values as field drafts. Switching tabs or editing another field keeps those values and their localized messages. Autosave and commands that save the draft, including validation, YAML application and publication, wait until the applicable fields are valid. A reader with execution permission can still run the saved revision when it has no pending graph or YAML edits. A field draft never becomes a graph change before parsing and validation succeed.
 
 ## Changing Console context from a resource
 

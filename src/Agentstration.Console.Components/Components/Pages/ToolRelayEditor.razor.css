@@ -20,3 +20,10 @@ pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+.tool-retry-policies {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem;
+    margin-block: 1rem;
+}

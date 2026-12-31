@@ -29,6 +29,12 @@ export class GovernedKnowledgePage {
   public get versions(): Locator { return this.page.getByTestId(TestIds.governedKnowledge.toolSetVersions); }
   public get pinnedAssignment(): Locator { return this.page.getByTestId(TestIds.governedKnowledge.activeAssignments); }
 
+  private toolSetCard(name: string, version: string): Locator {
+    return this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
+      .locator(`article[data-toolset][data-version="${version}"]`)
+      .filter({ has: this.page.getByRole('link', { name, exact: true }) });
+  }
+
   public async publishExposure(consoleUrl: string, knowledge: string, scope: string, text: ExpectedText['governedKnowledge']): Promise<void> {
     const url = new URL(`/data-projections/${knowledge}`, consoleUrl);
     url.search = new URLSearchParams({ namespace: 'default', context: scope, scopeRef: scope }).toString();
@@ -121,12 +127,11 @@ export class GovernedKnowledgePage {
     await editor.fillIdentity({ name: agentName, displayName: agentName, description: 'Offline governed Knowledge reader' });
     await editor.configureBehavior({ instructions: 'Use only the granted Knowledge search tool.',
       modelProfile: `${scope}|default|${profileName}`, runtimeProfile: '/instance|default|maf-builtin' });
-    await editor.openTools();
-    const card = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
-      .locator('article[data-toolset]').filter({ has: this.page.getByRole('heading', { name: exposure.toolSet.name, exact: true }) });
+    await editor.openToolSets();
+    const card = this.toolSetCard(exposure.toolSet.name, exposure.toolSetVersion);
     await expect(card).toHaveCount(1);
+    await card.getByRole('switch').check();
     await expect(card).toContainText(text.pinnedHelp);
-    await card.getByRole('checkbox').check();
     for (const member of excluded) await card.getByRole('checkbox', { name: member, exact: false }).uncheck();
     await expect(card.getByRole('checkbox', { name: selected, exact: false })).toBeChecked();
     await editor.createAndDeploy(agentName);
@@ -149,21 +154,21 @@ export class GovernedKnowledgePage {
     await status(responseRevision, 200);
     const revision = await responseRevision.json() as { definition: { effectiveToolNames: string[] } };
     expect(revision.definition.effectiveToolNames).toEqual([selected]);
-    await editor.openTools();
-    await expect(this.page.getByTestId(TestIds.agentEditor.toolConfiguration).locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await editor.openToolSets();
+    await editor.showIndividualTools();
+    await this.expectInheritedTool(selected);
     return { toolSetName: exposure.toolSet.name, excluded, revisionUrl, revision, agentUrl: this.page.url(), selected, definitionName: search!.proposal.definitionName };
   }
 
   public async broadenDraft(evidence: AgentPinEvidence, text: ExpectedText['governedKnowledge']): Promise<void> {
     const editor = new AgentEditorPage(this.page);
-    await editor.openTools();
-    const card = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
-      .locator('article[data-toolset][data-version="1.0.0"]').filter({ has: this.page.getByRole('heading', { name: evidence.toolSetName, exact: true }) });
+    await editor.openToolSets();
+    const card = this.toolSetCard(evidence.toolSetName, '1.0.0');
     for (const member of evidence.excluded) await card.getByRole('checkbox', { name: member, exact: false }).check();
     await editor.saveDraft();
     await expect(this.page.getByRole('status').filter({ hasText: text.draftSaved })).toBeVisible();
     await this.page.reload();
-    await editor.openTools();
+    await editor.openToolSets();
     for (const member of evidence.excluded) await expect(card.getByRole('checkbox', { name: member, exact: false })).toBeChecked();
     const revision = await this.page.request.get(evidence.revisionUrl);
     await status(revision, 200);
@@ -219,11 +224,11 @@ export class GovernedKnowledgePage {
     await expect(this.pinnedAssignment).toContainText(evidence.selected);
     await expect(this.pinnedAssignment).not.toContainText(additionalTool);
     expect(await (await this.get(consoleUrl, new URL(evidence.revisionUrl).pathname, scope)).json()).toEqual(evidence.revision);
-    await editor.openTools();
-    const laterCard = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
-      .locator('article[data-version="2.0.0"]').filter({ has: this.page.getByRole('heading', { name: evidence.toolSetName, exact: true }) });
-    await expect(laterCard.getByRole('checkbox')).not.toBeChecked();
-    await expect(this.page.getByTestId(TestIds.agentEditor.toolConfiguration).locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await editor.openToolSets();
+    const laterCard = this.toolSetCard(evidence.toolSetName, '2.0.0');
+    await expect(laterCard.getByRole('switch')).not.toBeChecked();
+    await editor.showIndividualTools();
+    await this.expectInheritedTool(evidence.selected);
   }
 
   public async exerciseExposureFailures(consoleUrl: string, knowledge: string, scope: string,
@@ -237,7 +242,10 @@ export class GovernedKnowledgePage {
     await this.openTools(consoleUrl, unavailable, scope);
     const exposure = this.page.getByTestId(TestIds.governedKnowledge.exposure);
     await expect(exposure.getByRole('button', { name: text.publishExposure, exact: true })).toBeDisabled();
-    await expect(exposure.locator('.inline-warning').filter({ hasText: text.notReadyHelp })).toBeVisible();
+    const disabled = exposure.getByTestId('knowledge-proposal-issue').filter({ hasText: 'knowledge_projection_source_disabled' });
+    await expect(disabled).toBeVisible();
+    await expect(disabled).toContainText(text.projectionDisabled);
+    await expect(disabled.locator('code')).toHaveText('knowledge_projection_source_disabled');
     const rejected = await this.post(consoleUrl, `/api/projections/${unavailable}/tool-exposure`, scope, { version: '1.0.0' }, 422);
     expect((await rejected.json() as { type: string }).type).toContain('knowledge_source_not_ready');
 
@@ -315,6 +323,14 @@ export class GovernedKnowledgePage {
     await expect(this.publishedTools).toBeVisible();
     await selectResourceSection(this.page, 'versions');
   }
+  private async expectInheritedTool(name: string): Promise<void> {
+    const catalog = this.page.getByTestId(TestIds.agentEditor.toolConfiguration);
+    const granted = catalog.locator('.agent-tool-option').filter({ hasText: name }).getByRole('checkbox').first();
+    await expect(granted).toBeChecked();
+    await expect(granted).toBeDisabled();
+    await expect(catalog.locator('input[type="checkbox"]:checked:enabled')).toHaveCount(0);
+  }
+
   private async openTools(consoleUrl: string, knowledge: string, scope: string): Promise<void> {
     await this.page.goto(this.toolsUrl(consoleUrl, knowledge, scope));
     await selectResourceSection(this.page, 'tools');

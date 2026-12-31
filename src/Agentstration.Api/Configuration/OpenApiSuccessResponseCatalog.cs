@@ -81,6 +81,7 @@ internal static class OpenApiSuccessResponseCatalog
         if (path.EndsWith("/runs/{runId}", StringComparison.OrdinalIgnoreCase)) return Json<FlowRun>(200, "Get a Flow Run");
         if (path.EndsWith("/runs", StringComparison.OrdinalIgnoreCase))
             return method == "POST" ? Json<FlowRun>(202, "Start a Flow Run") : Json<FlowRunPageResponse>(200, "List Flow Runs");
+        if (path.EndsWith("/metadata", StringComparison.OrdinalIgnoreCase)) return Json<FlowResponse>(200, "Update Flow tags and annotations");
         if (path.EndsWith("/versions/{version}/draft", StringComparison.OrdinalIgnoreCase)) return Json<FlowDraftResponse>(200, "Create a draft from a published Flow version");
         if (path.EndsWith("/versions/{version}", StringComparison.OrdinalIgnoreCase)) return Json<FlowVersionResponse>(200, "Get a published Flow version");
         if (path.EndsWith("/versions", StringComparison.OrdinalIgnoreCase))

@@ -1,0 +1,172 @@
+.agent-assignment-panel { min-width: 0; }
+.agent-assignment-panel ::deep .form-section > .panel-header { flex-wrap: wrap; }
+.agent-assignment-panel ::deep .panel-heading-copy { flex-shrink: 0; }
+.agent-assignment-panel ::deep .panel-header .button-primary { max-width: 100%; }
+.assignment, .draft-fields, .names {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.assignment {
+    --connector: clamp(2.75rem, 4vw, 4.5rem);
+    --ready: color-mix(in srgb, var(--color-success) 72%, var(--text));
+    --line: color-mix(in srgb, var(--primary) 62%, var(--border));
+    --operation-height: 3.65rem;
+    container-type: inline-size;
+}
+.assignment + .assignment {
+    border-block-start: 1px solid var(--border);
+    padding-block-start: var(--space-5);
+    margin-block-start: var(--space-3);
+}
+.assignment-heading, .assignment-actions, .tool-total, .metadata, .selection, h3, .current, .result, summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+.assignment-heading, .tool-total, .metadata, h3, .selection { flex-wrap: wrap; }
+.assignment-heading, .names {
+    background: color-mix(in srgb, var(--primary-soft) 46%, var(--surface));
+    border: 1px solid var(--border);
+    border-inline-start: 3px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: var(--space-4);
+    gap: var(--space-3);
+}
+.assignment-heading > div { min-width: 0; }
+.assignment-heading > ::deep .ui-icon { width: 1.35rem; height: 1.35rem; }
+.assignment-copy { flex: 1 1 18rem; }
+.assignment-actions { margin-inline-start: auto; }
+.assignment-actions .icon-button:not(:disabled) { color: var(--color-danger); }
+h3 { margin: 0; font-size: var(--font-size-lg); }
+.target-name {
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    max-width: min(32rem, 100%);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.metadata, .excluded, .optional { color: var(--muted); }
+.metadata { margin-top: var(--space-1); font-size: var(--font-size-sm); }
+.metadata span + span { padding-inline-start: var(--space-3); border-inline-start: 1px solid var(--border); }
+.metadata code { color: var(--text); font-weight: 600; }
+.tag {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    background: var(--primary-soft);
+    color: color-mix(in srgb, var(--primary) 68%, var(--text));
+    padding: .13rem .55rem;
+    line-height: 1.4;
+    border-radius: 2rem;
+}
+.optional { background: var(--surface); color: var(--muted); }
+.tool-total { margin-block: var(--space-2) var(--space-1); gap: var(--space-3); }
+.tool-total strong { font-size: var(--font-size-lg); }
+.total { background: color-mix(in srgb, var(--color-success) 15%, var(--surface)); color: var(--ready); }
+.current { margin-inline-start: auto; color: var(--ready); font-size: var(--font-size-sm); font-weight: 600; gap: var(--space-1); }
+.operation {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--connector) minmax(0, 1.1fr);
+    align-items: stretch;
+}
+.captions { font-size: var(--font-size-md); }
+.captions strong:last-child { grid-column: 3; }
+.selection, .result {
+    min-width: 0;
+    min-height: var(--operation-height);
+    padding: var(--space-3) var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    gap: var(--space-3);
+}
+.selection ::deep label { margin-inline-start: auto; min-height: 2rem; }
+.connector {
+    display: grid;
+    place-items: center;
+    color: var(--primary);
+    position: relative;
+}
+.connector::before { content: ""; height: 1px; background: var(--line); position: absolute; width: 100%; }
+.connector ::deep .ui-icon {
+    position: relative;
+    border-radius: 50%;
+    padding: .18rem;
+    width: 1.45rem;
+    height: 1.45rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+}
+.tool-disclosure { min-width: 0; }
+@container (width > 42rem) {
+    .tool-disclosure {
+        display: grid;
+        grid-template-rows: subgrid;
+        grid-row: 1 / span 2;
+        grid-column: 3;
+    }
+}
+summary.result {
+    cursor: pointer;
+    text-align: start;
+    color: var(--text);
+    font: inherit;
+    overflow-wrap: anywhere;
+}
+.result code { font-family: inherit; font-size: var(--font-size-md); font-weight: 650; }
+.result ::deep .ui-icon:first-child, .current ::deep .ui-icon {
+    color: var(--ready);
+    flex-shrink: 0;
+    width: 1.15rem;
+    height: 1.15rem;
+}
+.result ::deep .ui-icon:last-child { margin-inline-start: auto; flex-shrink: 0; }
+summary.result:hover, .tool-disclosure[open] > summary { border-color: var(--primary); background: var(--primary-soft); }
+.inactive { --line: var(--border); }
+.inactive .connector { color: var(--muted); }
+.excluded { border-style: dashed; background: var(--surface-2); font-size: var(--font-size-md); }
+.tool-details {
+    /* Span the entire assignment below the two cards, even in a disabled form. */
+    box-sizing: border-box;
+    width: 100cqi;
+    margin-inline-start: calc(100% - 100cqi);
+    margin-block-start: var(--space-2);
+    padding: var(--space-4);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-md);
+}
+.tool-details p { max-width: 100ch; margin: 0 0 var(--space-3); line-height: 1.55; }
+summary { cursor: pointer; font-weight: 600; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.tool-details details[open] summary ::deep .ui-icon { transform: rotate(90deg); }
+.tool-details pre {
+    max-height: min(22rem, 45vh);
+    overflow: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin: var(--space-3) 0 0;
+    padding: var(--space-3);
+    white-space: pre;
+    font-size: var(--font-size-sm);
+}
+.names { margin-top: var(--space-2); }
+.names code { color: var(--primary); font-weight: 600; }
+@container (max-width: 42rem) {
+    .operation { grid-template-columns: minmax(0, 1fr); }
+    .captions { display: none; }
+    .connector { height: 1.75rem; }
+    .connector::before { height: 100%; width: 1px; }
+    .connector ::deep .ui-icon { width: 1.25rem; height: 1.25rem; }
+    .operation + .operation { margin-top: var(--space-2); }
+    .assignment-heading > ::deep .ui-icon { display: none; }
+    .metadata span + span { border: none; padding: 0; }
+    .metadata { gap: var(--space-1) var(--space-3); }
+    .tool-total strong { font-size: var(--font-size-md); }
+    summary.result { padding-inline: var(--space-2); gap: var(--space-2); }
+}

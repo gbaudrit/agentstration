@@ -46,6 +46,66 @@ public sealed partial class ModelDetailsTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ClearingSavedModalityAloneGuardsNavigationAndSurvivesRefresh(bool openSectionDirectly)
+    {
+        using var context = ModelContext(out _, out var providers);
+        context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
+        var definition = providers.Resource.Definition;
+        var overrides = new Dictionary<string, ModelSpecificationOverride>(definition.SpecificationOverrides, StringComparer.Ordinal);
+        overrides["gpt-5"] = overrides["gpt-5"] with { Input = new() { Remove = [ModelContentType.Image] } };
+        providers.Resource = providers.Resource with { Definition = definition with { SpecificationOverrides = overrides } };
+        var cut = RenderModel(context);
+        var adapter = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
+        if (openSectionDirectly) await ModelSectionAsync(context, cut, "overrides");
+        else await cut.Find("[data-testid=edit-model-override]").ClickAsync(new());
+        Assert.IsFalse(adapter.HasAdditionalDraft);
+
+        var operation = cut.FindAll(".model-override-columns .model-operation-field select")
+            .Single(select => select.GetAttribute("value") == nameof(ModelOverrideOperation.Remove));
+        var selector = $"select[id='{operation.Id}']";
+        await operation.ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+        Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), cut.Find(selector).GetAttribute("value"));
+        Assert.IsTrue(adapter.HasAdditionalDraft);
+
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        var current = navigation.Uri;
+        await cut.InvokeAsync(() => navigation.NavigateTo("/modelproviders"));
+        Assert.AreEqual(current, navigation.Uri);
+        await cut.Find("[role=alertdialog] .dialog-actions .button-secondary").ClickAsync(new());
+
+        providers.ReadEtag = "\"newer-provider\"";
+        await cut.InvokeAsync(() => adapter.OnRefresh.InvokeAsync());
+        Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), cut.Find(selector).GetAttribute("value"));
+        Assert.IsTrue(adapter.HasAdditionalDraft);
+        Assert.IsNull(providers.UpdatedRequest);
+        await cut.Find("#model-provider-override-form").SubmitAsync();
+        Assert.AreEqual("\"provider-etag\"", providers.UpdateEtag);
+        var saved = providers.UpdatedRequest!.Properties.SpecificationOverrides["gpt-5"];
+        Assert.IsNull(saved.Input);
+        Assert.AreEqual(8_000, saved.Limits.MaxOutputTokens);
+        Assert.IsFalse(adapter.HasAdditionalDraft);
+    }
+
+    [TestMethod]
+    public async Task ClearingAnInheritedModalityLeavesNavigationUnblocked()
+    {
+        using var context = ModelContext(out _, out var providers);
+        var cut = RenderModel(context);
+        await ModelSectionAsync(context, cut, "overrides");
+        var operation = cut.Find(".model-override-columns .model-operation-field select");
+        Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), operation.GetAttribute("value"));
+        await operation.ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+
+        Assert.IsFalse(cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance.HasAdditionalDraft);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        await cut.InvokeAsync(() => navigation.NavigateTo("/modelproviders"));
+        Assert.AreEqual(navigation.ToAbsoluteUri("/modelproviders").AbsoluteUri, navigation.Uri);
+        Assert.IsNull(providers.UpdatedRequest);
+    }
+
+    [TestMethod]
     public async Task OverrideRefreshRetainsInvalidNumberContextAndOriginalProviderEtag()
     {
         using var context = ModelContext(out _, out var providers);

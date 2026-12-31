@@ -1,0 +1,37 @@
+<FormField Label="@Label" Validation="@(InvalidText is null ? null : ErrorMessage)">
+    <ClearableText Value="@(InvalidText ?? Value)" ValueChanged="ChangeAsync" Multiline="Multiline" Disabled="ReadOnly"
+        inputmode="@(Numeric ? "numeric" : null)" aria-invalid="@(InvalidText is null ? null : "true")" data-testid="@TestId" />
+</FormField>
+
+@code {
+    [CascadingParameter] private FlowInspectorDrafts? InspectorDrafts { get; set; }
+    [Parameter, EditorRequired] public string Step { get; set; } = "";
+    [Parameter, EditorRequired] public string Field { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string InvalidMessage { get; set; } = "";
+    [Parameter, EditorRequired] public Func<string, bool> IsValid { get; set; } = null!;
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string? TestId { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Multiline { get; set; }
+    [Parameter] public bool Numeric { get; set; }
+
+    private readonly FlowInspectorDrafts local = new();
+    private FlowInspectorDrafts Drafts => InspectorDrafts ?? local;
+    private string? InvalidText => ReadOnly ? null : Drafts.Get(Step, Field);
+    private RenderFragment ErrorMessage => @<p class="validation-error" role="alert">@InvalidMessage</p>;
+
+    private Task ChangeAsync(string? value)
+    {
+        if (ReadOnly) return Task.CompletedTask;
+        var text = value ?? "";
+        if (!IsValid(text))
+        {
+            Drafts.Set(Step, Field, text);
+            return Task.CompletedTask;
+        }
+        Drafts.Set(Step, Field, null);
+        return ValueChanged.InvokeAsync(text);
+    }
+}

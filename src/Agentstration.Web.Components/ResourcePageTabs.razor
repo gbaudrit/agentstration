@@ -3,7 +3,10 @@
     {
         var position = index;
         var item = Items[index];
-        <button @key="item.Key" @ref="buttons[position]" id="@(IdPrefix + "-" + item.Key)" type="button" role="tab" aria-selected="@((Value == item.Key).ToString().ToLowerInvariant())" aria-controls="@PanelId" tabindex="@(Value == item.Key ? 0 : -1)" class="@(Value == item.Key ? "active" : null)" data-testid="@item.TestId" @onclick="() => ValueChanged.InvokeAsync(item.Key)" @onkeydown="args => KeyDown(args, position)">@item.Label</button>
+        <button @key="item.Key" @ref="buttons[position]" id="@(IdPrefix + "-" + item.Key)" type="button" role="tab" aria-selected="@((Value == item.Key).ToString().ToLowerInvariant())" aria-controls="@PanelId" tabindex="@(Value == item.Key ? 0 : -1)" class="@(Value == item.Key ? "active" : null)" data-testid="@item.TestId" @onclick="() => ValueChanged.InvokeAsync(item.Key)" @onkeydown="args => KeyDown(args, position)">
+            @if (ItemContent is null) { @item.Label }
+            else { @ItemContent(item) }
+        </button>
     }
 </div>
 
@@ -14,6 +17,7 @@
     [Parameter, EditorRequired] public string PanelId { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string IdPrefix { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public RenderFragment<ResourcePageTab>? ItemContent { get; set; }
     private ElementReference[] buttons = [];
     protected override void OnParametersSet() { if (buttons.Length != Items.Count) buttons = new ElementReference[Items.Count]; }
     private async Task KeyDown(KeyboardEventArgs args, int index)

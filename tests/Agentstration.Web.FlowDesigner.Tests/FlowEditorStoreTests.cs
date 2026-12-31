@@ -43,7 +43,9 @@ public sealed class FlowEditorStoreTests
         store.SetSource("first YAML", null);
         var snapshot = store.CaptureSave();
         store.SetSource("newer YAML", null);
-        store.MarkSaved(new(response.Value with { Revision = 1 }, "new-etag"), "canonical first YAML", snapshot);
+        var current = new ResourceMetadata { Name = response.Value.FlowId.Value, Annotations = new Dictionary<string, string> { ["note"] = "new metadata" } };
+        store.MarkSaved(new(response.Value with { Revision = 1 }, "new-etag") { Metadata = current }, "canonical first YAML", snapshot);
+        Assert.AreSame(current, store.State.Resource!.Metadata);
         Assert.AreEqual("newer YAML", store.State.SourceText);
         Assert.IsTrue(store.State.HasSourceChanges);
         Assert.IsTrue(store.State.IsDirty);
@@ -171,6 +173,53 @@ public sealed class FlowEditorStoreTests
                         || Math.Abs(first.Position.Y - second.Position.Y) >= FlowDiagramNode.RenderedHeight + 16,
                         $"Overlapping cards or ports: {first.Name}, {second.Name}");
         }
+    }
+
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public async Task AutoLayoutSeparatesProcessLanesWithoutEditingConnections(bool vertical, bool explicitResult)
+    {
+        var graph = FlowTopologyProjectorTests.ClassificationGraph(!vertical, explicitResult);
+        var original = new MoveStepCommand("input", new(25, 55)).Apply(graph);
+        var draft = SavingDraft();
+        var store = new FlowEditorStore();
+        store.Load(new FlowDraftResponse(draft.Value with { Definition = original }, draft.ETag), "source");
+        Assert.AreEqual(new FlowNodePosition(25, 55), store.State.Diagram.Nodes.Single(n => n.Name == "input").Position);
+
+        var command = new ApplyAutoLayoutCommand(vertical);
+        await store.DispatchAsync(command);
+        var arranged = store.State.Resource!.Definition;
+        var positions = arranged.Designer.NodePositions;
+        Assert.AreEqual(vertical ? "Vertical" : "Horizontal", arranged.Designer.PreferredLayout);
+        Assert.AreSame(original.Steps, arranged.Steps);
+        Assert.AreSame(original.Transitions, arranged.Transitions);
+        Assert.HasCount(graph.Steps.Count, positions);
+        double Axis(string key) => vertical ? positions[key].Y : positions[key].X;
+        double Depth(string key) => vertical ? positions[key].X : positions[key].Y;
+        Assert.IsTrue(Axis("input") < Axis("read-actualites") && Axis("read-actualites") < Axis("failed"));
+        Assert.IsTrue(Axis("failed") < Axis("read-alertes") && Axis("read-alertes") < Axis("completed"));
+        Assert.AreEqual(Depth("input"), Depth("completed"));
+        foreach (var item in new[] { "actualite", "alerte" })
+        {
+            Assert.AreEqual(Axis($"read-{item}s"), Axis($"classify-{item}"));
+            Assert.AreEqual(Axis($"read-{item}s"), Axis($"enrich-{item}"));
+            Assert.IsTrue(Depth("failed") < Depth($"classify-{item}") && Depth($"classify-{item}") < Depth($"enrich-{item}"));
+            var link = store.State.Diagram.Links.Single(l => l.Id == $"return-{item}");
+            Assert.AreEqual(FlowProcessGraph.ProcessResultInput, link.TargetInput);
+        }
+        var repeated = command.Apply(arranged).Designer.NodePositions;
+        foreach (var (name, position) in positions)
+        {
+            Assert.AreEqual(position, repeated[name]);
+            Assert.IsFalse(positions.Any(pair => pair.Key != name
+                && Math.Abs(position.X - pair.Value.X) < FlowDiagramNode.RenderedWidth
+                && Math.Abs(position.Y - pair.Value.Y) < FlowDiagramNode.RenderedHeight));
+        }
+        store.Undo();
+        Assert.AreEqual(original.Designer, store.State.Resource!.Definition.Designer);
+        store.Redo();
+        Assert.AreEqual(arranged.Designer, store.State.Resource!.Definition.Designer);
     }
 
     [TestMethod]

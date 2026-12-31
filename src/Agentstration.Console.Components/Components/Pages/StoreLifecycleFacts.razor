@@ -1,0 +1,23 @@
+@using Agentstration.Stores
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+
+<dl>
+    <div><dt>@Localizer["Store.Retirement.Status"]</dt>
+        <dd><StatusBadge Text="@Localizer[$"Store.Retirement.State.{Resource.Status.ProvisioningState}"]" Status="@StateTone" /></dd>
+    </div>
+    <div><dt>@Localizer["Store.Retirement.Ownership"]</dt>
+        <dd>@Localizer[$"Store.Retirement.Owner.{Resource.Provisioning?.Policy?.Visibility.ToString() ?? "Manual"}"]</dd>
+    </div>
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public StoreResource Resource { get; set; } = null!;
+
+    private UiStatus StateTone => Resource.Status.ProvisioningState switch
+    {
+        ProvisioningState.Succeeded => UiStatus.Success,
+        ProvisioningState.Failed => UiStatus.Danger,
+        ProvisioningState.Canceled => UiStatus.Neutral,
+        _ => UiStatus.Info
+    };
+}

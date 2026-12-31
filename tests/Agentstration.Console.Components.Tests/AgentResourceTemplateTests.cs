@@ -6,6 +6,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Tools;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.ModelProfiles;
 using Agentstration.Web.Components.Models;
@@ -36,6 +37,7 @@ public sealed class AgentResourceTemplateTests
         page.WaitForAssertion(() =>
         {
             Assert.IsNotNull(page.Find(".resource-header-toolbar [data-testid=agent-header-run]"));
+            Assert.AreEqual("agent", page.FindComponent<ResourceHeader>().Instance.IconName);
             Assert.IsNotNull(page.Find(".agent-resource-summary > .relationship-map-host [data-testid=resource-relationship-map]"));
             Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
         });
@@ -65,6 +67,55 @@ public sealed class AgentResourceTemplateTests
         Assert.AreEqual(requirement.ToolOfferDigest, handler.PreviewRequest?.Definition.Knowledge.Single().ToolOfferDigest);
         Assert.AreEqual(ResourceScopeRef.Instance, handler.PreviewRequest?.ScopeRef);
         Assert.IsNull(handler.LastRequest);
+    }
+
+    [TestMethod]
+    public async Task ToolSetCatalogUsesContextVisibilityAndKeepsExactPublications()
+    {
+        var tenant = ResourceScopeRef.Tenant(Guid.NewGuid());
+        var inherited = ToolSet(ResourceScopeRef.Instance);
+        var owned = ToolSet(tenant);
+        var unlisted = ToolSet(ResourceScopeRef.Instance);
+        using var handler = new AgentHandler
+        {
+            CatalogToolSets = [inherited, owned],
+            CatalogToolSetVersions = [Version(inherited), Version(owned), Version(unlisted)]
+        };
+        handler.Current = handler.Current with { ScopeRef = tenant };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http, tenant);
+        var page = context.Render<AgentEditor>(parameters => parameters.Add(component => component.Name, "welcome"));
+
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/tools"));
+
+        Assert.AreEqual(1, handler.ToolSetVersionReads);
+        CollectionAssert.AreEquivalent(new[] { inherited.Uid, owned.Uid },
+            page.FindComponent<AgentBoundTools>().Instance.Versions.Select(version => version.ToolSetUid).ToArray());
+
+        static ToolSetResource ToolSet(ResourceScopeRef scope) => new()
+        {
+            Uid = Guid.NewGuid(),
+            ScopeRef = scope,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSet,
+            Metadata = new() { Name = "documentation" },
+            Definition = new() { DisplayName = "Documentation" }
+        };
+
+        static ToolSetVersionResource Version(ToolSetResource toolSet) => new()
+        {
+            Uid = Guid.NewGuid(),
+            ScopeRef = toolSet.ScopeRef,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSetVersion,
+            Metadata = new() { Name = "documentation-v1" },
+            ToolSetUid = toolSet.Uid,
+            ToolSetName = toolSet.Name,
+            ToolSetGeneration = 1,
+            Version = "1.0.0",
+            DefinitionHash = "retained",
+            PublishedAt = DateTimeOffset.UnixEpoch
+        };
     }
 
     [TestMethod]
@@ -102,6 +153,51 @@ public sealed class AgentResourceTemplateTests
             cut.Find("[data-testid=agent-display-name]").Input("Pending changes");
             Assert.IsTrue(cut.Find(reconcile).HasAttribute("disabled"));
         }
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "The agent definition was saved, but generation 2 could not be activated")]
+    [DataRow("fr-FR", "La définition de l’agent a été enregistrée, mais la génération 2 n’a pas pu être activée")]
+    public async Task SlowSaveLocksTheDraftAndFailedActivationKeepsTheSavedDefinition(string locale, string warning)
+    {
+        using var culture = new TestCultureScope(locale);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new AgentHandler { AgentWriteGate = gate, PreparationState = "Failed" };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http);
+        var cut = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        var displayName = cut.Find("[data-testid=agent-display-name]");
+        displayName.Input("Changed");
+        Assert.IsNotNull(cut.Find("[data-testid=agent-save-draft]"));
+        displayName.Input("Saved agent");
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        displayName.Input("Updated agent");
+        cut.Find("button.button-primary[form=agent-resource-form]").Click();
+        var pending = cut.Find("#agent-resource-form").SubmitAsync();
+        try
+        {
+            cut.WaitForAssertion(() => Assert.AreEqual(1, handler.Writes));
+            Assert.IsTrue(cut.Find("[data-testid=agent-definition-fields]").HasAttribute("disabled"));
+            Assert.IsTrue(cut.Find("[data-testid=agent-save-draft]").HasAttribute("disabled"));
+            Assert.IsTrue(cut.Find("[data-testid=agent-discard]").HasAttribute("disabled"));
+            await cut.Find("#agent-resource-form").SubmitAsync();
+            Assert.AreEqual(1, handler.Writes);
+            Assert.AreEqual(0, handler.Preparations);
+        }
+        finally
+        {
+            gate.SetResult();
+            await pending;
+        }
+
+        Assert.AreEqual(1, handler.Writes);
+        Assert.AreEqual(1, handler.Preparations);
+        Assert.AreEqual("Updated agent", handler.Current.Definition.DisplayName);
+        Assert.AreEqual("Updated agent", cut.Find(".resource-header h1").TextContent);
+        Assert.Contains(warning, cut.Find(".agent-feedback [role=alert]").TextContent);
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
     }
 
     [TestMethod]
@@ -592,6 +688,8 @@ public sealed class AgentResourceTemplateTests
         Assert.IsNull(handler.LastRequest);
         cut.Find("[data-testid=agent-instructions]").Change("Saved instructions");
         await cut.InvokeAsync(() => wizard.GoToStepAsync("tools"));
+        Assert.IsNotNull(cut.Find("[data-testid=agent-bound-tools]"));
+        await cut.Find("[data-testid=agent-tools-individual-tab]").ClickAsync(new());
         Assert.IsNotNull(cut.Find("[data-testid=agent-tool-configuration]"));
         await cut.InvokeAsync(() => wizard.GoToStepAsync("review"));
         await cut.InvokeAsync(wizard.FinishAsync);
@@ -726,7 +824,7 @@ public sealed class AgentResourceTemplateTests
         if (graph) context.Services.AddSingleton<ISystemGraphStreamClient>(new SystemExplorerApiClient(http));
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
-        foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/contracts", "yaml", "access" })
+        foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/memory", "definition/contracts", "yaml", "access" })
         {
             var target = "http://localhost/agents/welcome#" + section;
             module.Setup<string>("navigate", invocation => Equals(invocation.Arguments[0], target)).SetResult(target);
@@ -760,6 +858,9 @@ public sealed class AgentResourceTemplateTests
     {
         public HttpStatusCode? AgentFailure { get; set; }
         public TaskCompletionSource? AgentReadGate { get; set; }
+        public TaskCompletionSource? AgentWriteGate { get; init; }
+        public int Writes { get; private set; }
+        public string PreparationState { get; init; } = "Ready";
         public string CurrentEtag { get; set; } = "\"initial\"";
         public bool EnforceEtag { get; init; }
         public long? ReadyGeneration { get; init; }
@@ -782,6 +883,9 @@ public sealed class AgentResourceTemplateTests
         public string? LastEtag { get; private set; }
         public AgentResourceRequest? LastRequest { get; private set; }
         public AgentResourceRequest? PreviewRequest { get; private set; }
+        public IReadOnlyList<ToolSetResource> CatalogToolSets { get; init; } = [];
+        public IReadOnlyList<ToolSetVersionResource> CatalogToolSetVersions { get; init; } = [];
+        public int ToolSetVersionReads { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -793,7 +897,7 @@ public sealed class AgentResourceTemplateTests
             if (path is "/api/runtime/agents/new-agent/prepare" or "/api/runtime/agents/welcome/prepare")
             {
                 Preparations++;
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse(Current.Name, Current.Generation, "deployment", "revision", "Ready")) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse(Current.Name, Current.Generation, "deployment", "revision", PreparationState)) };
             }
             if (path == "/api/agents/knowledge-preview")
             {
@@ -822,6 +926,8 @@ public sealed class AgentResourceTemplateTests
                 }
                 if (request.Method == HttpMethod.Put)
                 {
+                    Writes++;
+                    if (Writes == 1 && AgentWriteGate is not null) await AgentWriteGate.Task.WaitAsync(cancellationToken);
                     LastEtag = request.Headers.IfMatch.SingleOrDefault()?.ToString();
                     if (EnforceEtag && LastEtag != CurrentEtag) return new(HttpStatusCode.PreconditionFailed) { Content = JsonContent.Create(new { title = "Resource version conflict", status = 412 }) };
                     CreateOnly = request.Headers.IfNoneMatch.Any(value => value.Tag == "*");
@@ -832,7 +938,16 @@ public sealed class AgentResourceTemplateTests
                 response.Headers.ETag = new(request.Method == HttpMethod.Put ? "\"updated\"" : "\"initial\"");
                 return response;
             }
-            if (path is "/api/tools" or "/api/toolproviders" or "/api/toolcategories" or "/api/toolsets" or "/api/runtimeprofiles")
+            if (path == "/api/toolsets")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = CatalogToolSets }) };
+            if (path == "/api/toolsets/documentation/versions")
+            {
+                ToolSetVersionReads++;
+                if (request.RequestUri.Query.Contains("scopeRef=", StringComparison.Ordinal))
+                    return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "Inventory access denied", status = 403 }) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = CatalogToolSetVersions }) };
+            }
+            if (path is "/api/tools" or "/api/toolproviders" or "/api/toolcategories" or "/api/runtimeprofiles")
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = Array.Empty<object>() }) };
             return new(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { title = "Not deployed", status = 404 }) };
         }

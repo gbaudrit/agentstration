@@ -6,12 +6,11 @@ using Agentstration.Resources;
 
 namespace Agentstration.Web.Console;
 
-public sealed class OrchestrationEditorModel
+public sealed class OrchestrationEditorModel : FlowMetadataEditorModel
 {
     public string Name { get; set; } = "multi-agent-review";
     [Required, StringLength(200)] public string DisplayName { get; set; } = "multi-agent-review";
     public string Namespace { get; set; } = ResourceNamespace.DefaultValue;
-    public string Tags { get; set; } = string.Empty;
     [JsonIgnore] public string PublishVersion { get; set; } = string.Empty;
     public string? Description { get; set; } = "Coordinates multiple agents to produce a reviewed result.";
     public string Version { get; set; } = "0.1.0";
@@ -118,12 +117,12 @@ public sealed class OrchestrationEditorModel
             Name = flow.Name,
             DisplayName = flow.DisplayName ?? flow.Name,
             Namespace = flow.Namespace.Value,
-            Tags = string.Join(Environment.NewLine, flow.Metadata.OrderBy(value => value.Key, StringComparer.Ordinal).Select(value => $"{value.Key}={value.Value}")),
             Description = flow.Description,
             Version = flow.Version,
             Enabled = flow.Enabled,
             Strategy = definition.Strategy
         };
+        model.LoadMetadata(flow.Metadata, flow.MetadataETag);
         model.ParticipantIds.AddRange(definition.Participants.Select(participant => participant.Id));
         foreach (var participant in definition.Participants) model.ParticipantReferences[participant.Id] = participant;
         switch (definition.Pattern)

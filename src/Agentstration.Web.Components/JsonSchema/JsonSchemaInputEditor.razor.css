@@ -24,7 +24,8 @@
     box-sizing: border-box;
     width: 100%;
     min-height: 13rem;
-    padding: .75rem;
+    /* Keep the shared field's horizontal space for the clear button, even when empty. */
+    padding-block: .75rem;
     resize: vertical;
     border: 1px solid var(--border);
     border-radius: .5rem;

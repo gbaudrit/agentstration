@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 
@@ -20,7 +21,14 @@ public static class RuntimeExecutionMaterialVersions
     public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
 }
 
-public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
+public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? ModelCorrection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RetryPolicy? TechnicalRetry { get; init; }
+
+    public static bool IsTransientToolFailure(string? code) =>
+        code is "provider_unavailable" or "tool_unavailable" or "tool_definition_timed_out" or "deferred_tool_timed_out";
+}
 
 public sealed record RuntimeExecutionToolMaterial(
     string Id,
@@ -71,8 +79,10 @@ public sealed record RuntimeExecutionAgentMaterial(
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public DataContractDefinition? OutputContract { get; init; }
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<string, string>? RoutedStepInstructions { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool HasInformationBindings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<RuntimeContextPreparationMaterial> ContextPreparations { get; init; } = [];
 }
@@ -143,6 +153,11 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ContextParticipants { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
+    [JsonIgnore] public bool RequiresGraphEvidence { get; init; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> StepRequiredToolCalls { get; init; }
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }

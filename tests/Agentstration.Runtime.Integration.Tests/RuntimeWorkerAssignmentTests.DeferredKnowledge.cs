@@ -334,9 +334,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task DeferredResultSurvivesAConcurrentSiblingApproval(bool postgres)
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task DeferredResultOrRetrySurvivesAConcurrentSiblingApproval(bool postgres, bool retry)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
@@ -349,6 +351,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
         var first = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "first",
             Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
+        first = first with { ReplaySafe = retry, TechnicalRetry = new() { MaximumRetries = 1 } };
         var second = first with
         {
             Id = Guid.NewGuid(),
@@ -368,6 +371,22 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var decision = new RuntimeDeferredToolDecision(true, Guid.NewGuid(), now);
         Assert.IsTrue(await fixture.Assignments.TryResolveDeferredApprovalAsync(invocationSnapshot, second.Id, decision, default));
         Assert.AreNotEqual(invocationSnapshot.ETag, (await ReadAsync()).ETag);
+        if (retry)
+        {
+            var scheduled = claimed.ScheduleRetry(now);
+            Assert.IsNotNull(scheduled);
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, scheduled,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            var state = await ReadAsync();
+            Assert.AreEqual(decision, state.Value.DeferredBatch!.Calls[1].Approval?.Decision);
+            var secondAttempt = scheduled with { AttemptNumber = 2, ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(state, secondAttempt,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, scheduled,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            return;
+        }
+
         var completion = claimed with { ProtectedResult = "result-one", LeaseExpiresAt = null };
 
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, completion,

@@ -94,7 +94,7 @@ for (const variant of [
       await expect(page.locator('.required-fields-note')).toHaveCount(0);
       await page.evaluate(() => window.scrollTo(0, 0));
       if (!variant.touch) {
-        const panel = await page.getByTestId(TestIds.agentEditor.toolSetConfiguration).boundingBox();
+        const panel = await page.getByTestId(TestIds.agentEditor.toolsPanel).boundingBox();
         const navigation = await page.locator('.resource-details-navigation').boundingBox();
         expect(Math.abs(panel!.y - navigation!.y)).toBeLessThanOrEqual(2);
         await pages.agentEditor.openOverview();
@@ -104,7 +104,11 @@ for (const variant of [
         expect(floating!.y).toBeLessThanOrEqual(96);
         await pages.agentEditor.openTools();
       }
-      await expect(page.getByTestId(TestIds.agentEditor.toolConfiguration)).toBeVisible();
+      await expect(page.getByTestId(TestIds.agentEditor.accessibleTab)).toHaveAttribute('aria-selected', 'true');
+      await page.getByTestId(TestIds.agentEditor.setsTab).click();
+      await expect(page.getByTestId(TestIds.agentEditor.toolSetConfiguration)).toBeVisible();
+      await pages.agentEditor.showIndividualTools();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
   });
 }

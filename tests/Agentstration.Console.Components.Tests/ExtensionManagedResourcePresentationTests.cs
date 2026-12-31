@@ -78,6 +78,8 @@ public sealed class ExtensionManagedResourcePresentationTests
             Assert.HasCount(1, rendered.FindAll("[data-testid=extension-managed-resource]"));
             Assert.IsFalse(rendered.Find("[data-testid=extension-managed-resource]").ClassList.Contains("panel"));
             Assert.HasCount(0, rendered.FindAll(".resource-header button.button-danger"));
+            Assert.IsNotEmpty(rendered.Find("[data-testid=toolset-current-tools] .muted").TextContent);
+            Assert.IsEmpty(rendered.FindAll("[data-testid=toolset-current-tools] .resource-collection"));
         });
     }
 
@@ -90,6 +92,7 @@ public sealed class ExtensionManagedResourcePresentationTests
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
         var client = new ToolSetsClientStub();
+        client.Versions = [Publication("old-tool", "1.0.0", 1), Publication("current-tool", "1.0.1", 2)];
         client.Resource = client.Resource with { Definition = client.Resource.Definition with { Category = new("same-category", ResourceScopeRef.Instance, new("team-a")), Members = [new() { Tool = new("same-tool", ResourceScopeRef.Instance, new("team-b")), Capability = "search", Route = "search.documents" }] } };
         context.Services.AddSingleton<IToolSetsClient>(client);
         context.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -97,6 +100,13 @@ public sealed class ExtensionManagedResourcePresentationTests
         foreach (var section in new[] { "overview", "versions" }) module.Setup<string>("navigate", call => call.Arguments[0] is string url && url.EndsWith("#" + section, StringComparison.Ordinal)).SetResult("http://localhost/#" + section);
         var cut = context.Render<ToolSetDetails>(p => p.Add(c => c.Name, ToolSetName));
         Assert.Contains("Crawl4AI Web acquisition", cut.Find(".resource-identity-summary").TextContent);
+        var panel = cut.Find("[data-testid=toolset-current-tools]");
+        Assert.AreEqual("1.0.1", cut.Find("[data-testid=toolset-current-tools] .collection-toolbar h2 .collection-version-compact code").TextContent);
+        var title = cut.Find("[data-testid=toolset-current-tools] a.resource-name-link");
+        Assert.AreEqual("current-tool", title.TextContent);
+        Assert.Contains("/tools/current-tool", title.GetAttribute("href")!);
+        Assert.DoesNotContain("old-tool", panel.TextContent);
+        Assert.DoesNotContain("same-tool", panel.TextContent);
         Assert.Contains("team-a/same-category", cut.Find(".resource-configuration-summary").TextContent);
         Assert.Contains("team-b/same-tool", cut.Find(".resource-configuration-summary").TextContent);
         Assert.Contains("search.documents", cut.Find(".resource-configuration-summary").TextContent);
@@ -104,6 +114,7 @@ public sealed class ExtensionManagedResourcePresentationTests
         Assert.IsTrue(cut.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("versions"));
         Assert.AreEqual("versions", cut.FindComponent<ResourceNavigation>().Instance.CurrentPath);
+        Assert.HasCount(2, cut.FindAll("[data-testid=toolset-version]"));
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("overview"));
         Assert.AreEqual(1, client.Reads);
         Assert.IsEmpty(cut.FindAll(".resource-header button.button-danger"));
@@ -419,9 +430,31 @@ public sealed class ExtensionManagedResourcePresentationTests
         }
     };
 
+    private static ToolSetVersionResource Publication(string name, string version, int day) => new()
+    {
+        ApiVersion = ResourceApiVersions.CoreV1,
+        Kind = ToolResourceKinds.ToolSetVersion,
+        Uid = Guid.NewGuid(),
+        Metadata = new ResourceMetadata { Name = name },
+        ScopeRef = Scope,
+        ToolSetUid = ToolSetUid,
+        ToolSetName = ToolSetName,
+        ToolSetGeneration = 1,
+        Version = version,
+        PublishedAt = DateTimeOffset.UnixEpoch.AddDays(day),
+        DefinitionHash = name,
+        Members = [new()
+        {
+            ToolName = name, ToolScopeRef = Scope, ToolUid = Guid.NewGuid(), ToolNamespace = Namespace, ToolGeneration = 1,
+            ProviderName = "provider", ProviderUid = Guid.NewGuid(), ProviderScopeRef = Scope, ProviderNamespace = Namespace, ProviderGeneration = 1,
+            ExternalToolId = name, Route = "query", Capability = "get", InputSchema = System.Text.Json.JsonSerializer.SerializeToElement(new { })
+        }]
+    };
+
     private sealed class ToolSetsClientStub : IToolSetsClient
     {
         public ToolSetResource Resource { get; set; } = ToolSet();
+        public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
         public int Reads { get; private set; }
         public string ReadEtag { get; set; } = "\"etag-1\"";
         public Exception? ReadError { get; set; }
@@ -449,7 +482,7 @@ public sealed class ExtensionManagedResourcePresentationTests
         }
 
         public Task<IReadOnlyList<ToolSetVersionResource>> GetVersionsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<ToolSetVersionResource>>([]);
+            Task.FromResult(Versions);
 
         public Task<ToolSetVersionResource> GetVersionAsync(ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

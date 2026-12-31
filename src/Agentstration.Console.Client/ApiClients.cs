@@ -178,6 +178,8 @@ public interface IEntryAdministrationApiClient
 
 public interface IFlowApiClient
 {
+    Task<FlowResponse> UpdateFlowMetadataAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef scopeRef,
+        FlowMetadataPatch patch, string metadataETag, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent, ResourceNamespace ns, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
 

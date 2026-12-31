@@ -21,6 +21,6 @@ for (const locale of ['en-US', 'fr-FR'] as const) for (const mobile of [false, t
     await new NativeFormsPage(page).inspectRejectedLogin(product.consoleUrl, locale);
   });
 }
-test('native login remains operable without JavaScript @smoke', async ({ page, product }) => {
+test('native login and token revocation remain operable without JavaScript @smoke', async ({ page, product }) => {
   await new NativeFormsPage(page).assertNoScriptFallback(product.consoleUrl);
 });

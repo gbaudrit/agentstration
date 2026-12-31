@@ -76,6 +76,42 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    public async Task NotificationFocusFollowsOpeningAndDismissalButNotRefreshOrNavigation()
+    {
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var source = new DelayedNotificationSource();
+        context.Services.AddSingleton<IConsoleNotificationSource>(source);
+        var rendered = RenderAgentsRoute(context);
+        const string trigger = "[data-testid='console-notifications-trigger']";
+        const string close = "[data-testid='console-notifications-close']";
+
+        var opening = rendered.Find(trigger).ClickAsync(new());
+        rendered.WaitForAssertion(() => context.JSInterop.VerifyFocusAsyncInvoke(1));
+        Assert.HasCount(1, rendered.FindAll(close));
+        Assert.IsEmpty(rendered.FindAll(".notification-filter"));
+        source.Load.SetResult(new ConsoleNotificationInbox(
+            [new NotificationItem(Guid.NewGuid(), "Backup", "Ready", DateTimeOffset.UnixEpoch, UiStatus.Info)
+                { Category = "storage", ActionUrl = "/agents" }], 1)
+        { Categories = ["storage"] });
+        await opening;
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".notification-filter")));
+        context.JSInterop.VerifyFocusAsyncInvoke(1);
+
+        rendered.Find(close).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(2);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(3);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(4);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
+        rendered.Find(".notice-controls a").Click();
+        Assert.IsEmpty(rendered.FindAll(close));
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Category", "Storage", "Sent by Daily backup", "Started by Alice", "View run")]
     [DataRow("fr-FR", "Catégorie", "Stockage", "Émis par Daily backup", "Lancé par Alice", "Voir l’exécution")]
     public void CategorizedNotificationsHaveACompactSummaryAndOrderedDetails(
@@ -84,6 +120,8 @@ public sealed class MainLayoutPlatformStatusTests
         using var culture = new CultureScope(locale);
         using var context = CreateContext(out _);
         context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var reader = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-ui.js");
+        int ReaderUpdates() => reader.Invocations.Count(call => call.Identifier == "updateNotificationReader");
         var source = new CategorizedNotificationSource();
         context.Services.AddSingleton<IConsoleNotificationSource>(source);
         var rendered = RenderAgentsRoute(context);
@@ -121,6 +159,12 @@ public sealed class MainLayoutPlatformStatusTests
         rendered.WaitForAssertion(() =>
         {
             Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+            var groups = rendered.FindAll(".reader-footer[data-modal-flex-footer] > .reader-actions");
+            Assert.HasCount(2, groups);
+            Assert.IsTrue(groups[0].ClassList.Contains("reader-navigation"));
+            Assert.HasCount(2, groups[0].QuerySelectorAll("button"));
+            CollectionAssert.AreEqual(new[] { "/flow-runs/daily-backup", "/flows/backup?context=%2Finstance#overview" },
+                groups[1].QuerySelectorAll("a").Select(link => link.GetAttribute("href")).ToArray());
             Assert.IsTrue(rendered.FindAll(".reader-actions button")[1].GetAttribute("aria-disabled") == "true");
         });
         rendered.Find(".reader-close").Click();
@@ -141,17 +185,27 @@ public sealed class MainLayoutPlatformStatusTests
         StringAssert.Contains(clipboard, "/flows/backup?context=%2Finstance#overview");
         StringAssert.Contains(clipboard, "/flow-runs/daily-backup");
 
+        Assert.HasCount(2, rendered.FindAll(".reader-actions a"));
+        Assert.AreEqual(2, ReaderUpdates());
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         rendered.WaitForAssertion(() =>
         {
+            Assert.IsEmpty(rendered.FindAll(".reader-actions a"));
+            var content = rendered.Find(".reader-content");
+            Assert.AreEqual("0", content.GetAttribute("tabindex"));
+            Assert.AreEqual(rendered.Find(".reader-content h2").Id, content.GetAttribute("aria-labelledby"));
+            Assert.AreEqual(3, ReaderUpdates());
             Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
             Assert.IsEmpty(rendered.FindAll(".reader-content .notice-initiator"));
             Assert.IsFalse(rendered.FindComponent<CopyableValue>().Instance.Value!.Contains(initiator, StringComparison.Ordinal));
             Assert.IsEmpty(rendered.FindAll(".console-notice-unread"));
             Assert.AreEqual(2, source.ReadCalls);
+            Assert.HasCount(1, rendered.FindAll(".reader-footer[data-modal-flex-footer] > .reader-actions"));
+            Assert.HasCount(2, rendered.FindAll(".reader-navigation button"));
         });
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
+        Assert.AreEqual(3, ReaderUpdates());
         rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowLeft" });
         Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
         rendered.FindAll(".reader-actions a").Single(link => link.TextContent.Trim() == execution).Click();
@@ -306,6 +360,15 @@ public sealed class MainLayoutPlatformStatusTests
                 Categories = ["storage"]
             });
 
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class DelayedNotificationSource : IConsoleNotificationSource
+    {
+        public TaskCompletionSource<ConsoleNotificationInbox> Load { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
+            Load.Task.WaitAsync(cancellationToken);
+        public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 

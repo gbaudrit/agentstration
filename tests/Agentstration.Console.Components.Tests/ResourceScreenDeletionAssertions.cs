@@ -19,7 +19,7 @@ internal static class ResourceScreenDeletionAssertions
         bool? guardAtDeparture = null, snapshotClearedAtDeparture = null;
         using var observer = navigation.RegisterLocationChangingHandler(change =>
         {
-            if (new Uri(change.TargetLocation).AbsolutePath != new Uri(navigation.Uri).AbsolutePath)
+            if (navigation.ToAbsoluteUri(change.TargetLocation).AbsolutePath != navigation.ToAbsoluteUri(navigation.Uri).AbsolutePath)
             {
                 var adapter = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
                 statusAtDeparture = adapter.LoadState!.Status;

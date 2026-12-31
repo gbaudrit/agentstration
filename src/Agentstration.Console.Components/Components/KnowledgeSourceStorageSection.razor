@@ -48,18 +48,6 @@
             EditingChanged="EditingChanged" OwnerScope="OwnerScope" OwnerNamespace="OwnerNamespace" OwnerName="@Model.Name"
             Storages="StructuredStorages" ReadOnly="ReadOnly" />
     }
-    <SourceLifecycleEditor Title="@T("LifecycleTitle")"
-                           @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyChangedAsync"
-                           @bind-TimeToLiveText="Model.ProjectionTtl" @bind-TimeToLiveText:after="NotifyChangedAsync"
-                           @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyChangedAsync"
-                           @bind-HistoryRetentionText="Model.HistoryRetention" @bind-HistoryRetentionText:after="NotifyChangedAsync" />
-    @if (Model.LifecycleEnabled)
-    {
-        <label class="resource-enabled-toggle">
-            <FormCheckbox role="switch" @bind-Value="Model.AllowExpiredFallback" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-expired-fallback" />
-            <span>@T("AllowExpiredFallback")</span>
-        </label>
-    }
 </div>
 
 @code {

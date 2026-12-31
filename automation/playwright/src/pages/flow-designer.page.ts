@@ -100,7 +100,7 @@ export class FlowDesignerPage {
       data: {
         displayName: draft.displayName,
         description: draft.description,
-        tags: draft.tags,
+        configuration: draft.configuration,
         definition: draft.definition,
       },
     });
@@ -406,7 +406,7 @@ export class FlowDesignerPage {
       data: {
         displayName: draft.value.displayName,
         description: draft.value.description,
-        tags: draft.value.tags,
+        configuration: draft.value.configuration,
         definition: draft.value.definition,
       },
     });
@@ -668,7 +668,7 @@ export class FlowDesignerPage {
       data: {
         displayName: draftResponse.value.displayName,
         description: draftResponse.value.description,
-        tags: draftResponse.value.tags,
+        configuration: draftResponse.value.configuration,
         definition,
       },
     });

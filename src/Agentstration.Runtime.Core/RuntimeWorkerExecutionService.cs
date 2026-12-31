@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Runtime.Abstractions;
 
@@ -13,7 +15,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
     TimeProvider? clock = null,
     RuntimeDeferredToolOptions? deferredOptions = null,
-    IRuntimeExecutionStateStore? executionStates = null)
+    IRuntimeExecutionStateStore? executionStates = null,
+    ToolRetryDefaults? toolRetries = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -121,7 +124,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         IReadOnlyList<RuntimeAssignmentExecutionEvent> events,
         CancellationToken cancellationToken)
     {
-        if (events.Any(value => value.Kind == "StepCompleted"))
+        if (events.Any(value => value.Kind is "StepCompleted" or "TurnCompleted" or "RunCompleted"))
         {
             var owner = await assignments.AuthorizeAsync(proof, cancellationToken);
             if (RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
@@ -138,6 +141,16 @@ public sealed partial class RuntimeWorkerExecutionService(
                         throw new RuntimeGovernedOperationException(review.ErrorCode ?? "agent_constraint_review_required",
                             "The Agent step cannot complete until its constraints have been accepted.");
                 }
+            var pending = new List<RuntimeAssignmentExecutionEvent>();
+            foreach (var completion in events)
+            {
+                if (completion.Kind == "RunCompleted" && owner.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
+                    && !IsFailedRun(owner.Assignment, completion))
+                    await ValidateFlowPathAsync(owner.Assignment, completion.RunId, pending, completion, null, cancellationToken);
+                else
+                    await ValidateRequiredToolCallsAsync(owner.Assignment, completion, cancellationToken);
+                if (completion.Kind == "StepCompleted") pending.Add(completion);
+            }
         }
         return await assignments.AppendEventsAsync(proof, events, cancellationToken);
     }
@@ -153,6 +166,192 @@ public sealed partial class RuntimeWorkerExecutionService(
         return await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId,
             reviewId, candidate, session, lease.Token)
             ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
+    }
+
+    public async Task<RequiredToolCorrection?> ReviewRequiredToolsAsync(RuntimeAssignmentOwnershipProof proof, string participantId,
+        Guid turnId, Guid turnAttemptId, Guid reviewId, CancellationToken cancellationToken)
+    {
+        const string stateType = "awp-required-tool-corrections";
+        var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(
+            proof, participantId, turnId, cancellationToken);
+        var assignment = authorization.Assignment;
+        var turn = assignment.Turns.SingleOrDefault(value => value.Id == turnId
+            && value.AttemptId == turnAttemptId && value.RunId == material.RunId && value.ParticipantId == participantId)
+            ?? throw InvalidParticipant();
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        var step = StepName(assignment, turn.StepExecutionId);
+        var key = $"{assignment.Id.Value:N}/{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step ?? string.Empty)))}";
+        // One append-only sequence per logical step survives suspension. The same row
+        // identifies the request and consumes one slot of the affected Tool's budget.
+        while (true)
+        {
+            var states = executionStates is null ? [] : await executionStates.ListExactAsync(
+                material.ScopeRef, material.RunId, stateType, key, lease.Token);
+            var receipts = states.Select(state => state.Payload.Deserialize<RequiredToolCorrectionReceipt>()
+                ?? throw new InvalidOperationException("The Tool correction receipt is invalid.")).ToArray();
+            var replay = receipts.SingleOrDefault(value => value.ReviewId == reviewId && value.TurnAttemptId == turnAttemptId);
+            if (replay is not null) return replay.Correction;
+
+            try
+            {
+                await ValidateRequiredToolEvidenceAsync(assignment, material, agent, turn.StepExecutionId, lease.Token);
+                return null;
+            }
+            catch (RuntimeGovernedOperationException error) when (executionStates is not null
+                && error.RequiredToolId is not null && error.Code is ("required_tool_not_called" or "required_tool_call_failed"))
+            {
+                var tool = agent.Tools.FirstOrDefault(value => (value.CanonicalToolId ?? value.Id) == error.RequiredToolId);
+                var used = receipts.Where(value => value.ToolId == error.RequiredToolId).ToArray();
+                var policy = used.FirstOrDefault()?.Policy ?? tool?.Execution?.ModelCorrection ?? toolRetries?.ModelCorrection;
+                if (policy is null || used.Length >= policy.MaximumRetries) throw;
+
+                var now = (clock ?? TimeProvider.System).GetUtcNow();
+                var delay = policy.DelayForRetry(used.Length + 1);
+                var deadline = assignment.GetRunDeadline(now) ?? DateTimeOffset.MaxValue;
+                if (delay >= deadline - now) throw;
+                var prompt = $"The previous answer could not be accepted ({error.Code}). {error.Message} "
+                    + "Use the available Tool to complete the required call successfully, then give your final answer.";
+                var correction = new RequiredToolCorrection(prompt, now + delay);
+                var receipt = new RequiredToolCorrectionReceipt(reviewId, turnAttemptId, error.RequiredToolId, correction, policy);
+                if (await executionStates.TryCreateAsync(new(material.ScopeRef, material.RunId, stateType,
+                    $"{key}/{receipts.Length + 1}", JsonSerializer.SerializeToElement(receipt), now, key), lease.Token))
+                    return correction;
+                // A concurrent request won this slot. Re-read its identity before reconsidering the evidence.
+            }
+        }
+    }
+
+    private sealed record RequiredToolCorrectionReceipt(Guid ReviewId, Guid TurnAttemptId, string ToolId,
+        RequiredToolCorrection Correction, RetryPolicy Policy);
+
+    public Task<RuntimeAssignmentTerminalResult> CompleteAsync(RuntimeAssignmentOwnershipProof proof,
+        RuntimeAssignmentTerminalCommand command, CancellationToken cancellationToken) =>
+        assignments.CompleteAsync(proof, command, ValidateSuccessfulCompletionAsync, cancellationToken);
+
+    private async Task ValidateSuccessfulCompletionAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
+            await ValidateRequiredToolEvidenceAsync(assignment, direct, direct.Agent, null, cancellationToken);
+            return;
+        }
+
+        foreach (var runId in assignment.ChildFlowRunIds.Prepend(assignment.TargetRunId)
+            .Concat(assignment.StepExecutions.Select(step => step.FlowRunId)).Distinct(StringComparer.Ordinal))
+        {
+            var terminal = assignment.ExecutionEvents.LastOrDefault(value => value.RunId == runId && value.Kind == "RunCompleted");
+            if (terminal is not null && IsFailedRun(assignment, terminal)) continue;
+            // A durable input request releases this assignment before the workflow has a final result.
+            if (terminal is null && runId == assignment.TargetRunId
+                && assignment.ExecutionEvents.LastOrDefault(value => value.RunId == runId) is
+                { Kind: "WaitingForInput", Payload: { ValueKind: JsonValueKind.Object } request }
+                && request.TryGetProperty("stateId", out var state) && state.ValueKind == JsonValueKind.String
+                && state.GetString() is { Length: > 0 } stateId
+                && assignment.Checkpoints.Any(checkpoint => checkpoint.CheckpointId == stateId
+                    && checkpoint.CompatibilityKey == assignment.ExecutionMaterialDigest)
+                && await operations.IsWaitingForInputAsync(assignment.ExecutionScopeRef, runId, stateId, cancellationToken))
+                continue;
+            await ValidateFlowPathAsync(assignment, runId, [], terminal, null, cancellationToken);
+        }
+    }
+
+    private static bool IsFailedRun(RuntimeWorkerAssignment assignment, RuntimeAssignmentExecutionEvent completion) =>
+        completion.Payload is { ValueKind: JsonValueKind.Object } payload
+        && payload.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
+        && (completion.RunId == assignment.TargetRunId
+            ? string.Equals(status.GetString(), "failed", StringComparison.OrdinalIgnoreCase)
+            : RuntimeAssignmentExecutionEvent.ChildFailure(status.GetString()) is not null);
+
+    private async Task ValidateFlowPathAsync(RuntimeWorkerAssignment assignment, string runId,
+        IReadOnlyList<RuntimeAssignmentExecutionEvent> pending, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken)
+    {
+        var flow = await materials.ResolveFlowRunAsync(assignment, runId, cancellationToken);
+        if (admission is null && !flow.RequiresGraphEvidence && flow.StepRequiredToolCalls.Count == 0
+            && !flow.Agents.Any(agent => agent.ToolCallPolicies?.Values.Contains(true) == true))
+            return;
+
+        var steps = assignment.StepExecutions.Where(step => step.FlowRunId == runId).ToDictionary(step => step.Id);
+        var completed = new Dictionary<string, RuntimeAssignmentExecutionEvent>(StringComparer.Ordinal);
+        foreach (var value in assignment.ExecutionEvents.Concat(pending))
+            if (value.RunId == runId && value.Kind == "StepCompleted" && value.StepExecutionId is { } id
+                && steps.TryGetValue(id, out var step))
+                completed[step.StepDefinitionId] = value;
+
+        foreach (var occurrence in steps.Values.Where(step => step.StepType == "agent").GroupBy(step => step.StepDefinitionId))
+            await ValidateFlowAgentToolsAsync(assignment, flow, occurrence.Last(), cancellationToken);
+        await operations.ValidateFlowCompletionPathAsync(assignment, flow, completed, terminal, admission, cancellationToken);
+    }
+
+    private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
+        RuntimeAssignmentExecutionEvent completion, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            if (completion.Kind != "TurnCompleted" || completion.RunId != assignment.TargetRunId
+                || !assignment.Turns.Any(turn => turn.Id == completion.TurnId && turn.AttemptId == completion.TurnAttemptId))
+                return;
+            var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
+            await ValidateRequiredToolEvidenceAsync(assignment, direct, direct.Agent, null, cancellationToken);
+            return;
+        }
+
+        if (completion.Kind != "StepCompleted" || completion.StepExecutionId is not { } stepId) return;
+        var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId && value.FlowRunId == completion.RunId);
+        if (step?.StepType != "agent") return;
+        var flow = await materials.ResolveFlowRunAsync(assignment, step.FlowRunId, cancellationToken);
+        await ValidateFlowAgentToolsAsync(assignment, flow, step, cancellationToken);
+    }
+
+    private async Task ValidateFlowAgentToolsAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
+        RuntimeAssignmentStepExecution step, CancellationToken cancellationToken)
+    {
+        var participantId = assignment.Turns.LastOrDefault(turn => turn.StepExecutionId == step.Id && turn.RunId == step.FlowRunId)?.ParticipantId
+            ?? flow.ContextParticipants.GetValueOrDefault(step.StepDefinitionId)?.SingleOrDefault()
+            ?? step.StepDefinitionId;
+        var agent = flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId);
+        if (agent is null)
+        {
+            if (flow.StepRequiredToolCalls.ContainsKey(step.StepDefinitionId)
+                || flow.Agents.Any(value => value.ToolCallPolicies?.Values.Contains(true) == true))
+                throw InvalidParticipant();
+            return;
+        }
+        await ValidateRequiredToolEvidenceAsync(assignment, flow, agent, step.Id, cancellationToken);
+    }
+
+    private async Task ValidateRequiredToolEvidenceAsync(RuntimeWorkerAssignment assignment, RuntimeExecutionMaterial material,
+        RuntimeExecutionAgentMaterial agent, Guid? stepId, CancellationToken cancellationToken)
+    {
+        var stepName = StepName(assignment, stepId);
+        var required = RequiredToolCalls(material, agent, stepName);
+        if (required.Length == 0) return;
+        var attempts = assignment.Turns.Where(turn => turn.RunId == material.RunId
+            && turn.StepExecutionId == stepId && turn.ParticipantId == agent.ParticipantId).Select(turn => turn.AttemptId).ToArray();
+        await operations.ValidateRequiredToolCallsAsync(material.ScopeRef, material.RunId, stepId, stepName,
+            agent.RevisionId, attempts, required, cancellationToken);
+    }
+
+    private static string[] RequiredToolCalls(RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent, string? stepName)
+    {
+        var flowRequired = material is RuntimeRootFlowExecutionMaterial flow && stepName is not null
+            ? flow.StepRequiredToolCalls.GetValueOrDefault(stepName) : null;
+        return (agent.ToolCallPolicies?.Where(policy => policy.Value).Select(policy => policy.Key) ?? [])
+            .Concat(flowRequired ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static RuntimeExecutionAgentMaterial WithToolInstructions(
+        RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent, string? stepName)
+    {
+        var required = RequiredToolCalls(material, agent, stepName);
+        if (required.Length == 0) return agent;
+        var names = required.Select(id => agent.Tools.SingleOrDefault(tool => tool.Id == id)?.Name ?? id);
+        return agent with
+        {
+            Instructions = agent.Instructions + "\n\nBefore returning your final answer, successfully call each required Tool: "
+                + string.Join(", ", names) + "."
+        };
     }
 
     public async Task<RuntimeAssignmentCheckpoint> StoreCheckpointAsync(
@@ -213,7 +412,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             ? direct.Execution
             : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
-            agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+            WithToolInstructions(material, agent, StepName(authorization.Assignment, turn.StepExecutionId)),
+            messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
             ExecutionScopeRef = material.ScopeRef,
             Delegation = material.VerifiedOrigin?.Delegation,
@@ -223,6 +423,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
     }
@@ -250,7 +451,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                 ? direct.Execution
                 : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
-                agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+                WithToolInstructions(material, agent, StepName(authorization.Assignment, turn.StepExecutionId)),
+                messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
                 ExecutionScopeRef = material.ScopeRef,
                 Delegation = material.VerifiedOrigin?.Delegation,
@@ -260,6 +462,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 TurnAttemptId = turn.AttemptId,
                 StepExecutionId = turn.StepExecutionId,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+                UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
@@ -323,6 +526,10 @@ public sealed partial class RuntimeWorkerExecutionService(
         PersistModelPrompt = flow?.PersistModelPrompt == true
     };
 
+    private static string? UpstreamInstructions(RuntimeExecutionMaterial material, string? stepName) =>
+        material is RuntimeRootFlowExecutionMaterial flow && stepName is not null
+            ? flow.UpstreamAgentInstructions.GetValueOrDefault(stepName) : null;
+
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
         stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;
 
@@ -357,8 +564,35 @@ public sealed partial class RuntimeWorkerExecutionService(
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Tool does not reference an authorized StepExecution.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        return await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-            step.StepDefinitionId, arguments, lease.Token);
+        RuntimeGovernedFlowToolResult result;
+        try
+        {
+            result = await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                step.StepDefinitionId, arguments, lease.Token);
+        }
+        catch (RuntimeGovernedOperationException error)
+        {
+            await RecordOperationAsync(proof, step, "tool", null, arguments,
+                JsonSerializer.SerializeToElement(new { error = error.Message }), error.Code, lease.Token);
+            throw;
+        }
+        await RecordOperationAsync(proof, step, "tool", null, arguments, result.Output, null, lease.Token);
+        return result;
+    }
+
+    private async Task RecordOperationAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentStepExecution step,
+        string purpose, int? iteration, JsonElement input, JsonElement? output, string? errorCode, CancellationToken token)
+    {
+        if (executionStates is null) return;
+        var key = RuntimeFlowOperationReceipt.Key(step.Id, purpose, iteration);
+        var receipt = RuntimeFlowOperationReceipt.Create(input, output, errorCode);
+        var state = new RuntimeExecutionState(proof.ExecutionScopeRef, step.FlowRunId, RuntimeFlowOperationReceipt.RuntimeType,
+            key, JsonSerializer.SerializeToElement(receipt), (clock ?? TimeProvider.System).GetUtcNow());
+        if (await executionStates.TryCreateAsync(state, token)) return;
+        var existing = await executionStates.GetExactAsync(state.ScopeRef, state.RunId, state.RuntimeType, key, token);
+        if (existing?.Payload.Deserialize<RuntimeFlowOperationReceipt>() != receipt)
+            throw new RuntimeGovernedOperationException("flow_operation_conflict",
+                "The operation outcome differs from the recorded execution.");
     }
 
     public async Task<JsonElement> ProcessArtifactAsync(RuntimeAssignmentOwnershipProof proof,
@@ -439,8 +673,24 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The child Flow does not reference an authorized StepExecution.");
         return await WithMaterialLeaseAsync(proof, authorization, async token =>
         {
-            var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-                step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            var checkInput = purpose is "flowCall" or "repeat";
+            if (checkInput)
+                await ValidateFlowPathAsync(authorization.Assignment, step.FlowRunId, [], null,
+                    new(step.StepDefinitionId, purpose, iteration, input), token);
+
+            RuntimeGovernedChildFlow child;
+            try
+            {
+                child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                    step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            }
+            catch (RuntimeGovernedOperationException error) when (checkInput)
+            {
+                var message = RuntimeFlowOperationReceipt.ChildFailureMessage(step.StepDefinitionId, step.FlowRunId, error.Message);
+                await RecordOperationAsync(proof, step, purpose, iteration, input,
+                    JsonSerializer.SerializeToElement(new { error = message }), error.Code, token);
+                throw;
+            }
             await assignments.RegisterChildFlowAsync(proof, child.RunId, token);
             var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
             var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1

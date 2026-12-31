@@ -35,7 +35,7 @@ public sealed class ConnectedServiceDiscoveryPanelTests
             Assert.IsFalse(rendered.Find("[data-testid='connected-service-start-discovery']").HasAttribute("disabled"));
         });
         Assert.IsEmpty(rendered.FindAll("[data-testid=operation-content-contract]"));
-        Assert.Contains("#content-contract", rendered.Find("[data-testid=operation-content-contract-link]").GetAttribute("href")!);
+        Assert.AreEqual("#content-contract", new Uri("https://agentstration.test" + rendered.Find("[data-testid=operation-content-contract-link]").GetAttribute("href")).Fragment);
         Assert.AreEqual(0, handler.Discoveries);
         Assert.AreEqual(0, handler.Activations);
         await rendered.Find("[data-testid='connected-service-operation-enabled']").ClickAsync(new());
@@ -127,6 +127,24 @@ public sealed class ConnectedServiceDiscoveryPanelTests
         Assert.AreEqual("\"reviewed\"", handler.AdoptionEtag);
     }
 
+    [TestMethod]
+    [DataRow("List export formats · 200 application/json; charset=utf-8", "List export formats")]
+    [DataRow("Report · by region", "Report · by region")]
+    [DataRow("Report · 201 application/json", "Report · 201 application/json")]
+    public async Task ResponseMetadataOnlySeparatesTheRecordedSuffix(string name, string expected)
+    {
+        using var handler = new DiscoveryHandler(name);
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http, true);
+        var cut = context.Render<ConnectedServiceDiscoveryPanel>(p => p.Add(c => c.Service, handler.Service).Add(c => c.Supported, true));
+        var row = cut.WaitForElement("[data-testid=connected-service-operation-row]");
+        Assert.AreEqual(expected, row.QuerySelector(".resource-name-link")!.TextContent);
+        Assert.AreEqual("200", row.QuerySelector(".operation-status")!.TextContent);
+        Assert.AreEqual("application/json; charset=utf-8", row.QuerySelector(".operation-metadata code")!.TextContent);
+        Assert.AreEqual(handler.Operation.Definition.ExternalId, row.QuerySelector(".operation-id code")!.TextContent);
+        Assert.AreEqual(0, handler.Discoveries);
+    }
+
     private static async Task<BunitContext> SetupAsync(HttpClient http, bool write)
     {
         var context = new BunitContext().WithCollectionPresentation();
@@ -181,7 +199,7 @@ public sealed class ConnectedServiceDiscoveryPanelTests
             }
         };
         public ConnectedServiceOperationResource Operation { get; private set; }
-        public DiscoveryHandler()
+        public DiscoveryHandler(string? responseName = null)
         {
             Operation = new()
             {
@@ -193,12 +211,17 @@ public sealed class ConnectedServiceDiscoveryPanelTests
                 Metadata = new() { Name = "fixture-operation" },
                 Definition = new()
                 {
-                    DisplayName = "Inventory",
+                    DisplayName = responseName ?? "Inventory",
                     ExternalId = "fixture.read",
                     DefinitionDigest = "digest",
                     Type = null!,
                     Provenance = null!,
-                    Definition = JsonSerializer.SerializeToElement(new { outputSchema = new { type = "object" } }),
+                    Definition = responseName is null ? JsonSerializer.SerializeToElement(new { outputSchema = new { type = "object" } })
+                        : JsonSerializer.SerializeToElement(new
+                        {
+                            responseShape = new Dictionary<string, object>
+                            { ["x-agentstration-response"] = new { status = "200", mediaType = "application/json; charset=utf-8" } }
+                        }),
                     Service = new() { ServiceUid = Service.Uid, Generation = Service.Generation, Service = new(Service.Address, Service.ScopeRef!.Value) }
                 },
                 ObservedState = new() { Availability = ConnectedServiceOperationAvailability.Available, ObservedAt = DateTimeOffset.UtcNow }

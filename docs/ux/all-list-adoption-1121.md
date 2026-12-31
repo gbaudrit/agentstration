@@ -1,5 +1,52 @@
 # All-list adoption inventory (#1121)
 
+## Collection evidence for #1121
+
+The application baseline is [5ab6b6de](https://github.com/gbaudrit/agentstration/commit/5ab6b6de23b082ca1e6d1a6d803894989cc6573c), after #2893 and #1517. The [Browser UX run for #1517](https://github.com/gbaudrit/agentstration/actions/runs/52755156261) used the same Git tree. Its 515 successful tests are suite results. The table counts collection IDs once, using the strongest evidence available for each. The 114 IDs are the outstanding subset of the 432-entry baseline inventory.
+
+| Scope | Local content | Empty, absent or rejected only | Additional targeted CI assertions | No direct evidence retained | Total |
+|---|---:|---:|---:|---:|---:|
+| Changed sources | 25 | 4 | 0 | 4 | 33 |
+| Other outstanding IDs | 10 | 0 | 13 | 58 | 81 |
+| Total | 35 | 4 | 13 | 62 | 114 |
+
+**48 IDs have content observations or targeted CI assertions. Criterion 9 remains open.** The 14 targeted CI matches include one local overlap, `new-tool-flow-choices`. The two additional indirect effects were excluded. The candidate Store schema counts as content for the property renderer only.
+
+| Priority area | Content | Limited state | Unobserved | Key findings |
+|---|---:|---:|---:|---|
+| Execution comparison | 1 | 0 | 0 | Seven linked Flow runs, 5+2 paging, exact copy and scoped target, filters and reset. The grid retained internal horizontal scrolling at narrow widths. |
+| Knowledge and Agents | 9 | 0 | 2 | Saved units, draft cards, published targets, tool offer and keyboard selection exercised. Agent preview was unavailable in the draft. |
+| Tools and relays | 6 | 2 | 0 | Published versions, fixed input, source and version selectors exercised. Neither usage table had a published consumer. |
+| Sources and connected services | 7 | 0 | 1 | Discovery, service and operation selection, storage, acquisition history and retained content exercised. |
+| Stores | 2 | 2 | 1 | Saved configuration and four candidate CSDL properties exercised. No adopted revision. A missing provider operation blocked the impact list. |
+
+### Remaining priority fixtures
+
+- Use an Agent with a resolved model profile and a valid Knowledge offer for `agent-knowledge-tool-preview` and `agent-bound-knowledge-tools`.
+- Retain a multi-artifact acquisition for `dataset-manifest-artifacts`. Attach an observable producer to a provisioned Store for `store-producer-freshness`.
+- Publish valid consumers for `tool-definition-consumers` and `tool-relay-editor-tool-definition-usage`.
+- Use a provider supporting `check_model` with two adopted revisions and a third candidate for `store-model-revisions` and `store-adoption-model-changes`.
+
+### Baseline findings and limits
+
+- #2909 exposed a plural count for one loaded resource in English and French on the Knowledge list.
+- #2910 exposed a misleading rejection message and focus loss when the provider could not check a Store model. The candidate and version stayed available.
+- #2912 tracks the French projection tool proposal, which displayed an English diagnostic sentence after the localized warning. See `KnowledgeSourceDetails.razor` and `KnowledgeProjectionAdapters.cs`.
+
+The application observations predate the fixes. No horizontal document overflow was measured in the sampled states. The main combinations were en-US light at 1440 px and fr-FR dark at 390 px, with additional widths for linked executions and Store checks. Remaining work includes the applicable locale, theme, viewport, keyboard, long-value, homonym and permission checks and post-change validation. The three targeted catalogue checks passed. The independent #1122 journey remains subject to UX acceptance and implementation merge.
+
+### Corrective checks on the working branch
+
+The counts above describe the initial application tree. On the correction branch, a published ToolSet with two exact members populated both usage tables. Each table showed the consumer, its version and a focusable resource link. This moves two priority IDs from limited states to populated observations without adding IDs to the union.
+
+- #2909. A single saved Knowledge definition announced the singular count in English and French.
+- #2910. The Store model compatibility check identified the unavailable provider capability, kept the candidate, restored focus to the check action and allowed Tab and cancellation. The saved ETag and empty revision history were unchanged.
+- #2912. The projection proposal displayed one localized message with the exact source and stable code. Affected preview actions referenced this explanation. The HTTP regression also verified the legacy messages, unchanged contract digests and absence of an identity on stale dependencies.
+
+The three fixes were exercised at 1440 px in English light mode and 390 px in French dark mode. Further coverage for the Store refusal is tracked in #2911. Neither the sampled checks nor this report grant UX acceptance.
+
+## Historical inventory
+
 **Source authoring follow-up (2026-11-25, PR #1375):** Two additional native specialized surfaces are explicitly inventoried: exact operation content-Schema choices and recursive source-preview values. Both sources are classified in `sourceAudit`. Their implementation behavior checks are recorded separately from reusable populated browser coverage, which remains gated under [#1374](https://github.com/gbaudrit/agentstration/issues/1374). Earlier inventory totals below retain their historical baseline.
 
 **Resource-screen follow-up (2026-11-20, PR #1238):** [Current screen adoption and validation](resource-screen-adoption.md) records subsequent resource-template and wizard migrations. The reconciled manifest has **131 shared frames + 256 active specialized collections = 387 functional collections**, four unmounted legacy renderers and **155 audited repeated-item sources**. Eighteen saved-configuration or draft-review summaries are now explicitly inventoried. The existing Pack Project source-document collection moves from the specialized inventory to the shared-frame inventory without being counted twice. Summaries retain business labels and values without inventing resource identities, owners, status or publication versions. Source review and existing family regression ownership remain distinct from populated browser evidence. Earlier counts and screenshots below retain their historical baseline.
@@ -407,3 +454,7 @@ The source adoption below is new to #1174. It retains the historical evidence ab
 The 58 new specialized collections include scoped selectors, immutable type/query/Flow version choices, Storage dependencies and contract evidence, native document reads/search/record lineage, ordered source composition, Flow produced artifacts/process admission/progress, and Designer mapping suggestions. Each functional dataset has its own manifest entry with an explicit adaptation. Fixed tabs, enum/media-type suggestions and schema-generated input controls remain controls, with a recorded source-audit reason. This classification preserves semantic distinctions and does not imply browser acceptance.
 
 Resource navigation (#1233) adds one configured navigation control to the repeated-source audit (147 sources). Functional collections remain 346; the component-only increment does not migrate resource layouts or introduce a dataset renderer.
+
+## Populated states and reachability
+
+[The follow-up matrix](collection-qualification-1121.md) maps the 29 previously unobserved collections and four limited states to component checks. The maintainer approved classifying the three inline Tool publication selectors as unmounted legacy entries. On the UX baseline at `5ab6b6de` this leaves 148 shared frames and 281 active specialized collections, for 429 active entries and seven historical entries. The counts at earlier checkpoints above describe their own revisions. The saved-query version selector stays active under `dataset-saved-query-results`.

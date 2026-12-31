@@ -6,33 +6,44 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
 
 <section class="bootstrap-source-viewer" data-testid="bootstrap-source-viewer" aria-busy="@loading.ToString().ToLowerInvariant()">
-    <button type="button" class="text-button" aria-expanded="@opened.ToString().ToLowerInvariant()" @onclick="ToggleAsync">@Localizer["ViewSourceFiles"]</button>
+    <div class="bootstrap-source-header">
+        @ChildContent
+        <button type="button" class="bootstrap-source-toggle" aria-expanded="@opened.ToString().ToLowerInvariant()" @onclick="ToggleAsync">
+            <UiIcon Name="file-code" /> @Localizer["ViewSourceFiles"]
+            <UiIcon Name="@(opened ? "chevron-up" : "chevron-down")" />
+        </button>
+    </div>
     @if (opened)
     {
-        <p>@Localizer["SourceFilesHelp"]</p>
-        @if (failed)
-        {
-            <p role="alert">@Localizer["SourceFilesUnavailable"]</p>
-            <button type="button" class="button-secondary" disabled="@loading" @onclick="LoadAsync">@Localizer["ReloadSourceFiles"]</button>
-        }
-        @if (loading) { <LoadingState Message="@Localizer["LoadingSourceFiles"]" /> }
-        @if (files is not null)
-        {
-            <FormField Label="@Localizer["SourceFile"]">
-                <ClearableSelect TValue="string" Value="@selected" ValueChanged="SelectAsync" AllowClear="false" disabled="@loading" data-testid="bootstrap-source-file">
-                    @foreach (var file in files.Files) { <option value="@file">@file</option> }
-                </ClearableSelect>
-            </FormField>
-            @if (files.Yaml is { } yaml)
+        <div class="bootstrap-source-content">
+            <div class="bootstrap-source-toolbar">
+                @if (files is not null)
+                {
+                    <FormField Label="@Localizer["SourceFile"]">
+                        <ClearableSelect TValue="string" Value="@selected" ValueChanged="SelectAsync" AllowClear="false" disabled="@loading" data-testid="bootstrap-source-file">
+                            @foreach (var file in files.Files) { <option value="@file">@file</option> }
+                        </ClearableSelect>
+                    </FormField>
+                }
+                <p class="bootstrap-source-note"><UiIcon Name="lock" /> @Localizer["SourceFilesHelp"]</p>
+            </div>
+            @if (failed)
+            {
+                <p role="alert">@Localizer["SourceFilesUnavailable"]</p>
+                <button type="button" class="button-secondary" disabled="@loading" @onclick="LoadAsync">@Localizer["ReloadSourceFiles"]</button>
+            }
+            @if (loading) { <LoadingState Message="@Localizer["LoadingSourceFiles"]" /> }
+            @if (files?.Yaml is { } yaml)
             {
                 <ResourceYamlEditor Value="@yaml" ReadOnly="true" Label="@(Profile + "/" + files.File)" InputTestId="bootstrap-source-yaml" />
             }
-        }
+        </div>
     }
 </section>
 
 @code {
     [Parameter, EditorRequired] public string Profile { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public BootstrapSourceProfileSelection? Source { get; set; }
     [Parameter] public string? ExpectedDigest { get; set; }
     private readonly CancellationTokenSource lifetime = new();

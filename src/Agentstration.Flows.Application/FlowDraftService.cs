@@ -6,11 +6,16 @@ using YamlDotNet.Serialization.NamingConventions;
 
 namespace Agentstration.Flows.Application;
 
-public sealed record CreateFlowDraftCommand(string Name, string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Tags, string Template, string UpdatedBy = "local-user")
+public sealed record CreateFlowDraftCommand(string Name, string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Configuration, string Template, string UpdatedBy = "local-user")
 {
     public FlowTransformationTemplate? Transformation { get; init; }
+    public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
+    public FlowMetadataPatch? DescriptiveMetadata { get; init; }
 }
-public sealed record UpdateFlowDraftCommand(string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Tags, FlowGraphDefinition Definition, string UpdatedBy);
+public sealed record UpdateFlowDraftCommand(string DisplayName, string? Description, IReadOnlyDictionary<string, string>? Configuration, FlowGraphDefinition Definition, string UpdatedBy)
+{
+    public string? ExpectedMetadataETag { get; init; }
+}
 
 public sealed class FlowDraftService(IFlowRepository repository, FlowService flows, IFlowDefinitionValidator validator, TimeProvider timeProvider)
 {
@@ -28,7 +33,7 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
     public async Task<StoredFlowDraft> CreateExactAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef, CreateFlowDraftCommand command, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command.DisplayName);
-        var id = new FlowId(command.Name);
+        var id = new FlowId(command.Name, command.Namespace);
         if (await repository.GetDraftExactAsync(workspaceId, ownerScopeRef, id, cancellationToken) is not null || await repository.GetExactAsync(ownerScopeRef, id, cancellationToken) is not null)
             throw new FlowConcurrencyException($"Flow '{id}' already exists.");
         var now = timeProvider.GetUtcNow();
@@ -42,17 +47,23 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
             FlowId = id,
             DisplayName = command.DisplayName,
             Description = command.Description,
-            Tags = Copy(command.Tags),
+            Configuration = Copy(command.Configuration),
             Definition = graph,
             CreatedAt = now,
             UpdatedAt = now,
             UpdatedBy = command.UpdatedBy
         };
         FlowValidator.Validate(new FlowResource(ownerScopeRef, id, command.Name, command.Description, "0.1.0", true, null,
-            FlowDraftSnapshotAdapter.ToRoutingDefinition(graph), Copy(command.Tags), now, now, command.DisplayName, graph));
-        await flows.CreateExactAsync(ownerScopeRef, new CreateFlowCommand(command.Name, command.Description, "0.1.0", true, FlowDraftSnapshotAdapter.ToRoutingDefinition(graph), command.Tags, DisplayName: command.DisplayName), id.Namespace, cancellationToken);
+            FlowDraftSnapshotAdapter.ToRoutingDefinition(graph), Copy(command.Configuration), now, now, command.DisplayName, graph));
+        await flows.CreateExactAsync(ownerScopeRef, new CreateFlowCommand(command.Name, command.Description, "0.1.0", true, FlowDraftSnapshotAdapter.ToRoutingDefinition(graph), command.Configuration, DisplayName: command.DisplayName)
+        {
+            DescriptiveMetadata = command.DescriptiveMetadata
+        }, id.Namespace, cancellationToken);
         return await repository.CreateDraftAsync(draft, cancellationToken);
     }
+
+    public async Task<StoredFlow> GetOwnerExactAsync(ResourceScopeRef ownerScopeRef, FlowId flowId, CancellationToken cancellationToken) =>
+        await repository.GetExactAsync(ownerScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
 
     public Task<StoredFlowDraft?> GetAsync(WorkspaceId workspaceId, FlowId flowId, CancellationToken cancellationToken) => repository.GetDraftAsync(workspaceId, flowId, cancellationToken);
     public Task<StoredFlowDraft?> GetExactAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef, FlowId flowId, CancellationToken cancellationToken) => repository.GetDraftExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);
@@ -63,11 +74,15 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
     public async Task<StoredFlowDraft> SaveExactAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef, FlowId flowId, UpdateFlowDraftCommand command, string expectedETag, CancellationToken cancellationToken)
     {
         var stored = await RequiredExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);
+        var owner = await GetOwnerExactAsync(ownerScopeRef, flowId, cancellationToken);
+        await flows.EnsureEditorAsync(owner.Value.Governance, cancellationToken);
+        if (command.ExpectedMetadataETag is { } expected)
+            FlowService.RequireMetadataRevision(owner.Value, expected);
         var updated = stored.Value with
         {
             DisplayName = command.DisplayName,
             Description = command.Description,
-            Tags = Copy(command.Tags),
+            Configuration = Copy(command.Configuration ?? stored.Value.Configuration),
             Definition = command.Definition,
             Revision = stored.Value.Revision + 1,
             UpdatedAt = timeProvider.GetUtcNow(),
@@ -96,7 +111,7 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
         var validation = await validator.ValidateAsync(draft.Value.Definition, new FlowValidationContext(true, workspaceId, flowId) { OwnerScopeRef = ownerScopeRef }, cancellationToken);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot be published.");
         var definition = await repository.GetExactAsync(ownerScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
-        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, true, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Tags,
+        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, true, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Configuration,
             draft.Value.Definition, draft.Value.DisplayName), definition.ETag, cancellationToken);
         return await flows.PublishVersionExactAsync(ownerScopeRef, flowId, version, activate, cancellationToken, releaseNotes);
     }
@@ -108,10 +123,13 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
     {
         var published = await repository.GetVersionExactAsync(ownerScopeRef, flowId, version, cancellationToken) ?? throw new FlowValidationException("flow_version_not_found", $"Flow version '{version}' was not found.");
         if (published.Value.Graph is null) throw new FlowValidationException("flow_version_graph_missing", "This legacy Flow version has no editable graph definition.");
+        var flow = await GetOwnerExactAsync(ownerScopeRef, flowId, cancellationToken);
+        await flows.EnsureEditorAsync(flow.Value.Governance, cancellationToken);
+        if (published.Value.ResourceUid is { } uid && uid != flow.Value.Uid)
+            throw new FlowConcurrencyException("The selected version belongs to a different Flow.");
         var current = await repository.GetDraftExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);
         if (current is null)
         {
-            var flow = await repository.GetExactAsync(ownerScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
             var now = timeProvider.GetUtcNow();
             return await repository.CreateDraftAsync(new FlowDraft
             {
@@ -121,14 +139,21 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
                 FlowId = flowId,
                 DisplayName = flow.Value.DisplayName ?? flow.Value.Name,
                 Description = published.Value.Description,
-                Tags = Copy(published.Value.Metadata),
+                Configuration = Copy(published.Value.Metadata),
                 Definition = published.Value.Graph,
                 CreatedAt = now,
                 UpdatedAt = now,
                 UpdatedBy = updatedBy
             }, cancellationToken);
         }
-        var updated = current.Value with { Definition = published.Value.Graph, Revision = current.Value.Revision + 1, UpdatedAt = timeProvider.GetUtcNow(), UpdatedBy = updatedBy };
+        var updated = current.Value with
+        {
+            Definition = published.Value.Graph,
+            Configuration = Copy(published.Value.Metadata),
+            Revision = current.Value.Revision + 1,
+            UpdatedAt = timeProvider.GetUtcNow(),
+            UpdatedBy = updatedBy
+        };
         return await repository.UpdateDraftAsync(updated, current.ETag, cancellationToken);
     }
 

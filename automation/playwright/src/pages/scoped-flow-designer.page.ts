@@ -164,7 +164,7 @@ export class ScopedFlowDesignerPage {
       data: {
         displayName: response.value.displayName,
         description: response.value.description,
-        tags: response.value.tags,
+        configuration: response.value.configuration,
         definition,
       },
     });

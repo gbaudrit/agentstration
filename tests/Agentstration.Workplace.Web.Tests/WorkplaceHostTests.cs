@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -163,6 +164,41 @@ public sealed class WorkplaceHostTests
             Assert.AreEqual(1, rendered.FindAll("#tasks-panel").Count);
             Assert.AreEqual(0, rendered.FindAll("#conversations-panel").Count);
         });
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Draft")]
+    [DataRow("fr-FR", "Brouillon")]
+    public void ActivityStatusFilterLocalizesEachTaskStatusWithoutChangingItsValue(string culture, string draft)
+    {
+        var original = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            using var context = new BunitContext().WithCollectionPresentation();
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            using var httpClient = new HttpClient(new ActivityHandler()) { BaseAddress = new Uri("http://localhost/") };
+            context.Services.AddSingleton<IWorkplaceApiClient>(new WorkplaceApiClient(httpClient));
+            context.Services.AddSingleton<WorkplaceContextState>();
+
+            var rendered = context.Render<Tasks>(parameters => parameters.Add(value => value.WorkspaceName, "personal"));
+            rendered.WaitForElement("#tasks-tab").Click();
+
+            var options = rendered.FindAll("#task-status option").ToDictionary(
+                option => option.GetAttribute("value")!, option => option.TextContent.Trim());
+            Assert.AreEqual(draft, options[nameof(WorkTaskStatus.Draft)]);
+            Assert.HasCount(Enum.GetValues<WorkTaskStatus>().Length + 1, options);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(options[string.Empty]));
+            foreach (var status in Enum.GetNames<WorkTaskStatus>())
+            {
+                Assert.IsFalse(string.IsNullOrWhiteSpace(options[status]));
+                Assert.AreNotEqual($"TaskStatus.{status}", options[status]);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = original;
+        }
     }
 
     [TestMethod]

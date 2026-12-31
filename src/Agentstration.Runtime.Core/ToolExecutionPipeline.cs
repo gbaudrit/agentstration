@@ -66,6 +66,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         var enteredHooks = new List<IToolExecutionHook>();
         var evaluations = new List<ToolExecutionHookEvaluation>();
         var terminalHooksInvoked = false;
+        var dispatchFailed = false;
         try
         {
             IReadOnlyList<IToolExecutionHook> hooks;
@@ -142,11 +143,23 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
                 await invoker.ValidateAsync(context, cancellationToken);
                 result = await gate.DispatchAsync(async token =>
                 {
-                    EnsureAuthorityAttemptActive();
-                    var invoked = await invoker.InvokeDetailedAsync(context, token);
-                    EnsureAuthorityAttemptActive();
-                    return invoked;
+                    try
+                    {
+                        EnsureAuthorityAttemptActive();
+                        var invoked = await invoker.InvokeDetailedAsync(context, token);
+                        EnsureAuthorityAttemptActive();
+                        return invoked;
+                    }
+                    catch (Exception exception)
+                    {
+                        // A dispatch gate may recover with a separately governed physical attempt.
+                        // Close this attempt before handing its failure back to the gate.
+                        dispatchFailed = true;
+                        await ReportFailureAsync(exception);
+                        throw;
+                    }
                 }, cancellationToken);
+                if (dispatchFailed) return result;
             }
             else result = await invoker.InvokeDetailedAsync(context, cancellationToken);
             var succeededAt = timeProvider.GetUtcNow();
@@ -160,6 +173,27 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
                 cancellationToken);
         }
         catch (Exception exception)
+        {
+            if (!dispatchFailed) await ReportFailureAsync(exception);
+            throw;
+        }
+        var completedAt = completionTimestamp ?? timeProvider.GetUtcNow();
+        var completedEvent = new ToolExecutionCompleted(context, completedAt, completedAt - startedAt);
+        if (!context.TransientPayloads && !context.HasSensitiveArguments
+            && context.OwnerKind is ToolExecutionOwnerKind.RuntimeRun or ToolExecutionOwnerKind.FlowRun)
+        {
+            var content = result.Output?.GetRawText() ?? "null";
+            var estimate = (int)((System.Text.Encoding.UTF8.GetByteCount(content) + 3L) / 4);
+            completedEvent = completedEvent with { EstimatedResultTokens = estimate };
+            if (context.PersistResponse ?? captureOptions.PersistResponses)
+            {
+                completedEvent = completedEvent with { Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength) };
+            }
+        }
+        await PublishAsync(completedEvent, cancellationToken);
+        return result;
+
+        async ValueTask ReportFailureAsync(Exception exception)
         {
             var failedAt = timeProvider.GetUtcNow();
             var failureMessage = context.HasSensitiveArguments ? "Sensitive Tool execution failed."
@@ -204,23 +238,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
             {
                 exception.Data["Agentstration.ToolExecutionProjectionError"] = projectionException.Message;
             }
-            throw;
         }
-        var completedAt = completionTimestamp ?? timeProvider.GetUtcNow();
-        var completedEvent = new ToolExecutionCompleted(context, completedAt, completedAt - startedAt);
-        if (!context.TransientPayloads && !context.HasSensitiveArguments
-            && context.OwnerKind is ToolExecutionOwnerKind.RuntimeRun or ToolExecutionOwnerKind.FlowRun)
-        {
-            var content = result.Output?.GetRawText() ?? "null";
-            var estimate = (int)((System.Text.Encoding.UTF8.GetByteCount(content) + 3L) / 4);
-            completedEvent = completedEvent with { EstimatedResultTokens = estimate };
-            if (context.PersistResponse ?? captureOptions.PersistResponses)
-            {
-                completedEvent = completedEvent with { Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength) };
-            }
-        }
-        await PublishAsync(completedEvent, cancellationToken);
-        return result;
 
         void EnsureAuthorityAttemptActive(DateTimeOffset? timestamp = null)
         {

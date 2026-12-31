@@ -31,6 +31,13 @@ public sealed class FlowYamlPresentationTests
             new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "review/v1", ["literal"] = "true" }, timestamp, timestamp, includeGraph ? graph : null)
         {
             Namespace = new("team.reviews"),
+            Metadata = new()
+            {
+                Name = "review",
+                Namespace = new("team.reviews"),
+                Tags = new Dictionary<string, string> { ["code"] = "012" },
+                Annotations = new Dictionary<string, string> { ["note"] = "null" }
+            },
             ScopeRef = owner,
             DisplayName = "Saved review"
         };
@@ -41,6 +48,10 @@ public sealed class FlowYamlPresentationTests
         Assert.AreEqual("review", document.GetProperty("metadata").GetProperty("name").GetString());
         Assert.AreEqual("team.reviews", document.GetProperty("metadata").GetProperty("namespace").GetString());
         Assert.AreEqual(owner.Value, document.GetProperty("scopeRef").GetString());
+        var metadata = document.GetProperty("metadata");
+        Assert.AreEqual("012", metadata.GetProperty("tags").GetProperty("code").GetString());
+        Assert.AreEqual("null", metadata.GetProperty("annotations").GetProperty("note").GetString());
+        Assert.IsFalse(metadata.GetProperty("tags").TryGetProperty(FlowMetadataKeys.Contract, out _));
         var definition = document.GetProperty("definition");
         Assert.AreEqual("Saved review", definition.GetProperty("displayName").GetString());
         Assert.AreEqual(resource.Description, definition.GetProperty("description").GetString());

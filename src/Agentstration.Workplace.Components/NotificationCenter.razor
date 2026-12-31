@@ -4,9 +4,9 @@
             <p class="eyebrow">@Localizer["Activity"]</p>
             <h2>@Localizer["Notifications"]</h2>
         </div>
-        @if (Notifications.Any(value => value.ReadAt is null))
+        @if (CanMarkRead && Notifications.Any(value => value.ReadAt is null))
         {
-            <button class="text-button" @onclick="OnMarkAllRead" data-testid="workplace-notifications-mark-all-read">@Localizer["MarkAllRead"]</button>
+            <button type="button" class="text-button" disabled="@ActionsDisabled" @onclick="OnMarkAllRead" data-testid="workplace-notifications-mark-all-read">@Localizer["MarkAllRead"]</button>
         }
     </div>
 
@@ -24,9 +24,9 @@
                     <p>@NotificationMessage(item)</p>
                     <time>@item.CreatedAt.LocalDateTime.ToString("g")</time>
                 </div>
-                @if (item.ReadAt is null)
+                @if (CanMarkRead && item.ReadAt is null)
                 {
-                    <CollectionActions ResourceName="@NotificationTitle(item)"><button class="text-button" @onclick="() => OnMarkRead.InvokeAsync(item.Id)" data-testid="workplace-notification-mark-read">@Localizer["MarkRead"]</button></CollectionActions>
+                    <CollectionActions ResourceName="@NotificationTitle(item)"><button type="button" class="text-button" disabled="@ActionsDisabled" @onclick="() => OnMarkRead.InvokeAsync(item.Id)" data-testid="workplace-notification-mark-read">@Localizer["MarkRead"]</button></CollectionActions>
                 }
             </article>
         }
@@ -36,6 +36,9 @@
 @code {
     [Parameter]
     public IReadOnlyList<WorkNotification> Notifications { get; set; } = [];
+
+    [Parameter] public bool CanMarkRead { get; set; }
+    [Parameter] public bool ActionsDisabled { get; set; }
 
     [Parameter]
     public EventCallback<WorkNotificationId> OnMarkRead { get; set; }

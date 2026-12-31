@@ -107,7 +107,14 @@ public sealed partial class FlowDesignerReadOnlyTests
 
         editor.Find("[data-testid=flow-agent-constraint-count]").Change("-1");
         StringAssert.Contains(editor.Markup, invalid);
+        editor.Find("[data-testid=flow-agent-constraint-retries]").Change("11");
+        Assert.HasCount(2, editor.FindAll("[role=alert]"));
+        editor.Find("[data-testid=flow-agent-constraint-correction]").Change("Check the result.");
+        editor.Render(parameters => parameters.Add(component => component.Step, step));
+        Assert.AreEqual("-1", editor.Find("[data-testid=flow-agent-constraint-count]").GetAttribute("value"));
+        Assert.AreEqual("11", editor.Find("[data-testid=flow-agent-constraint-retries]").GetAttribute("value"));
         editor.Find("[data-testid=flow-agent-constraint-count]").Change("3");
+        Assert.HasCount(1, editor.FindAll("[role=alert]"));
         editor.Render(parameters => parameters.Add(component => component.Step, step));
         editor.Find("[data-testid=flow-agent-constraint-retries]").Change("2");
         editor.Render(parameters => parameters.Add(component => component.Step, step));

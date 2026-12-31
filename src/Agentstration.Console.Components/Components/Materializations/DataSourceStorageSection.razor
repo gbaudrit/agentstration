@@ -48,14 +48,6 @@
             <p class="dataset-note"><UiIcon Name="layers" />@T(Model.AllowDirect && string.IsNullOrEmpty(Model.StorageKey) ? "DirectPermissionHelp" : "DatasetIsolatedContent")</p>
         }
     </FormSection>
-    <SourceLifecycleEditor Title="@T("LifecycleTitle")" @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyDraftChangedAsync"
-        @bind-TimeToLiveText="Model.AcquisitionTtl" @bind-TimeToLiveText:after="NotifyDraftChangedAsync"
-        @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyDraftChangedAsync"
-        @bind-HistoryRetentionText="Model.HistoryRetention" @bind-HistoryRetentionText:after="NotifyDraftChangedAsync" />
-    @if (!StructuredEditing && Model.LifecycleEnabled && !Model.HasRetention && (!string.IsNullOrWhiteSpace(Model.AcquisitionTtl) || Model.KeepHistory))
-    {
-        <p class="form-alert form-alert-danger" role="alert">@T("LifecycleStorageRequired")</p>
-    }
 </div>
 
 @code {

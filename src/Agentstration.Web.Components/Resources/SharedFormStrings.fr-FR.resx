@@ -6,6 +6,7 @@
   <data name="Search" xml:space="preserve">
     <value>Rechercher</value>
   </data>
+  <data name="FilterGroup" xml:space="preserve"><value>Filtres</value></data>
   <data name="Filters" xml:space="preserve">
     <value>Filtres des ressources</value>
   </data>
@@ -135,6 +136,9 @@
   </data>
   <data name="Realtime.Offline" xml:space="preserve">
     <value>Hors ligne</value>
+  </data>
+  <data name="LoadedResult" xml:space="preserve">
+    <value>{0} ressource chargée</value>
   </data>
   <data name="LoadedResults" xml:space="preserve">
     <value>{0} ressources chargées</value>
@@ -282,4 +286,9 @@
   <data name="ToolCapture.Help" xml:space="preserve"><value>Les prompts incluent les instructions et les messages texte envoyés à chaque appel du modèle. La conservation des réponses inclut les résultats d’outils transmis au modèle. Les limites de capture de l’hôte s’appliquent.</value></data>
   <data name="GoToResourceList" xml:space="preserve"><value>Allez à la liste des ressources</value></data>
   <data name="ToolCapture.Prompt" xml:space="preserve"><value>Conserver les prompts du modèle</value></data>
+  <data name="CloseEditor" xml:space="preserve"><value>Fermer l’éditeur</value></data>
+  <data name="Markdown" xml:space="preserve"><value>Markdown</value></data>
+  <data name="PlainText" xml:space="preserve"><value>Texte brut</value></data>
+  <data name="FullScreen" xml:space="preserve"><value>Plein écran</value></data>
+  <data name="ExitFullScreen" xml:space="preserve"><value>Quitter le plein écran</value></data>
 </root>

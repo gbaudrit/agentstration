@@ -38,7 +38,7 @@ public sealed partial class PackManagementService
             ValidateStoreProfileBinding(profile.Manifest, manifest.Definition.Bindings);
         foreach (var agent in archive.Resources.Where(resource => resource.Kind == AgentResourceKinds.Agent))
             ValidateAgentInformationBindings(agent.Manifest, manifest.Definition.Bindings);
-        var referencedBindings = archive.Resources.SelectMany(resource => BindingNames(resource.Manifest)).ToArray();
+        var referencedBindings = archive.Resources.SelectMany(BindingNames).ToArray();
         var undeclaredBinding = referencedBindings.FirstOrDefault(name => !manifest.Definition.Bindings.Any(binding => string.Equals(binding.Name, name, StringComparison.Ordinal)));
         if (undeclaredBinding is not null)
             throw new PackValidationException("pack_binding_reference_unknown", $"Resource references undeclared Pack binding '{undeclaredBinding}'.");

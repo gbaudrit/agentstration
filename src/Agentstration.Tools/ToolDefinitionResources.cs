@@ -73,8 +73,11 @@ public interface IToolDefinitionAcquisitionFactory
 [JsonDerivedType(typeof(AcquisitionToolDefinitionProperties), "acquisition")]
 public abstract record ToolDefinitionProperties
 {
+    public const int MaximumUpstreamAgentInstructionsLength = 8192;
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructions { get; init; }
     public bool Enabled { get; init; } = true;
     public bool RequiresApproval { get; init; }
     public JsonElement InputSchema { get; init; } = JsonSerializer.Deserialize<JsonElement>("{}");

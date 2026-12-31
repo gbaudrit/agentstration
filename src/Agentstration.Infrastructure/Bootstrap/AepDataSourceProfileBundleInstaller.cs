@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -95,7 +96,16 @@ public sealed class AepDataSourceProfileBundleInstaller(IEnumerable<IBootstrapRe
             ?? throw new InvalidOperationException("The AEP bundle contains an empty resource manifest.");
         if (node is JsonObject root && root.ContainsKey("scopeRef"))
             throw new InvalidOperationException("An AEP bundle resource cannot override the enrollment scope.");
-        ResolveBindings(node, toolBindings);
+        // The metadata envelope contains strings, including legitimate keys named "binding".
+        if (node is JsonObject document && document["kind"]?.GetValue<string>() == FlowResourceKinds.Flow)
+        {
+            _ = FlowMetadataPatch.FromEnvelope(element.GetProperty("metadata"));
+            if (document["definition"] is JsonObject definition)
+                foreach (var property in definition.Where(pair => pair.Key != "metadata"))
+                    ResolveBindings(property.Value, toolBindings);
+        }
+        else
+            ResolveBindings(node, toolBindings);
         return ResourceManifestSerializer.FromJsonStrict<BootstrapResourceDocument>(node.ToJsonString());
     }
 
