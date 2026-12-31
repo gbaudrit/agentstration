@@ -44,7 +44,9 @@ public sealed partial class PackDeploymentStorageTests
             var useOfflineDiscovery = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
             var useOfflineStore = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
             var useOfflineDocuments = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DOCUMENT_FIXTURE") == "1";
+            var requireStoreReceipt = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORE_RECEIPT") == "1";
             Assert.IsTrue(!useOfflineDocuments || useOfflineDiscovery && useOfflineStore);
+            Assert.IsTrue(!requireStoreReceipt || useOfflineDocuments);
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
             {
                 ContentRootPath = root.FullName,
@@ -167,6 +169,13 @@ public sealed partial class PackDeploymentStorageTests
                 var publishedQueries = useOfflineDocuments ? native.GetRequiredService<DataSourceQueryToolService>() : null;
                 await AssertNantesDataSourceReceiptsAsync(appliedA, store, publishedQueries, scopes, actor, token);
                 await AssertNantesDataSourceReceiptsAsync(appliedB, store, publishedQueries, scopes, actor, token);
+            }
+            if (requireStoreReceipt)
+            {
+                var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
+                var deployments = native.GetRequiredService<PackDeploymentService>();
+                await AssertNantesStoreReceiptAsync(appliedA, store, deployments, scopes, actor, token);
+                await AssertNantesStoreReceiptAsync(appliedB, store, deployments, scopes, actor, token);
             }
         }
         finally { root.Delete(recursive: true); }
@@ -312,6 +321,81 @@ public sealed partial class PackDeploymentStorageTests
                     && output.Revision.Uid == publication.Uid && output.Revision.Generation == publication.Generation
                     && output.Revision.ETag == publication.ETag && output.Revision.Version == publication.Version));
         }
+    }
+
+    private static async Task AssertNantesStoreReceiptAsync(BootstrapDeclarativeExecution? execution,
+        IResourceStore resources, PackDeploymentService deployments, IRequestContextScopeFactory scopes,
+        RequestContext actor, CancellationToken token)
+    {
+        Assert.IsNotNull(execution);
+        var target = execution.CreatedWorkspace?.WorkspaceId ?? execution.ApprovedPlan.Target.ExistingScope?.TargetId;
+        Assert.IsNotNull(target);
+        var workspace = ResourceScopeRef.Workspace(target.Value);
+        using var owner = scopes.Push(new RequestContext(actor.PrincipalId, actor.TenantId, target.Value));
+        const string name = "nantes-metropole-alertes";
+        const string bindingKind = "StoreProducerBinding";
+        var action = execution.ApprovedPlan.Actions.Single(item =>
+            item.Resource is { Kind: bindingKind, Name: "nantes-alerts-producer" });
+        var declaration = action.Resource!.Value;
+        var storeAddress = new ScopedResourceAddress(workspace, declaration.Namespace, StoreResourceKinds.Store, name);
+        var producerAddress = storeAddress with { Kind = DataSourceResourceKinds.DataSource };
+        var store = await resources.GetExactAsync<StoreResource>(storeAddress, token);
+        var producer = await resources.GetExactAsync<DataSourceResource>(producerAddress, token);
+        Assert.IsNotNull(store);
+        Assert.IsNotNull(producer);
+        var binding = store.Value.Producers.Single(item => item.Configuration.Producer.Address == producerAddress);
+        Assert.AreNotEqual(Guid.Empty, binding.Uid);
+        Assert.IsFalse(binding.AutomaticallyReserved);
+        Assert.AreEqual(new StoreProducerReference(producerAddress, producer.Value.Uid, producer.Value.Generation),
+            binding.Configuration.Producer);
+        var model = store.Value.ModelRevisions.Single(item => item.Version == "1.0.0");
+        Assert.AreEqual(model.EntitySets.Single(item => item.Name == "NantesAlerts").Uid, binding.Configuration.Scope.EntitySetUid);
+        Assert.IsNotNull(binding.Configuration.Materialization);
+        Assert.AreEqual(producer.Value.Definition.Dataset?.Structured?.Materialization, binding.Configuration.Materialization);
+
+        var step = execution.Steps.Single(item => item.Id == action.Id);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State, step.Code);
+        var receipt = step.Receipt;
+        Assert.IsNotNull(receipt);
+        Assert.AreEqual(new ScopedResourceAddress(workspace, declaration.Namespace, declaration.Kind, declaration.Name), receipt.Address);
+        Assert.IsNull(receipt.Revision);
+        var derived = receipt.Derived;
+        Assert.IsNotNull(derived);
+        Assert.AreEqual(bindingKind, derived.Kind);
+        Assert.AreEqual(receipt.ActionKey, derived.NativeKey);
+        Assert.AreEqual(binding.Uid, derived.OperationUid);
+        Assert.IsNull(derived.RunId);
+        var output = derived.Outputs.Single();
+        Assert.AreEqual(storeAddress, output.Address);
+        Assert.AreEqual(store.Value.Uid, output.Revision.Uid);
+        Assert.AreEqual(store.Value.Generation, output.Revision.Generation);
+        Assert.AreEqual(store.ETag, output.Revision.ETag);
+
+        var storeAction = execution.ApprovedPlan.Actions.Single(item => item.Resource == storeAddress.Address);
+        var original = execution.Steps.Single(item => item.Id == storeAction.Id).Receipt?.Revision;
+        Assert.IsNotNull(original);
+        Assert.AreEqual(store.Value.Uid, original.Uid);
+        Assert.AreNotEqual(original.ETag, output.Revision.ETag);
+        var pack = action.ExpectedPack;
+        Assert.IsNotNull(pack);
+        Assert.AreEqual(storeAction.ExpectedPack, pack);
+        Assert.AreEqual(NantesArchiveDigest, pack.Selection.Archive.ArchiveDigest);
+        var deployment = await deployments.GetAsync(workspace, pack.Selection.Archive.Identity, token);
+        Assert.IsNotNull(deployment);
+        var attempt = deployment.Value.Definition.LatestAttempt;
+        Assert.AreEqual(execution.ApplicationId, attempt.ApplicationId);
+        Assert.AreEqual(new PackDeploymentRelease(pack.Selection.Archive.Version, NantesArchiveDigest[7..]), attempt.Release);
+        var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == pack).Profile;
+        var profileUid = attempt.Profiles.Single(item => item.Profile == profile).Uid;
+        var effects = attempt.Effects.Where(item => item.Kind == PackDeploymentEffectKind.Managed && item.ProfileDeploymentUid == profileUid)
+            .Select(item => item.Resource).Where(item => item.Native.Uid == store.Value.Uid
+                && item.Native.ScopeRef == workspace && item.Native.Namespace == declaration.Namespace
+                && item.Native.Kind == StoreResourceKinds.Store && item.Native.Name == name).ToArray();
+        var originalEffect = effects.Single(item => item.Native.ETag == original.ETag);
+        var bindingEffect = effects.Single(item => item.Native.ETag == store.ETag);
+        Assert.AreEqual(store.Value.Generation, bindingEffect.Native.Generation);
+        Assert.IsFalse(string.IsNullOrEmpty(originalEffect.MaterializationFingerprint));
+        Assert.AreEqual(originalEffect.MaterializationFingerprint, bindingEffect.MaterializationFingerprint);
     }
 
     private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, CancellationToken token)

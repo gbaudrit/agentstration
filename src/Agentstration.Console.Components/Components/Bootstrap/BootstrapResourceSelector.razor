@@ -4,9 +4,9 @@
 
 <section class="resource-selector" aria-label="@T("Resources")" aria-busy="@pending.ToString().ToLowerInvariant()" data-testid="bootstrap-resource-selector">
     <h3>@T("Resources")</h3>
-    <FormField Label="@T("FilterResources")"><ChildContent>
-        <input type="search" value="@filter" @oninput="eventArgs => filter = eventArgs.Value?.ToString() ?? string.Empty" />
-    </ChildContent></FormField>
+    <FormField Label="@T("FilterResources")">
+        <ClearableText Type="search" Value="@filter" ValueChanged="value => filter = value ?? string.Empty" />
+    </FormField>
     @if (pending) { <p role="status">@T("ResolvingDependencies")</p> }
     @if (failure is { } problem)
     {

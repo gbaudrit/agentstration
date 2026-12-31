@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -125,6 +126,9 @@ internal static class BootstrapDeclarativeJournal
     internal static void ValidateReceipt(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction action,
         BootstrapDeclarativeEffectReceipt receipt)
     {
+        var requiresStoreState = BootstrapPackStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
+        if (requiresStoreState ? !BootstrapPackStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
+            throw Invalid("bootstrap_execution_store_state_mismatch");
         if (action.ProvisionalCatalogues is { Count: > 0 } catalogues)
         {
             if (action.Kind != BootstrapDeclarativeActionKind.Enroll || receipt.AepEnrollment is not { } enrollment
@@ -163,7 +167,9 @@ internal static class BootstrapDeclarativeJournal
                     || !IsIdentifier(derived.NativeKey, 200) || derived.Outputs.Count is < 1 or > 33
                     || derived.Outputs.Select(output => output.Address).Distinct().Count() != derived.Outputs.Count
                     || derived.Outputs.Any(output => !ValidNativeRevision(output.Revision))
-                    || !MatchesDerivedFamily(action.Kind, address.ScopeRef, derived))
+                    || !(BootstrapPackStoreProducerBinding.IsBinding(action)
+                        ? MatchesStoreProducerBinding(record, action, address, derived)
+                        : MatchesDerivedFamily(action.Kind, address.ScopeRef, derived)))
                     throw Invalid("bootstrap_execution_resource_receipt_mismatch");
                 return;
             }
@@ -179,6 +185,24 @@ internal static class BootstrapDeclarativeJournal
     private static bool ValidNativeRevision(BootstrapCompositionDependencyRevision revision) =>
         revision.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(revision.ETag)
         && (revision.Generation is >= 1 || !string.IsNullOrWhiteSpace(revision.Version));
+
+    private static bool MatchesStoreProducerBinding(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction binding,
+        ScopedResourceAddress declaration, BootstrapDerivedEffectReceipt receipt)
+    {
+        var root = BootstrapPackStoreProducerBinding.StoreAction(record.ApprovedPlan.Actions, binding);
+        var step = root is null ? null : record.Steps.SingleOrDefault(item => item.Id == root.Id);
+        return root?.Resource is { } resource && (root.Owner ?? declaration.ScopeRef) == declaration.ScopeRef
+            && step is
+            {
+                State: BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained,
+                Receipt: { Address: { } address, Revision: { } prior, NativeStateDigest: { } digest }
+            }
+            && BootstrapPackStoreProducerBinding.IsStateDigest(digest) && address.ScopeRef == declaration.ScopeRef && address.Address == resource
+            && receipt.Outputs is [var output] && output.Address == address && receipt.RunId is null && output.Revision.Uid == prior.Uid
+            && output.Revision.Generation == prior.Generation && output.Revision.Version == prior.Version
+            && (binding.Kind == BootstrapDeclarativeActionKind.Retain ? output.Revision == prior : output.Revision.ETag != prior.ETag)
+            && receipt.OperationUid == StoreProducerBootstrapResourceHandler.BindingId(declaration, prior.Uid);
+    }
 
     private static bool MatchesDerivedFamily(BootstrapDeclarativeActionKind action, ResourceScopeRef owner, BootstrapDerivedEffectReceipt receipt)
     {

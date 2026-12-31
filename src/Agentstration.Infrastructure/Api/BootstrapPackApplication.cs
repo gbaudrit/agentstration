@@ -99,7 +99,18 @@ public sealed class BootstrapPackApplication(PackDeploymentService deployments, 
             var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == pack).Profile;
             var stored = await CurrentAsync(execution, approval, workspace, cancellationToken);
             var nativeProfile = stored.Value.Definition.LatestAttempt.Profiles.Single(item => item.Profile == profile);
-            if (receipt.Derived is { } derived)
+            if (BootstrapPackStoreProducerBinding.IsBinding(action))
+            {
+                var store = BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
+                if (store is null || receipt.Derived?.Outputs is not [var output] || governance is null
+                    || !MatchesOwner(approval with { DeploymentUid = stored.Value.Uid }, nativeProfile.Uid, workspace, governance)
+                    || governance.ManagedBy?.Version != approval.Archive.Version || governance.Origin.Version != approval.Archive.Version
+                    || action.Kind == BootstrapDeclarativeActionKind.Create && governance.AppliedBy?.ApplicationId != execution.ApplicationId)
+                    throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
+                _ = await RecordOneAsync(stored, nativeProfile, PackDeploymentEffectKind.Managed, receipt.ActionKey,
+                    output.Address, output.Revision, cancellationToken, ManifestFingerprint(store));
+            }
+            else if (receipt.Derived is { } derived)
             {
                 foreach (var output in derived.Outputs)
                     stored = await RecordOneAsync(stored, nativeProfile, PackDeploymentEffectKind.Borrowed, receipt.ActionKey,
@@ -110,11 +121,8 @@ public sealed class BootstrapPackApplication(PackDeploymentService deployments, 
                 && (action.Kind == BootstrapDeclarativeActionKind.Retain || governance.ManagedBy?.Version == approval.Archive.Version
                     && governance.Origin.Version == approval.Archive.Version && governance.AppliedBy?.ApplicationId == execution.ApplicationId))
             {
-                var fingerprint = action.Manifest is { } concrete ? Fingerprint(concrete.ContentDigest, concrete.BindingDigest)
-                    : action.UnboundPublication is { } symbolic ? Fingerprint(symbolic.ContentDigest, symbolic.BindingDigest)
-                    : throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
                 _ = await RecordOneAsync(stored, nativeProfile, PackDeploymentEffectKind.Managed, receipt.ActionKey,
-                    address, revision, cancellationToken, fingerprint);
+                    address, revision, cancellationToken, ManifestFingerprint(action));
             }
             else throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
         }
@@ -188,6 +196,11 @@ public sealed class BootstrapPackApplication(PackDeploymentService deployments, 
 
     private static PackDeploymentRelease Release(BootstrapApprovedPackDeployment approval) =>
         new(approval.Archive.Version, approval.Archive.ArchiveDigest[7..]);
+
+    private static string ManifestFingerprint(BootstrapDeclarativePlanAction action) =>
+        action.Manifest is { } concrete ? Fingerprint(concrete.ContentDigest, concrete.BindingDigest)
+        : action.UnboundPublication is { } symbolic ? Fingerprint(symbolic.ContentDigest, symbolic.BindingDigest)
+        : throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
 
     private static string Fingerprint(string content, string? binding) =>
         ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { content, binding }, JsonSerializerOptions.Web));

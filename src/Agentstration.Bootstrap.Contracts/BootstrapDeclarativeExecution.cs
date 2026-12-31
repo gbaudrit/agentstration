@@ -32,6 +32,9 @@ public sealed record BootstrapDeclarativeEffectReceipt(string ActionKey, ScopedR
     public BootstrapDerivedEffectReceipt? Derived { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepEnrollmentReceipt? AepEnrollment { get; init; }
+    /// <summary>Canonical native Store state before a separately approved producer binding, excluding storage version fields.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NativeStateDigest { get; init; }
 }
 
 public sealed record BootstrapDerivedNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);

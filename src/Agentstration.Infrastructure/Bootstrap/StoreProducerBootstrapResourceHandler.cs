@@ -13,7 +13,8 @@ namespace Agentstration.Infrastructure.Bootstrap;
 internal sealed class StoreProducerBootstrapResourceHandler(StoreProducerRegistry producers, IResourceStore resources)
     : IBootstrapResourceHandler
 {
-    public string Kind => "StoreProducerBinding";
+    internal const string ResourceKind = "StoreProducerBinding";
+    public string Kind => ResourceKind;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
 
@@ -53,6 +54,20 @@ internal sealed class StoreProducerBootstrapResourceHandler(StoreProducerRegistr
         await producers.ConfigureAsync(store, id, input, target.ETag, ct);
         return BootstrapResourceApplyResult.Created;
     }
+
+    internal ScopedResourceAddress StoreAddress(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation) =>
+        Read(resource, operation).Store;
+
+    internal async Task<(StoredResource<StoreResource> Store, StoreProducerBindingInput Input)> ReadApprovedAsync(
+        BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, CancellationToken cancellationToken)
+    {
+        var (_, store, producer, declaration) = Read(resource, operation);
+        return await ResolveAsync(store, producer, declaration, null, cancellationToken) ?? throw Invalid("dependency_missing");
+    }
+
+    internal Task<StoredResource<StoreResource>> ApplyApprovedAsync(ScopedResourceAddress address, Guid bindingUid,
+        StoreProducerBindingInput input, string expectedETag, CancellationToken cancellationToken) =>
+        producers.ConfigureAsync(address, bindingUid, input, expectedETag, cancellationToken);
 
     private async Task<(StoredResource<StoreResource>, StoreProducerBindingInput)?> ResolveAsync(ScopedResourceAddress store,
         ScopedResourceAddress producer, Declaration declaration, BootstrapPlanningContext? planned, CancellationToken ct)
@@ -142,7 +157,7 @@ internal sealed class StoreProducerBootstrapResourceHandler(StoreProducerRegistr
             definition.Producer.Kind, definition.Producer.Name), definition);
     }
 
-    private static Guid BindingId(ScopedResourceAddress declaration, Guid storeUid) =>
+    internal static Guid BindingId(ScopedResourceAddress declaration, Guid storeUid) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"{storeUid:D}/{declaration.Namespace.Value}/{declaration.Name}")).AsSpan(0, 16));
 
     private static InvalidOperationException Invalid(string code) => new($"bootstrap_store_producer_{code}");

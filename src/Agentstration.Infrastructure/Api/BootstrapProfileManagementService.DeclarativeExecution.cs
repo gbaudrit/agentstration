@@ -202,7 +202,7 @@ public sealed partial class BootstrapProfileManagementService
         if (derived)
         {
             var observed = await bootstrap.ApplyApprovedResourceAsync(nativeSelection, targetScope, nativeExecution, nativeAction, address, actor,
-                token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken, packApplication?.Authority, key);
+                token => RequireDerivedActionFenceAsync(application, execution, claim, action, token), cancellationToken, packApplication?.Authority, key);
             receipt = new(key, address, null)
             {
                 Derived = observed ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed")
@@ -230,6 +230,7 @@ public sealed partial class BootstrapProfileManagementService
         }
         else
             throw new BootstrapApprovedPreflightException("bootstrap_declarative_action_unavailable");
+        receipt = await AddStoreStateProofAsync(execution, action, receipt, cancellationToken);
         await RecordPackEffectAsync(application, execution, claim, action, receipt, targetScope, appliedGovernance, cancellationToken);
         return receipt;
     }
@@ -278,7 +279,7 @@ public sealed partial class BootstrapProfileManagementService
 
                     Task<BootstrapDerivedEffectReceipt?> ObserveDerivedAsync(CancellationToken token, bool cancelled) =>
                         bootstrap.ApplyApprovedResourceAsync(native.Selection!, target, native.Execution!, native.Action!, address, actor,
-                            fence => RequireDeclarativeFenceAsync(application, claim, fence, allowCancellation: cancelled), token,
+                            fence => RequireDerivedActionFenceAsync(application, execution, claim, action, fence, allowCancellation: cancelled), token,
                             packApplication?.Authority, step.Key, observeOnly: true, continueConfirmedPartial: !cancelled);
                 }
                 else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
@@ -297,8 +298,11 @@ public sealed partial class BootstrapProfileManagementService
                     appliedGovernance = current.Governance;
                 }
                 if (observed is not null)
+                {
+                    observed = await AddStoreStateProofAsync(execution, action, observed, cancellationToken);
                     await RecordPackEffectAsync(application, execution, claim, action, observed, target, appliedGovernance, cancellationToken,
                         allowCancellation: true);
+                }
             }
             catch (BootstrapDerivedEffectFailedException exception)
             {
@@ -368,6 +372,15 @@ public sealed partial class BootstrapProfileManagementService
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
         BootstrapDeclarativeJournal.ValidateReceipt(execution, action, receipt);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation);
+        if (BootstrapPackStoreProducerBinding.IsBinding(action))
+        {
+            await CheckStoreProducerPrerequisitesAsync(execution, action, cancellationToken);
+            var output = receipt.Derived!.Outputs.Single();
+            var current = await ReadPlanResourceAsync(output.Address, cancellationToken);
+            if (current?.Revision != output.Revision)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed");
+            appliedGovernance = current.Governance;
+        }
         await packApplication.RecordAsync(execution, action, receipt, ResourceScopeRef.Workspace(workspace),
             appliedGovernance, cancellationToken);
     }

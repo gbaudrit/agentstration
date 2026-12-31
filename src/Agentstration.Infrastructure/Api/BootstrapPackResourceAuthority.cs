@@ -42,7 +42,7 @@ public sealed class BootstrapPackResourceAuthority
             ?? throw Invalid();
     }
 
-    internal static bool RequiresFamilyReceipt(string kind) => kind is "ConnectedServiceOperationDiscovery" or "DataSourceQueryExposure";
+    internal static bool RequiresFamilyReceipt(string kind) => kind is "ConnectedServiceOperationDiscovery" or "DataSourceQueryExposure" or "StoreProducerBinding";
 
     private static DeclarativeBootstrapException Invalid() => new("The approved effect does not match the exact verified Pack profile resource and Workspace.");
 }
