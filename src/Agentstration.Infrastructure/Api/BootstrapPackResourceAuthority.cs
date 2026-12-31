@@ -3,8 +3,17 @@ using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;
 
-internal sealed class BootstrapPackResourceAuthority(BootstrapPackCompositionReader reader, PackDeploymentService deployments)
+public sealed class BootstrapPackResourceAuthority
 {
+    private readonly BootstrapPackCompositionReader reader;
+    private readonly PackDeploymentService deployments;
+
+    internal BootstrapPackResourceAuthority(BootstrapPackCompositionReader reader, PackDeploymentService deployments)
+    {
+        this.reader = reader;
+        this.deployments = deployments;
+    }
+
     internal async Task<T> ReconcileAsync<T>(BootstrapPackProfilePin pin, ResourceBootstrapApplication application,
         ScopedResourceAddress target, ResourceGovernance? currentGovernance, string? approvedVariant,
         Func<BootstrapResourceSource, CancellationToken, Task<T>> apply,

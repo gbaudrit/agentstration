@@ -6,6 +6,7 @@ using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Moq;
 using static Agentstration.TestFixtures.PackArchiveFixtures;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -42,6 +43,9 @@ public sealed class PackProfileIndexReaderTests
         Assert.AreEqual(Digest(files[ZetaResource]), alpha.Resources[0].File.ContentDigest);
         Assert.AreEqual(alpha.Resources[1], beta.Resources.Single());
         Assert.AreEqual("legacy.yaml", archive.Resources.Single().Path);
+        var legacy = new PackManagementService(Mock.Of<IResourceStore>(), [], TimeProvider.System);
+        var redirect = await Assert.ThrowsExactlyAsync<PackValidationException>(() => legacy.PreviewAsync(archive, [], default));
+        Assert.AreEqual("pack_profile_bootstrap_approval_required", redirect.Code);
     }
 
     [TestMethod]

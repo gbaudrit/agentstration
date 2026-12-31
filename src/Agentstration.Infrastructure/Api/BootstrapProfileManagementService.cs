@@ -42,7 +42,8 @@ public sealed partial class BootstrapProfileManagementService(
     Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver? planDependencyReader = null,
     Agentstration.Flows.Application.FlowService? planFlows = null,
     Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null,
-    IBootstrapExtensionReferenceResolver? planExtensionReferences = null) : IBootstrapProfileApiService
+    IBootstrapExtensionReferenceResolver? planExtensionReferences = null,
+    BootstrapPackApplication? packApplication = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -104,7 +105,10 @@ public sealed partial class BootstrapProfileManagementService(
             return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
-        return await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId);
+        var bundled = await PinBundledSelectionAsync(selection, cancellationToken);
+        return bundled is null
+            ? await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId)
+            : await PreviewDeclarativePlanAsync(bundled, bundled.DeclarativePlanOptions!, actorPrincipalId, cancellationToken);
     }
 
     public async Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(
@@ -277,6 +281,19 @@ public sealed partial class BootstrapProfileManagementService(
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
         var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
         { Variant = request.Variant, ExpectedProfiles = request.ExpectedProfiles };
+        if (selection.Applications is not { Count: > 0 })
+        {
+            if (request.RequestId is { } requestId && selection.Target?.WorkspaceId is { } workspace)
+            {
+                var owner = ResourceScopeRef.Workspace(workspace);
+                var name = DeclarativeApplicationId(owner, requestId).ToString("N");
+                if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actorPrincipalId, request.SupersedesApplicationId, cancellationToken) is { } prior)
+                    return prior;
+            }
+            using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
+            if (await PinBundledSelectionAsync(selection, cancellationToken) is { } bundled)
+                return await StartDeclarativeAsync(ApproveBundledSelection(request, bundled), actorPrincipalId, cancellationToken);
+        }
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         // Validate authored input declarations before persisting any application-local selections.
         if (selection.Inputs is { Count: > 0 })
@@ -390,11 +407,40 @@ public sealed partial class BootstrapProfileManagementService(
                 throw new DeclarativeBootstrapException("The bootstrap catalog or target changed after preview. Preview the application again.");
             if (!preview.CanApply)
                 throw new DeclarativeBootstrapException("The bootstrap preview contains invalid resources and cannot be applied.");
+            if (preview.DeclarativePlan is not null)
+            {
+                using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
+                var bundled = await PinBundledSelectionAsync(selection, cancellationToken)
+                    ?? throw new DeclarativeBootstrapException("bootstrap_pack_declarative_plan_required");
+                var request = new ApplyBootstrapProfilesRequest([], expectedDigest, selection.Target, selection.Bindings,
+                    RequestId: Guid.NewGuid(), Inputs: selection.Inputs)
+                { Variant = selection.Variant };
+                var approved = await StartDeclarativeAsync(ApproveBundledSelection(request, bundled), actorPrincipalId, cancellationToken);
+                while (approved.Definition.Status == BootstrapApplicationStatus.Running && CanProcessDeclarativeApplication(approved)
+                    && await ProcessDeclarativeActionAsync(approved, cancellationToken))
+                    approved = await ReloadDeclarativeApplicationAsync(approved, cancellationToken);
+                return approved;
+            }
             var application = await CreateApplicationAsync(preview, actorPrincipalId, cancellationToken, selection);
             return await ExecuteApplicationAsync(application, selection, cancellationToken);
         }
         finally { applicationLock.Execution.Release(); }
     }
+
+    private async Task<BootstrapProfileSelection?> PinBundledSelectionAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)
+    {
+        var composition = await bootstrap.PinBundledSelectionAsync(selection, cancellationToken);
+        return composition is null ? null : selection with
+        {
+            Profiles = [],
+            Source = null,
+            Composition = composition,
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, BootstrapDeclarativePlanBuilder.MaximumPermittedEffects)
+        };
+    }
+
+    private static ApplyBootstrapProfilesRequest ApproveBundledSelection(ApplyBootstrapProfilesRequest request, BootstrapProfileSelection pinned) =>
+        request with { Profiles = [], Source = null, Composition = pinned.Composition, DeclarativePlanOptions = pinned.DeclarativePlanOptions };
 
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {

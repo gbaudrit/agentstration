@@ -23,7 +23,7 @@ public sealed partial class BootstrapProfileManagementService
             (BootstrapProfileScope.Instance, null, null) => ResourceScopeRef.Instance,
             _ => throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid")
         };
-        var applicationId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{owner.Value}/{requestId:N}")).AsSpan(0, 16));
+        var applicationId = DeclarativeApplicationId(owner, requestId);
         var name = applicationId.ToString("N");
         if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actor, request.SupersedesApplicationId, cancellationToken) is { } prior)
             return prior;
@@ -93,6 +93,9 @@ public sealed partial class BootstrapProfileManagementService
         }
         finally { applicationLock.Admission.Release(); }
     }
+
+    private static Guid DeclarativeApplicationId(ResourceScopeRef owner, Guid requestId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"{owner.Value}/{requestId:N}")).AsSpan(0, 16));
 
     private async Task RequirePriorDeclarationAsync(ResourceScopeRef owner, Guid? tenantId, Guid previousId,
         BootstrapDeclarativePlan approved, CancellationToken cancellationToken)

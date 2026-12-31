@@ -776,7 +776,7 @@ public sealed class BootstrapProgressComponentTests
             if (AuthorizedPlan is { } plan)
                 return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], plan.Target.Scope, selection.Target, [], PreviewDigest ?? plan.Fingerprint,
                     [new("base", "legacy.yaml", "Parameter", "legacy", BootstrapResourceDisposition.Create)])
-                    { ActiveVariant = plan.Variant, DeclarativePlan = plan });
+                { ActiveVariant = plan.Variant, DeclarativePlan = plan });
             if (selection.Applications is { Count: > 0 } applications)
                 return Task.FromResult(new BootstrapCompositionPreview(applications.Select(item => MixedProfiles.Single(profile => profile.Name == item.Profile)).ToArray(), BootstrapProfileScope.Instance, null, [], new string('a', 64),
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())

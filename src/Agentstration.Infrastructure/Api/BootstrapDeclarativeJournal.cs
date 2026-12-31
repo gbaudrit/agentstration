@@ -104,7 +104,9 @@ internal static class BootstrapDeclarativeJournal
     {
         EnsureLease(record, claim, now);
         var step = Step(record, actionId);
-        if (step.State != BootstrapDeclarativeStepState.Running || outcome is not (BootstrapDeclarativeStepState.Uncertain
+        if (step.State != BootstrapDeclarativeStepState.Running
+            && !(step.State == BootstrapDeclarativeStepState.Uncertain && outcome == BootstrapDeclarativeStepState.Failed)
+            || outcome is not (BootstrapDeclarativeStepState.Uncertain
                 or BootstrapDeclarativeStepState.Failed or BootstrapDeclarativeStepState.Blocked
                 or BootstrapDeclarativeStepState.AwaitingApproval or BootstrapDeclarativeStepState.AwaitingProvider)
             || !IsIdentifier(code, 128))
@@ -120,7 +122,7 @@ internal static class BootstrapDeclarativeJournal
             ? step with { State = BootstrapDeclarativeStepState.Cancelled, CompletedAt = now } : step).ToArray()
     };
 
-    private static void ValidateReceipt(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction action,
+    internal static void ValidateReceipt(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction action,
         BootstrapDeclarativeEffectReceipt receipt)
     {
         if (action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace)
@@ -129,7 +131,7 @@ internal static class BootstrapDeclarativeJournal
             if (target is null || receipt.CreatedWorkspace is not { TenantId: { } tenant, WorkspaceId: { } workspace }
                 || tenant != target.TenantId || workspace == Guid.Empty || workspace != record.ReservedWorkspaceUid || record.CreatedWorkspace is not null
                 || !string.Equals(receipt.WorkspaceName, target.Name, StringComparison.Ordinal)
-                || receipt.Address is not null || receipt.Revision is not null)
+                || receipt.Address is not null || receipt.Revision is not null || receipt.Derived is not null)
                 throw Invalid("bootstrap_execution_workspace_receipt_mismatch");
             return;
         }
@@ -138,15 +140,49 @@ internal static class BootstrapDeclarativeJournal
         if (action.Resource is { } resource)
         {
             var owner = action.Owner ?? (record.CreatedWorkspace?.WorkspaceId is { } workspace ? ResourceScopeRef.Workspace(workspace) : null);
-            if (owner is null || receipt.Address is not { } address || address.ScopeRef != owner || address.Address != resource
-                || receipt.Revision is not { } revision || revision.Uid == Guid.Empty || string.IsNullOrWhiteSpace(revision.ETag)
-                || revision.Generation is null or < 1 && string.IsNullOrWhiteSpace(revision.Version)
+            if (owner is null || receipt.Address is not { } address || address.ScopeRef != owner || address.Address != resource)
+                throw Invalid("bootstrap_execution_resource_receipt_mismatch");
+            if (action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(resource.Kind))
+            {
+                if (receipt.Revision is not null || receipt.Derived is not { } derived || derived.Kind != resource.Kind
+                    || derived.NativeKey != (resource.Kind == "ConnectedServiceOperationDiscovery" ? "bootstrap-approved-" + receipt.ActionKey : receipt.ActionKey)
+                    || !IsIdentifier(derived.NativeKey, 200) || derived.Outputs.Count is < 1 or > 33
+                    || derived.Outputs.Select(output => output.Address).Distinct().Count() != derived.Outputs.Count
+                    || derived.Outputs.Any(output => !ValidNativeRevision(output.Revision))
+                    || !MatchesDerivedFamily(action.Kind, address.ScopeRef, derived))
+                    throw Invalid("bootstrap_execution_resource_receipt_mismatch");
+                return;
+            }
+            if (receipt.Derived is not null || receipt.Revision is not { } revision || !ValidNativeRevision(revision)
                 || action.Kind == BootstrapDeclarativeActionKind.Retain && action.ExpectedRevision != revision
                 || action.Kind == BootstrapDeclarativeActionKind.Update && revision.Uid != action.ExpectedRevision?.Uid)
                 throw Invalid("bootstrap_execution_resource_receipt_mismatch");
         }
-        else if (receipt.Address is not null || receipt.Revision is not null || !IsIdentifier(receipt.ProviderReceipt, 256))
+        else if (receipt.Address is not null || receipt.Revision is not null || receipt.Derived is not null || !IsIdentifier(receipt.ProviderReceipt, 256))
             throw Invalid("bootstrap_execution_provider_receipt_required");
+    }
+
+    private static bool ValidNativeRevision(BootstrapCompositionDependencyRevision revision) =>
+        revision.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(revision.ETag)
+        && (revision.Generation is >= 1 || !string.IsNullOrWhiteSpace(revision.Version));
+
+    private static bool MatchesDerivedFamily(BootstrapDeclarativeActionKind action, ResourceScopeRef owner, BootstrapDerivedEffectReceipt receipt)
+    {
+        if (receipt.Kind == "ConnectedServiceOperationDiscovery")
+        {
+            var attempts = receipt.Outputs.Where(output => output.Address.Kind == receipt.Kind).ToArray();
+            return receipt.Outputs.Any(output => output.Address.Kind == "ConnectedServiceOperation")
+                && receipt.Outputs.All(output => output.Address.Kind is "ConnectedServiceOperation" or "ConnectedServiceOperationDiscovery")
+                && (action == BootstrapDeclarativeActionKind.Retain
+                    ? attempts.Length == 0 && receipt.OperationUid is null && receipt.RunId is null
+                    : attempts.Length == 1 && attempts[0].Address.ScopeRef == owner
+                        && attempts[0].Revision.Uid == receipt.OperationUid && IsIdentifier(receipt.RunId, 256));
+        }
+        return receipt.Kind == "DataSourceQueryExposure" && receipt.RunId is null
+            && receipt.Outputs.All(output => output.Address.ScopeRef == owner)
+            && receipt.Outputs.Select(output => output.Address.Kind).Order(StringComparer.Ordinal)
+                .SequenceEqual(["DataSourceQuery", "DataSourceQueryVersion", "Tool", "ToolSetVersion"])
+            && receipt.Outputs.Single(output => output.Address.Kind == "DataSourceQuery").Revision.Uid == receipt.OperationUid;
     }
 
     private static void EnsureLease(BootstrapDeclarativeExecution record, BootstrapDeclarativeExecutionLease claim, DateTimeOffset now)

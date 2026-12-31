@@ -59,7 +59,8 @@ internal static class BootstrapServiceCollectionExtensions
                 packReader is null ? null : packReader.ReadAsync,
                 provider.GetRequiredService<BootstrapCompositionDependencyPlanner>(),
                 aepReader: provider.GetRequiredService<BootstrapAepCompositionReader>(),
-                loadProspectiveUnit: provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadForWorkspacePlanAsync);
+                loadProspectiveUnit: provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadForWorkspacePlanAsync,
+                bundledPacks: packReader);
         });
         services.AddScoped<LocalFlowProvisioning>();
         services.AddScoped<LocalParameterProvisioning>();

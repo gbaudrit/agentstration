@@ -59,6 +59,7 @@ public sealed record BootstrapResourceOperationContext(string ProfileName, strin
     [JsonIgnore] public Action<string, string>? ObserveOperation { get; init; }
     [JsonIgnore] public string? StartupResourceId { get; init; }
     [JsonIgnore] public string? StartupProfileDigest { get; init; }
+    [JsonIgnore] public string? ApprovedActionKey { get; init; }
 }
 public sealed record BootstrapInputSelection(string Profile, string Configuration, string Kind,
     JsonElement? Literal = null, ScopedResourceAddress? Resource = null);

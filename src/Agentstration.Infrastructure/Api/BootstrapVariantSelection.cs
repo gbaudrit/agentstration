@@ -87,7 +87,8 @@ internal static class BootstrapVariantSelection
     }
 
     public static async Task ValidateCapabilitiesAsync(IReadOnlyList<LoadedBootstrapProfile> profiles, BootstrapResourceDocument resource,
-        ResourceScopeRef consumerScope, ModelProfileManagementService? modelProfiles, CancellationToken cancellationToken)
+        ResourceScopeRef consumerScope, ModelProfileManagementService? modelProfiles, CancellationToken cancellationToken,
+        bool prospective = false)
     {
         if (resource.Kind != ModelResourceKinds.ModelProfile) return;
         var roles = Roles(profiles).Where(role => role.ModelProfile.Name == resource.Metadata.Name
@@ -95,7 +96,8 @@ internal static class BootstrapVariantSelection
             .Select(role => role.Role).Distinct().ToArray();
         if (roles.Length == 0) return;
         if (modelProfiles is null) throw Invalid("Infrastructure model capability resolution is unavailable.");
-        var existing = await modelProfiles.GetExactAsync(consumerScope, resource.Metadata.Namespace, resource.Metadata.Name, cancellationToken);
+        var existing = prospective ? null
+            : await modelProfiles.GetExactAsync(consumerScope, resource.Metadata.Namespace, resource.Metadata.Name, cancellationToken);
         var model = existing?.Value ?? (WorkspaceBootstrapResource.Parse<ModelProfileResource>(resource) with { ScopeRef = consumerScope });
         var resolution = await modelProfiles.ResolveAsync(model, cancellationToken, includeCapabilityDiagnostics: true);
         foreach (var role in roles)

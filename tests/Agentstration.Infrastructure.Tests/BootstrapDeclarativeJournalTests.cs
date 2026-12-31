@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
@@ -88,6 +89,75 @@ public sealed class BootstrapDeclarativeJournalTests
         Assert.AreEqual(BootstrapDeclarativeStepState.Cancelled, cancelled.Steps[1].State);
         Assert.AreEqual(receipt, cancelled.Steps[0].Receipt);
         Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapDeclarativeJournal.Begin(cancelled, lease.Lease!, "last", Start.AddSeconds(2)));
+    }
+
+    [TestMethod]
+    public void ApprovedDiscoveryRequiresTheNativeAttemptAndActualOperationAfterWorkerRestart()
+    {
+        PackIdentity identity = new("fixtures", "nantes");
+        var archive = new PackArchivePin(identity, "1.0.0", "sha256:" + new string('a', 64));
+        var action = Action("discovery") with
+        {
+            Resource = new(identity.Namespace, "ConnectedServiceOperationDiscovery", "discover-nantes"),
+            ExpectedPack = new(new(archive, new(identity.Namespace, "nantes", "1.0.0"), "profiles/nantes/profile.yaml"))
+        };
+        var claim = BootstrapDeclarativeJournal.Claim(Approve(action), "first", Start, LeaseDuration);
+        var record = BootstrapDeclarativeJournal.Begin(claim, claim.Lease!, action.Id, Start);
+        var next = Start.Add(LeaseDuration).AddSeconds(1);
+        record = BootstrapDeclarativeJournal.Claim(record, "second", next, LeaseDuration);
+        var command = new ScopedResourceAddress(Scope, identity.Namespace, action.Resource!.Value.Kind, action.Resource.Value.Name);
+        var key = record.Steps[0].Key;
+        var manifestReceipt = new BootstrapDeclarativeEffectReceipt(key, command, Revision);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() =>
+            BootstrapDeclarativeJournal.Commit(record, record.Lease!, action.Id, manifestReceipt, next));
+        var output = new BootstrapDerivedNativeRevision(new(Scope, identity.Namespace, "ConnectedServiceOperation", "read-feed"), Revision);
+        var attempt = new BootstrapDerivedNativeRevision(command with { Name = "native-discovery-id" }, Revision with { Uid = Tenant });
+        var successful = new BootstrapDeclarativeEffectReceipt(key, command, null)
+        {
+            Derived = new(command.Kind, "bootstrap-approved-" + key, Tenant, "native-run-id", [attempt, output])
+        };
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapDeclarativeJournal.Commit(record, record.Lease!,
+            action.Id, successful with { Derived = successful.Derived! with { Outputs = [attempt, attempt] } }, next));
+
+        var failed = BootstrapDeclarativeJournal.Interrupt(record, record.Lease!, action.Id, BootstrapDeclarativeStepState.Failed,
+            "bootstrap_discovery_failed", next);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Failed, failed.Steps[0].State);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() =>
+            BootstrapDeclarativeJournal.Commit(failed, failed.Lease!, action.Id, successful, next));
+
+        var recovered = BootstrapDeclarativeJournal.Commit(record, record.Lease!, action.Id, successful, next);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, recovered.Steps[0].State);
+        Assert.AreEqual(1, recovered.Steps[0].Attempts);
+        Assert.AreEqual(successful, recovered.Steps[0].Receipt);
+    }
+
+    [TestMethod]
+    public void ApprovedQueryExposureRequiresTheNativeQueryPublicationToolAndToolSet()
+    {
+        PackIdentity identity = new("fixtures", "nantes");
+        var archive = new PackArchivePin(identity, "1.0.0", "sha256:" + new string('b', 64));
+        var action = Action("exposure") with
+        {
+            Resource = new(identity.Namespace, "DataSourceQueryExposure", "feed"),
+            ExpectedPack = new(new(archive, new(identity.Namespace, "nantes", "1.0.0"), "profiles/nantes/profile.yaml"))
+        };
+        var claim = BootstrapDeclarativeJournal.Claim(Approve(action), "worker", Start, LeaseDuration);
+        var record = BootstrapDeclarativeJournal.Begin(claim, claim.Lease!, action.Id, Start);
+        var command = new ScopedResourceAddress(Scope, identity.Namespace, action.Resource!.Value.Kind, action.Resource.Value.Name);
+        var key = record.Steps[0].Key;
+        var query = new BootstrapDerivedNativeRevision(command with { Kind = "DataSourceQuery", Name = "native-query" }, Revision);
+        var publication = query with { Address = query.Address with { Kind = "DataSourceQueryVersion" }, Revision = Revision with { Uid = Tenant, Version = "1.0.0" } };
+        var tool = query with { Address = query.Address with { Kind = "Tool", Name = "native-tool" }, Revision = Revision with { Uid = Actor } };
+        var set = tool with { Address = tool.Address with { Kind = "ToolSetVersion", Name = "native-tool-set" }, Revision = Revision with { Uid = Workspace } };
+        var rejected = new BootstrapDeclarativeEffectReceipt(key, command, null)
+        {
+            Derived = new(command.Kind, key, query.Revision.Uid, null, [query, publication, tool])
+        };
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() =>
+            BootstrapDeclarativeJournal.Commit(record, record.Lease!, action.Id, rejected, Start));
+        var confirmed = rejected with { Derived = rejected.Derived! with { Outputs = [query, publication, tool, set] } };
+        var completed = BootstrapDeclarativeJournal.Commit(record, record.Lease!, action.Id, confirmed, Start);
+        Assert.AreEqual(confirmed, completed.Steps.Single().Receipt);
     }
 
     private static BootstrapDeclarativeExecution Approve(params BootstrapDeclarativePlanAction[] actions)

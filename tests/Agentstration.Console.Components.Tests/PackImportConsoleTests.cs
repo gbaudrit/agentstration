@@ -139,7 +139,7 @@ public sealed class PackImportConsoleTests
             var query = new CollectionQuery().WithFilter("publisher", new("fixture")).WithFilter("packName", new("absent"));
             await page.InvokeAsync(() => page.FindComponent<ResourceCollectionTemplate<PackAvailableVersion>>().Instance.QueryChanged.InvokeAsync(query));
             Assert.AreEqual("/api/pack-imports/catalogue?limit=20&publisher=fixture&name=absent", handler.LastCatalogueRequest);
-                Assert.AreEqual("No matching results", page.Find(".empty-state h2").TextContent);
+            Assert.AreEqual("No matching results", page.Find(".empty-state h2").TextContent);
         }
         else Assert.IsNull(handler.LastCatalogueRequest);
         Assert.IsEmpty(page.FindAll("[data-testid=configure-pack-profile]"));
@@ -166,7 +166,8 @@ public sealed class PackImportConsoleTests
             "profile.yaml", new string('b', 64), 1);
         internal static readonly PackAvailableVersion Version = new(ImportHandler.Proof.Archive, [Profile], CatalogueUid, new("1.0.0", new string('c', 64)));
         private static readonly BootstrapProfileSummary Summary = new("onboarding", "Fixture onboarding", null, BootstrapProfileScope.Workspace,
-            1, 1, Profile.Digest, []) { Version = Profile.Identity.Version };
+            1, 1, Profile.Digest, [])
+        { Version = Profile.Identity.Version };
         internal string? LastCatalogueRequest { get; private set; }
         internal string? LastBuildRequest { get; private set; }
         internal BootstrapProfilePreviewRequest? Preview { get; private set; }

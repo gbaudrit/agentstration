@@ -29,7 +29,7 @@ public sealed class BootstrapResourcePreparation(
     IParameterResolver parameters)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
+    internal const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
     private const string SecretsRoot = "Agentstration:Bootstrap:Secrets:";
 
     public async Task<(BootstrapResourceDocument Document, bool Deferred)> PrepareAsync(
@@ -325,14 +325,8 @@ public sealed class BootstrapResourcePreparation(
             else if (!configured)
             {
                 var text = configuration[key];
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    configured = true;
-                    if (!secured)
-                        try { value = valueType == "string" ? JsonValue.Create(text) : JsonNode.Parse(text); }
-                        catch (JsonException) { throw new InvalidOperationException("bootstrap_configuration_type_invalid"); }
-                }
-                else if (!secured && from["default"] is { } fallback) value = fallback.DeepClone();
+                configured = !string.IsNullOrWhiteSpace(text);
+                if (!secured) value = ReadOrdinaryConfiguration(text, from, valueType);
             }
             if (!secured && value is not null)
             {
@@ -413,7 +407,14 @@ public sealed class BootstrapResourcePreparation(
         return selector;
     }
 
-    private static void ValidateValue(JsonNode value, string type)
+    internal static JsonNode? ReadOrdinaryConfiguration(string? text, JsonObject initializer, string type)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return initializer["default"]?.DeepClone();
+        try { return type == "string" ? JsonValue.Create(text) : JsonNode.Parse(text); }
+        catch (JsonException) { throw new InvalidOperationException("bootstrap_configuration_type_invalid"); }
+    }
+
+    internal static void ValidateValue(JsonNode value, string type)
     {
         var element = JsonSerializer.SerializeToElement(value);
         var valid = type switch

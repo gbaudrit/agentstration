@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -22,6 +23,7 @@ public sealed class BootstrapCompositionLoader
     private readonly Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack;
     private readonly BootstrapCompositionDependencyPlanner? dependencies;
     private readonly BootstrapAepCompositionReader? aepReader;
+    private readonly BootstrapPackCompositionReader? bundledPacks;
     private readonly Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>>? loadProspectiveUnit;
 
     internal BootstrapCompositionLoader(BootstrapProfileCatalog catalog,
@@ -31,7 +33,8 @@ public sealed class BootstrapCompositionLoader
         Func<BootstrapPackProfilePin, ResourceScopeRef, long, CancellationToken, Task<LoadedBootstrapProfile>>? loadPack = null,
         BootstrapCompositionDependencyPlanner? dependencies = null,
         BootstrapAepCompositionReader? aepReader = null,
-        Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>>? loadProspectiveUnit = null)
+        Func<BootstrapCatalogUnitPin, ResourceScopeRef, CancellationToken, Task<BootstrapLoadedUnit>>? loadProspectiveUnit = null,
+        BootstrapPackCompositionReader? bundledPacks = null)
     {
         this.catalog = catalog;
         this.loadSource = loadSource;
@@ -41,6 +44,7 @@ public sealed class BootstrapCompositionLoader
         this.dependencies = dependencies;
         this.aepReader = aepReader;
         this.loadProspectiveUnit = loadProspectiveUnit;
+        this.bundledPacks = bundledPacks;
     }
 
     internal async Task<LoadedBootstrapSelection> LoadAsync(
@@ -121,6 +125,7 @@ public sealed class BootstrapCompositionLoader
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var profilePins = new Dictionary<string, BootstrapPinnedProfile>(StringComparer.Ordinal);
         var candidates = composition.DependencyCandidates;
         if (candidates is { } && !prepareResources && !prospective)
             throw Invalid("Version registration cannot declare additional dependency candidates.");
@@ -161,6 +166,7 @@ public sealed class BootstrapCompositionLoader
                 throw Invalid($"Bootstrap profile '{profile.Summary.Name}' does not match the selected immutable version and digest.");
             if (profile.Summary.Scope != composition.Scope || !names.Add(profile.Summary.Name))
                 throw Invalid($"Bootstrap profile '{profile.Summary.Name}' has an incompatible scope or an ambiguous composition name.");
+            profilePins.Add(profile.Summary.Name, pin);
             var unitRoots = profile.Summary.UnitRoots ?? [];
             declared += profile.Resources.Count + unitRoots.Count
                 + (profile.Summary.Infrastructure?.Variants.Sum(choice => choice.UnitRoots?.Count ?? 0) ?? 0);
@@ -186,7 +192,32 @@ public sealed class BootstrapCompositionLoader
         }
 
         if (prepareResources || prospective)
+        {
+            if (profiles.Any(profile => profile.Resources.Any(IsBundledPack)))
+            {
+                if (profiles.Any(profile => profile.Summary.Infrastructure is not null))
+                    profiles = BootstrapVariantSelection.Select(profiles, variant, out _).ToList();
+                var expanded = new List<LoadedBootstrapProfile>();
+                foreach (var profile in profiles)
+                {
+                    expanded.Add(profile with { Resources = profile.Resources.Where(resource => !IsBundledPack(resource)).ToArray() });
+                    foreach (var resource in profile.Resources.Where(IsBundledPack))
+                    {
+                        var request = profilePins[profile.Summary.Name];
+                        var bundled = await (bundledPacks ?? throw Invalid("Bundled Pack selection is unavailable."))
+                            .ExpandBundledPackAsync(request, profile, resource, MaximumExpandedBytes - length, cancellationToken);
+                        if (!names.Add(bundled.Summary.Name))
+                            throw Invalid("The bundled Pack has a profile name already selected by the composition.");
+                        declared += bundled.Resources.Count;
+                        length += bundled.ByteCount;
+                        CheckBudget(declared, length);
+                        expanded.Add(bundled);
+                    }
+                }
+                profiles = expanded;
+            }
             profiles = BootstrapVariantSelection.Select(profiles, variant, out _).ToList();
+        }
         for (var index = 0; index < profiles.Count; index++)
         {
             var profile = profiles[index];
@@ -372,6 +403,8 @@ public sealed class BootstrapCompositionLoader
         return loaded;
     }
 
+    private static bool IsBundledPack(BootstrapResourceSource source) => source.Resource.Kind == PackBootstrapKinds.PackInstallation;
+
     private static Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>> MergeOverrides(
         IReadOnlyList<BootstrapProfileUnitRoot> roots)
     {
@@ -383,6 +416,7 @@ public sealed class BootstrapCompositionLoader
             foreach (var profileRoot in unit)
             {
                 var names = new HashSet<string>(StringComparer.Ordinal);
+                var profilePins = new Dictionary<string, BootstrapPinnedProfile>(StringComparer.Ordinal);
                 foreach (var choice in profileRoot.Bindings ?? [])
                 {
                     if (choice?.Name is null || choice.Value is null || !names.Add(choice.Name)

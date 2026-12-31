@@ -167,7 +167,7 @@ public sealed class ConnectedServiceOperationDiscoveryService(
 
         var id = string.IsNullOrWhiteSpace(idempotencyKey)
             ? $"discovery-{Guid.NewGuid():N}"
-            : $"discovery-{HashText($"{context.WorkspaceId:D}:{service.Value.Uid:D}:{idempotencyKey}")[..32]}";
+            : AttemptName(context.WorkspaceId, service.Value.Uid, idempotencyKey);
         var effectiveCorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId.Trim();
         var serviceReference = new ConnectedServiceRevisionReference
         {
@@ -262,6 +262,24 @@ public sealed class ConnectedServiceOperationDiscoveryService(
             result.Add((await SynchronizeAsync(item, context, cancellationToken)).Value);
         return result;
     }
+
+    public async Task<StoredResource<ConnectedServiceOperationDiscoveryResource>?> ReadAttemptAsync(
+        ResourceScopeRef serviceScope, ResourceNamespace serviceNamespace, string serviceName, string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var context = RequireContext();
+        var service = await services.GetExactAsync(serviceScope, serviceNamespace, serviceName, cancellationToken);
+        if (service is null) return null;
+        var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(context.WorkspaceId), serviceNamespace,
+            ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, AttemptName(context.WorkspaceId, service.Value.Uid, idempotencyKey));
+        var stored = await InWorkspaceAsync(context, () => store.GetExactAsync<ConnectedServiceOperationDiscoveryResource>(address, cancellationToken));
+        return stored is not null && stored.Value.IdempotencyKey == idempotencyKey && stored.Value.Service.ServiceUid == service.Value.Uid
+            && stored.Value.Service.Generation == service.Value.Generation
+            ? await SynchronizeAsync(stored, context, cancellationToken) : null;
+    }
+
+    private static string AttemptName(Guid workspace, Guid service, string key) =>
+        $"discovery-{HashText($"{workspace:D}:{service:D}:{key}")[..32]}";
 
     public async Task<StoredResource<ConnectedServiceOperationDiscoveryResource>> GetAsync(
         ResourceNamespace @namespace, string id, CancellationToken cancellationToken)

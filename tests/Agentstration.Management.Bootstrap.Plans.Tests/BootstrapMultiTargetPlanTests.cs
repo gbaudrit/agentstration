@@ -111,7 +111,6 @@ public sealed partial class DeclarativeBootstrapTests
         await using var services = factory.Services.CreateAsyncScope();
         var scopes = services.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>();
         var identities = services.ServiceProvider.GetRequiredService<IIdentityStore>();
-        var management = services.ServiceProvider.GetRequiredService<BootstrapProfileManagementService>();
         var second = new Workspace(Guid.NewGuid(), context.TenantId, "second-workspace", "Second workspace", WorkspaceStatus.Initializing, DateTimeOffset.UtcNow);
         using (scopes.PushSystem())
         {
@@ -119,51 +118,69 @@ public sealed partial class DeclarativeBootstrapTests
             await services.ServiceProvider.GetRequiredService<IWorkspaceProvisioner>().ProvisionAsync(second, default);
         }
 
-        var firstTarget = new BootstrapApplicationTarget(context.TenantId, context.WorkspaceId);
-        var secondTarget = new BootstrapApplicationTarget(context.TenantId, second.Id);
-        var profile = new BootstrapProfileSelection([profileName], firstTarget);
-        var preview = await management.PreviewAsync(profile, context.PrincipalId, default);
-        Assert.HasCount(0, await services.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>().ListProfilesAsync(default));
-        foreach (var target in new[] { firstTarget, secondTarget })
-        {
-            var selection = profile with { Target = target };
-            preview = await management.PreviewAsync(selection, context.PrincipalId, default);
-            var completed = await management.ApplyAsync(selection, preview.Digest, context.PrincipalId, default);
-            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed.Definition.Status, completed.Definition.Error);
-        }
-
-        var histories = services.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>();
-        var registered = (await histories.ListProfilesAsync(default)).Single();
-        Assert.HasCount(1, await histories.ListVersionsAsync(registered.Id, default));
         var firstScope = ResourceScopeRef.Workspace(context.WorkspaceId);
         var secondScope = ResourceScopeRef.Workspace(second.Id);
-        var firstRun = (await HistoryAsync(client, registered.Id, "1.0.0", firstScope)).Single();
-        var secondRun = (await HistoryAsync(client, registered.Id, "1.0.0", secondScope)).Single();
-        Assert.AreNotEqual(firstRun.Id, secondRun.Id);
-        Assert.IsNull(await histories.GetAsync(secondScope, firstRun.Id, default));
-        var installedFlow = firstRun.Resources.Single(row => row.Kind == FlowResourceKinds.Flow);
-        Assert.AreEqual(BootstrapResourceDisposition.Create, installedFlow.Disposition);
-        Assert.AreEqual("example/fixture-pack", installedFlow.Pack);
-        Assert.IsTrue(installedFlow.ResourceAvailable);
-
         var flows = services.ServiceProvider.GetRequiredService<FlowService>();
         var flowId = new FlowId(flowName, new ResourceNamespace("example.fixture-pack"));
+
+        async Task<BootstrapCompositionPreview> PreviewAsync(BootstrapApplicationTarget target)
+        {
+            using var response = await client.PostAsJsonAsync("/api/bootstrap/profiles/preview",
+                new BootstrapProfilePreviewRequest([profileName], target));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<BootstrapCompositionPreview>())!;
+        }
+
+        async Task<BootstrapApplicationResource> ApplyAsync(ApplyBootstrapProfilesRequest request)
+        {
+            using var accepted = await client.PostAsJsonAsync("/api/bootstrap/applications", request);
+            Assert.AreEqual(HttpStatusCode.Accepted, accepted.StatusCode);
+            var application = (await accepted.Content.ReadFromJsonAsync<BootstrapApplicationResource>())!;
+            using var repeated = await client.PostAsJsonAsync("/api/bootstrap/applications", request);
+            repeated.EnsureSuccessStatusCode();
+            Assert.AreEqual(application.Metadata.Name, (await repeated.Content.ReadFromJsonAsync<BootstrapApplicationResource>())!.Metadata.Name);
+            var completed = await WaitForApplicationAsync(client, application.Metadata.Name);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed.Definition.Status, completed.Definition.Error);
+            return completed;
+        }
+
+        using var system = scopes.PushSystem();
+        var firstTarget = new BootstrapApplicationTarget(context.TenantId, context.WorkspaceId);
+        var secondTarget = new BootstrapApplicationTarget(context.TenantId, second.Id);
+        var firstPreview = await PreviewAsync(firstTarget);
+        Assert.IsTrue(firstPreview.CanApply, string.Join(", ", firstPreview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
+        var firstAction = firstPreview.DeclarativePlan!.Actions.Single();
+        Assert.AreEqual(FlowResourceKinds.Flow, firstAction.Resource?.Kind);
+        Assert.AreEqual("2.4.0", firstAction.ExpectedPack?.Selection.Archive.Version);
+        Assert.AreEqual(profileName, firstAction.ExpectedPack?.Bundle?.Profile);
+        Assert.IsNull(await flows.GetExactAsync(firstScope, flowId, default), "Preview never creates the Pack's Flow.");
+
+        var initial = new ApplyBootstrapProfilesRequest([profileName], firstPreview.Digest, firstTarget, RequestId: Guid.NewGuid());
+        var first = await ApplyAsync(initial);
+        var secondPreview = await PreviewAsync(secondTarget);
+        var other = await ApplyAsync(initial with { ExpectedDigest = secondPreview.Digest, Target = secondTarget, RequestId = Guid.NewGuid() });
+        var firstExecution = first.Definition.DeclarativeExecution!;
+        var secondExecution = other.Definition.DeclarativeExecution!;
+        Assert.AreNotEqual(firstExecution.ApplicationId, secondExecution.ApplicationId);
+        Assert.AreEqual(firstScope, firstExecution.Steps.Single().Receipt?.Address?.ScopeRef);
+        Assert.AreEqual(secondScope, secondExecution.Steps.Single().Receipt?.Address?.ScopeRef);
+        Assert.AreNotEqual(firstExecution.Steps.Single().Receipt?.Revision?.Uid, secondExecution.Steps.Single().Receipt?.Revision?.Uid);
+
         var stored = await flows.GetExactAsync(firstScope, flowId, default);
         Assert.IsNotNull(stored);
         Assert.AreEqual(ResourceOriginKind.Pack, stored.Value.Governance.Origin.Kind);
         Assert.AreEqual("2.4.0", stored.Value.Governance.Origin.Version);
-        Assert.AreEqual(firstRun.Id, stored.Value.Governance.AppliedBy?.ApplicationId);
+        Assert.AreEqual(firstExecution.ApplicationId, stored.Value.Governance.AppliedBy?.ApplicationId);
 
-        await File.AppendAllTextAsync(Path.Combine(profileDir, "10.yaml"), "\n# Same version, different bytes");
-        await Assert.ThrowsAsync<DeclarativeBootstrapException>(() => management.PreviewAsync(profile, context.PrincipalId, default));
-        var descriptor = Path.Combine(profileDir, "profile.yaml");
-        var contents = await File.ReadAllTextAsync(descriptor);
-        await File.WriteAllTextAsync(descriptor, contents.Replace("1.0.0", "1.1.0", StringComparison.Ordinal));
-        preview = await management.PreviewAsync(profile, context.PrincipalId, default);
-        var reapplied = await management.ApplyAsync(profile, preview.Digest, context.PrincipalId, default);
-        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, reapplied.Definition.Status);
-        Assert.AreEqual(BootstrapResourceDisposition.Skip, (await HistoryAsync(client, registered.Id, "1.1.0", firstScope)).Single().Resources.Single().Disposition);
-        Assert.AreEqual(firstRun.Id, (await flows.GetExactAsync(firstScope, flowId, default))?.Value.Governance.AppliedBy?.ApplicationId);
+        await File.AppendAllTextAsync(Path.Combine(profileDir, "10.yaml"), "\n# Changed wrapper bytes");
+        using var stale = await client.PostAsJsonAsync("/api/bootstrap/applications", initial with { RequestId = Guid.NewGuid() });
+        Assert.IsFalse(stale.IsSuccessStatusCode);
+        var renewed = await PreviewAsync(firstTarget);
+        var retained = await ApplyAsync(initial with { ExpectedDigest = renewed.Digest, RequestId = Guid.NewGuid() });
+        Assert.AreEqual(BootstrapDeclarativeStepState.Retained, retained.Definition.DeclarativeExecution!.Steps.Single().State);
+        var current = await flows.GetExactAsync(firstScope, flowId, default);
+        Assert.AreEqual(stored.ETag, current?.ETag);
+        Assert.AreEqual(firstExecution.ApplicationId, current?.Value.Governance.AppliedBy?.ApplicationId);
     }
 
     private static async Task WriteZipEntryAsync(ZipArchive archive, string path, string contents)

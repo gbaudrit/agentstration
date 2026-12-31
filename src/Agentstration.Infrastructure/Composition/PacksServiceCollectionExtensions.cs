@@ -36,7 +36,10 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<PackProfileCatalog>();
         services.AddSingleton<PackImportService>();
         services.AddScoped<Agentstration.Web.Hosting.BootstrapPackCompositionReader>();
-        services.AddScoped<Agentstration.Web.Hosting.BootstrapPackResourceAuthority>();
+        services.AddScoped(provider => new Agentstration.Web.Hosting.BootstrapPackResourceAuthority(
+            provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapPackCompositionReader>(),
+            provider.GetRequiredService<PackDeploymentService>()));
+        services.AddScoped<Agentstration.Web.Hosting.BootstrapPackApplication>();
         services.AddSingleton<PackSourceInstallationService>();
         return services;
     }

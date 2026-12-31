@@ -14,8 +14,11 @@ internal static class PackProfileNavigation
     internal static string ForBuild(BootstrapPackBuildOrigin build, PackArchivePin archive) => QueryHelpers.AddQueryString(
         $"/pack-projects/{build.ProjectUid:D}/builds/{build.BuildUid:D}/profiles", new Dictionary<string, string?>
         {
-            ["scopeRef"] = build.Owner.Value, ["publisher"] = archive.Identity.Publisher, ["packName"] = archive.Identity.Name,
-            ["version"] = archive.Version, ["archiveDigest"] = archive.ArchiveDigest
+            ["scopeRef"] = build.Owner.Value,
+            ["publisher"] = archive.Identity.Publisher,
+            ["packName"] = archive.Identity.Name,
+            ["version"] = archive.Version,
+            ["archiveDigest"] = archive.ArchiveDigest
         });
 
     internal static string ForRetained(PackIdentity pack, string? version = null) => QueryHelpers.AddQueryString(RetainedPath,
@@ -36,7 +39,7 @@ internal static class PackProfileNavigation
         try
         {
             return JsonSerializer.Deserialize<BootstrapPinnedProfile>(value, Json) is
-                { Pack.Selection.Archive: not null, LocalProfile: null, Source: null, Aep: null } selection ? selection : null;
+            { Pack.Selection.Archive: not null, LocalProfile: null, Source: null, Aep: null } selection ? selection : null;
         }
         catch (JsonException) { return null; }
         catch (ArgumentException) { return null; }

@@ -48,8 +48,8 @@ public sealed partial class PackDeploymentService
                     throw Invalid("pack_deployment_authority_mismatch", "The stored resource belongs to another distribution origin.");
             }
 
-            using var management = governance.Push(authority);
-            var previous = governance.GetBootstrapApplication(resource.Kind, resource.Namespace, resource.Name);
+            using var management = governance.PushExact(authority, resource);
+            var previous = governance.GetBootstrapApplication(resource);
             if (previous is not null && previous != application)
                 throw Invalid("pack_deployment_authority_mismatch", "The active application provenance does not match the approved Pack effect.");
             using var provenance = previous is null

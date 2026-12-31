@@ -440,6 +440,10 @@ Each supported kind is implemented by an `IBootstrapResourceHandler`, which owns
 
 Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. They also support `PackInstallation` with a bounded local ZIP source beneath the profile directory; those contained resources retain normal Pack ownership and immutability.
 
+An approved Workspace application of verified versioned Pack profiles records the archive release and digest, selected variant, enabled profiles, and latest deployment revision in its plan. Preview only reads those records. Execution starts a native deployment attempt under the approved application lease and assigns management authority to the selected Pack profile for its exact supplied resources. Borrowed dependencies keep their native ownership. Existing managed resources can be retained when their native revision and the recorded profile materialization match.
+
+Connected Service discovery records the native discovery attempt, its Flow run, and the declared operation revisions. Data Source query exposure records the default query, its immutable publication, and the Tool and published ToolSet revisions. These effects use the native resource families. After the last receipt has been checkpointed, the deployment can become active. A failed or cancelled attempt preserves the prior activation and its inventory. The direct Local `PackInstallation` command continues to use its existing local ZIP workflow.
+
 ### Agent generation preparation
 
 After creating an Agent, Bootstrap prepares its immutable executable revision

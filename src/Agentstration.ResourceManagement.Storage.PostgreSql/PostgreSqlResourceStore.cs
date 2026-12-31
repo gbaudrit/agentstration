@@ -412,7 +412,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (existing is not null && ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
 
-        resource = await ApplyGovernanceAsync(resource, existing is null ? null : DeserializeValue<T>(existing), cancellationToken);
+        resource = await ApplyGovernanceAsync(scopeRef, resource, existing is null ? null : DeserializeValue<T>(existing), cancellationToken);
 
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
@@ -467,12 +467,12 @@ public sealed partial class PostgreSqlResourceStore(
 
     public async Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource
     {
-        resource = await ApplyGovernanceAsync(resource, null, cancellationToken);
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
         var uid = Guid.NewGuid();
         var scopeRef = ResolveWriteScopeRef(resource);
         EnsureCanWrite(scopeRef);
+        resource = await ApplyGovernanceAsync(scopeRef, resource, null, cancellationToken);
         var versioned = ApplySystemState(resource, uid, scopeRef, etag);
         var suffixed = IsSuffixedAgentRevision(resource);
         if (suffixed)
@@ -524,7 +524,7 @@ public sealed partial class PostgreSqlResourceStore(
             return;
         }
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var matches = await context.Documents.Where(value => value.Namespace == key.Namespace.Value && value.Kind == key.Kind && value.Name == key.Name).Take(2).ToArrayAsync(cancellationToken);
+        var matches = await context.Documents.Include(value => value.Scope).Where(value => value.Namespace == key.Namespace.Value && value.Kind == key.Kind && value.Name == key.Name).Take(2).ToArrayAsync(cancellationToken);
         var existing = matches.Length switch
         {
             0 => throw new ResourceNotFoundException(key),
@@ -534,7 +534,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
         var governance = ReadGovernance(existing.Payload);
-        await EnsureManagedMutationAsync(governance, cancellationToken);
+        await EnsureManagedMutationAsync(key.AtScope(ResourceScopeRef.Parse(existing.Scope.Ref)), governance, cancellationToken);
         var accessPolicy = await context.ResourceAccessPolicies
             .SingleOrDefaultAsync(value => value.ResourceUid == existing.Uid, cancellationToken);
         if (accessPolicy is not null) context.ResourceAccessPolicies.Remove(accessPolicy);
@@ -553,7 +553,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
         var governance = ReadGovernance(existing.Payload);
-        await EnsureManagedMutationAsync(governance, cancellationToken);
+        await EnsureManagedMutationAsync(address, governance, cancellationToken);
         var accessPolicy = await context.ResourceAccessPolicies
             .SingleOrDefaultAsync(value => value.ResourceUid == existing.Uid, cancellationToken);
         if (accessPolicy is not null) context.ResourceAccessPolicies.Remove(accessPolicy);
@@ -569,14 +569,15 @@ public sealed partial class PostgreSqlResourceStore(
         return new StoredResource<T>(value, document.ETag, document.UpdatedAt);
     }
 
-    private async Task<T> ApplyGovernanceAsync<T>(T resource, T? existing, CancellationToken cancellationToken) where T : Resource
+    private async Task<T> ApplyGovernanceAsync<T>(ResourceScopeRef scope, T resource, T? existing, CancellationToken cancellationToken) where T : Resource
     {
         try
         {
+            var address = new ScopedResourceAddress(scope, resource.Namespace, resource.Kind, resource.Name);
+            var authority = governanceContext.CurrentFor(address);
             var governance = existing is null
-                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, governanceContext.Current,
-                    governanceContext.GetBootstrapApplication(resource.Kind, resource.Namespace, resource.Name))
-                : ResourceGovernanceEnforcement.PrepareUpdate(existing.Governance, resource.Governance, governanceContext.Current);
+                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, authority, governanceContext.GetBootstrapApplication(address))
+                : ResourceGovernanceEnforcement.PrepareUpdate(existing.Governance, resource.Governance, authority);
             return (T)resource.WithGovernance(governance);
         }
         catch (ResourceGovernanceViolationException exception)
@@ -586,9 +587,9 @@ public sealed partial class PostgreSqlResourceStore(
         }
     }
 
-    private async Task EnsureManagedMutationAsync(ResourceGovernance governance, CancellationToken cancellationToken)
+    private async Task EnsureManagedMutationAsync(ScopedResourceAddress address, ResourceGovernance governance, CancellationToken cancellationToken)
     {
-        try { ResourceGovernanceEnforcement.EnsureManager(governance, governanceContext.Current); }
+        try { ResourceGovernanceEnforcement.EnsureManager(governance, governanceContext.CurrentFor(address)); }
         catch (ResourceGovernanceViolationException exception)
         {
             await AuditDeniedAsync(exception.Code, cancellationToken);

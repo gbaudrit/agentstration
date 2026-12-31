@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
@@ -38,11 +39,22 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
 {
     public BootstrapSymbolicPublication? UnboundPublication { get; init; }
     public BootstrapPackProfilePin? ExpectedPack { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapPackConsumer>? PackConsumers { get; init; }
 }
+
+public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile);
+
+public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, string? Variant, IReadOnlyList<string> Profiles,
+    Guid? DeploymentUid, string? ETag);
 
 public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,
     SourceCatalogProvenance? Source, string? BindingDigest, ResourceManifestManagementIntent? ManagementIntent = null,
-    BootstrapPackProfilePin? Pack = null);
+    BootstrapPackProfilePin? Pack = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConfigurationDigest { get; init; }
+}
 
 public sealed record BootstrapDeclarativePlanIssue(string Code, string? ActionId = null, bool BlocksApproval = true);
 
@@ -51,5 +63,7 @@ public sealed record BootstrapDeclarativePlan(string Format, string Fingerprint,
     IReadOnlyList<BootstrapProfileRevisionEvidence> Profiles, IReadOnlyList<BootstrapDeclarativePlanAction> Actions,
     IReadOnlyList<BootstrapDeclarativePlanIssue> Issues, string? NativeEvidenceDigest = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapApprovedPackDeployment>? PackDeployments { get; init; }
     public bool CanApprove => Issues.All(issue => !issue.BlocksApproval);
 }

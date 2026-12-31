@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -52,8 +53,12 @@ public sealed partial class BootstrapProfileManagementService
         if (application.Definition.Status is not (BootstrapApplicationStatus.Running or BootstrapApplicationStatus.Interrupted)
             || application.Definition.CancellationRequested)
             return application;
-        var execution = BootstrapDeclarativeJournal.Cancel(application.Definition.DeclarativeExecution!, timeProvider.GetUtcNow());
-        var status = application.Definition.Status == BootstrapApplicationStatus.Running
+        var existing = application.Definition.DeclarativeExecution!;
+        if (existing.ApprovedPlan.PackDeployments is { Count: > 0 }
+            && existing.Steps.All(step => step.State is BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained))
+            return application;
+        var execution = BootstrapDeclarativeJournal.Cancel(existing, timeProvider.GetUtcNow());
+        var status = execution.ApprovedPlan.PackDeployments is { Count: > 0 } || application.Definition.Status == BootstrapApplicationStatus.Running
             && execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain)
             ? BootstrapApplicationStatus.Running : BootstrapApplicationStatus.Cancelled;
         return await SaveDeclarativeStateAsync(application, execution, status, null, cancellationToken);
@@ -96,12 +101,19 @@ public sealed partial class BootstrapProfileManagementService
             or BootstrapDeclarativeStepState.Retained or BootstrapDeclarativeStepState.Cancelled));
         if (next is null)
         {
-            await CompleteDeclarativeExecutionAsync(application, execution, cancellationToken);
+            if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
+                await FinishPackApplicationAsync(application, execution, claim, actor, !execution.CancellationRequested, cancellationToken);
+            await CompleteDeclarativeExecutionAsync(await ReloadDeclarativeApplicationAsync(application, cancellationToken), execution, cancellationToken);
             return true;
         }
         if (next.State is not (BootstrapDeclarativeStepState.Pending or BootstrapDeclarativeStepState.AwaitingProvider))
         {
-            _ = await SaveDeclarativeStateAsync(application, execution, BootstrapApplicationStatus.Interrupted, next.Code, cancellationToken);
+            if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
+                await FinishPackApplicationAsync(application, execution, claim, actor, success: false, cancellationToken);
+            var state = execution.CancellationRequested && execution.ApprovedPlan.PackDeployments is { Count: > 0 }
+                ? BootstrapApplicationStatus.Cancelled : BootstrapApplicationStatus.Interrupted;
+            _ = await SaveDeclarativeStateAsync(await ReloadDeclarativeApplicationAsync(application, cancellationToken), execution,
+                state, next.Code, cancellationToken);
             return true;
         }
         var action = execution.ApprovedPlan.Actions.Single(item => item.Id == next.Id);
@@ -119,6 +131,10 @@ public sealed partial class BootstrapProfileManagementService
         {
             var state = exception.AwaitingProvider ? BootstrapDeclarativeStepState.AwaitingProvider : BootstrapDeclarativeStepState.AwaitingApproval;
             await InterruptDeclarativeActionAsync(application, claim, action.Id, state, exception.Code);
+        }
+        catch (BootstrapDerivedEffectFailedException exception)
+        {
+            await InterruptDeclarativeActionAsync(application, claim, action.Id, BootstrapDeclarativeStepState.Failed, exception.Code);
         }
         catch (ResourceConcurrencyException)
         {
@@ -147,6 +163,7 @@ public sealed partial class BootstrapProfileManagementService
                 || approvedWorkspaceAdministration is null)
                 throw new BootstrapApprovedPreflightException("bootstrap_execution_workspace_command_unavailable");
             using var tenant = scopes.PushTenant(actor, target.TenantId);
+            await VerifyProspectiveConfigurationAsync(application.Definition.Selection, execution.ApprovedPlan, target.TenantId, cancellationToken);
             await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
             var workspace = await approvedWorkspaceAdministration.CreateApprovedBootstrapWorkspaceAsync(target.TenantId, reserved, target.Name,
                 target.DisplayName ?? target.Name, cancellationToken);
@@ -157,19 +174,51 @@ public sealed partial class BootstrapProfileManagementService
         var targetScope = execution.CreatedWorkspace ?? selection.Target;
         using var operationScope = PushTargetScope(await ResolveTargetContextAsync(targetScope, actor, cancellationToken));
         var address = ExactAddress(execution, action);
-        if (action.Kind == BootstrapDeclarativeActionKind.Retain)
+        await CheckDerivedPrerequisitesAsync(execution, action, cancellationToken);
+        var isPack = IsPackAction(action);
+        var derived = action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind);
+        if (isPack)
+        {
+            if (packApplication is null || targetScope?.WorkspaceId is not { } workspace)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
+            await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
+            await packApplication.AdmitAsync(execution, action, ResourceScopeRef.Workspace(workspace), cancellationToken);
+        }
+        BootstrapDeclarativeEffectReceipt receipt;
+        ResourceGovernance? appliedGovernance = null;
+        if (derived)
+        {
+            var observed = await bootstrap.ApplyApprovedResourceAsync(selection, targetScope, execution, action, address, actor,
+                token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken, packApplication?.Authority, key);
+            receipt = new(key, address, null)
+            {
+                Derived = observed ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed")
+            };
+        }
+        else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
         {
             await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
-            return await CheckRetainedEffectAsync(execution, action, address, key, cancellationToken);
+            if (action.ExpectedPack is not null)
+                await bootstrap.ApplyApprovedResourceAsync(selection, targetScope, execution, action, address, actor,
+                    token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken, packApplication?.Authority,
+                    observeOnly: true);
+            receipt = await CheckRetainedEffectAsync(execution, action, address, key, cancellationToken);
+            appliedGovernance = action.ExpectedGovernance;
         }
-        if (action.Kind != BootstrapDeclarativeActionKind.Create)
+        else if (action.Kind == BootstrapDeclarativeActionKind.Create)
+        {
+            await bootstrap.ApplyApprovedResourceAsync(selection, targetScope, execution, action, address, actor,
+                token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken, packApplication?.Authority);
+            var created = await ReadPlanResourceAsync(address, cancellationToken);
+            if (created is null || created.Governance.AppliedBy?.ApplicationId != execution.ApplicationId)
+                throw new InvalidOperationException("The approved native effect returned no exact application receipt.");
+            receipt = new(key, address, created.Revision);
+            appliedGovernance = created.Governance;
+        }
+        else
             throw new BootstrapApprovedPreflightException("bootstrap_declarative_action_unavailable");
-        await bootstrap.ApplyApprovedResourceAsync(selection, targetScope, execution, action, address, actor,
-            token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken);
-        var created = await ReadPlanResourceAsync(address, cancellationToken);
-        if (created is null || created.Governance.AppliedBy?.ApplicationId != execution.ApplicationId)
-            throw new InvalidOperationException("The approved native effect returned no exact application receipt.");
-        return new(key, address, created.Revision);
+        await RecordPackEffectAsync(application, execution, claim, action, receipt, targetScope, appliedGovernance, cancellationToken);
+        return receipt;
     }
 
     private async Task ReconcileDeclarativeActionAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
@@ -190,6 +239,56 @@ public sealed partial class BootstrapProfileManagementService
                     observed = await ExecuteUnderDeclarativeLeaseAsync(application, claim,
                         token => ExecuteDeclarativeEffectAsync(application, execution, claim, action, step.Key, actor, token), cancellationToken);
             }
+        }
+        else if (IsPackAction(action))
+        {
+            var selection = application.Definition.Selection;
+            var target = execution.CreatedWorkspace ?? selection?.Target;
+            using var scope = PushTargetScope(await ResolveTargetContextAsync(target, actor, cancellationToken));
+            var address = ExactAddress(execution, action);
+            ResourceGovernance? appliedGovernance = null;
+            try
+            {
+                if (action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind) && selection is not null)
+                {
+                    if (!execution.CancellationRequested)
+                        await CheckDerivedPrerequisitesAsync(execution, action, cancellationToken);
+                    var derived = execution.CancellationRequested ? await ObserveDerivedAsync(cancellationToken, cancelled: true)
+                        : await ExecuteUnderDeclarativeLeaseAsync(application, claim,
+                            token => ObserveDerivedAsync(token, cancelled: false), cancellationToken);
+                    if (derived is not null) observed = new(step.Key, address, null) { Derived = derived };
+
+                    Task<BootstrapDerivedEffectReceipt?> ObserveDerivedAsync(CancellationToken token, bool cancelled) =>
+                        bootstrap.ApplyApprovedResourceAsync(selection, target, execution, action, address, actor,
+                            fence => RequireDeclarativeFenceAsync(application, claim, fence, allowCancellation: cancelled), token,
+                            packApplication?.Authority, step.Key, observeOnly: true, continueConfirmedPartial: !cancelled);
+                }
+                else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
+                {
+                    if (action.ExpectedPack is not null && selection is not null)
+                        await bootstrap.ApplyApprovedResourceAsync(selection, target, execution, action, address, actor,
+                            token => RequireDeclarativeFenceAsync(application, claim, token, allowCancellation: true),
+                            cancellationToken, packApplication?.Authority, observeOnly: true);
+                    observed = await CheckRetainedEffectAsync(execution, action, address, step.Key, cancellationToken);
+                    appliedGovernance = action.ExpectedGovernance;
+                }
+                else if (await ReadPlanResourceAsync(address, cancellationToken) is { } current
+                    && current.Governance.AppliedBy?.ApplicationId == execution.ApplicationId)
+                {
+                    observed = new(step.Key, address, current.Revision);
+                    appliedGovernance = current.Governance;
+                }
+                if (observed is not null)
+                    await RecordPackEffectAsync(application, execution, claim, action, observed, target, appliedGovernance, cancellationToken,
+                        allowCancellation: true);
+            }
+            catch (BootstrapDerivedEffectFailedException exception)
+            {
+                await InterruptDeclarativeActionAsync(application, claim, action.Id, BootstrapDeclarativeStepState.Failed, exception.Code);
+                return;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { observed = null; }
+            catch (Exception exception) when (exception is not (OperationCanceledException or ResourceConcurrencyException)) { observed = null; }
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Create)
         {
@@ -212,8 +311,59 @@ public sealed partial class BootstrapProfileManagementService
             await CommitDeclarativeReceiptAsync(application, claim, step.Id, observed, cancellationToken);
             return;
         }
-        var status = execution.CancellationRequested ? BootstrapApplicationStatus.Cancelled : BootstrapApplicationStatus.Interrupted;
-        _ = await SaveDeclarativeStateAsync(application, execution, status, "bootstrap_execution_reconciliation_required", cancellationToken);
+        var latest = await ReloadDeclarativeApplicationAsync(application, cancellationToken);
+        var reconciled = latest.Definition.DeclarativeExecution!;
+        var status = reconciled.CancellationRequested ? BootstrapApplicationStatus.Cancelled : BootstrapApplicationStatus.Interrupted;
+        if (reconciled.CancellationRequested && reconciled.ApprovedPlan.PackDeployments is { Count: > 0 })
+        {
+            await FinishPackApplicationAsync(latest, reconciled, claim, actor, success: false, cancellationToken);
+            latest = await ReloadDeclarativeApplicationAsync(latest, cancellationToken);
+        }
+        _ = await SaveDeclarativeStateAsync(latest, reconciled, status,
+            "bootstrap_execution_reconciliation_required", cancellationToken);
+    }
+
+    private static bool IsPackAction(BootstrapDeclarativePlanAction action) =>
+        action.ExpectedPack is not null || action.PackConsumers is { Count: > 0 };
+
+    private async Task CheckDerivedPrerequisitesAsync(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction action,
+        CancellationToken cancellationToken)
+    {
+        var outputs = execution.Steps.Where(step => action.DependsOn.Contains(step.Id, StringComparer.Ordinal))
+            .SelectMany(step => step.Receipt?.Derived?.Outputs ?? []);
+        foreach (var output in outputs)
+        {
+            var current = await ReadPlanResourceAsync(output.Address, cancellationToken);
+            if (current is null || current.Revision.Uid != output.Revision.Uid || current.Revision.Generation != output.Revision.Generation
+                || current.Revision.ETag != output.Revision.ETag)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed");
+        }
+    }
+
+    private async Task RecordPackEffectAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
+        BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, BootstrapDeclarativeEffectReceipt receipt,
+        BootstrapApplicationTarget? target, ResourceGovernance? appliedGovernance, CancellationToken cancellationToken,
+        bool allowCancellation = false)
+    {
+        if (!IsPackAction(action)) return;
+        if (packApplication is null || target?.WorkspaceId is not { } workspace)
+            throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
+        BootstrapDeclarativeJournal.ValidateReceipt(execution, action, receipt);
+        await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation);
+        await packApplication.RecordAsync(execution, action, receipt, ResourceScopeRef.Workspace(workspace),
+            appliedGovernance, cancellationToken);
+    }
+
+    private async Task FinishPackApplicationAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
+        BootstrapDeclarativeExecutionLease claim, Guid actor, bool success, CancellationToken cancellationToken)
+    {
+        var target = execution.CreatedWorkspace ?? application.Definition.Selection?.Target;
+        if (!success && target?.WorkspaceId is null) return;
+        if (packApplication is null || target?.WorkspaceId is not { } workspace)
+            throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
+        using var operationScope = PushTargetScope(await ResolveTargetContextAsync(target, actor, cancellationToken));
+        await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation: !success);
+        await packApplication.FinishAsync(execution, ResourceScopeRef.Workspace(workspace), success, cancellationToken);
     }
 
     private async Task<BootstrapDeclarativeEffectReceipt> CheckRetainedEffectAsync(BootstrapDeclarativeExecution execution,
@@ -240,8 +390,8 @@ public sealed partial class BootstrapProfileManagementService
         return new(key, address, pinned);
     }
 
-    private async Task<BootstrapDeclarativeEffectReceipt> ExecuteUnderDeclarativeLeaseAsync(BootstrapApplicationResource application,
-        BootstrapDeclarativeExecutionLease claim, Func<CancellationToken, Task<BootstrapDeclarativeEffectReceipt>> effect, CancellationToken cancellationToken)
+    private async Task<T> ExecuteUnderDeclarativeLeaseAsync<T>(BootstrapApplicationResource application,
+        BootstrapDeclarativeExecutionLease claim, Func<CancellationToken, Task<T>> effect, CancellationToken cancellationToken)
     {
         using var nativeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var stopHeartbeat = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -271,13 +421,13 @@ public sealed partial class BootstrapProfileManagementService
     }
 
     private async Task RequireDeclarativeFenceAsync(BootstrapApplicationResource application,
-        BootstrapDeclarativeExecutionLease claim, CancellationToken cancellationToken)
+        BootstrapDeclarativeExecutionLease claim, CancellationToken cancellationToken, bool allowCancellation = false)
     {
         await applicationLock.State.WaitAsync(cancellationToken);
         try
         {
             var current = await ReloadDeclarativeApplicationAsync(application, cancellationToken);
-            if (current.Definition.CancellationRequested)
+            if (current.Definition.CancellationRequested && !allowCancellation)
                 throw new OperationCanceledException("The application cancellation has been accepted.", cancellationToken);
             var record = current.Definition.DeclarativeExecution!;
             if (record.Lease?.Fence != claim.Fence || record.Lease.Worker != claim.Worker || record.Lease.ExpiresAt <= timeProvider.GetUtcNow())
@@ -298,7 +448,10 @@ public sealed partial class BootstrapProfileManagementService
             var execution = BootstrapDeclarativeJournal.Commit(current.Definition.DeclarativeExecution!, claim, action, receipt, timeProvider.GetUtcNow());
             if (current.Definition.CancellationRequested)
                 execution = BootstrapDeclarativeJournal.Cancel(execution, timeProvider.GetUtcNow());
-            await CompleteDeclarativeExecutionAsync(current, execution, cancellationToken);
+            if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
+                _ = await SaveDeclarativeStateAsync(current, execution, BootstrapApplicationStatus.Running, null, cancellationToken);
+            else
+                await CompleteDeclarativeExecutionAsync(current, execution, cancellationToken);
         }
         finally { applicationLock.State.Release(); }
     }
@@ -311,7 +464,9 @@ public sealed partial class BootstrapProfileManagementService
         if (execution.Lease is not { } lease || lease.Fence != claim.Fence || lease.Worker != claim.Worker || lease.ExpiresAt <= timeProvider.GetUtcNow())
             return;
         var step = execution.Steps.Single(item => item.Id == actionId);
-        if (step.State != BootstrapDeclarativeStepState.Running) return;
+        if (step.State != BootstrapDeclarativeStepState.Running
+            && !(step.State == BootstrapDeclarativeStepState.Uncertain && status == BootstrapDeclarativeStepState.Failed))
+            return;
         if (status == BootstrapDeclarativeStepState.AwaitingProvider && step.Attempts >= BootstrapDeclarativeJournal.MaximumAttempts)
         {
             status = BootstrapDeclarativeStepState.Blocked;
@@ -319,6 +474,8 @@ public sealed partial class BootstrapProfileManagementService
         }
         var next = BootstrapDeclarativeJournal.Interrupt(execution, claim, actionId, status, code, timeProvider.GetUtcNow());
         var applicationStatus = current.Definition.CancellationRequested && status == BootstrapDeclarativeStepState.Uncertain
+            || execution.ApprovedPlan.PackDeployments is { Count: > 0 }
+                && status is BootstrapDeclarativeStepState.AwaitingApproval or BootstrapDeclarativeStepState.Blocked or BootstrapDeclarativeStepState.Failed
             ? BootstrapApplicationStatus.Running : BootstrapApplicationStatus.Interrupted;
         _ = await SaveDeclarativeStateAsync(current, next, applicationStatus, code, CancellationToken.None);
     }

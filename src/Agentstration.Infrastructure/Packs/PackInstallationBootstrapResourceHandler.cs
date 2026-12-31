@@ -79,9 +79,13 @@ public sealed class PackInstallationBootstrapResourceHandler(
         return BootstrapResourceApplyResult.Created;
     }
 
-    private async Task<(PackArchive Archive, PackInstallationBootstrapDefinition Definition)> ReadAsync(
+    private Task<(PackArchive Archive, PackInstallationBootstrapDefinition Definition)> ReadAsync(
         BootstrapResourceDocument resource,
         BootstrapResourceOperationContext operation,
+        CancellationToken cancellationToken) => ReadArchiveAsync(archiveReader, resource, operation, cancellationToken);
+
+    internal static async Task<(PackArchive Archive, PackInstallationBootstrapDefinition Definition)> ReadArchiveAsync(
+        IPackArchiveReader archiveReader, BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
         CancellationToken cancellationToken)
     {
         var definition = resource.Definition.Deserialize<PackInstallationBootstrapDefinition>(JsonOptions)
@@ -98,9 +102,14 @@ public sealed class PackInstallationBootstrapResourceHandler(
         var profilePrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(operation.ProfilePath)) + Path.DirectorySeparatorChar;
         if (!path.StartsWith(profilePrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
             throw new InvalidOperationException($"Pack archive '{relativePath}' was not found inside bootstrap profile '{operation.ProfileName}'.");
+        var parent = Path.GetFullPath(operation.ProfilePath);
+        foreach (var segment in relativePath.Split('/'))
+        {
+            parent = Path.Combine(parent, segment);
+            if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("PackInstallation source cannot cross a symbolic link or reparse point.");
+        }
         var info = new FileInfo(path);
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException("PackInstallation source cannot be a symbolic link or reparse point.");
         if (info.Length > MaximumArchiveBytes)
             throw new InvalidOperationException($"PackInstallation archive cannot exceed {MaximumArchiveBytes} bytes.");
         await using var stream = File.OpenRead(path);

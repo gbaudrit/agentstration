@@ -136,7 +136,8 @@ public sealed partial class BootstrapVersionHistory
                 Version = profile?.Version,
                 OwnerScope = effect.Receipt?.Address?.ScopeRef ?? effect.Action.Owner,
                 Namespace = address.Namespace,
-                ResourceUid = effect.Receipt?.Revision?.Uid
+                ResourceUid = effect.Receipt?.Revision?.Uid,
+                Pack = effect.Action.ExpectedPack?.Selection.Archive.Identity.ToString()
             });
         }
         return new(execution.ApplicationId, execution.ApplicationId, scope, definition.Source, definition.StartedAt,

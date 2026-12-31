@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Identity.Contracts;
@@ -24,7 +25,7 @@ public sealed class ConnectedServiceDiscoveryBootstrapHandler(
     TimeProvider timeProvider,
     RuntimeWorkerAssignmentService assignments,
     RuntimeAssignmentAvailabilitySignal availability,
-    BootstrapStartupState startup) : IBootstrapResourceHandler
+    BootstrapStartupState startup) : IBootstrapResourceHandler, IBootstrapDerivedEffect
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
     public string Kind => "ConnectedServiceOperationDiscovery";
@@ -73,25 +74,29 @@ public sealed class ConnectedServiceDiscoveryBootstrapHandler(
         using var execution = operation.ProfileScope == BootstrapProfileScope.Instance ? scopes.PushInstance(context)
             : operation.ProfileScope == BootstrapProfileScope.Tenant ? scopes.PushTenantAdministration(context) : scopes.Push(context);
         var changed = false;
-        if (selected.Any(item => item is null))
+        if (operation.ApprovedActionKey is not null || selected.Any(item => item is null))
         {
             var timeout = configuration.GetValue<TimeSpan?>("Agentstration:Bootstrap:DiscoveryTimeout") ?? TimeSpan.FromMinutes(10);
             if (timeout < TimeSpan.FromSeconds(1) || timeout > TimeSpan.FromMinutes(30))
                 throw new InvalidOperationException("bootstrap_discovery_timeout_invalid");
             using var deadline = new CancellationTokenSource(timeout, timeProvider);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-            var key = "bootstrap-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                $"{operation.ProfileName}:{resource.Metadata.Namespace}:{resource.Metadata.Name}:{scope}"))).ToLowerInvariant();
-            var previousFailures = (await discoveries.ListAsync(reference.ScopeRef ?? scope, ns, reference.Name, linked.Token))
-                .Where(item => item.State is ConnectedServiceOperationDiscoveryState.Failed or ConnectedServiceOperationDiscoveryState.Cancelled or ConnectedServiceOperationDiscoveryState.TimedOut)
-                .Select(item => item.IdempotencyKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            var key = operation.ApprovedActionKey is { } approved ? ApprovedKey(approved)
+                : "bootstrap-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    $"{operation.ProfileName}:{resource.Metadata.Namespace}:{resource.Metadata.Name}:{scope}"))).ToLowerInvariant();
             var attemptKey = key;
-            var retry = 0;
-            // Skip only failures that existed before this invocation. A fresh failure
-            // stops this application; an explicit later application may try again.
-            while (previousFailures.Contains(attemptKey))
-                attemptKey = key + "-retry-" + (++retry).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var discovery = (await discoveries.StartAsync(reference.ScopeRef ?? scope, ns, reference.Name, key, attemptKey, linked.Token)).Value;
+            if (operation.ApprovedActionKey is null)
+            {
+                var previousFailures = (await discoveries.ListAsync(reference.ScopeRef ?? scope, ns, reference.Name, linked.Token))
+                    .Where(item => item.State is ConnectedServiceOperationDiscoveryState.Failed or ConnectedServiceOperationDiscoveryState.Cancelled or ConnectedServiceOperationDiscoveryState.TimedOut)
+                    .Select(item => item.IdempotencyKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                var retry = 0;
+                while (previousFailures.Contains(attemptKey))
+                    attemptKey = key + "-retry-" + (++retry).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            var admitted = operation.ApprovedActionKey is null ? null
+                : await discoveries.ReadAttemptAsync(reference.ScopeRef ?? scope, ns, reference.Name, attemptKey, linked.Token);
+            var discovery = (admitted ?? await discoveries.StartAsync(reference.ScopeRef ?? scope, ns, reference.Name, key, attemptKey, linked.Token)).Value;
             // The ordinary Flow queue has already created its durable root assignment.
             // Child Flows execute under that same assignment and its existing authorization.
             if (operation.StartupResourceId is not null && !startup.IsReady)
@@ -100,8 +105,11 @@ public sealed class ConnectedServiceDiscoveryBootstrapHandler(
             {
                 while (discovery.State != ConnectedServiceOperationDiscoveryState.Succeeded)
                 {
-                    if (discovery.State is ConnectedServiceOperationDiscoveryState.Failed or ConnectedServiceOperationDiscoveryState.Cancelled or ConnectedServiceOperationDiscoveryState.TimedOut)
+                    if (Failed(discovery.State))
+                    {
+                        if (operation.ApprovedActionKey is not null) throw new BootstrapDerivedEffectFailedException("bootstrap_discovery_failed");
                         throw new InvalidOperationException("bootstrap_discovery_failed");
+                    }
                     if (operation.ReportStage is { } report)
                         await report(discovery.State == ConnectedServiceOperationDiscoveryState.Pending ? "waiting_worker" : "discovery_running", discovery.FlowRunId, linked.Token);
                     await Task.Delay(TimeSpan.FromMilliseconds(500), timeProvider, linked.Token);
@@ -111,9 +119,12 @@ public sealed class ConnectedServiceDiscoveryBootstrapHandler(
             }
             catch (OperationCanceledException)
             {
-                using var cancelDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5), timeProvider);
-                try { _ = await discoveries.CancelAsync(ns, discovery.Name, cancelDeadline.Token); }
-                catch (Exception exception) when (exception is OperationCanceledException or ConnectedServiceOperationDiscoveryException) { }
+                if (operation.ApprovedActionKey is null || deadline.IsCancellationRequested)
+                {
+                    using var cancelDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5), timeProvider);
+                    try { _ = await discoveries.CancelAsync(ns, discovery.Name, cancelDeadline.Token); }
+                    catch (Exception exception) when (exception is OperationCanceledException or ConnectedServiceOperationDiscoveryException) { }
+                }
                 if (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                     throw new TimeoutException("bootstrap_discovery_timeout");
                 throw;
@@ -156,6 +167,58 @@ public sealed class ConnectedServiceDiscoveryBootstrapHandler(
             availability.Pulse();
         }
     }
+
+    async Task<BootstrapDerivedEffectReceipt?> IBootstrapDerivedEffect.ObserveAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, string actionKey, bool retained, CancellationToken cancellationToken)
+    {
+        var definition = Read(resource);
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var reference = definition.ConnectedService.ResourceRef;
+        var key = ApprovedKey(actionKey);
+        var outputs = new List<BootstrapDerivedNativeRevision>();
+        Guid? operationUid = null;
+        string? runId = null;
+        if (!retained)
+        {
+            var attempt = await discoveries.ReadAttemptAsync(reference.ScopeRef ?? scope, reference.Namespace ?? resource.Metadata.Namespace,
+                reference.Name, key, cancellationToken);
+            if (attempt is not null && Failed(attempt.Value.State))
+                throw new BootstrapDerivedEffectFailedException("bootstrap_discovery_failed");
+            if (attempt?.Value is not { State: ConnectedServiceOperationDiscoveryState.Succeeded, ScopeRef: { } attemptScope } discovery)
+                return null;
+            operationUid = discovery.Uid;
+            runId = discovery.FlowRunId;
+            outputs.Add(new(new(attemptScope, discovery.Namespace, discovery.Kind, discovery.Name),
+                new(discovery.Uid, discovery.Generation, attempt.ETag, null)));
+        }
+        foreach (var output in definition.Operations)
+        {
+            var candidate = await preparation.ResolveOutputAsync(resource, operation, output.Name, cancellationToken);
+            if (candidate?.ScopeRef is not { } outputScope) return null;
+            var exact = await discoveries.GetOperationAsync(outputScope, candidate.Namespace, candidate.Name, cancellationToken);
+            if (exact is null || exact.Value.Uid != candidate.Uid || exact.Value.Enabled != output.Enabled
+                || !exact.Value.Definition.Definition.TryGetProperty("readOnly", out var readOnly) || readOnly.ValueKind != JsonValueKind.True)
+                return null;
+            outputs.Add(new(new(outputScope, candidate.Namespace, candidate.Kind, candidate.Name),
+                new(exact.Value.Uid, exact.Value.Generation, exact.ETag, null)));
+        }
+        return new(Kind, key, operationUid, runId, outputs.Distinct().ToArray());
+    }
+
+    async Task<bool> IBootstrapDerivedEffect.CanContinueAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, string actionKey, CancellationToken cancellationToken)
+    {
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var service = Read(resource).ConnectedService.ResourceRef;
+        var attempt = await discoveries.ReadAttemptAsync(service.ScopeRef ?? scope, service.Namespace ?? resource.Metadata.Namespace,
+            service.Name, ApprovedKey(actionKey), cancellationToken);
+        return attempt?.Value.State == ConnectedServiceOperationDiscoveryState.Succeeded;
+    }
+
+    private static string ApprovedKey(string key) => $"bootstrap-approved-{key}";
+
+    private static bool Failed(ConnectedServiceOperationDiscoveryState state) => state is ConnectedServiceOperationDiscoveryState.Failed
+        or ConnectedServiceOperationDiscoveryState.Cancelled or ConnectedServiceOperationDiscoveryState.TimedOut;
 
     private static BootstrapDiscoveryDefinition Read(BootstrapResourceDocument resource)
     {

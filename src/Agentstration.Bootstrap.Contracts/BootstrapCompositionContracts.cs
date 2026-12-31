@@ -30,7 +30,12 @@ public sealed record BootstrapPackProfilePin(PackProfileSelection Selection, Boo
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackImportOrigin? Imported { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapBundledPackOrigin? Bundle { get; init; }
 }
+
+public sealed record BootstrapBundledPackOrigin(string Profile, string Version, string Digest, string Declaration,
+    BootstrapSourceProfileSelection? Source = null, Guid? SourceUid = null, string? SnapshotDigest = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter<BootstrapPackDistributionIntent>))]
 public enum BootstrapPackDistributionIntent

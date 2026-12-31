@@ -29,8 +29,15 @@ public sealed partial class BootstrapProfileManagementService
                 null, tenant, null, null, ResourceGovernance.User, [], ["target"])
         };
         var issues = new List<BootstrapDeclarativePlanIssue>();
+        var inputs = new List<BootstrapConfigurationInput>();
+        BootstrapInputSelectionValidation.Validate(selection.Inputs);
+        var packDeployments = packApplication is null ? null
+            : await packApplication.DescribeAsync(revisions, null, activeVariant, issues, cancellationToken);
+        if (packApplication is null && revisions.Any(profile => profile.Pack is not null))
+            issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
         var roots = loaded.ProspectiveRoots.GroupBy(root => new ResourceAddress(root.Document.Metadata.Namespace,
             root.Document.Kind, root.Document.Metadata.Name)).ToDictionary(group => group.Key, group => group.ToArray());
+        var plannedConsumers = new Dictionary<ResourceAddress, List<BootstrapPackConsumer>>();
         var pending = new Queue<ResourceAddress>(roots.Keys.OrderBy(SymbolicId, StringComparer.Ordinal));
         while (pending.TryDequeue(out var address))
         {
@@ -38,6 +45,8 @@ public sealed partial class BootstrapProfileManagementService
             var choices = roots[address];
             var id = SymbolicId(address);
             var root = choices[0];
+            var pack = root.Publication.Pack;
+            var consumer = pack is null ? null : BootstrapPackApplication.Consumer(revisions.Single(profile => profile.Pack == pack));
             if (choices.Any(choice => choice.Publication != root.Publication))
             {
                 issues.Add(new("bootstrap_plan_action_conflict", id));
@@ -46,6 +55,16 @@ public sealed partial class BootstrapProfileManagementService
             if (root.Publication.ManagementIntent == Agentstration.ResourceManagement.Contracts.ResourceManifestManagementIntent.ExtensionManaged)
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
             var prepared = await BootstrapCompositionDependencyPlanner.PrepareAsync(root.Document, tenant, planExtensionReferences, cancellationToken);
+            string? configurationDigest = null;
+            try
+            {
+                (prepared, configurationDigest) = await bootstrap.PreviewProspectiveModelAsync(prepared, root.Profile,
+                    loaded.Profiles, selection.Inputs ?? [], tenant, inputs, cancellationToken);
+            }
+            catch (Exception exception) when (exception is DeclarativeBootstrapException or InvalidOperationException)
+            {
+                issues.Add(new("bootstrap_plan_native_resource_unresolved", id));
+            }
             var description = BootstrapCompositionDependencyPlanner.Describe(prepared);
             if (description is null)
             {
@@ -68,8 +87,17 @@ public sealed partial class BootstrapProfileManagementService
                     {
                         if (reference.Uid is not null || reference.Generation is not null || !Declares(planned[0].Document, reference, requirement.TargetKind))
                             issues.Add(new("bootstrap_plan_dependency_incompatible", id));
-                        else if (requirement.OrdersApplication)
-                            prerequisites.Add(SymbolicId(match));
+                        else
+                        {
+                            if (requirement.OrdersApplication) prerequisites.Add(SymbolicId(match));
+                            if (consumer is not null && planned[0].Profile != consumer.Profile
+                                && !BootstrapPackResourceAuthority.RequiresFamilyReceipt(match.Kind))
+                            {
+                                if (!plannedConsumers.TryGetValue(match, out var consumers))
+                                    plannedConsumers.Add(match, consumers = []);
+                                consumers.Add(consumer);
+                            }
+                        }
                         continue;
                     }
                     var borrowed = await ReadProspectiveDependencyAsync(tenant, address, reference, match.Kind, cancellationToken);
@@ -102,11 +130,17 @@ public sealed partial class BootstrapProfileManagementService
                     if (actions.TryGetValue(borrowedId, out var prior))
                     {
                         if (prior.ExpectedRevision != revision) issues.Add(new("bootstrap_plan_borrowed_revision_changed", borrowedId));
-                        else actions[borrowedId] = prior with { Reasons = [.. prior.Reasons, reason] };
+                        else actions[borrowedId] = prior with
+                        {
+                            Reasons = [.. prior.Reasons, reason],
+                            PackConsumers = consumer is null ? prior.PackConsumers
+                                : BootstrapPackApplication.Consumers([.. prior.PackConsumers ?? [], consumer])
+                        };
                     }
                     else
                         actions.Add(borrowedId, new(borrowedId, BootstrapDeclarativeActionKind.Retain, borrowed.Address.Address,
-                            borrowed.Address.ScopeRef, null, revision, null, [], [reason], Deferred: true));
+                            borrowed.Address.ScopeRef, null, revision, null, [CreateWorkspaceAction], [reason], Deferred: true)
+                        { PackConsumers = consumer is null ? null : [consumer] });
                     if (requirement.OrdersApplication) prerequisites.Add(borrowedId);
                 }
             }
@@ -114,14 +148,46 @@ public sealed partial class BootstrapProfileManagementService
                 || revisions.Any(profile => profile.UnitRoots.Any(unit => unit.Pin == root.Publication.Pin));
             var reasons = direct ? choices.Select(choice => choice.Profile is null ? "selected" : "profile:" + choice.Profile).ToArray()
                 : ["dependency"];
-            actions.Add(id, new(id, BootstrapDeclarativeActionKind.Create, address, null, null, null, ResourceGovernance.User,
+            actions.Add(id, new(id, BootstrapDeclarativeActionKind.Create, address, null, null, null, pack is null ? ResourceGovernance.User : null,
                 prerequisites, reasons, Deferred: true)
-            { UnboundPublication = root.Publication });
+            { UnboundPublication = root.Publication with { ConfigurationDigest = configurationDigest }, ExpectedPack = pack });
         }
+        foreach (var (address, consumers) in plannedConsumers)
+        {
+            var id = SymbolicId(address);
+            if (actions.TryGetValue(id, out var action))
+                actions[id] = action with { PackConsumers = BootstrapPackApplication.Consumers(consumers) };
+        }
+        if (selection.Inputs?.Any(selected => !inputs.Any(input => input.Profile == selected.Profile
+            && input.Configuration == selected.Configuration)) == true)
+            throw new DeclarativeBootstrapException("bootstrap_input_selection_invalid");
+        foreach (var input in inputs.Where(input => !input.Configured))
+            issues.Add(new("bootstrap_plan_input_missing", input.Profile + "/" + input.Resource));
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options with { PlannedWorkspace = workspace },
-            new(BootstrapProfileScope.Workspace, null, workspace), activeVariant, revisions, actions.Values.ToArray(), issues, cancellationToken);
+            new(BootstrapProfileScope.Workspace, null, workspace), activeVariant, revisions, actions.Values.ToArray(), issues, cancellationToken,
+            packDeployments: packDeployments);
         return new(loaded.Profiles.Select(profile => profile.Summary).ToArray(), BootstrapProfileScope.Workspace, null, [], plan.Fingerprint, [])
-        { DeclarativePlan = plan, ActiveVariant = activeVariant };
+        { DeclarativePlan = plan, ActiveVariant = activeVariant, Inputs = inputs.Distinct().ToArray() };
+    }
+
+    private async Task VerifyProspectiveConfigurationAsync(BootstrapProfileSelection? selection, BootstrapDeclarativePlan plan,
+        Guid tenantId, CancellationToken cancellationToken)
+    {
+        var configured = plan.Actions.Where(action => action.UnboundPublication?.ConfigurationDigest is not null).ToArray();
+        if (configured.Length == 0) return;
+        var composition = selection?.Composition ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
+        var tenant = ResourceScopeRef.Tenant(tenantId);
+        await using var loaded = await bootstrap.InspectProspectiveWorkspaceAsync(composition, tenant, selection!.Variant, cancellationToken);
+        foreach (var action in configured)
+        {
+            var address = action.Resource!.Value;
+            var root = loaded.ProspectiveRoots.SingleOrDefault(root => root.Document.Kind == address.Kind
+                && root.Document.Metadata.Namespace == address.Namespace && root.Document.Metadata.Name == address.Name);
+            if (root is null || root.Publication.ContentDigest != action.UnboundPublication!.ContentDigest
+                || bootstrap.BindProspectiveModelInput(root.Document, root.Profile, selection.Inputs ?? [], tenant).Digest
+                    != action.UnboundPublication.ConfigurationDigest)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_approval_stale");
+        }
     }
 
     private async Task<ResourceGraphExternalTarget?> ReadProspectiveDependencyAsync(ResourceScopeRef tenant, ResourceAddress consumer,

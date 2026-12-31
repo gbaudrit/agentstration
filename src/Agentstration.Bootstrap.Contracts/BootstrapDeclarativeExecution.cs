@@ -26,7 +26,16 @@ public sealed record BootstrapDeclarativeExecutionLease(string Worker, long Fenc
 /// <summary>Exact native effect evidence, recorded separately from an approved logical action.</summary>
 public sealed record BootstrapDeclarativeEffectReceipt(string ActionKey, ScopedResourceAddress? Address,
     BootstrapCompositionDependencyRevision? Revision, BootstrapApplicationTarget? CreatedWorkspace = null,
-    string? ProviderReceipt = null, string? WorkspaceName = null);
+    string? ProviderReceipt = null, string? WorkspaceName = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDerivedEffectReceipt? Derived { get; init; }
+}
+
+public sealed record BootstrapDerivedNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);
+
+public sealed record BootstrapDerivedEffectReceipt(string Kind, string NativeKey, Guid? OperationUid,
+    string? RunId, IReadOnlyList<BootstrapDerivedNativeRevision> Outputs);
 
 public sealed record BootstrapDeclarativeStep(string Id, string Key, BootstrapDeclarativeStepState State,
     int Attempts, DateTimeOffset? StartedAt = null, DateTimeOffset? CompletedAt = null,

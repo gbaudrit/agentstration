@@ -10,20 +10,24 @@ using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;
 
-internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, PackAuthoringService authoring,
-    IResourceScopeOperations scopes, DescendantResourceUseAuthorizer scopeAccess, PackImportService? imports = null)
+internal sealed partial class BootstrapPackCompositionReader(PackProfileCatalog packs, PackAuthoringService authoring,
+    IResourceScopeOperations scopes, DescendantResourceUseAuthorizer scopeAccess, BootstrapProfileCatalog? bundledProfiles = null,
+    SourceBootstrapProfileLoader? bundledSources = null, IPackArchiveReader? bundledArchiveReader = null,
+    PackManagementService? legacyPackManagement = null, PackImportService? imports = null)
 {
     internal async Task<LoadedBootstrapProfile> ReadAsync(BootstrapPackProfilePin pin, ResourceScopeRef target,
         long remainingBytes, CancellationToken cancellationToken)
     {
         if (pin.Selection is not { Archive: not null, Identity: not null, Path.Length: > 0 } selection
-            || (selection.Source is null ? 0 : 1) + (pin.Build is null ? 0 : 1) + (pin.Imported is null ? 0 : 1) != 1)
-            throw Invalid("A Pack profile requires one exact build, retained import or Source catalogue selection.");
+            || new[] { selection.Source is not null, pin.Build is not null, pin.Bundle is not null, pin.Imported is not null }.Count(value => value) != 1)
+            throw Invalid("A Pack profile requires one exact build, bundled archive, retained import or Source catalogue selection.");
 
         ResolvedPackProfile selected;
         try
         {
-            if (selection.Source is { } source)
+            if (pin.Bundle is { } bundle)
+                selected = await ReopenBundledPackAsync(selection, bundle, target, remainingBytes, cancellationToken);
+            else if (selection.Source is { } source)
             {
                 if (source.Selection is null)
                     throw Invalid("A Source Pack profile requires an exact Source Pack catalogue selection.");
@@ -61,6 +65,13 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
             throw new DeclarativeBootstrapException("The selected Pack archive is unavailable.", exception);
         }
 
+        return LoadVerifiedProfile(selected, remainingBytes, cancellationToken);
+    }
+
+    private static LoadedBootstrapProfile LoadVerifiedProfile(ResolvedPackProfile selected, long remainingBytes,
+        CancellationToken cancellationToken)
+    {
+        var selection = selected.Selection;
         var content = selected.Content;
         if (content.ByteCount > remainingBytes)
             throw Invalid("The selected Pack profile exceeds the remaining Bootstrap expanded-content budget.");

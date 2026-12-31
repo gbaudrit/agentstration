@@ -58,6 +58,7 @@ public sealed partial class DeclarativeBootstrapService(
     internal Task ValidateVersionsAsync(IReadOnlyList<LoadedBootstrapProfile> profiles, CancellationToken token)
     {
         RequireInlineProfiles(profiles);
+        RequireApprovedPackSelection(profiles);
         return versionHistory?.ValidateAsync(profiles, null, token) ?? Task.CompletedTask;
     }
 
@@ -264,6 +265,7 @@ public sealed partial class DeclarativeBootstrapService(
 
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase, startupPaths);
         var loaded = loadedSelection.Profiles;
+        if (startupTargetLevel is null) RequireApprovedPackSelection(loaded);
         var fingerprints = new List<string>();
         var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
         var prepared = new Dictionary<string, BootstrapResourceDocument>(StringComparer.Ordinal);
@@ -533,6 +535,30 @@ public sealed partial class DeclarativeBootstrapService(
         {
             Resources = profile.Resources.Where(item => Includes(phase, item.Resource.Kind)).ToArray()
         }).ToArray());
+    }
+
+    internal async Task<BootstrapVersionedComposition?> PinBundledSelectionAsync(
+        BootstrapProfileSelection selection, CancellationToken cancellationToken)
+    {
+        if (selection.Composition is not null || selection.Applications is { Count: > 0 }
+            || (selection.Profiles.Count == 0) == (selection.Source is null))
+            return null;
+
+        await using var loaded = await LoadAsync(selection, cancellationToken);
+        if (!ContainsBundledPack(loaded.Profiles)) return null;
+
+        var pins = loaded.Profiles.Select(profile => new BootstrapPinnedProfile(profile.Summary.Version, profile.Summary.Digest,
+            LocalProfile: selection.Source is null ? profile.Summary.Name : null, Source: selection.Source)).ToArray();
+        return new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, pins, []);
+    }
+
+    private static bool ContainsBundledPack(IEnumerable<LoadedBootstrapProfile> profiles) =>
+        profiles.Any(profile => profile.Resources.Any(source => source.Resource.Kind == PackBootstrapKinds.PackInstallation));
+
+    private static void RequireApprovedPackSelection(IReadOnlyList<LoadedBootstrapProfile> profiles)
+    {
+        if (ContainsBundledPack(profiles))
+            throw new DeclarativeBootstrapException("bootstrap_pack_declarative_plan_required");
     }
 
     private static void ValidateVersionedSelection(BootstrapProfileSelection selection)

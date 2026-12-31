@@ -175,11 +175,12 @@ public sealed partial class FlowService(
         ArgumentNullException.ThrowIfNull(command);
         _ = scopeRef.Value;
         var now = timeProvider.GetUtcNow();
+        var address = new ScopedResourceAddress(scopeRef, @namespace, FlowResourceKinds.Flow, command.Name);
         var resource = new FlowResource(scopeRef, new FlowId(command.Name, @namespace), command.Name, command.Description, command.Version, command.Enabled, null,
             command.Definition, Copy(command.Metadata), now, now, command.DisplayName, command.Graph)
         {
-            Governance = ResourceGovernanceEnforcement.PrepareCreate(ResourceGovernance.User, effectiveGovernanceContext.Current,
-                effectiveGovernanceContext.GetBootstrapApplication(FlowResourceKinds.Flow, @namespace, command.Name))
+            Governance = ResourceGovernanceEnforcement.PrepareCreate(ResourceGovernance.User, effectiveGovernanceContext.CurrentFor(address),
+                effectiveGovernanceContext.GetBootstrapApplication(address))
         };
         FlowValidator.Validate(resource);
         return resource;
@@ -291,7 +292,7 @@ public sealed partial class FlowService(
     {
         ArgumentNullException.ThrowIfNull(command);
         var current = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
-        await EnsureManagerAsync(current.Value.Governance, cancellationToken);
+        await EnsureManagerAsync(current.Value, cancellationToken);
         if (!string.Equals(current.ETag, expectedETag, StringComparison.Ordinal)) throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
         var published = await repository.GetVersionExactAsync(scopeRef, id, command.Version, cancellationToken);
         if (published is not null
@@ -311,7 +312,7 @@ public sealed partial class FlowService(
             Governance = ResourceGovernanceEnforcement.PrepareUpdate(
                 current.Value.Governance,
                 ResourceGovernance.User,
-                effectiveGovernanceContext.Current)
+                effectiveGovernanceContext.CurrentFor(FlowAddress(current.Value)))
         };
         FlowValidator.Validate(updated);
         var stored = await repository.UpdateAsync(updated, expectedETag, cancellationToken);
@@ -328,7 +329,7 @@ public sealed partial class FlowService(
     public async Task DeleteExactAsync(ResourceScopeRef scopeRef, FlowId id, string? expectedETag, bool allowSystemManaged, CancellationToken cancellationToken)
     {
         var stored = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
-        await EnsureManagerAsync(stored.Value.Governance, cancellationToken);
+        await EnsureManagerAsync(stored.Value, cancellationToken);
         if (IsSystemManaged(stored.Value.Metadata)
             && (!allowSystemManaged || !IsDirectAgentFlow(stored.Value.Metadata)))
             throw new FlowValidationException("system_flow_managed", $"Flow '{id}' is managed by Agentstration and cannot be deleted independently.");
@@ -343,7 +344,7 @@ public sealed partial class FlowService(
     public async Task<StoredFlowVersion> PublishVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version, bool activate, CancellationToken cancellationToken, string? releaseNotes = null)
     {
         var stored = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
-        await EnsureManagerAsync(stored.Value.Governance, cancellationToken);
+        await EnsureManagerAsync(stored.Value, cancellationToken);
         if (!string.Equals(stored.Value.Version, version, StringComparison.Ordinal))
             throw new FlowValidationException("flow_version_mismatch", "The requested version must match the current Flow definition version.");
         if (await repository.GetVersionExactAsync(scopeRef, id, version, cancellationToken) is not null)
@@ -564,7 +565,7 @@ public sealed partial class FlowService(
     public async Task<StoredFlow> ActivateVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version, CancellationToken cancellationToken)
     {
         var stored = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
-        await EnsureManagerAsync(stored.Value.Governance, cancellationToken);
+        await EnsureManagerAsync(stored.Value, cancellationToken);
         var published = await repository.GetVersionExactAsync(scopeRef, id, version, cancellationToken)
             ?? throw new FlowValidationException("flow_version_not_published", "The Flow version must be published before activation.");
         if (stored.Value.ActiveVersion == version) return stored;
@@ -630,9 +631,12 @@ public sealed partial class FlowService(
     private static IReadOnlyDictionary<string, string> Copy(IReadOnlyDictionary<string, string>? source) =>
         source is null ? new Dictionary<string, string>() : new Dictionary<string, string>(source, StringComparer.Ordinal);
 
-    private async Task EnsureManagerAsync(ResourceGovernance governance, CancellationToken cancellationToken)
+    private static ScopedResourceAddress FlowAddress(FlowResource resource) =>
+        new(resource.ScopeRef, resource.Id.Namespace, FlowResourceKinds.Flow, resource.Name);
+
+    private async Task EnsureManagerAsync(FlowResource resource, CancellationToken cancellationToken)
     {
-        try { ResourceGovernanceEnforcement.EnsureManager(governance, effectiveGovernanceContext.Current); }
+        try { ResourceGovernanceEnforcement.EnsureManager(resource.Governance, effectiveGovernanceContext.CurrentFor(FlowAddress(resource))); }
         catch (ResourceGovernanceViolationException exception)
         {
             if (audit is not null)

@@ -304,6 +304,9 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
             var variant = Id(archive.Publisher, archive.Name, identity.Namespace.Value, identity.Name, identity.Locale);
             if (pack.Build is { } build)
                 return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), build.BuildUid.ToString("N"), variant);
+            if (pack.Bundle is { } bundle)
+                return Id("pack-bundle", bundle.Profile, bundle.Version, bundle.Digest, bundle.Declaration,
+                    bundle.SourceUid?.ToString("N") ?? string.Empty, bundle.SnapshotDigest ?? string.Empty, variant);
             if (pack.Imported is { } retained)
                 return Id("pack-import", retained.CatalogueUid.ToString("N"), pack.Selection.Archive.ArchiveDigest, variant);
             var distribution = pack.Selection.Source!;

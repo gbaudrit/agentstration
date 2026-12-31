@@ -104,8 +104,11 @@ public sealed class PackProfileCatalogTests
 
         var chosen = await authority.ReconcileAsync(pin, application, address, null, null, (resource, _) =>
         {
-            Assert.AreEqual($"{target.Value}/PackDeployment/{deploymentUid:N}/{profile.Uid:N}", governance.Current?.ManagedBy?.Reference);
-            Assert.AreEqual(application, governance.GetBootstrapApplication(address.Kind, address.Namespace, address.Name));
+            Assert.AreEqual($"{target.Value}/PackDeployment/{deploymentUid:N}/{profile.Uid:N}", governance.CurrentFor(address)?.ManagedBy?.Reference);
+            Assert.AreEqual(application, governance.GetBootstrapApplication(address));
+            var unrelated = address with { ScopeRef = ResourceScopeRef.Workspace(Guid.Parse("0198509d-63eb-7441-8634-553921fcc991")) };
+            Assert.IsNull(governance.CurrentFor(unrelated));
+            Assert.IsNull(governance.GetBootstrapApplication(unrelated));
             return Task.FromResult(resource);
         }, default);
         Assert.AreEqual(application.Location, chosen.Location);

@@ -34,11 +34,16 @@ public sealed partial class BootstrapProfileManagementService
         var pins = proof.Roots.Concat(dependency.Discovered).ToDictionary(root => root.Target);
         var rows = preview.Resources.Where(resource => resource.ExactTarget is not null)
             .ToDictionary(resource => resource.ExactTarget!.Value);
+        var packProfiles = proof.Profiles.Where(profile => profile.Pack is not null).ToDictionary(profile => profile.Profile, StringComparer.Ordinal);
         var issues = dependency.Issues.Select(issue => new BootstrapDeclarativePlanIssue(issue.Code, NativeGraph.Id(issue.Resource))).ToList();
         foreach (var cycle in dependency.Cycles)
             if (cycle.Count > 0) issues.Add(new("bootstrap_plan_dependency_cycle", cycle[0]));
         foreach (var input in preview.Inputs.Where(input => !input.Configured))
             issues.Add(new("bootstrap_plan_input_missing", input.Profile + "/" + input.Resource));
+        var packDeployments = packApplication is null ? null
+            : await packApplication.DescribeAsync(proof.Profiles, target, preview.ActiveVariant, issues, cancellationToken);
+        if (packApplication is null && proof.Profiles.Any(profile => profile.Pack is not null))
+            issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
         var actions = new List<BootstrapDeclarativePlanAction>();
         foreach (var (address, pin) in pins)
         {
@@ -48,9 +53,12 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_plan_native_resource_unresolved", id));
                 continue;
             }
-            var current = await ReadPlanResourceAsync(address, cancellationToken);
-            if (row.Disposition == BootstrapResourceDisposition.Create && current is not null
-                || row.Disposition == BootstrapResourceDisposition.Skip && current is null)
+            var profile = pin.Catalog is null ? proof.Profiles.SingleOrDefault(item => item.Profile == row.Profile) : null;
+            var pack = profile?.Pack;
+            var derived = pack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind);
+            var current = derived ? null : await ReadPlanResourceAsync(address, cancellationToken);
+            if (!derived && (row.Disposition == BootstrapResourceDisposition.Create && current is not null
+                || row.Disposition == BootstrapResourceDisposition.Skip && current is null))
             {
                 issues.Add(new("bootstrap_plan_native_revision_changed", id));
                 continue;
@@ -60,19 +68,21 @@ public sealed partial class BootstrapProfileManagementService
             var incoming = dependency.Edges.Where(edge => edge.TargetAddress == address).ToArray();
             var reasons = incoming.Select(ReasonFor).ToList();
             if (rootAddresses.Contains(address)) reasons.Add("selected");
-            if (pin.Catalog is null && proof.Profiles.Any(profile => profile.Profile == row.Profile))
-                reasons.Add("profile:" + row.Profile);
+            if (profile is not null) reasons.Add("profile:" + profile.Profile);
             reasons.AddRange(proof.Profiles.Where(profile => pin.Catalog is not null && profile.UnitRoots.Any(unit => unit.Pin == pin.Catalog))
                 .Select(profile => "profile:" + profile.Profile));
             var prerequisites = dependency.Edges.Where(edge => edge.Consumer == address && edge.OrdersApplication && edge.TargetAddress is not null)
                 .Select(edge => NativeGraph.Id(edge.TargetAddress!.Value)).ToArray();
             var kind = row.Disposition == BootstrapResourceDisposition.Skip ? BootstrapDeclarativeActionKind.Retain : BootstrapDeclarativeActionKind.Create;
-            var pack = pin.Catalog is null ? proof.Profiles.SingleOrDefault(profile => profile.Profile == row.Profile)?.Pack : null;
             if (pack is not null && preview.Scope != BootstrapProfileScope.Workspace)
                 issues.Add(new("bootstrap_plan_pack_workspace_required", id));
+            if (pack is not null && current is not null && (packApplication is null
+                || packDeployments?.SingleOrDefault(item => item.Archive == pack.Selection.Archive) is not { } approval
+                || !await packApplication.IsRetainedOwnerAsync(approval, profile!.Profile, pin, current.Revision, current.Governance, cancellationToken)))
+                issues.Add(new("bootstrap_plan_managed_authority_required", id));
             actions.Add(new(id, kind, address.Address, address.ScopeRef, pin, current?.Revision,
                 current?.Governance ?? (pack is null ? ResourceGovernance.User : null), prerequisites, reasons, row.ValidationDeferred)
-            { ExpectedPack = pack });
+            { ExpectedPack = pack, PackConsumers = derived ? null : PreflightPackConsumers(incoming, pack is null ? null : profile?.Profile) });
         }
 
         foreach (var borrowed in dependency.Edges.Where(edge => edge.State == "Persisted" && edge.TargetAddress is { } address
@@ -89,11 +99,17 @@ public sealed partial class BootstrapProfileManagementService
                 continue;
             }
             actions.Add(new(id, BootstrapDeclarativeActionKind.Retain, address.Address, address.ScopeRef, null,
-                revision, current.Governance, [], borrowed.Select(ReasonFor).ToArray()));
+                revision, current.Governance, [], borrowed.Select(ReasonFor).ToArray())
+            { PackConsumers = PreflightPackConsumers(borrowed, null) });
         }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
-            proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest);
+            proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest, packDeployments);
         return preview with { Digest = plan.Fingerprint, DeclarativePlan = plan };
+
+        IReadOnlyList<BootstrapPackConsumer>? PreflightPackConsumers(IEnumerable<BootstrapCompositionDependencyEdge> edges, string? supplier) =>
+            BootstrapPackApplication.Consumers(edges.Where(edge => pins.TryGetValue(edge.Consumer, out var publication) && publication.Catalog is null
+                && rows.TryGetValue(edge.Consumer, out var row) && row.Profile != supplier && packProfiles.ContainsKey(row.Profile))
+                .Select(edge => BootstrapPackApplication.Consumer(packProfiles[rows[edge.Consumer].Profile])));
     }
 
     private static string ReasonFor(BootstrapCompositionDependencyEdge edge) =>

@@ -11,12 +11,13 @@ internal static class BootstrapDeclarativePlanBuilder
 {
     internal const string Format = "agentstration-bootstrap-application-plan-v1";
     private const int MaximumActions = 1024;
-    private const int MaximumPermittedEffects = 512;
+    internal const int MaximumPermittedEffects = 512;
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
     public static BootstrapDeclarativePlan Build(Guid actor, BootstrapDeclarativePlanOptions options, BootstrapDeclarativePlanTarget target,
         string? activeVariant, IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
-        IReadOnlyList<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, string? nativeEvidenceDigest = null)
+        IReadOnlyList<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, string? nativeEvidenceDigest = null,
+        IReadOnlyList<BootstrapApprovedPackDeployment>? packDeployments = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(target);
@@ -61,7 +62,14 @@ internal static class BootstrapDeclarativePlanBuilder
             Issues = orderedIssues,
             NativeEvidenceDigest = nativeEvidenceDigest
         }, Json));
-        return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues, nativeEvidenceDigest);
+        if (packDeployments is { Count: > 0 })
+            fingerprint = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new
+            {
+                Plan = fingerprint,
+                PackDeployments = packDeployments
+            }, Json));
+        return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues, nativeEvidenceDigest)
+        { PackDeployments = packDeployments };
     }
 
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)

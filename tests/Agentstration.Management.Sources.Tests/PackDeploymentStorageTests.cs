@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Packs;
@@ -9,6 +10,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.PostgreSql;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
+using Agentstration.Web.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PostgreSqlContext = Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext;
@@ -18,6 +20,124 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class PackDeploymentStorageTests
 {
+    [TestMethod]
+    [DataRow(false, DisplayName = "Approved Pack activation on SQLite")]
+    [DataRow(true, DisplayName = "Approved Pack activation on PostgreSQL")]
+    public async Task ApprovedEffectsKeepThePreviousActivationUntilReceiptsHaveBeenCheckpointed(bool postgres)
+    {
+        var root = Directory.CreateTempSubdirectory("agentstration-pack-journal-");
+        var token = TestContext.CancellationToken;
+        try
+        {
+            var connection = postgres ? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES")
+                : $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            if (string.IsNullOrWhiteSpace(connection))
+                Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
+            await CheckActivationAsync(connection, postgres, token);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task CheckActivationAsync(string connection, bool postgres, CancellationToken token)
+    {
+        var actor = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var owner = ResourceScopeRef.Workspace(actor.WorkspaceId);
+        var clock = new TestClock();
+        var applicationId = Guid.NewGuid();
+        var applicationName = applicationId.ToString("N");
+        PackIdentity pack = new("fixtures", "nantes");
+        var archive = new PackArchivePin(pack, "2.0.0", "sha256:" + new string('b', 64));
+        var pin = new BootstrapPackProfilePin(new(archive, new(pack.Namespace, "notes", "1.0.0"), "profiles/notes/profile.yaml"));
+        var content = "sha256:" + new string('c', 64);
+        var profile = new BootstrapProfileRevisionEvidence("notes", "1.0.0", content, content, null, []) { Pack = pin };
+        var address = new ScopedResourceAddress(owner, pack.Namespace, ParameterResourceKinds.Parameter, "notes");
+        var priorId = Guid.NewGuid();
+        Guid nativeUid;
+        await using (var host = CreateHost(connection, postgres, actor, actor, clock))
+        {
+            if (postgres)
+            {
+                await using var db = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync(token);
+                await db.Database.MigrateAsync(token);
+            }
+            var store = host.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(token);
+            await SeedWorkspaceAsync(host.GetRequiredService<IIdentityStore>(), actor, token);
+            var deployments = host.GetRequiredService<PackDeploymentService>();
+            var coordinator = new BootstrapPackApplication(deployments, null!);
+            var scopes = host.GetRequiredService<CurrentRequestContext>();
+            using var caller = scopes.Push(actor);
+            var previous = await deployments.BeginAsync(owner, pack,
+                new(priorId, new("1.0.0", new string('a', 64)), ["notes"]) { Variant = "local" }, null, token);
+            previous = await deployments.FinishAsync(owner, pack, priorId, PackDeploymentAttemptStatus.Succeeded, previous.ETag, token);
+            var issues = new List<BootstrapDeclarativePlanIssue>();
+            var approvals = await coordinator.DescribeAsync([profile], owner, "connected", issues, token);
+            Assert.IsNotNull(approvals);
+            Assert.AreEqual(previous.ETag, approvals.Single().ETag);
+            Assert.AreEqual(previous.ETag, (await deployments.GetAsync(owner, pack, token))?.ETag);
+            var action = new BootstrapDeclarativePlanAction("create-notes", BootstrapDeclarativeActionKind.Create, address.Address, owner,
+                new(address, content), null, null, [], ["selected"])
+            { ExpectedPack = pin };
+            var plan = BootstrapDeclarativePlanBuilder.Build(actor.PrincipalId, new(BootstrapDeclarativeSelectionMode.Explicit, 1),
+                new(BootstrapProfileScope.Workspace, owner, null), "connected", [profile], [action], issues, token, packDeployments: approvals);
+            var execution = BootstrapDeclarativeJournal.Approve(applicationId, plan, plan.Fingerprint, actor.PrincipalId);
+            execution = BootstrapDeclarativeJournal.Claim(execution, "fixture", clock.GetUtcNow(), TimeSpan.FromMinutes(2));
+            execution = BootstrapDeclarativeJournal.Begin(execution, execution.Lease!, action.Id, clock.GetUtcNow());
+            await coordinator.AdmitAsync(execution, action, owner, token);
+            var application = new ResourceBootstrapApplication("notes", profile.Profile, profile.Version, applicationId, owner, "notes.yaml");
+            var created = await deployments.ReconcileVerifiedProfileResourceAsync(archive, application, address, null, "connected",
+                actionToken => store.PutExactAsync(owner, Parameter(address), null, true, actionToken), token);
+            nativeUid = created.Value.Uid;
+            var receipt = new BootstrapDeclarativeEffectReceipt(execution.Steps.Single().Key, address,
+                new(created.Value.Uid, created.Value.Generation, created.ETag, null));
+            await coordinator.RecordAsync(execution, action, receipt, owner, created.Value.Governance, token);
+            await coordinator.RecordAsync(execution, action, receipt, owner, created.Value.Governance, token);
+            await Assert.ThrowsExactlyAsync<BootstrapApprovedPreflightException>(() => coordinator.FinishAsync(execution, owner, true, token));
+            var observed = await deployments.GetAsync(owner, pack, token);
+            Assert.AreEqual(priorId, observed?.Value.Definition.Active?.ApplicationId);
+            Assert.HasCount(1, observed!.Value.Definition.LatestAttempt.Effects);
+            execution = BootstrapDeclarativeJournal.Commit(execution, execution.Lease!, action.Id, receipt, clock.GetUtcNow());
+            using var system = scopes.PushSystem();
+            await store.PutExactAsync(owner, new BootstrapApplicationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = BootstrapKinds.BootstrapApplication,
+                ScopeRef = owner,
+                Generation = 1,
+                Metadata = new() { Name = applicationName },
+                Definition = new()
+                {
+                    Scope = BootstrapProfileScope.Workspace,
+                    Digest = plan.Fingerprint,
+                    Status = BootstrapApplicationStatus.Running,
+                    StartedAt = clock.GetUtcNow(),
+                    DeclarativeExecution = execution
+                }
+            }, null, true, token);
+        }
+
+        await using var reopened = CreateHost(connection, postgres, actor, actor, clock);
+        var tracker = reopened.GetRequiredService<PackDeploymentService>();
+        var restarted = new BootstrapPackApplication(tracker, null!);
+        var context = reopened.GetRequiredService<CurrentRequestContext>();
+        BootstrapDeclarativeExecution checkpoint;
+        using (context.PushSystem())
+        {
+            var store = reopened.GetRequiredService<IResourceStore>();
+            var saved = await store.GetExactAsync<BootstrapApplicationResource>(new(owner, ResourceNamespace.Default,
+                BootstrapKinds.BootstrapApplication, applicationName), token);
+            checkpoint = saved!.Value.Definition.DeclarativeExecution!;
+        }
+        using var request = context.Push(actor);
+        await restarted.FinishAsync(checkpoint, owner, true, token);
+        var active = await tracker.GetAsync(owner, pack, token);
+        Assert.AreEqual("connected", active?.Value.Definition.Active?.Variant);
+        Assert.AreEqual("2.0.0", active?.Value.Definition.Active?.Release.Version);
+        Assert.AreEqual(nativeUid, active?.Value.Definition.Active?.Profiles.Single().ManagedInventory.Single().Native.Uid);
+        await restarted.FinishAsync(checkpoint, owner, true, token);
+        Assert.AreEqual(active?.ETag, (await tracker.GetAsync(owner, pack, token))?.ETag);
+    }
+
     [TestMethod]
     [DataRow(false, DisplayName = "Pack profile authority and native writes on SQLite")]
     [DataRow(true, DisplayName = "Pack profile authority and native writes on PostgreSQL")]
@@ -79,8 +199,19 @@ public sealed class PackDeploymentStorageTests
                 archive, application, localAddress, local.Value.Governance, admission.Variant, DoNotWrite, token));
             Assert.AreEqual("resource_governance_adoption_forbidden", adoption.Code);
 
+            var ancillaryAddress = address with { Name = "handler-side-effect" };
+            var otherClaim = address with { Name = "another-approved-claim" };
+            var otherManaged = await deployments.ReconcileVerifiedProfileResourceAsync(archive, application, otherClaim, null, admission.Variant,
+                actionToken => store.PutExactAsync(scope, Parameter(otherClaim), null, true, actionToken), token);
             var owned = await deployments.ReconcileVerifiedProfileResourceAsync(archive, application, address, null, admission.Variant,
-                actionToken => store.PutExactAsync(scope, Parameter(address), null, true, actionToken), token);
+                async actionToken =>
+                {
+                    var ancillary = await store.PutExactAsync(scope, Parameter(ancillaryAddress), null, true, actionToken);
+                    Assert.AreEqual(ResourceGovernance.User, ancillary.Value.Governance);
+                    await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() =>
+                        store.PutExactAsync(scope, otherManaged.Value with { Generation = 2 }, otherManaged.ETag, false, actionToken));
+                    return await store.PutExactAsync(scope, Parameter(address), null, true, actionToken);
+                }, token);
             var governance = owned.Value.Governance;
             Assert.AreEqual(ResourceOriginKind.Pack, governance.Origin.Kind);
             Assert.AreEqual(pack.ToString(), governance.Origin.Reference);
