@@ -158,7 +158,9 @@ public sealed partial class FlowTests
             TestScope.WorkspaceId, childId, 0, FlowRunEventType.ModelCallCompleted, "notify",
             JsonSerializer.SerializeToElement(new FlowModelCall(modelId, "agent", null, startedAt, true, false, false, new())
             {
-                TurnAttemptId = attemptId, RetainedReplacementCount = 2, ModelProfile = "must-not-leak"
+                TurnAttemptId = attemptId,
+                RetainedReplacementCount = 2,
+                ModelProfile = "must-not-leak"
             }), startedAt.AddMilliseconds(19)), default);
         var first = await runs.GetCausalityAsync(childId, 0, 1, TestScope, default);
         Assert.AreEqual("root-causal", first.Origin.RootFlowRunId);

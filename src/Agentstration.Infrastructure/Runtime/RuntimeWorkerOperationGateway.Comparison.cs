@@ -57,8 +57,11 @@ public sealed partial class RuntimeWorkerOperationGateway
             {
                 ReplacementObservation = observation with
                 {
-                    ModelCallId = call.Id, TurnAttemptId = call.TurnAttemptId,
-                    Parts = parts, Partial = partial, Truncated = observation.Truncated || captureLimits.Count > 0,
+                    ModelCallId = call.Id,
+                    TurnAttemptId = call.TurnAttemptId,
+                    Parts = parts,
+                    Partial = partial,
+                    Truncated = observation.Truncated || captureLimits.Count > 0,
                     CaptureLimits = captureLimits
                 }
             };

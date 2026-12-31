@@ -51,11 +51,11 @@ public sealed class DataSourceQueryProjectionTests
         Assert.DoesNotContain("title", SnapshotQueryToolDefinitionProvider.Output(shape, offer with { Discovery = true }).GetRawText());
         Assert.DoesNotContain("privateNote", shape.ResultSchema.GetRawText());
         Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
-            { Fields = [new("title"), new("score") { Presentation = "reference" }] }, model));
+        { Fields = [new("title"), new("score") { Presentation = "reference" }] }, model));
         Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
-            { Fields = [new("title"), new("privateNote", Return: false) { Presentation = "value" }] }, model));
+        { Fields = [new("title"), new("privateNote", Return: false) { Presentation = "value" }] }, model));
         Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(definition with
-            { Fields = [new("title") { Presentation = "unknown" }] }, model));
+        { Fields = [new("title") { Presentation = "unknown" }] }, model));
     }
 
     [TestMethod]

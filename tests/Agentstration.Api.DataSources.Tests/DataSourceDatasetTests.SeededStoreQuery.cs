@@ -382,7 +382,8 @@ public sealed partial class DataSourceDatasetTests
             if (tool.JsonSchema.GetProperty("properties").TryGetProperty("query", out _))
                 arguments.Add("query", JsonSerializer.SerializeToElement(Query, JsonSerializerOptions.Web));
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent("read-store", tool.Name, arguments)])) { FinishReason = ChatFinishReason.ToolCalls });
+                [new FunctionCallContent("read-store", tool.Name, arguments)]))
+            { FinishReason = ChatFinishReason.ToolCalls });
         }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

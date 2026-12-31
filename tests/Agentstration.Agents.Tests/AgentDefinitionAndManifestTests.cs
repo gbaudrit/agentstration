@@ -93,8 +93,11 @@ public sealed class AgentDefinitionAndManifestTests
         }, LocalSpec());
         Assert.AreNotEqual(original.DefinitionHash, changed.DefinitionHash);
         Assert.IsEmpty(original.ToolPresentations);
-        var bound = tool with { ReferencePresentationPreference = changed.ToolPresentations.ToDictionary(
-            item => item.Path, item => item.Preference, StringComparer.Ordinal) };
+        var bound = tool with
+        {
+            ReferencePresentationPreference = changed.ToolPresentations.ToDictionary(
+            item => item.Path, item => item.Preference, StringComparer.Ordinal)
+        };
         const string jsonPath = "/rows/2/customer~1id~0";
         Assert.AreEqual(("reference", "auto"), ReferencePresentationSchema.Resolve(tool, jsonPath));
         Assert.AreEqual(("reference", "value"), ReferencePresentationSchema.Resolve(bound, jsonPath));

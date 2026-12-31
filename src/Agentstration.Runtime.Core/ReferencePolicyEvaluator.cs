@@ -194,7 +194,10 @@ public sealed partial class ReferencePolicyEvaluator
 
         return new(scope, revision, local, root.IssuanceEnabled, rules, processors)
         {
-            Ancestors = ancestors, Limits = limits, DeploymentLimits = deploymentLimits, MaximumLimits = maximumLimits
+            Ancestors = ancestors,
+            Limits = limits,
+            DeploymentLimits = deploymentLimits,
+            MaximumLimits = maximumLimits
         };
     }
 

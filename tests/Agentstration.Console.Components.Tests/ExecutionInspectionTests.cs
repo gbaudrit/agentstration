@@ -522,7 +522,9 @@ public sealed class ExecutionInspectionTests
             var run = InspectionRun();
             var call = new RuntimeModelCall(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, false, false, new())
             {
-                HasPrompt = true, HasToolInput = true, RetainedReplacementCount = 2
+                HasPrompt = true,
+                HasToolInput = true,
+                RetainedReplacementCount = 2
             };
             var model = Entry(run, 1, RuntimeRunEventKind.ModelCallCompleted) with { ModelCall = call };
             var activity = context.Render<FlowRunTimeline>(parameters => parameters

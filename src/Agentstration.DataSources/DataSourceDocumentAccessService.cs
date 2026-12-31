@@ -187,8 +187,14 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         try { receipt = JsonSerializer.Deserialize<MaterializedPageReceipt>(protector.Unprotect(proof), Json); }
         catch (Exception exception) when (exception is not OperationCanceledException)
         { throw Error("data_source_document_cursor_invalid"); }
-        if (receipt is not { Selection: { Mode: DataSourceDocumentSelectionModes.Exact,
-                AcquisitionId.Length: > 0 and <= 128, AcquisitionUid: { } acquisitionUid } exact, Query: not null } ||
+        if (receipt is not
+            {
+                Selection:
+                {
+                    Mode: DataSourceDocumentSelectionModes.Exact,
+                    AcquisitionId.Length: > 0 and <= 128, AcquisitionUid: { } acquisitionUid
+                } exact, Query: not null
+            } ||
             acquisitionUid == Guid.Empty ||
             receipt.Principal != caller.PrincipalId || receipt.Tenant != caller.TenantId || receipt.Workspace != caller.WorkspaceId ||
             receipt.Consumer != execution.ConsumerScope.Value ||

@@ -53,7 +53,9 @@ public sealed class ToolGovernanceAuditReaderTests
 
             var read = await reader.GetModelInputAsync(new()
             {
-                OwnerKind = ToolExecutionOwnerKind.RuntimeRun, ScopeRef = run.ExecutionScopeRef, RunId = run.Id
+                OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+                ScopeRef = run.ExecutionScopeRef,
+                RunId = run.Id
             }, callId);
 
             Assert.IsNotNull(read);
@@ -133,12 +135,19 @@ public sealed class ToolGovernanceAuditReaderTests
             await flowRuns.AppendRunEventAsync(new FlowRunEvent(Workspace, child.Id, 0,
                 FlowRunEventType.ToolCallGovernanceEvaluated, stepName, JsonSerializer.SerializeToElement(new
                 {
-                    tool.ToolCallId, tool.InvocationId, tool.ToolId, tool.ToolName, Arguments = arguments.GetRawText()
+                    tool.ToolCallId,
+                    tool.InvocationId,
+                    tool.ToolId,
+                    tool.ToolName,
+                    Arguments = arguments.GetRawText()
                 }), DateTimeOffset.UnixEpoch), default);
             var query = new ToolGovernanceAuditQuery
             {
-                OwnerKind = tool.OwnerKind, ScopeRef = child.ExecutionScopeRef, RunId = child.Id,
-                ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
+                OwnerKind = tool.OwnerKind,
+                ScopeRef = child.ExecutionScopeRef,
+                RunId = child.Id,
+                ToolCallId = tool.ToolCallId,
+                InvocationId = tool.InvocationId
             };
             Assert.IsNotNull(await captures.ReadAsync(query, default));
             using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
@@ -423,7 +432,9 @@ public sealed class ToolGovernanceAuditReaderTests
                 "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);
             var options = new RuntimeExecutionOptions
             {
-                PersistToolResponses = true, PersistModelPrompt = true, PersistModelInputBeforeReplacement = true
+                PersistToolResponses = true,
+                PersistModelPrompt = true,
+                PersistModelInputBeforeReplacement = true
             };
             static RuntimeModelInput Example(string link, string text) => new([
                 new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(text)]),
@@ -440,8 +451,12 @@ public sealed class ToolGovernanceAuditReaderTests
             observation.End(after);
             var request = new RuntimeGovernedModelRequest(agent, sent.Messages, [], options, Tenant, Workspace, Principal)
             {
-                RunId = runId, StepName = streaming ? "agent" : null, TurnAttemptId = Guid.NewGuid(),
-                PreparedContext = sent.PreparedContext, AllowToolInputCapture = true, ReplacementObservation = observation.Snapshot
+                RunId = runId,
+                StepName = streaming ? "agent" : null,
+                TurnAttemptId = Guid.NewGuid(),
+                PreparedContext = sent.PreparedContext,
+                AllowToolInputCapture = true,
+                ReplacementObservation = observation.Snapshot
             };
             Assert.DoesNotContain("example.test", JsonSerializer.Serialize(request));
             if (streaming)
@@ -465,7 +480,8 @@ public sealed class ToolGovernanceAuditReaderTests
             var query = new ToolGovernanceAuditQuery
             {
                 OwnerKind = streaming ? ToolExecutionOwnerKind.FlowRun : ToolExecutionOwnerKind.RuntimeRun,
-                RunId = runId, ScopeRef = ResourceScopeRef.Workspace(Workspace.Value)
+                RunId = runId,
+                ScopeRef = ResourceScopeRef.Workspace(Workspace.Value)
             };
             var other = Guid.NewGuid();
             var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal, other), captures);

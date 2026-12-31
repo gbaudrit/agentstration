@@ -163,7 +163,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 "note":{"type":"string"}},"required":["customer"]}
             """);
         var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
-            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, []) { OutputSchema = schema };
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, [])
+        { OutputSchema = schema };
         var material = new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
             assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, principal, fixture.RunId,
             new() { Messages = [new(RuntimeMessageRole.User, "customer")] }, new(), agent);
@@ -172,7 +173,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var handles = await registry.RegisterAsync(run, [
             new("ToolResults", "/customer", "C1234"), new("ToolResults", "/other", "too-long")], default);
         RuntimeAssignmentTerminalCommand Command(object payload) => new(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid())
-            { Candidate = JsonSerializer.SerializeToElement(payload) };
+        { Candidate = JsonSerializer.SerializeToElement(payload) };
         var valid = Command(new { customer = handles[0] });
         Assert.IsTrue(await finalizer.RequiresValidationAsync(assignment, valid, default));
         var accepted = await finalizer.ValidateAsync(assignment, valid, default);
@@ -227,10 +228,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
         };
         var observation = new RuntimeModelInputObservation(new()
         {
-            PersistModelInputBeforeReplacement = true, PersistToolResponses = true, PersistModelPrompt = true
+            PersistModelInputBeforeReplacement = true,
+            PersistToolResponses = true,
+            PersistModelPrompt = true
         }, 65536);
         var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, fixture.RunId, fixture.RunId, Guid.NewGuid(),
-            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Comparison = observation };
+            Guid.NewGuid(), null, agent, false)
+        { ReferenceRun = run, Comparison = observation };
         const string url = "https://nantes.example.test/latest";
         const string preparedUrl = "https://nantes.example.test/prepared";
         var source = JsonSerializer.SerializeToElement(new { customer = "opaque", link = url, score = 19 });
@@ -282,7 +286,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var evaluator = new ReferencePolicyEvaluator();
         var policy = evaluator.Resolve(run.Scope, "1", new(), [new(ResourceScopeRef.Instance, new())]);
         var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, fixture.RunId, fixture.RunId, Guid.NewGuid(),
-            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Policy = policy };
+            Guid.NewGuid(), null, agent, false)
+        { ReferenceRun = run, Policy = policy };
         var url = "https://nantes.example.test/rss/" + new string('a', 250);
         var description = new string('x', 800);
         var items = Enumerable.Range(0, 100).Select(index => FormattableString.Invariant(

@@ -35,7 +35,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var id = Guid.NewGuid();
         var page = JsonSerializer.SerializeToElement(new
         {
-            sourceUid = id, state = "ready", snapshotId = id, nextCursor = url,
+            sourceUid = id,
+            state = "ready",
+            snapshotId = id,
+            nextCursor = url,
             documentPage = new { documents = new[] { new { id, revision = id, value = new { url } } } }
         });
         var ordinary = JsonSerializer.SerializeToElement(new { url });
@@ -99,7 +102,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var processor = new RuntimeReferenceInputProcessor(registry);
         var policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", new(), []);
         var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId, Guid.NewGuid(), Guid.NewGuid(),
-            null, agent, false) { ReferenceRun = run, Policy = policy };
+            null, agent, false)
+        { ReferenceRun = run, Policy = policy };
 
         async Task<JsonElement> PresentAsync(string call, bool enable = true)
         {

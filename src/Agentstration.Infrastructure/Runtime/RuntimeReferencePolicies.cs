@@ -45,8 +45,10 @@ public sealed class RuntimeReferencePolicies(IResourceStore store, IResourceScop
             var stored = await store.GetExactAsync<Catalog>(Address, ct);
             var catalog = stored?.Value ?? new Catalog
             {
-                Metadata = new() { Name = Address.Name }, ScopeRef = Address.ScopeRef,
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = Address.Kind
+                Metadata = new() { Name = Address.Name },
+                ScopeRef = Address.ScopeRef,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = Address.Kind
             };
             var (snapshot, parents) = await SnapshotAsync(catalog.Entries, scope, ct);
             if (revision != snapshot.Revision) throw new ReferencePolicyException("revision_conflict");
@@ -57,7 +59,8 @@ public sealed class RuntimeReferencePolicies(IResourceStore store, IResourceScop
             {
                 var saved = await store.PutExactAsync(Address.ScopeRef, catalog with
                 {
-                    Generation = checked(catalog.Generation + 1), Entries = entries
+                    Generation = checked(catalog.Generation + 1),
+                    Entries = entries
                 }, stored?.ETag, stored is null, ct);
                 return (await SnapshotAsync(saved.Value.Entries, scope, ct)).Snapshot;
             }

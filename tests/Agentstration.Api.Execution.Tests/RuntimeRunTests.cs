@@ -1,5 +1,4 @@
 extern alias awpworker;
-
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -23,8 +22,8 @@ using Agentstration.Runtime.Local;
 using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -677,7 +676,8 @@ public sealed class RuntimeRunTests
         const string unqualified = "[[d:/URL_1]]";
         const string callId = "synthetic-document-call";
         var tool = new RuntimeExecutionToolMaterial("native", ResourceNamespace.Default, "native", null,
-            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null) { Uid = Guid.NewGuid() };
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
+        { Uid = Guid.NewGuid() };
         var agent = new RuntimeExecutionAgentMaterial("id", "participant", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
         var result = JsonSerializer.SerializeToElement(new { excerpt = unqualified });
@@ -693,7 +693,8 @@ public sealed class RuntimeRunTests
             new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall(callId, tool.Name, tool.InputSchema)]),
             new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult(callId, result)])], []);
         var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId, Guid.NewGuid(),
-            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Policy = policy };
+            Guid.NewGuid(), null, agent, false)
+        { ReferenceRun = run, Policy = policy };
         var transformed = await new RuntimeReferenceInputProcessor(registry).ProcessAsync(input, context, default);
         var handle = ((RuntimeGovernedModelToolResult)transformed.Messages[1].Contents[0]).Result.GetProperty("excerpt").GetString()!;
         Assert.AreNotEqual(unqualified, handle);

@@ -86,7 +86,9 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                         else observation?.Exclude(messageIndex, contentIndex);
                         contents[contentIndex] = direct with
                         {
-                            Result = transformed.Result, RequiresQuerySource = true, QueryReceipt = transformed.Receipt
+                            Result = transformed.Result,
+                            RequiresQuerySource = true,
+                            QueryReceipt = transformed.Receipt
                         };
                         continue;
                     }
@@ -216,7 +218,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
     }
 
     private static bool HasOrdinaryOutput(RuntimeExecutionToolMaterial? tool, JsonElement? result = null) => tool is
-        { KnowledgeDataSource: null, BoundExposure: null, UsesDataSourceQueryCursor: false }
+    { KnowledgeDataSource: null, BoundExposure: null, UsesDataSourceQueryCursor: false }
         && tool.ProviderId != RuntimeArtifactProcessingTools.Provider
         && !IsKnowledgeAccess(RuntimeReferenceJson.Property(tool.OutputSchema, "properties"))
         && !IsKnowledgeAccess(result);

@@ -27,8 +27,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var projection = Guid.NewGuid();
         var source = new ProjectionResource
         {
-            ApiVersion = "v1", Kind = "Projection", Metadata = new() { Name = "source" },
-            Uid = Guid.NewGuid(), ScopeRef = scope, Generation = 1,
+            ApiVersion = "v1",
+            Kind = "Projection",
+            Metadata = new() { Name = "source" },
+            Uid = Guid.NewGuid(),
+            ScopeRef = scope,
+            Generation = 1,
             Definition = new() { DisplayName = "Source", ProtectedFragments = new(new("private"), "private.names", ["message"]) }
         };
         var dictionary = new PrivateDictionary(source.Uid, context.PrincipalId);
@@ -60,22 +64,43 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         var document = new KnowledgeSnapshotArtifact
         {
-            ArtifactId = "doc", MediaType = "application/json", Length = bytes.Length, Sha256 = StorageRecordSets.Digest(bytes),
-            ProtectedFragments = publication.Receipt, ProducerFlowRunId = "flow", ProducerFlowStepId = "step", StorageFlowRunId = "storage"
+            ArtifactId = "doc",
+            MediaType = "application/json",
+            Length = bytes.Length,
+            Sha256 = StorageRecordSets.Digest(bytes),
+            ProtectedFragments = publication.Receipt,
+            ProducerFlowRunId = "flow",
+            ProducerFlowStepId = "step",
+            StorageFlowRunId = "storage"
         };
         var snapshot = new KnowledgeSnapshotResource
         {
-            Uid = Guid.NewGuid(), ApiVersion = "v1", Kind = "KnowledgeSnapshot", Metadata = new() { Name = "snapshot-old" },
-            ScopeRef = scope, KnowledgeSourceUid = source.Uid, KnowledgeSourceName = source.Name, KnowledgeSourceNamespace = source.Namespace,
-            KnowledgeSourceGeneration = source.Generation, RequestHash = "publication", PublishedAt = fixture.Clock.GetUtcNow(),
-            PublishedBy = context.PrincipalId, ProjectionId = "projection", ProjectionUid = projection, ProjectionFlowRunId = "flow",
-            ProjectionFlow = new("flow", ResourceNamespace.Default, "1.0", false, null, null), Artifacts = [document]
+            Uid = Guid.NewGuid(),
+            ApiVersion = "v1",
+            Kind = "KnowledgeSnapshot",
+            Metadata = new() { Name = "snapshot-old" },
+            ScopeRef = scope,
+            KnowledgeSourceUid = source.Uid,
+            KnowledgeSourceName = source.Name,
+            KnowledgeSourceNamespace = source.Namespace,
+            KnowledgeSourceGeneration = source.Generation,
+            RequestHash = "publication",
+            PublishedAt = fixture.Clock.GetUtcNow(),
+            PublishedBy = context.PrincipalId,
+            ProjectionId = "projection",
+            ProjectionUid = projection,
+            ProjectionFlowRunId = "flow",
+            ProjectionFlow = new("flow", ResourceNamespace.Default, "1.0", false, null, null),
+            Artifacts = [document]
         };
         authority.Pinned = new(source, snapshot);
         var range = new KnowledgeCharacterRange(0, stored.EnumerateRunes().Count());
         var native = new KnowledgeAccessResult
         {
-            State = "ready", SourceUid = source.Uid, SnapshotId = snapshot.Name, ProtectedSnapshot = snapshot,
+            State = "ready",
+            SourceUid = source.Uid,
+            SnapshotId = snapshot.Name,
+            ProtectedSnapshot = snapshot,
             Chunks = [new(document.ArtifactId, document.MediaType, range, stored, true)]
         };
         var reads = await protection.DescribeAsync(source, native, context, default);
@@ -87,13 +112,15 @@ public sealed partial class RuntimeWorkerAssignmentTests
             stored[..(occurrence.Offset + excerpt.Length)].EnumerateRunes().Count());
         var regex = await protection.DescribeAsync(source, native with
         {
-            Chunks = [], Matches = [new(document.ArtifactId, exact, exact, excerpt)]
+            Chunks = [],
+            Matches = [new(document.ArtifactId, exact, exact, excerpt)]
         }, context, default);
         Assert.AreEqual(0, regex.Single().Occurrences.Single().Offset);
         Assert.AreEqual(exact.Start, regex.Single().Start);
 
         var tool = new RuntimeExecutionToolMaterial("native", ResourceNamespace.Default, "native", null,
-            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null) { Uid = Guid.NewGuid() };
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
+        { Uid = Guid.NewGuid() };
         var agent = new RuntimeExecutionAgentMaterial("id", "participant", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
         var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock, protection, authority);
@@ -106,7 +133,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var layer = new ReferencePolicyLayer { Rules = [new("private.names", "Protected names", "private")] };
         var policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", layer, []);
         var call = new RuntimeModelInputContext(scope, run.PrincipalId, run.RootRunId, run.RootRunId, Guid.NewGuid(), Guid.NewGuid(),
-            null, agent, false) { ReferenceRun = run, Policy = policy };
+            null, agent, false)
+        { ReferenceRun = run, Policy = policy };
         async Task<string> PresentAsync(RuntimeModelInputContext request)
         {
             var presented = await processor.ProcessAsync(input, request, default);
@@ -220,7 +248,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         {
             var value = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                sourceUid, recipients = Enabled ? new[] { principal } : [], toolUids = new[] { Consumer },
+                sourceUid,
+                recipients = Enabled ? new[] { principal } : [],
+                toolUids = new[] { Consumer },
                 fragments = new { NAME_1 = "Alice", MAIL_1 = "alice@example.test" }
             });
             return Task.FromResult<ResolvedSecret?>(new(secret.Address, secret.Address, new SecretValue(value)));

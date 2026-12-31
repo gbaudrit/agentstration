@@ -78,7 +78,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         graph = graph with { FullResponseProcessorIds = presentation.FullResponseProcessorIds };
         var delta = new FlowRunEvent(assignment.ExecutionScopeRef, flowRunId, 1, FlowRunEventType.StepOutputDelta,
             "review", JsonSerializer.SerializeToElement(new { content = "withheld" }), assignment.CreatedAt)
-            { ResponseTurnAttemptId = Guid.NewGuid(), RequiresResponsePresentation = true };
+        { ResponseTurnAttemptId = Guid.NewGuid(), RequiresResponsePresentation = true };
         var completed = new FlowRunEvent(assignment.ExecutionScopeRef, flowRunId, 2, FlowRunEventType.FlowRunCompleted,
             null, persisted.SymbolicFlowOutput, assignment.CreatedAt);
         var events = await presentation.PresentEventsAsync(graph, graph.Scope, [delta, completed], 0, default);

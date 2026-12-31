@@ -37,7 +37,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var finalizer = new RuntimeReferenceFinalizer(fixture.Runs, new ControlledSuspensionMaterials(material, null),
             registry, fixture.Clock);
         var command = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid(), candidate.GetRawText())
-            { Candidate = candidate };
+        { Candidate = candidate };
         var accepted = await fixture.Service.CompleteAsync(claim.Ownership, command, default, finalizer);
         Assert.AreEqual(RuntimeAssignmentState.Succeeded, accepted.Assignment.State, accepted.Assignment.CurrentAttempt?.ErrorCode);
         var final = (await fixture.Runs.GetExactAsync(scope, fixture.RunId, default))!;
@@ -109,7 +109,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
         { Uid = authority.Tool, Generation = 1, ProviderUid = Guid.NewGuid(), ProviderGeneration = 1, ScopeRef = run.Scope, UsesDataSourceQueryCursor = true };
         var agent = new RuntimeExecutionAgentMaterial("agent", "main", Guid.NewGuid(), "agent", 1, "revision", "digest",
-            "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]) { OutputSchema = DocumentUriSchema };
+            "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool])
+        { OutputSchema = DocumentUriSchema };
         using (var capture = RuntimeDocumentReadCapture.Begin())
         {
             RuntimeDocumentReadCapture.ObserveDirectQuery(page, new(tenant, Workspace.Value, principal, run.Scope, "query-id",
@@ -117,7 +118,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             await capture.CompleteAsync(registry, run, agent, tool, null, RuntimeToolCallIdentity.FromModelCallId("read"), page, default);
         }
         var context = new RuntimeModelInputContext(run.Scope, principal, run.RootRunId, run.RootRunId, Guid.NewGuid(), Guid.NewGuid(),
-            null, agent, false) { ReferenceRun = run, Policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", new(), []) };
+            null, agent, false)
+        { ReferenceRun = run, Policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", new(), []) };
         var presented = await new RuntimeReferenceInputProcessor(registry).ProcessAsync(new([
             new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("read", tool.Name, tool.InputSchema)]),
             new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("read", page)])], []), context, default);

@@ -62,8 +62,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var raw = "  prefix:" + alias + "   ";
         var delta = await fixture.Runs.AppendEventAsync(new()
         {
-            RunId = fixture.RunId, ScopeRef = scope, Kind = RuntimeRunEventKind.ResponseDelta,
-            Timestamp = fixture.Clock.GetUtcNow(), EventId = Guid.NewGuid(), Content = raw
+            RunId = fixture.RunId,
+            ScopeRef = scope,
+            Kind = RuntimeRunEventKind.ResponseDelta,
+            Timestamp = fixture.Clock.GetUtcNow(),
+            EventId = Guid.NewGuid(),
+            Content = raw
         }, default);
         await using var live = service.ObserveResponseAsync(stored, stored.Value.Scope, delta.Sequence - 1, default).GetAsyncEnumerator();
         Assert.IsTrue(await live.MoveNextAsync());
@@ -71,7 +75,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.IsNull(live.Current.Content);
 
         var command = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid(), raw)
-            { Candidate = JsonSerializer.SerializeToElement(raw) };
+        { Candidate = JsonSerializer.SerializeToElement(raw) };
         Assert.IsTrue(await finalizer.RequiresValidationAsync(assignment,
             command with { Candidate = JsonSerializer.SerializeToElement("plain text") }, default));
         var result = await fixture.Service.CompleteAsync(claim.Ownership, command, default, finalizer);

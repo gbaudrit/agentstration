@@ -43,7 +43,8 @@ public sealed class RuntimeModelInputPipelineTests
         ], ["omitted"]);
         var observation = new RuntimeModelInputObservation(new()
         {
-            PersistModelInputBeforeReplacement = true, PersistModelPrompt = true
+            PersistModelInputBeforeReplacement = true,
+            PersistModelPrompt = true
         }, 64);
         observation.Begin(input, false, "v2");
         observation.Exclude(0, 1);
@@ -70,7 +71,8 @@ public sealed class RuntimeModelInputPipelineTests
             [new(RuntimeMessageRole.User, Enumerable.Repeat<RuntimeGovernedModelContent>(new RuntimeGovernedModelText("x"), 513).ToArray())], []);
         var observation = new RuntimeModelInputObservation(new()
         {
-            PersistModelInputBeforeReplacement = true, PersistModelPrompt = true
+            PersistModelInputBeforeReplacement = true,
+            PersistModelPrompt = true
         }, 4096);
 
         observation.Begin(input, true, "v1");

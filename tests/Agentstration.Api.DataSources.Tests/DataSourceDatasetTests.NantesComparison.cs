@@ -308,7 +308,8 @@ public sealed partial class DataSourceDatasetTests
                 ResourceNamespace.Default, ct);
             var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
             using var response = await client.PostAsJsonAsync($"/api/flows/{name}/runs", new CreateFlowRunRequest(
-                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version) { PersistToolResponses = deferred }, ct);
+                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version)
+            { PersistToolResponses = deferred }, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
             var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
             var runs = services.GetRequiredService<FlowRunService>();
