@@ -8,8 +8,10 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Security.Contracts;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -19,6 +21,7 @@ public sealed partial class PackDeploymentStorageTests
     [DataRow("succeeded")]
     [DataRow("failed")]
     [DataRow("stale")]
+    [DataRow("native-drift")]
     public async Task PackArchiveUpgradeRequiresCompleteExactSchemaReceiptsInOneWorkspace(string outcome)
     {
         using var root = new UpgradeDirectory();
@@ -41,6 +44,8 @@ public sealed partial class PackDeploymentStorageTests
         string deploymentETag;
         Guid previousApplication;
         string fingerprint;
+        string? interruptedApplication = null;
+        string? changedSchemaETag = null;
         var schemaRevisions = new List<StoredResource<SchemaResource>>();
         var otherRevisions = new List<StoredResource<SchemaResource>>();
         StoredResource<SchemaVersionResource> otherPublication;
@@ -53,7 +58,7 @@ public sealed partial class PackDeploymentStorageTests
             await SeedWorkspaceAsync(identity, second, token);
             var context = host.GetRequiredService<CurrentRequestContext>();
             var service = host.GetRequiredService<PackDeploymentService>();
-            var coordinator = new BootstrapPackApplication(service, null!);
+            var coordinator = new BootstrapPackApplication(service, null!, store);
             using (context.Push(second))
             {
                 var existing = await SeedActiveAsync(otherWorkspace, names, otherRevisions);
@@ -124,8 +129,45 @@ public sealed partial class PackDeploymentStorageTests
                     execution = BootstrapDeclarativeJournal.Commit(execution, execution.Lease!, action.Id, receipt, clock.GetUtcNow());
                     Assert.AreEqual(previousApplication, (await service.GetAsync(workspace, pack, token))!.Value.Definition.Active!.ApplicationId);
                 }
-                await coordinator.FinishAsync(execution, workspace, outcome == "succeeded", token);
-                if (outcome == "succeeded") await coordinator.FinishAsync(execution, workspace, true, token);
+                if (outcome == "native-drift")
+                {
+                    var target = new BootstrapApplicationTarget(first.TenantId, first.WorkspaceId);
+                    interruptedApplication = execution.ApplicationId.ToString("N");
+                    var old = schemaRevisions[0];
+                    var address = new ScopedResourceAddress(workspace, old.Value.Namespace, old.Value.Kind, old.Value.Name);
+                    using var system = context.PushSystem();
+                    _ = await store.PutExactAsync(workspace, new BootstrapApplicationResource
+                    {
+                        ApiVersion = ResourceApiVersions.CoreV1,
+                        Kind = BootstrapKinds.BootstrapApplication,
+                        ScopeRef = workspace,
+                        Generation = 1,
+                        Metadata = new() { Name = interruptedApplication },
+                        Definition = new()
+                        {
+                            Scope = BootstrapProfileScope.Workspace,
+                            Target = target,
+                            ActorPrincipalId = first.PrincipalId,
+                            Digest = fingerprint,
+                            Selection = new([], target) { DeclarativePlanOptions = options },
+                            Status = BootstrapApplicationStatus.Running,
+                            StartedAt = clock.GetUtcNow(),
+                            DeclarativeExecution = execution
+                        }
+                    }, null, true, token);
+                    using var writer = host.GetRequiredService<IResourceGovernanceContext>().PushExact(old.Value.Governance, address);
+                    var changed = await store.PutExactAsync(workspace, old.Value with
+                    {
+                        Generation = checked(old.Value.Generation + 1),
+                        Definition = old.Value.Definition with { Description = "Changed after upgrade checkpoint" }
+                    }, old.ETag, false, token);
+                    changedSchemaETag = changed.ETag;
+                }
+                else
+                {
+                    await coordinator.FinishAsync(execution, workspace, outcome == "succeeded", token);
+                    if (outcome == "succeeded") await coordinator.FinishAsync(execution, workspace, true, token);
+                }
             }
 
             async Task<StoredResource<PackDeploymentResource>> SeedActiveAsync(ResourceScopeRef owner, string[] profileNames,
@@ -162,6 +204,28 @@ public sealed partial class PackDeploymentStorageTests
         await using var reopened = CreateHost(connection, false, first, second, clock);
         var reopenedContext = reopened.GetRequiredService<CurrentRequestContext>();
         var deployments = reopened.GetRequiredService<PackDeploymentService>();
+        if (interruptedApplication is not null)
+        {
+            clock.Advance();
+            clock.Advance();
+            clock.Advance();
+            var reopenedStore = reopened.GetRequiredService<IResourceStore>();
+            var platform = new Mock<IPlatformAuthorizationService>(MockBehavior.Strict);
+            platform.Setup(value => value.IsPlatformAdministratorAsync(first.PrincipalId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var worker = new BootstrapProfileManagementService(null!, null!, null!, reopened.GetRequiredService<IIdentityStore>(),
+                platform.Object, reopenedContext, reopenedStore, Mock.Of<ISecurityAuditWriter>(), clock, new(),
+                packApplication: new(deployments, null!, reopenedStore));
+            Assert.IsTrue(await worker.ProcessNextAsync(token));
+            var refused = (await worker.GetApplicationAsync(interruptedApplication, first.PrincipalId, token))!.Definition;
+            Assert.AreEqual(BootstrapApplicationStatus.Failed, refused.Status);
+            Assert.AreEqual("bootstrap_pack_upgrade_native_revision_changed", refused.Error);
+            Assert.AreEqual(fingerprint, refused.DeclarativeExecution!.ApprovedPlan.Fingerprint);
+            Assert.IsTrue(refused.DeclarativeExecution.Steps.All(step => step.State == BootstrapDeclarativeStepState.Retained && step.Receipt is not null));
+            Assert.IsFalse(await worker.ProcessNextAsync(token));
+            var retry = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+                worker.ResumeDeclarativeAsync(interruptedApplication, new(fingerprint), first.PrincipalId, token));
+            Assert.AreEqual("bootstrap_execution_requires_new_approval", retry.Message);
+        }
         using (reopenedContext.Push(first))
         {
             var active = (await deployments.GetAsync(workspace, pack, token))!.Value.Definition;
@@ -169,12 +233,13 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(outcome == "succeeded" ? PackDeploymentAttemptStatus.Succeeded : PackDeploymentAttemptStatus.Failed, active.LatestAttempt.Status);
             if (outcome != "succeeded") Assert.AreEqual(previousApplication, active.Active.ApplicationId);
             if (outcome == "failed") Assert.HasCount(1, active.LatestAttempt.Effects);
+            if (outcome == "native-drift") Assert.HasCount(2, active.LatestAttempt.Effects);
             Assert.HasCount(2, active.Active.Profiles);
             var store = reopened.GetRequiredService<IResourceStore>();
             foreach (var old in schemaRevisions)
             {
                 var exact = await store.GetExactAsync<SchemaResource>(new(workspace, old.Value.Namespace, old.Value.Kind, old.Value.Name), token);
-                Assert.AreEqual(old.ETag, exact?.ETag);
+                Assert.AreEqual(old == schemaRevisions[0] && changedSchemaETag is not null ? changedSchemaETag : old.ETag, exact?.ETag);
                 Assert.AreEqual(old.Value.Governance, exact?.Value.Governance);
                 var managed = active.Active.Profiles.Single(profile => profile.Deployment.Profile == old.Value.Name).ManagedInventory.Single();
                 Assert.AreEqual(old.Value.Uid, managed.Native.Uid);

@@ -162,6 +162,46 @@ public sealed partial class StorageComponentTests
     }
 
     [TestMethod]
+    [DataRow("matching", true)]
+    [DataRow("scope", false)]
+    [DataRow("uid", false)]
+    [DataRow("version", false)]
+    [DataRow("schemaDigest", false)]
+    public void ListedServiceUsesOnlyItsExactTypeForExportsWhenTheVersionIsMissingFromDiscovery(string returnedPin, bool available)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var version = ServiceType.Definition.Versions.Single();
+        var listedVersion = version with { Version = "2", Exports = [Endpoint with { Id = "unrelated-export" }] };
+        var listedType = ServiceType with { Definition = ServiceType.Definition with { PreferredVersion = "2", Versions = [listedVersion] } };
+        var exactType = returnedPin switch
+        {
+            "matching" => ServiceType,
+            "scope" => ServiceType with { ScopeRef = ResourceScopeRef.Instance },
+            "uid" => ServiceType with { Uid = Guid.NewGuid() },
+            "version" => listedType,
+            "schemaDigest" => ServiceType with { Definition = ServiceType.Definition with { Versions = [version with { SchemaDigest = "other" }] } },
+            _ => throw new ArgumentOutOfRangeException(nameof(returnedPin))
+        };
+        var serviceClient = new ServiceClient(1, false) { ListedTypes = [listedType], ExactType = exactType };
+        using var context = Setup(new(), serviceClient: serviceClient);
+        var page = RenderNewEditor(context);
+        page.WaitForElement("[data-testid=storage-type]");
+        SelectType(page, "remote");
+        Assert.IsEmpty(serviceClient.TypeReads);
+        SelectService(page);
+        page.WaitForAssertion(() =>
+        {
+            Assert.AreEqual(new ScopedResourceAddress(Scope, ServiceType.Namespace, ServiceType.Kind, ServiceType.Name), serviceClient.TypeReads.Single());
+            var exports = page.FindAll("[data-testid=storage-export]");
+            Assert.HasCount(2, exports);
+            Assert.AreEqual(available, exports[0].TextContent.Contains("endpoint", StringComparison.Ordinal));
+            Assert.AreEqual(available, exports[1].TextContent.Contains("token", StringComparison.Ordinal));
+            Assert.DoesNotContain("unrelated-export", page.Markup, StringComparison.Ordinal);
+            Assert.DoesNotContain("DO-NOT-DISPLAY", page.Markup, StringComparison.Ordinal);
+        });
+    }
+
+    [TestMethod]
     public void NewLocalStorageNeedsNoConnectedServiceAndSavesExactType()
     {
         using var culture = new TestCultureScope("en-US");
@@ -559,7 +599,8 @@ public sealed partial class StorageComponentTests
         StringAssert.Contains(page.Find(".resource-identity-summary").TextContent, Resource().Name);
     }
 
-    private static BunitContext Setup(StorageClient client, bool canWrite = true, bool canRead = true, long serviceGeneration = 1, bool servicesUnavailable = false, string? selectedScope = null)
+    private static BunitContext Setup(StorageClient client, bool canWrite = true, bool canRead = true, long serviceGeneration = 1,
+        bool servicesUnavailable = false, string? selectedScope = null, ServiceClient? serviceClient = null)
     {
         var context = new BunitContext().WithCollectionPresentation();
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
@@ -567,7 +608,7 @@ public sealed partial class StorageComponentTests
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-form.js").Setup<bool>("focusFirstInvalid", _ => true).SetResult(true);
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IStoragesClient>(client);
-        context.Services.AddSingleton<IConnectedServicesClient>(new ServiceClient(serviceGeneration, servicesUnavailable));
+        context.Services.AddSingleton<IConnectedServicesClient>(serviceClient ?? new ServiceClient(serviceGeneration, servicesUnavailable));
         context.Services.AddSingleton(new ConsoleContextState(new ContextProvider(canWrite, canRead, selectedScope)));
         return context;
     }
@@ -664,7 +705,16 @@ public sealed partial class StorageComponentTests
     }
     private sealed class ServiceClient(long generation, bool unavailable) : IConnectedServicesClient
     {
-        public Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken token) => unavailable ? Task.FromException<IReadOnlyList<ConnectedServiceTypeResource>>(new HttpRequestException()) : Task.FromResult<IReadOnlyList<ConnectedServiceTypeResource>>([ServiceType]);
+        public IReadOnlyList<ConnectedServiceTypeResource> ListedTypes { get; init; } = [ServiceType];
+        public ConnectedServiceTypeResource? ExactType { get; init; }
+        public List<ScopedResourceAddress> TypeReads { get; } = [];
+        public Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken token) => unavailable
+            ? Task.FromException<IReadOnlyList<ConnectedServiceTypeResource>>(new HttpRequestException()) : Task.FromResult(ListedTypes);
+        public Task<ConnectedServiceTypeResource?> GetTypeAsync(ScopedResourceAddress address, CancellationToken token)
+        {
+            TypeReads.Add(address);
+            return Task.FromResult(ExactType);
+        }
         public Task<IReadOnlyList<ConnectedServiceResource>> GetConnectedServicesAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<ConnectedServiceResource>>([Service(generation)]);
         public Task<IReadOnlyList<ResourceScopeTargetResponse>> GetScopeTargetsAsync(CancellationToken token) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ConnectedServiceResource>> GetConnectedServiceAsync(string name, ResourceScopeRef scope, CancellationToken token) => throw new NotSupportedException();

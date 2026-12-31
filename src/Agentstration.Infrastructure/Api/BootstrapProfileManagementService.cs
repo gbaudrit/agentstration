@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
@@ -14,6 +15,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets;
 using Agentstration.Security.Contracts;
+using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.Tools;
@@ -189,40 +191,47 @@ public sealed partial class BootstrapProfileManagementService(
         var existing = targetKind switch
         {
             BootstrapBindingTargetKind.ModelProfile => Options(
-                await store.ListAsync<ModelProfileResource>(ModelResourceKinds.ModelProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ModelProfileResource>(ModelResourceKinds.ModelProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ModelProvider => Options(
-                await store.ListAsync<ModelProviderResource>(ModelResourceKinds.ModelProvider, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ModelProviderResource>(ModelResourceKinds.ModelProvider),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.RuntimeProfile => Options(
-                await store.ListAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ExtensionRegistration => Options(
-                await store.ListAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Tool => Options(
-                await store.ListAsync<ToolResource>(ToolResourceKinds.Tool, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ToolResource>(ToolResourceKinds.Tool),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ConnectedService => Options(
-                (await store.ListVisibleAsync<ConnectedServiceResource>(consumerScope, ConnectedServiceResourceKinds.ConnectedService, 0, 1000, cancellationToken))
-                    .Where(resource => resource.Value.Definition.Enabled && resource.Value.ObservedState?.Availability == ConnectedServiceAvailability.Ready).ToArray(),
+                await lifecycleState.ListPageAsync<ConnectedServiceResource>((offset, limit, token) =>
+                    store.ListVisibleAsync<ConnectedServiceResource>(consumerScope, ConnectedServiceResourceKinds.ConnectedService, offset, limit, token),
+                    0, 1000, (candidates, _) => Task.FromResult<IReadOnlyList<StoredResource<ConnectedServiceResource>>>(candidates
+                        .Where(resource => resource.Value.Definition.Enabled && resource.Value.ObservedState?.Availability == ConnectedServiceAvailability.Ready)
+                        .ToArray()), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ConnectedServiceType => Options(
-                await store.ListAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, 0, 1000, cancellationToken),
+                await lifecycleState.ListPageAsync<ConnectedServiceTypeResource>((offset, limit, token) =>
+                    store.ListAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, offset, limit, token),
+                    0, 1000, lifecycleState is null ? null : (candidates, token) =>
+                        ConnectedServiceTypeManagementService.ProjectListedVersionsAsync(lifecycleState, candidates, token), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.StorageType => Options(
-                await store.ListAsync<StorageTypeResource>(StorageResourceKinds.StorageType, 0, 1000, cancellationToken),
+                await lifecycleState.ListPageAsync<StorageTypeResource>((offset, limit, token) =>
+                    store.ListAsync<StorageTypeResource>(StorageResourceKinds.StorageType, offset, limit, token),
+                    0, 1000, lifecycleState is null ? null : (candidates, token) =>
+                        StorageTypeManagementService.ProjectListedVersionsAsync(lifecycleState, candidates, token), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.DataSourceProfile => Options(
-                await store.ListAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Parameter => Options(
-                instanceValue ? await store.ListExactAsync<ParameterResource>(consumerScope, ParameterResourceKinds.Parameter, 0, 1000, cancellationToken)
-                    : await store.ListAsync<ParameterResource>(ParameterResourceKinds.Parameter, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ParameterResource>(ParameterResourceKinds.Parameter, exact: instanceValue),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Secret => Options(
-                instanceValue ? await store.ListExactAsync<SecretResource>(consumerScope, SecretResourceKinds.Secret, 0, 1000, cancellationToken)
-                    : await store.ListAsync<SecretResource>(SecretResourceKinds.Secret, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<SecretResource>(SecretResourceKinds.Secret, exact: instanceValue),
                 resource => resource.Definition.DisplayName),
             _ => throw new DeclarativeBootstrapException($"Unsupported bootstrap binding target kind '{targetKind}'.")
         };
@@ -259,6 +268,11 @@ public sealed partial class BootstrapProfileManagementService(
             .ThenBy(option => option.Namespace, StringComparer.Ordinal)
             .ThenBy(option => option.Name, StringComparer.Ordinal)
             .ToArray();
+
+        Task<IReadOnlyList<StoredResource<T>>> ListBindingCandidatesAsync<T>(string kind, bool exact = false) where T : Resource =>
+            lifecycleState.ListPageAsync<T>((offset, limit, token) => exact
+                ? store.ListExactAsync<T>(consumerScope, kind, offset, limit, token)
+                : store.ListAsync<T>(kind, offset, limit, token), 0, 1000, cancellationToken);
     }
 
     public async Task<BootstrapApplicationResource?> GetApplicationAsync(

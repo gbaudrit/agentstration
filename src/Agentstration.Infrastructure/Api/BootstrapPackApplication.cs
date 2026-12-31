@@ -9,7 +9,8 @@ using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;
 
-public sealed partial class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority)
+public sealed partial class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority,
+    IResourceStore? upgradeResources = null)
 {
     internal BootstrapPackResourceAuthority Authority => authority;
 
@@ -143,7 +144,7 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
     }
 
     internal async Task FinishAsync(BootstrapDeclarativeExecution execution, ResourceScopeRef workspace, bool success,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<CancellationToken, Task>? requireFinalFence = null)
     {
         if (success && (execution.CancellationRequested || execution.Steps.Any(step => step.Receipt is null
             || step.State is not (BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained))))
@@ -160,7 +161,10 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         {
             var approval = Approval(execution, stored.Value.Definition.Identity);
             if (success && approval.Upgrade is not null && stored.Value.Definition.LatestAttempt.Status != PackDeploymentAttemptStatus.Succeeded)
-                RequireUpgradeReceipts(stored.Value.Definition, approval);
+            {
+                await RequireUpgradeReceiptsAsync(execution, workspace, stored.Value.Definition, approval, cancellationToken);
+                if (requireFinalFence is not null) await requireFinalFence(cancellationToken);
+            }
             await deployments.FinishAsync(workspace, stored.Value.Definition.Identity, execution.ApplicationId,
                 success ? PackDeploymentAttemptStatus.Succeeded : PackDeploymentAttemptStatus.Failed, stored.ETag, cancellationToken);
         }

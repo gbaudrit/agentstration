@@ -37,6 +37,7 @@ public sealed partial class BootstrapProfileManagementService
             if (application.Definition.Status is BootstrapApplicationStatus.Succeeded or BootstrapApplicationStatus.Running)
                 return application;
             if (execution.CancellationRequested || application.Definition.CancellationRequested
+                || BootstrapPackApplication.RequiresNewUpgradeApproval(application.Definition.Error)
                 || execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.AwaitingApproval
                     or BootstrapDeclarativeStepState.Blocked or BootstrapDeclarativeStepState.Failed))
                 throw new DeclarativeBootstrapException("bootstrap_execution_requires_new_approval");
@@ -110,8 +111,18 @@ public sealed partial class BootstrapProfileManagementService
             or BootstrapDeclarativeStepState.Retained or BootstrapDeclarativeStepState.Cancelled));
         if (next is null)
         {
-            if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
-                await FinishPackApplicationAsync(application, execution, claim, actor, !execution.CancellationRequested, cancellationToken);
+            try
+            {
+                if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
+                    await FinishPackApplicationAsync(application, execution, claim, actor, !execution.CancellationRequested, cancellationToken);
+            }
+            catch (BootstrapApprovedPreflightException exception) when (BootstrapPackApplication.RequiresNewUpgradeApproval(exception.Code))
+            {
+                await FinishPackApplicationAsync(application, execution, claim, actor, success: false, cancellationToken);
+                _ = await SaveDeclarativeStateAsync(await ReloadDeclarativeApplicationAsync(application, cancellationToken), execution,
+                    BootstrapApplicationStatus.Failed, exception.Code, cancellationToken);
+                return true;
+            }
             await CompleteDeclarativeExecutionAsync(await ReloadDeclarativeApplicationAsync(application, cancellationToken), execution, cancellationToken);
             return true;
         }
@@ -427,7 +438,8 @@ public sealed partial class BootstrapProfileManagementService
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
         using var operationScope = PushTargetScope(await ResolveTargetContextAsync(target, actor, cancellationToken));
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation: !success);
-        await packApplication.FinishAsync(execution, ResourceScopeRef.Workspace(workspace), success, cancellationToken);
+        await packApplication.FinishAsync(execution, ResourceScopeRef.Workspace(workspace), success, cancellationToken,
+            token => RequireDeclarativeFenceAsync(application, claim, token, allowCancellation: !success));
     }
 
     private static bool MatchesCreatedEffect(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction action,

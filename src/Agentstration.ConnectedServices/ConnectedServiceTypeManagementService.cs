@@ -32,15 +32,19 @@ public sealed class ConnectedServiceTypeManagementService(
     {
         var candidates = await store.ListAllAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken);
         var listed = await lifecycle.FilterListedAsync(candidates, cancellationToken);
-        var catalogue = await lifecycle.ProjectListedVersionsAsync<ConnectedServiceTypeResource, ConnectedServiceTypeVersionDescriptor>(
-            listed, ResourceLifecycleKinds.ConnectedServiceTypeVersion, type => (type.Definition.PreferredVersion, type.Definition.Versions),
-            version => (version.Version, version.Deprecated),
-            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, cancellationToken);
+        var catalogue = await ProjectListedVersionsAsync(lifecycle, listed, cancellationToken);
         return catalogue.OrderBy(value => value.Value.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(value => value.Value.Namespace.Value, StringComparer.Ordinal)
             .ThenBy(value => value.Value.Name, StringComparer.Ordinal)
             .ToArray();
     }
+
+    public static Task<IReadOnlyList<StoredResource<ConnectedServiceTypeResource>>> ProjectListedVersionsAsync(
+        IResourceLifecycleStore? lifecycle, IReadOnlyList<StoredResource<ConnectedServiceTypeResource>> candidates, CancellationToken cancellationToken) =>
+        lifecycle.ProjectListedVersionsAsync<ConnectedServiceTypeResource, ConnectedServiceTypeVersionDescriptor>(
+            candidates, ResourceLifecycleKinds.ConnectedServiceTypeVersion, type => (type.Definition.PreferredVersion, type.Definition.Versions),
+            version => (version.Version, version.Deprecated),
+            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, cancellationToken);
 
     public Task<StoredResource<ConnectedServiceTypeResource>?> GetExactAsync(
         ResourceScopeRef scopeRef,
