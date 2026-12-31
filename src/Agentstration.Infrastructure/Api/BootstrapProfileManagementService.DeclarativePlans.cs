@@ -66,7 +66,9 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_plan_native_revision_changed", id));
                 continue;
             }
-            if (pin.ManagementIntent == ResourceManifestManagementIntent.ExtensionManaged)
+            var extensionManaged = pin.ManagementIntent == ResourceManifestManagementIntent.ExtensionManaged;
+            if (extensionManaged && (pack is not null || managedTypes is null
+                || !await managedTypes.CanPlanAsync(pin, current?.Revision.ETag, cancellationToken)))
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
             var incoming = dependency.Edges.Where(edge => edge.TargetAddress == address).ToArray();
             var reasons = incoming.Select(ReasonFor).ToList();
@@ -84,7 +86,7 @@ public sealed partial class BootstrapProfileManagementService
                 || !await packApplication.IsRetainedOwnerAsync(approval, profile!.Profile, pin, current.Revision, current.Governance, cancellationToken)))
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
             actions.Add(new(id, kind, address.Address, address.ScopeRef, pin, current?.Revision,
-                current?.Governance ?? (pack is null ? ResourceGovernance.User : null), prerequisites, reasons, row.ValidationDeferred)
+                current?.Governance ?? (pack is null && !extensionManaged ? ResourceGovernance.User : null), prerequisites, reasons, row.ValidationDeferred)
             { ExpectedPack = pack, PackConsumers = derived ? null : PreflightPackConsumers(incoming, pack is null ? null : profile?.Profile) });
         }
 

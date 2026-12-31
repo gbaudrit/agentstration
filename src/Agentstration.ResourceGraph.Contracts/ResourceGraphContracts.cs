@@ -10,6 +10,9 @@ public sealed record ResourceGraphReference(ResourceReference Resource, string? 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ResourceGraphTypePin? TypePin { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InConsumerScope { get; init; }
 }
 
 public sealed record ResourceGraphTypePin(string? SchemaDigest, string? ContractDigest);
@@ -30,6 +33,8 @@ public sealed record ResourceGraphDescription(IReadOnlyList<ResourceGraphRequire
 {
     public IReadOnlyList<ResourceGraphOutput> Outputs { get; init; } = [];
     public IReadOnlyList<string> Publications { get; init; } = [];
+    public IReadOnlyDictionary<string, ResourceGraphTypePin> TypePublications { get; init; } =
+        new Dictionary<string, ResourceGraphTypePin>(StringComparer.Ordinal);
 }
 
 /// <summary>Implemented by a family. Only explicit native fields are described or bound.</summary>

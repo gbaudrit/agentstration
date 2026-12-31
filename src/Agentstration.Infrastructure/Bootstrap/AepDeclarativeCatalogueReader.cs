@@ -38,7 +38,7 @@ public sealed class AepDeclarativeCatalogueReader(
     public Task<AepCatalogueOverview?> BrowseAsync(
         BootstrapExtensionSelector installation, ResourceScopeRef consumer, CancellationToken cancellationToken) =>
         ReadAsync<AepCatalogueOverview?>(installation, consumer, null,
-            (_, pin, inventory, _) => Task.FromResult(inventory is null ? null : new AepCatalogueOverview(pin, inventory)), cancellationToken);
+            (_, _, pin, inventory, _) => Task.FromResult(inventory is null ? null : new AepCatalogueOverview(pin, inventory)), cancellationToken);
 
     internal Task<BootstrapAepSelectionCatalogue> BrowseSelectionAsync(BootstrapAepCatalogueBrowseRequest request,
         ResourceScopeRef consumer, RequestContext context, CancellationToken cancellationToken)
@@ -54,7 +54,7 @@ public sealed class AepDeclarativeCatalogueReader(
             }, cancellationToken);
         }
         return ReadAsync(new() { Id = request.ExtensionId, InstanceId = request.InstanceId }, consumer, null,
-            (client, installation, inventory, token) => BrowseSelectionAsync(request.Target, inventory, installation, null,
+            (client, _, installation, inventory, token) => BrowseSelectionAsync(request.Target, inventory, installation, null,
                 client.ReadDeclarativeManifestFileAsync, token), cancellationToken);
     }
 
@@ -160,9 +160,23 @@ public sealed class AepDeclarativeCatalogueReader(
     private Task<T> ReadSelectionAsync<T>(AepCatalogueSelection selection,
         Func<AepClient, AepDeclarativeCatalogueRelease, CancellationToken, Task<T>> read, CancellationToken cancellationToken) =>
         ReadAsync(new() { Id = selection.Installation.ExtensionId, InstanceId = selection.Installation.InstanceId },
-            selection.Installation.ConsumerScope, selection.Installation, (client, _, inventory, token) =>
+            selection.Installation.ConsumerScope, selection.Installation, (client, _, _, inventory, token) =>
             {
                 return read(client, ExactRelease(inventory, selection.Namespace, selection.Version, selection.Digest), token);
+            }, cancellationToken);
+
+    internal Task<(ExtensionRegistrationResource Registration, AepManifest? Runtime)> ReadManagementAuthorityAsync(
+        AepCatalogueSelection selection, bool readRuntime, CancellationToken cancellationToken) =>
+        ReadAsync(new() { Id = selection.Installation.ExtensionId, InstanceId = selection.Installation.InstanceId },
+            selection.Installation.ConsumerScope, selection.Installation, async (client, registration, installed, inventory, token) =>
+            {
+                _ = ExactRelease(inventory, selection.Namespace, selection.Version, selection.Digest);
+                if (registration.ScopeRef != installed.ConsumerScope)
+                    throw Failure("aep_catalogue_installation_changed", "The managing installation must own the exact target scope.");
+                var runtime = readRuntime ? await client.GetManifestAsync(token) : null;
+                if (runtime is not null && runtime.Extension.Version != installed.ExtensionVersion)
+                    throw Failure("aep_catalogue_installation_changed", "The runtime descriptor differs from the pinned extension release.");
+                return (registration, runtime);
             }, cancellationToken);
 
     private static AepDeclarativeCatalogueRelease ExactRelease(AepDeclarativeCatalogueInventory? inventory, string ns, string version, string digest) =>
@@ -171,7 +185,7 @@ public sealed class AepDeclarativeCatalogueReader(
         ?? throw Failure("aep_catalogue_unavailable", "The selected AEP catalogue release is unavailable.");
 
     private Task<T> ReadAsync<T>(BootstrapExtensionSelector selection, ResourceScopeRef consumer, AepCatalogueInstallationPin? expected,
-        Func<AepClient, AepCatalogueInstallationPin, AepDeclarativeCatalogueInventory?, CancellationToken, Task<T>> read,
+        Func<AepClient, ExtensionRegistrationResource, AepCatalogueInstallationPin, AepDeclarativeCatalogueInventory?, CancellationToken, Task<T>> read,
         CancellationToken cancellationToken) => scopes.WriteAsync(ExtensionKinds.ExtensionRegistration, consumer,
             AuthorizationPermissions.ResourcesRead, async token =>
             {
@@ -195,7 +209,7 @@ public sealed class AepDeclarativeCatalogueReader(
                     stored.Uid, stored.Generation, registration.ETag, enrollment.Value.Uid, enrollment.Value.Generation, enrollment.ETag);
                 if (expected is not null && actual != expected)
                     throw Failure("aep_catalogue_installation_changed", "The enrolled installation differs from its pinned AEP revision.");
-                return await read(client, actual, inventory, deadline.Token);
+                return await read(client, stored, actual, inventory, deadline.Token);
             }, cancellationToken);
 
     private ResourceManifestCatalog Catalogue(string extensionId, AepDeclarativeCatalogueRelease release,

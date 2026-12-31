@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.ConnectedServices.Contracts;
 using Agentstration.ResourceGraph.Contracts;
 
 namespace Agentstration.ConnectedServices;
@@ -20,4 +21,26 @@ public sealed class ConnectedServiceResourceGraphFamily : IResourceGraphFamily
     }
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) => requirement == "type"
         ? ResourceGraphNativeReference.WriteSelector(definition, target, "type") : throw new ArgumentException("service_binding_requires_native_edit", nameof(requirement));
+}
+
+public sealed class ConnectedServiceTypeResourceGraphFamily : IResourceGraphFamily
+{
+    public string Kind => ConnectedServiceResourceKinds.ConnectedServiceType;
+
+    public ResourceGraphDescription Describe(JsonElement definition)
+    {
+        var type = definition.Deserialize<ConnectedServiceTypeProperties>(JsonSerializerOptions.Web)!;
+        if (!type.Enabled) return new([]);
+        return new([])
+        {
+            Publications = type.Versions.Select(version => version.Version).ToArray(),
+            TypePublications = type.Versions.ToDictionary(version => version.Version, PortablePin, StringComparer.Ordinal)
+        };
+    }
+
+    public static ResourceGraphTypePin PortablePin(ConnectedServiceTypeVersionDescriptor version) =>
+        new(version.SchemaDigest, ConnectedServiceTypeManagementService.ContractDigest(version));
+
+    public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) =>
+        throw new ArgumentException("unknown_connected_service_type_requirement", nameof(requirement));
 }

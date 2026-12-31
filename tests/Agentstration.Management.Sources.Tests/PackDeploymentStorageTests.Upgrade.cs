@@ -61,11 +61,19 @@ public sealed partial class PackDeploymentStorageTests
                 var definition = otherRevisions[0].Value;
                 otherPublication = await store.CreateImmutableAsync(new SchemaVersionResource
                 {
-                    ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = otherWorkspace, Kind = SchemaResourceKinds.SchemaVersion,
-                    Metadata = new() { Name = "published-notes", Namespace = definition.Namespace }, Generation = 1,
-                    SchemaUid = definition.Uid, SchemaName = definition.Name, SchemaNamespace = definition.Namespace,
-                    SchemaGeneration = definition.Generation, Version = "1.0.0", Format = SchemaFormatIds.JsonSchema,
-                    Content = definition.Definition.Content, DefinitionHash = ResourceManifestCatalogReader.CanonicalDigest(definition.Definition.Content),
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    ScopeRef = otherWorkspace,
+                    Kind = SchemaResourceKinds.SchemaVersion,
+                    Metadata = new() { Name = "published-notes", Namespace = definition.Namespace },
+                    Generation = 1,
+                    SchemaUid = definition.Uid,
+                    SchemaName = definition.Name,
+                    SchemaNamespace = definition.Namespace,
+                    SchemaGeneration = definition.Generation,
+                    Version = "1.0.0",
+                    Format = SchemaFormatIds.JsonSchema,
+                    Content = definition.Definition.Content,
+                    DefinitionHash = ResourceManifestCatalogReader.CanonicalDigest(definition.Definition.Content),
                     PublishedAt = clock.GetUtcNow()
                 }, token);
             }
@@ -208,7 +216,10 @@ public sealed partial class PackDeploymentStorageTests
 
     private static SchemaResource Schema(ScopedResourceAddress address) => new()
     {
-        ApiVersion = ResourceApiVersions.CoreV1, Kind = address.Kind, ScopeRef = address.ScopeRef, Generation = 1,
+        ApiVersion = ResourceApiVersions.CoreV1,
+        Kind = address.Kind,
+        ScopeRef = address.ScopeRef,
+        Generation = 1,
         Metadata = new() { Name = address.Name, Namespace = address.Namespace },
         Definition = new() { DisplayName = address.Name, Format = SchemaFormatIds.JsonSchema, Content = JsonSerializer.SerializeToElement(new { type = "object" }) }
     };

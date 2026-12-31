@@ -1,0 +1,56 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StorageType",
+  "metadata": {
+    "name": "hindsight",
+    "namespace": "agentstration.extensions.hindsight"
+  },
+  "definition": {
+    "displayName": "Hindsight service",
+    "preferredVersion": "1.0.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f",
+        "configurationSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "envelopeSchemaDigest": "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f",
+        "envelopeSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "requiresConnectedService": true,
+        "requirements": [
+          {
+            "id": "endpoint",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "token",
+            "required": true,
+            "type": "string",
+            "protection": "secured"
+          }
+        ],
+        "capabilities": {
+          "list": false,
+          "stat": false,
+          "read": false,
+          "write": false,
+          "delete": false,
+          "stableVersions": false,
+          "durableRetention": false
+        },
+        "limits": {
+          "maximumPageSize": 100,
+          "maximumReadBytes": 25000,
+          "maximumWriteBytes": 16384
+        }
+      }
+    ]
+  }
+}

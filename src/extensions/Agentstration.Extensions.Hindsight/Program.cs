@@ -47,8 +47,8 @@ public static class HindsightProgram
                 "Paired Hindsight clients require AEP PairingCode enrollment.")
             .ValidateOnStart();
         builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 100_000);
-        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true),
-            builder.Configuration.GetValue("Hindsight:RetainEnabled", false));
+        var retainEnabled = builder.Configuration.GetValue("Hindsight:RetainEnabled", false);
+        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true), retainEnabled);
         builder.Services.AddSingleton(manifest);
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddHttpContextAccessor();
@@ -66,6 +66,9 @@ public static class HindsightProgram
             foreach (var tool in manifest.Contributions.Tools!) options.Tools.Add(tool);
             options.McpServers.Add(new(HindsightContracts.Server, HindsightContracts.ServerPath));
         });
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Types());
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Connection());
+        if (retainEnabled) builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Memory());
         builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
         builder.Services.AddSingleton(sp =>
         {

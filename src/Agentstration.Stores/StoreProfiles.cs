@@ -288,17 +288,8 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
     private async Task<StoreProfileSnapshot> SnapshotAsync(StoreProfileDefinitionResource source, CancellationToken ct)
     {
         var properties = source.Definition;
-        if (properties is null || properties.Storage is null || properties.StoreType is null
-            || string.IsNullOrWhiteSpace(properties.DisplayName) || properties.DisplayName.Length > 200
-            || properties.Description?.Length > 2000 || properties.Options.ValueKind != JsonValueKind.Object
-            || Encoding.UTF8.GetByteCount(properties.Options.GetRawText()) > 16_384 || properties.Operations is not { Count: <= 64 }
-            || properties.Operations.Any(operation => operation is null || string.IsNullOrWhiteSpace(operation.Operation)
-                || operation.Operation.Length > 128 || (operation.Profile is null) != (operation.ProfileVersion is null))
-            || properties.Operations.Distinct().Count() != properties.Operations.Count
-            || properties.Operations.Where(operation => operation.Profile is not null).GroupBy(operation => operation.Profile)
-                .Any(group => group.Select(operation => operation.ProfileVersion).Distinct(StringComparer.Ordinal).Skip(1).Any())
-            || !Enum.IsDefined(properties.MinimumDeletionGuarantee))
-            throw new StoreException("store_profile_invalid", "The Store profile requires bounded options and an exact Storage and Store type.");
+        if (properties is null || properties.Storage is null || properties.StoreType is null) throw InvalidDraft();
+        ValidateDraftShape(properties.DisplayName, properties.Description, properties.Options, properties.Operations, properties.MinimumDeletionGuarantee);
         var scope = source.ScopeRef!.Value;
         var storage = await storages.ResolveAsync(properties.Storage, new(scope, source.Address), ct);
         // The published bytes feed both the provisioning intent and the ASC configuration digest.
@@ -314,6 +305,23 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             : null;
         return new(properties.Storage, properties.StoreType, options, implementation, model, properties.MinimumDeletionGuarantee);
     }
+
+    public static void ValidateDraftShape(string? displayName, string? description, JsonElement options,
+        IReadOnlyList<StoreOperationRequirement>? operations, StoreDeletionGuarantee minimumDeletionGuarantee)
+    {
+        if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 200
+            || description?.Length > 2000 || options.ValueKind != JsonValueKind.Object
+            || Encoding.UTF8.GetByteCount(options.GetRawText()) > 16_384 || operations is not { Count: <= 64 }
+            || operations.Any(operation => operation is null || string.IsNullOrWhiteSpace(operation.Operation)
+                || operation.Operation.Length > 128 || (operation.Profile is null) != (operation.ProfileVersion is null))
+            || operations.Distinct().Count() != operations.Count
+            || operations.Where(operation => operation.Profile is not null).GroupBy(operation => operation.Profile)
+                .Any(group => group.Select(operation => operation.ProfileVersion).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            || !Enum.IsDefined(minimumDeletionGuarantee))
+            throw InvalidDraft();
+    }
+
+    private static StoreException InvalidDraft() => new("store_profile_invalid", "The Store profile requires bounded options and an exact Storage and Store type.");
 
     private static object OrderedOptions(JsonElement value)
     {

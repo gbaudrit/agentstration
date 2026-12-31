@@ -3,6 +3,13 @@
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
   </PropertyGroup>
   <ItemGroup>
+    <Content Remove="Catalogue/**/*.json;Catalogue/**/*.yaml" />
+    <EmbeddedResource Include="Catalogue/1.0.0/*.json;Catalogue/1.0.0/profile.yaml"
+                      LogicalName="Agentstration.Extensions.Hindsight.Catalogue.1.0.0.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Catalogue/1.1.0/*.json;Catalogue/1.1.0/profile.yaml"
+                      LogicalName="Agentstration.Extensions.Hindsight.Catalogue.1.1.0.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Catalogue/1.2.0/*.json;Catalogue/1.2.0/profile.yaml"
+                      LogicalName="Agentstration.Extensions.Hindsight.Catalogue.1.2.0.%(Filename)%(Extension)" />
     <ProjectReference Include="../../../asc/src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj" />
     <ProjectReference Include="../../../aep/src/Agentstration.Aep.Client/Agentstration.Aep.Client.csproj" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />

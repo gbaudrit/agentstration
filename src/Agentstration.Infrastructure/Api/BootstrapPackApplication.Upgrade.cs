@@ -41,9 +41,12 @@ public sealed partial class BootstrapPackApplication
         var compared = new HashSet<(Guid ProfileUid, ScopedResourceAddress Address)>();
         foreach (var action in actions)
         {
-            if (action is not { Kind: BootstrapDeclarativeActionKind.Retain, Owner: { } actionOwner,
-                Manifest: { } manifest, ExpectedRevision: { } revision, ExpectedGovernance: { } governance,
-                ExpectedPack: { } pack, DependsOn: [], PackConsumers: null or [], Deferred: false }
+            if (action is not
+                {
+                    Kind: BootstrapDeclarativeActionKind.Retain, Owner: { } actionOwner,
+                    Manifest: { } manifest, ExpectedRevision: { } revision, ExpectedGovernance: { } governance,
+                    ExpectedPack: { } pack, DependsOn: [], PackConsumers: null or [], Deferred: false
+                }
                 || actionOwner != owner || manifest.Target.ScopeRef != owner || manifest.Target.Kind != SchemaResourceKinds.Schema
                 || action.Resource != manifest.Target.Address || pack.Selection.Archive != candidate.Archive)
                 return Block("bootstrap_pack_upgrade_impact_unknown", action.Id);

@@ -387,7 +387,7 @@ public sealed class ConnectedServiceManagementService(
             : Observed(ConnectedServiceAvailability.Disabled, "disabled", "The Connected Service is disabled.");
     }
 
-    internal static void ValidateDefinitionShape(ConnectedServiceProperties definition)
+    internal static void ValidateDefinitionShape(ConnectedServiceProperties definition, bool portableType = false)
     {
         if (string.IsNullOrWhiteSpace(definition?.DisplayName)
             || definition.DisplayName.Length > MaximumDisplayNameLength)
@@ -396,12 +396,12 @@ public sealed class ConnectedServiceManagementService(
         if (definition.Description?.Length > MaximumDescriptionLength)
             throw new ConnectedServiceValidationException(
                 $"Connected Service descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        if (definition.Type is null
+        if (!portableType && (definition.Type is null
             || definition.Type.Type is null
             || string.IsNullOrWhiteSpace(definition.Type.Type.Name)
             || definition.Type.TypeUid == Guid.Empty
             || string.IsNullOrWhiteSpace(definition.Type.Version)
-            || string.IsNullOrWhiteSpace(definition.Type.SchemaDigest))
+            || string.IsNullOrWhiteSpace(definition.Type.SchemaDigest)))
             throw new ConnectedServiceValidationException(
                 "Connected Service type references require an exact type, typeUid, version and schemaDigest.");
         if (definition.Bindings is null)

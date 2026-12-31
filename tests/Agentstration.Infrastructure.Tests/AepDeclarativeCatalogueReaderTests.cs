@@ -376,10 +376,12 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public AepDeclarativeCatalogueReader Reader { get; }
         public string RegistrationRevision { get; set; } = "registration";
 
-        public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null, object? unitDefinition = null)
+        public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null,
+            object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null)
         {
             Manifests = new([unitValidator ?? new NativeValidator()]);
-            Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" });
+            Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" }, managed)
+            { RuntimeStorage = runtimeStorage };
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
             var registration = new ExtensionRegistrationResource
             {
@@ -431,6 +433,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Authorize<BootstrapAepSelectionCatalogue>(scopes);
             Authorize<ResourceManifestCatalogIndex>(scopes);
             Authorize<CatalogResourceManifest>(scopes);
+            Authorize<(ExtensionRegistrationResource, AepManifest?)>(scopes);
             Authorize<(AepCatalogueProfile, LoadedBootstrapProfile, string?)>(scopes);
             var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
             factory.Setup(value => value.CreateClient(AepDeclarativeCatalogueReader.HttpClientName)).Returns(() => new HttpClient(Transport, false));
@@ -457,13 +460,16 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public int Requests { get; private set; }
         public int ContentRequests { get; private set; }
 
-        public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition)
+        public AepStorageTypeContribution? RuntimeStorage { get; set; }
+
+        public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition, bool managed)
         {
+            var unitNamespace = managed ? ResourceNamespace.Parse(ExtensionId) : ResourceNamespace.Default;
             var unit = JsonSerializer.SerializeToElement(new
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = unitKind,
-                Metadata = new { Name = "unit" },
+                Metadata = new { Name = "unit", Namespace = unitNamespace },
                 Definition = unitDefinition
             }, Json);
             var raw = Encoding.UTF8.GetBytes(unit.GetRawText());
@@ -476,8 +482,9 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 {
                     Entries = new[] { new ResourceManifestCatalogEntry
                     {
-                        Identity = new(unitKind, ResourceNamespace.Default, "unit", "1.0.0"), Path = "unit.json",
-                        ContentDigest = ResourceManifestCatalogReader.Digest(raw), CanonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(unit)
+                        Identity = new(unitKind, unitNamespace, "unit", "1.0.0"), Path = "unit.json",
+                        ContentDigest = ResourceManifestCatalogReader.Digest(raw), CanonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(unit),
+                        ManagementIntent = managed ? ResourceManifestManagementIntent.ExtensionManaged : ResourceManifestManagementIntent.Editable
                     } }
                 }
             }, Json);
@@ -488,7 +495,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             var catalogueName = profileUnit == ProfileUnit.WrongCatalogue ? "outside" : "units";
             BootstrapProfileUnitRoot[] unitRoots = profileUnit switch
             {
-                ProfileUnit.SameRelease or ProfileUnit.WrongCatalogue => [new(new(new(new($"aep.{ExtensionId}", catalogueName), new(unitKind, ResourceNamespace.Default, "unit", "1.0.0")),
+                ProfileUnit.SameRelease or ProfileUnit.WrongCatalogue => [new(new(new(new($"aep.{ExtensionId}", catalogueName), new(unitKind, unitNamespace, "unit", "1.0.0")),
                     indexPin.Digest, unitPin.Digest, canonical))],
                 ProfileUnit.Foreign => [new(new(new(new("aep.extension.other", "foreign"), new(Kind, ResourceNamespace.Default, "independent", "1.0.0")),
                     indexPin.Digest, unitPin.Digest, canonical))],
@@ -528,10 +535,16 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case AepProtocol.DiscoveryPath:
+                    var capabilities = new Dictionary<string, AepCapabilityDescriptor>
+                    { [AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path) };
+                    var contributions = new AepContributions([]);
+                    if (RuntimeStorage is { } storage)
+                    {
+                        capabilities.Add(AepStorageProtocol.Capability, new(AepStorageProtocol.Version, AepStorageProtocol.BindingPath));
+                        contributions = contributions with { StorageTypes = [storage] };
+                    }
                     content = JsonContent.Create(new AepManifest(AepProtocol.Version, new(ExtensionId, "Fixture", "4.0.0"),
-                        new Dictionary<string, AepCapabilityDescriptor>
-                        { [AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path) },
-                        new AepContributions([])), options: AepProtocol.JsonOptions);
+                        capabilities, contributions), options: AepProtocol.JsonOptions);
                     break;
                 case AepDeclarativeCatalogueProtocol.Path:
                     content = JsonContent.Create(inventory, options: AepProtocol.JsonOptions);

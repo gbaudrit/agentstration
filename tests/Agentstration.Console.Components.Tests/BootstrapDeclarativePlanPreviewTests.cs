@@ -187,7 +187,9 @@ public sealed class BootstrapDeclarativePlanPreviewTests
         var retainedUid = Guid.NewGuid();
         var plan = previous with
         {
-            Profiles = [], Actions = [], Issues = [],
+            Profiles = [],
+            Actions = [],
+            Issues = [],
             PackDeployments = [new(newArchive, null, ["schema"], deploymentUid, "deployment-etag")
                 { Upgrade = new(oldArchive, Guid.NewGuid(), [new(retainedUid, "schema")]) }]
         };

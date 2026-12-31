@@ -1,5 +1,8 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" />
+    <ProjectReference Include="../../src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Storage/Agentstration.Storage.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
 </Project>

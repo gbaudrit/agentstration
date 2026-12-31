@@ -82,7 +82,8 @@ public sealed class StorageTypeManifestTests
             case "preferred version": definition["preferredVersion"] = "2.0.0"; break;
             case "disconnected requirements": version["requiresConnectedService"] = false; break;
             case "limit": version["limits"]!["maximumPageSize"] = 0; break;
-            case "forged evidence": version["contribution"] = JsonSerializer.SerializeToNode(
+            case "forged evidence":
+                version["contribution"] = JsonSerializer.SerializeToNode(
                 new StorageContributionEvidence(Installation, Guid.Parse("c5bd2364-c18a-4a37-9c7e-dc0d0f1817d8"), 1,
                     Name, Version, StorageDigests.Schema(JsonSerializer.SerializeToElement(new { type = "object" }))), JsonSerializerOptions.Web); break;
             default: throw new ArgumentOutOfRangeException(nameof(change));

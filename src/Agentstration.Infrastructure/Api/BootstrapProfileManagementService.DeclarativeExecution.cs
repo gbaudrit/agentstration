@@ -230,7 +230,7 @@ public sealed partial class BootstrapProfileManagementService
             await bootstrap.ApplyApprovedResourceAsync(nativeSelection, targetScope, nativeExecution, nativeAction, address, actor,
                 token => RequireCreationFenceAsync(application, execution, claim, action, actor, token), cancellationToken, packApplication?.Authority);
             var created = await ReadPlanResourceAsync(address, cancellationToken);
-            if (created is null || created.Governance.AppliedBy?.ApplicationId != execution.ApplicationId)
+            if (created is null || !MatchesCreatedEffect(execution, action, address, created))
                 throw new InvalidOperationException("The approved native effect returned no exact application receipt.");
             receipt = new(key, address, created.Revision);
             appliedGovernance = created.Governance;
@@ -339,7 +339,7 @@ public sealed partial class BootstrapProfileManagementService
                 actor, cancellationToken));
             var address = ExactAddress(execution, action);
             var current = await ReadPlanResourceAsync(address, cancellationToken);
-            if (current is not null && current.Governance.AppliedBy?.ApplicationId == execution.ApplicationId)
+            if (current is not null && MatchesCreatedEffect(execution, action, address, current))
                 observed = new(step.Key, address, current.Revision);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
@@ -418,6 +418,19 @@ public sealed partial class BootstrapProfileManagementService
         await packApplication.FinishAsync(execution, ResourceScopeRef.Workspace(workspace), success, cancellationToken);
     }
 
+    private static bool MatchesCreatedEffect(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction action,
+        ScopedResourceAddress address, PlanResourceRevision current)
+    {
+        if (current.Governance.AppliedBy?.ApplicationId != execution.ApplicationId) return false;
+        if (action.Manifest is not { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged, Catalog: { } unit }) return true;
+        var extension = unit.Aep?.Installation.ExtensionId ?? unit.ProvisionalAep?.Installation.ExtensionId;
+        var version = unit.Aep?.Installation.ExtensionVersion ?? unit.ProvisionalAep?.Installation.ExtensionVersion;
+        return current.Revision.Generation == 1 && current.Governance.AppliedBy.TargetScope == address.ScopeRef
+            && current.Governance.Origin is { Kind: ResourceOriginKind.Extension } origin
+            && origin.Reference == extension && origin.Version == version
+            && current.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation;
+    }
+
     private async Task<BootstrapDeclarativeEffectReceipt> CheckRetainedEffectAsync(BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction action, ScopedResourceAddress address, string key, CancellationToken cancellationToken)
     {
@@ -426,6 +439,9 @@ public sealed partial class BootstrapProfileManagementService
             || current.Revision.Generation != pinned.Generation || current.Revision.ETag != pinned.ETag)
             throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
         if (action.ExpectedGovernance is { } governance && governance != current.Governance)
+            throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
+        if (action.Manifest is { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged } publication
+            && (managedTypes is null || !await managedTypes.CanPlanAsync(publication, current.Revision.ETag, cancellationToken)))
             throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
         if (action.Manifest is null)
         {

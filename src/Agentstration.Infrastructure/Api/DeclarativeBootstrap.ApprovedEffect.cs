@@ -23,6 +23,7 @@ public sealed partial class DeclarativeBootstrapService
     {
         LoadedBootstrapSelection? loaded = null;
         IDisposable? applicationScope = null;
+        IDisposable? extensionScope = null;
         var writing = false;
         try
         {
@@ -54,7 +55,9 @@ public sealed partial class DeclarativeBootstrapService
                     || revision.Generation != observed.Generation || revision.ETag != observed.ETag)
                     throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
             }
-            if (action.ExpectedPack is null && action.ExpectedGovernance?.IsManaged == true
+            var extensionManaged = action.Manifest?.ManagementIntent == ResourceManifestManagementIntent.ExtensionManaged;
+            if (extensionManaged && (action.ExpectedPack is not null || managedTypes is null)
+                || action.ExpectedPack is null && !extensionManaged && action.ExpectedGovernance?.IsManaged == true
                 || action.ExpectedPack is not null && authority is null)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
             if (governance is null || !handlers.TryGetValue(address.Kind, out var handler))
@@ -117,6 +120,12 @@ public sealed partial class DeclarativeBootstrapService
                 return await derived.ObserveAsync(document, operation, derivedActionKey, retained: false, cancellationToken)
                     ?? throw new InvalidOperationException("The approved command returned no exact native effect.");
             }
+            if (extensionManaged)
+            {
+                var prepared = await managedTypes!.PrepareAsync(action.Manifest!, document.Definition, cancellationToken);
+                document = document with { Definition = prepared.Definition };
+                extensionScope = governance.PushExact(prepared.Authority, address);
+            }
             var native = await handler.PlanAsync(document, operation, planning, cancellationToken);
             if (observeOnly && action.ExpectedPack is not null && action.Kind == BootstrapDeclarativeActionKind.Retain
                 && native.Disposition == BootstrapResourceDisposition.Skip)
@@ -154,6 +163,7 @@ public sealed partial class DeclarativeBootstrapService
         finally
         {
             applicationScope?.Dispose();
+            extensionScope?.Dispose();
             if (loaded is not null) await loaded.DisposeAsync();
         }
     }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Parameters;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Secrets;
@@ -21,7 +22,17 @@ public sealed class ConnectedServiceManifestDefinitionValidator : IResourceManif
         try
         {
             var placeholders = new Dictionary<int, ResourceManifestBindingUse>();
+            var type = ResourceGraphNativeReference.Field(definition, "type");
+            var portableType = ResourceGraphNativeReference.HasPortableSelector(type);
+            if (portableType && ResourceGraphNativeReference.ReadPortableType(type, ConnectedServiceResourceKinds.ConnectedServiceType) is null)
+                return Invalid("The portable Connected Service type must pin an exact version, schema and contract.");
             var document = definition.GetRawText();
+            if (portableType)
+            {
+                var portable = JsonNode.Parse(document)!.AsObject();
+                portable["type"] = null;
+                document = portable.ToJsonString();
+            }
             if (bindings.Count > 0)
             {
                 var template = JsonNode.Parse(document) as JsonObject;
@@ -41,7 +52,7 @@ public sealed class ConnectedServiceManifestDefinitionValidator : IResourceManif
             }
 
             var service = ResourceManifestSerializer.FromJsonStrict<ConnectedServiceProperties>(document);
-            ConnectedServiceManagementService.ValidateDefinitionShape(service);
+            ConnectedServiceManagementService.ValidateDefinitionShape(service, portableType);
             var inputIds = new HashSet<string>(StringComparer.Ordinal);
             for (var index = 0; index < service.Bindings.Count; index++)
             {

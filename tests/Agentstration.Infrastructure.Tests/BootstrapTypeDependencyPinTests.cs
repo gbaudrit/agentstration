@@ -38,25 +38,44 @@ public sealed class BootstrapTypeDependencyPinTests
         var schemaDigest = StorageDigests.Schema(schema);
         var storedVersion = new StorageTypeVersionDescriptor
         {
-            Version = Version, ConfigurationSchema = schema, SchemaDigest = schemaDigest,
-            EnvelopeSchema = schema, EnvelopeSchemaDigest = schemaDigest
+            Version = Version,
+            ConfigurationSchema = schema,
+            SchemaDigest = schemaDigest,
+            EnvelopeSchema = schema,
+            EnvelopeSchemaDigest = schemaDigest
         };
         var allowed = new DescendantUsePolicy { Grants = [new(Workspace)] };
         var connected = new ConnectedServiceTypeResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = ConnectedTypeKind, ScopeRef = ConnectedType.ScopeRef,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ConnectedTypeKind,
+            ScopeRef = ConnectedType.ScopeRef,
             Metadata = new() { Name = ConnectedType.Name, Namespace = Publisher },
-            Uid = Guid.Parse("ebffd202-91bd-4c8f-a476-cefce4fde0ef"), Generation = 3,
-            Definition = new() { DisplayName = "Hindsight service", PreferredVersion = Version,
-                Versions = [new(Version, schemaDigest, schema, [], [])], UsePolicy = allowed }
+            Uid = Guid.Parse("ebffd202-91bd-4c8f-a476-cefce4fde0ef"),
+            Generation = 3,
+            Definition = new()
+            {
+                DisplayName = "Hindsight service",
+                PreferredVersion = Version,
+                Versions = [new(Version, schemaDigest, schema, [], [])],
+                UsePolicy = allowed
+            }
         };
         var storage = new StorageTypeResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StorageTypeKind, ScopeRef = StorageType.ScopeRef,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageTypeKind,
+            ScopeRef = StorageType.ScopeRef,
             Metadata = new() { Name = StorageType.Name, Namespace = Publisher },
-            Uid = Guid.Parse("568b9fb0-9373-4ee3-bf31-bd8952682eef"), Generation = 5,
-            Definition = new() { DisplayName = "Hindsight storage", PreferredVersion = Version,
-                Versions = [storedVersion], UsePolicy = change == "storage use policy" ? new() : allowed }
+            Uid = Guid.Parse("568b9fb0-9373-4ee3-bf31-bd8952682eef"),
+            Generation = 5,
+            Definition = new()
+            {
+                DisplayName = "Hindsight storage",
+                PreferredVersion = Version,
+                Versions = [storedVersion],
+                UsePolicy = change == "storage use policy" ? new() : allowed
+            }
         };
         var graphScopes = new Mock<IResourceScopeResolver>(MockBehavior.Strict);
         var instance = new ResourceScope(1, ResourceScopeRef.Instance, ResourceScopeKind.Instance, "instance", null);
@@ -79,7 +98,9 @@ public sealed class BootstrapTypeDependencyPinTests
         var serviceReference = new ConnectedServiceTypeReference
         {
             Type = new(ConnectedType.Name, change == "connected owner" ? null : ConnectedType.ScopeRef, Publisher),
-            TypeUid = connected.Uid, Version = Version, SchemaDigest = change == "connected schema" ? "sha256:stale" : schemaDigest
+            TypeUid = connected.Uid,
+            Version = Version,
+            SchemaDigest = change == "connected schema" ? "sha256:stale" : schemaDigest
         };
         var storageReference = new StorageTypeReference
         {

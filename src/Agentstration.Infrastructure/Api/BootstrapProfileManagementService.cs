@@ -55,7 +55,8 @@ public sealed partial class BootstrapProfileManagementService(
     IResourceLifecycleStore? lifecycleState = null,
     IResourceIdentityCatalog? lifecycleIdentities = null,
     Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null,
-    StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null) : IBootstrapProfileApiService
+    StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
+    BootstrapAepManagedTypes? managedTypes = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

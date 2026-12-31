@@ -109,7 +109,7 @@ internal sealed class BootstrapAepCompositionReader(AepDeclarativeCatalogueReade
         && IsValid(installation.Registration) && IsValid(installation.Enrollment)
         && Bounded(pin.Namespace, 128) && Bounded(pin.Version, 128) && IsDigest(pin.Digest);
 
-    private static AepCatalogueSelection Select(BootstrapAepCataloguePin pin, ResourceScopeRef target)
+    internal static AepCatalogueSelection Select(BootstrapAepCataloguePin pin, ResourceScopeRef target)
     {
         var installation = pin.Installation;
         return new(new(target, installation.ExtensionId, installation.ExtensionVersion, installation.InstanceId,

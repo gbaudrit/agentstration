@@ -93,9 +93,13 @@ public sealed partial class ResourceGraph
     }
 
     private ResourceGraphLookup Lookup(ResourceGraphNode node, ResourceGraphRequirement requirement,
-        ResourceGraphReference reference, ClosureLookups? lookups) => new(node.Address,
-        reference.ProducerKind ?? requirement.TargetKind, reference,
-        lookups?.VisibleScopes(node.Address.ScopeRef) ?? visibleScopes(node.Address.ScopeRef));
+        ResourceGraphReference reference, ClosureLookups? lookups)
+    {
+        if (reference.InConsumerScope && reference.Resource.ScopeRef is null)
+            reference = reference with { Resource = reference.Resource with { ScopeRef = node.Address.ScopeRef } };
+        return new(node.Address, reference.ProducerKind ?? requirement.TargetKind, reference,
+            lookups?.VisibleScopes(node.Address.ScopeRef) ?? visibleScopes(node.Address.ScopeRef));
+    }
 
     private ResourceGraphNode[] FindNodes(ResourceGraphLookup lookup) => lookup.VisibleScopes
         .Where(scope => lookup.Reference.Resource.ScopeRef is null || scope == lookup.Reference.Resource.ScopeRef)
@@ -119,8 +123,12 @@ public sealed partial class ResourceGraph
         if (reference.Output is { } output)
             return target.Description.Outputs.Any(item => item.Name == output && item.Kind == requirement.TargetKind)
                 ? null : "output-not-declared";
-        return reference.Version is { } version && !target.Description.Publications.Contains(version, StringComparer.Ordinal)
-            && target.Evidence?.Version != version ? "publication-not-declared" : null;
+        if (reference.Version is not { } version) return null;
+        if (!target.Description.Publications.Contains(version, StringComparer.Ordinal) && target.Evidence?.Version != version)
+            return "publication-not-declared";
+        if (reference.TypePin is { } pin && reference.Uid is null && target.Description.TypePublications.GetValueOrDefault(version) != pin)
+            return "publication-contract-mismatch";
+        return null;
     }
 
     private static bool MatchesCatalog(ResourceGraphLookup lookup, ResourceGraphCatalogCandidate candidate) =>

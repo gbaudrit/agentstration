@@ -6,6 +6,7 @@ using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Parameters;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets;
@@ -62,8 +63,13 @@ public sealed class BootstrapResourcePreparation(
         if (resource.Kind is "ConnectedService" or "Storage")
         {
             var kind = resource.Kind == "Storage" ? "StorageType" : "ConnectedServiceType";
-            if (Selector(root["type"]) is { } selector)
+            if (Selector(root["type"], allowTypeDigests: true) is { } selector)
             {
+                var authored = ResourceGraphNativeReference.Field(resource.Definition, "type");
+                var portablePin = ResourceGraphNativeReference.HasPortableTypePin(authored)
+                    ? ResourceGraphNativeReference.ReadPortableType(authored, kind)?.TypePin
+                        ?? throw new InvalidOperationException("bootstrap_reference_invalid")
+                    : null;
                 var address = Address(selector, kind);
                 if (kind == "StorageType")
                 {
@@ -71,6 +77,8 @@ public sealed class BootstrapResourcePreparation(
                         ?? throw Missing(kind, address.Name);
                     var version = type.Definition.Versions.SingleOrDefault(item => item.Version == Text(selector, "version"))
                         ?? throw Missing(kind, address.Name);
+                    if (portablePin is not null && StorageTypeResourceGraphFamily.PortablePin(version) != portablePin)
+                        throw new InvalidOperationException("bootstrap_dependency_revision_changed");
                     root["type"] = Node(new StorageTypeReference
                     {
                         Type = new(type.Name, type.ScopeRef, type.Namespace),
@@ -86,6 +94,8 @@ public sealed class BootstrapResourcePreparation(
                         ?? throw Missing(kind, address.Name);
                     var version = type.Definition.Versions.SingleOrDefault(item => item.Version == Text(selector, "version"))
                         ?? throw Missing(kind, address.Name);
+                    if (portablePin is not null && ConnectedServiceTypeResourceGraphFamily.PortablePin(version) != portablePin)
+                        throw new InvalidOperationException("bootstrap_dependency_revision_changed");
                     root["type"] = Node(new ConnectedServiceTypeReference
                     {
                         Type = new(type.Name, type.ScopeRef, type.Namespace),
@@ -383,25 +393,33 @@ public sealed class BootstrapResourcePreparation(
             Add("Storage", root["dataset"]?["storage"]);
             Add("ConnectedServiceOperationDiscovery", root["dataset"]?["acquisition"]?["operation"]);
         }
-        else if (document.Kind == "Storage") Add("ConnectedService", root["connectedService"]);
+        else if (document.Kind == "Storage")
+        {
+            Add("StorageType", root["type"], allowTypeDigests: true);
+            Add("ConnectedService", root["connectedService"]);
+        }
         else if (document.Kind == "Projection") Add("Storage", root["output"]?["storage"]);
         else if (document.Kind == "ConnectedService")
+        {
+            Add("ConnectedServiceType", root["type"], allowTypeDigests: true);
             foreach (var binding in (root["bindings"] as JsonArray ?? []).OfType<JsonObject>()) Add("Secret", binding["secret"]);
+        }
         return result;
 
-        void Add(string kind, JsonNode? value)
+        void Add(string kind, JsonNode? value, bool allowTypeDigests = false)
         {
-            if (Selector(value) is not { } selector) return;
+            if (Selector(value, allowTypeDigests) is not { } selector) return;
             result.Add(new(kind, Text(selector, "name") + (selector["output"] is JsonValue output ? "/" + output.GetValue<string>() : string.Empty),
                 BootstrapResourceDisposition.Create, kind == "ConnectedServiceOperationDiscovery" ? "bootstrap_discovery_contract_pending" : "bootstrap_resource_dependency_pending"));
         }
     }
 
-    internal static JsonObject? Selector(JsonNode? value)
+    internal static JsonObject? Selector(JsonNode? value, bool allowTypeDigests = false)
     {
         if (value is not JsonObject obj || !obj.ContainsKey("resourceRef")) return null;
         if (obj.Count != 1 || obj["resourceRef"] is not JsonObject selector) throw new InvalidOperationException("bootstrap_reference_invalid");
-        if (selector.Any(item => item.Key is not ("name" or "namespace" or "scopeRef" or "kind" or "version" or "output")))
+        if (selector.Any(item => item.Key is not ("name" or "namespace" or "scopeRef" or "kind" or "version" or "output")
+            && !(allowTypeDigests && item.Key is ("schemaDigest" or "contractDigest"))))
             throw new InvalidOperationException("bootstrap_reference_invalid");
         _ = Text(selector, "name");
         return selector;

@@ -1,0 +1,121 @@
+using System.Text.Json;
+using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.Client;
+using Agentstration.Asc.Abstractions;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Extensions.Contracts;
+using Agentstration.Infrastructure.Storage;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
+using Agentstration.Web.Hosting;
+
+namespace Agentstration.Infrastructure.Bootstrap;
+
+/// <summary>Proves the issuing installation for native type declarations selected from an AEP catalogue.</summary>
+public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catalogues, IResourceStore store)
+{
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
+
+    internal async Task<bool> CanPlanAsync(BootstrapCompositionRootEvidence publication, string? currentETag,
+        CancellationToken cancellationToken)
+    {
+        if (!IsManagedType(publication) || publication.Catalog is not { } unit) return false;
+        if (unit.ProvisionalAep is { } stage)
+            return currentETag is null && stage.Installation.TargetScope == publication.Target.ScopeRef;
+        if (unit.Aep is not { } pin) return false;
+        var target = publication.Target;
+        try
+        {
+            var selection = BootstrapAepCompositionReader.Select(pin, target.ScopeRef);
+            var source = await catalogues.OpenManifestCatalogue(selection).GetAsync(unit.Reference, unit.IndexDigest, cancellationToken);
+            if (source.Entry.ManagementIntent != ResourceManifestManagementIntent.ExtensionManaged
+                || source.Entry.ContentDigest != unit.ContentDigest || source.Entry.CanonicalDigest != unit.CanonicalDigest
+                || source.BindingUses.Count != 0)
+                return false;
+            var definition = source.Manifest.GetProperty("definition");
+            var (prepared, authority, registrationUid) = await PrepareAsync(publication, definition, cancellationToken);
+            if (currentETag is null) return true;
+            return target.Kind == StorageResourceKinds.StorageType
+                ? await MatchesStorageAsync(target, prepared, authority, registrationUid, currentETag, cancellationToken)
+                : await MatchesConnectedServiceAsync(target, prepared, authority, currentETag, cancellationToken);
+        }
+        catch (Exception exception) when (exception is AepProtocolException or BootstrapDependencyException
+            or BootstrapApprovedPreflightException or ResourceValidationException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal async Task<(JsonElement Definition, ResourceGovernance Authority, Guid RegistrationUid)> PrepareAsync(
+        BootstrapCompositionRootEvidence publication, JsonElement definition, CancellationToken cancellationToken)
+    {
+        if (!IsManagedType(publication) || publication.Catalog?.Aep is not { } pin) throw MissingAuthority();
+        var target = publication.Target;
+        var storage = target.Kind == StorageResourceKinds.StorageType;
+        var (registration, runtime) = await catalogues.ReadManagementAuthorityAsync(
+            BootstrapAepCompositionReader.Select(pin, target.ScopeRef), storage, cancellationToken);
+        var authority = ResourceGovernance.Extension(BootstrapExtensionReferenceResolver.InstallationReference(registration),
+            pin.Installation.ExtensionId, pin.Installation.ExtensionVersion);
+        if (!storage) return (definition, authority, registration.Uid);
+
+        if (runtime is null || AepStorageDescriptorValidator.Validate(runtime).Count != 0
+            || AepStoreTypeDescriptorValidator.Validate(runtime).Count != 0
+            || runtime.Contributions.StorageTypes?.SingleOrDefault(item => item.Id == target.Name) is not { } contribution
+            || (runtime.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions).SelectMany(version => version.Profiles)
+                .Any(profile => profile.Operations.Any(operation => !AscSchemas.MatchesOperation(profile.Profile,
+                    operation.Operation, operation.Input.Schema, operation.Output.Schema))))
+            throw MissingAuthority();
+        var declared = ResourceManifestSerializer.FromJsonStrict<StorageTypeProperties>(definition.GetRawText());
+        var provider = new ScopedResourceAddress(target.ScopeRef, registration.Namespace, registration.Kind, registration.Name);
+        var versions = contribution.Versions.ToDictionary(version => version.Version, version =>
+            AepStorageTypeProvisioner.Map(version, provider, registration.Uid, registration.Generation, contribution.Id), StringComparer.Ordinal);
+        var attested = new List<StorageTypeVersionDescriptor>(declared.Versions.Count);
+        foreach (var requested in declared.Versions)
+        {
+            if (requested.Contribution is not null || !versions.TryGetValue(requested.Version, out var version)
+                || StorageDigests.Version(requested) != StorageDigests.Version(version with { Contribution = null }))
+                throw MissingAuthority();
+            attested.Add(version);
+        }
+        return (JsonSerializer.SerializeToElement(declared with { Versions = attested }, Json), authority, registration.Uid);
+    }
+
+    private async Task<bool> MatchesConnectedServiceAsync(ScopedResourceAddress address, JsonElement definition,
+        ResourceGovernance authority, string etag, CancellationToken cancellationToken)
+    {
+        var expected = ResourceManifestSerializer.FromJsonStrict<ConnectedServiceTypeProperties>(definition.GetRawText());
+        var actual = await store.GetExactAsync<ConnectedServiceTypeResource>(address, cancellationToken);
+        return actual is { Value.Definition.Enabled: true } && actual.ETag == etag && SameOwner(actual.Value.Governance, authority)
+            && expected.Versions.All(version => actual.Value.Definition.Versions.Any(candidate => candidate.Version == version.Version
+                && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(version, Json), JsonSerializer.SerializeToElement(candidate, Json))));
+    }
+
+    private async Task<bool> MatchesStorageAsync(ScopedResourceAddress address, JsonElement definition,
+        ResourceGovernance authority, Guid registrationUid, string etag, CancellationToken cancellationToken)
+    {
+        var expected = ResourceManifestSerializer.FromJsonStrict<StorageTypeProperties>(definition.GetRawText());
+        var actual = await store.GetExactAsync<StorageTypeResource>(address, cancellationToken);
+        return actual is { Value.Definition.Enabled: true } && actual.ETag == etag && SameOwner(actual.Value.Governance, authority)
+            && expected.Versions.All(version => actual.Value.Definition.Versions.Any(candidate => candidate.Version == version.Version
+                && candidate.Contribution is { } attestation && attestation.ProviderUid == registrationUid
+                && attestation.Digest == version.Contribution?.Digest
+                && StorageDigests.Version(candidate with { Contribution = null }) == StorageDigests.Version(version with { Contribution = null })));
+    }
+
+    private static bool SameOwner(ResourceGovernance value, ResourceGovernance authority) =>
+        value.Origin.Kind == authority.Origin.Kind && value.Origin.Reference == authority.Origin.Reference
+        && value.ManagedBy?.Kind == authority.ManagedBy?.Kind && value.ManagedBy?.Reference == authority.ManagedBy?.Reference;
+
+    private static bool IsManagedType(BootstrapCompositionRootEvidence publication) =>
+        publication is { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged, Catalog: { } unit }
+        && publication.Target.Kind is (ConnectedServiceResourceKinds.ConnectedServiceType or StorageResourceKinds.StorageType)
+        && (unit.Aep?.Installation.ExtensionId ?? unit.ProvisionalAep?.Installation.ExtensionId) == publication.Target.Namespace.Value
+        && unit.Reference.Catalog.Provider == $"aep.{publication.Target.Namespace.Value}"
+        && unit.Reference.Manifest.Namespace == publication.Target.Namespace
+        && unit.Reference.Manifest.Kind == publication.Target.Kind && unit.Reference.Manifest.Name == publication.Target.Name;
+
+    private static BootstrapApprovedPreflightException MissingAuthority() => new("bootstrap_plan_managed_authority_required");
+}

@@ -98,6 +98,13 @@ Create or retain the `StoreProfileDefinition` draft with its exact Storage depen
 
 The preview pins the draft UID, generation, ETag and the digest of the proposed publication. Submit the same selection and preview fingerprint with a request ID to `POST /api/bootstrap/applications`. The worker writes the immutable `StoreProfileVersion` and reports its native receipt. An existing version or a changed draft blocks a new publication. After an interruption the journal confirms the exact version and application provenance before accepting the receipt.
 
+When a Workspace composition uses a Store profile published in an ancestor scope,
+the operator grants discovery on the exact `StoreProfileVersion` publication and
+use on its `StoreProfileDefinition` for the intended consumers. The grants for the
+profile, Storage and its dependencies remain independently enforced. For the
+Nantes Pack this includes the Instance publication of `hindsight-memory@1.0.0`.
+Grant access before previewing each Workspace application.
+
 ## Approve an AEP catalogue before enrollment
 
 The `POST /api/aep/enrollments/{requestId}/assign-enrollment-only` endpoint

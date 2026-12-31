@@ -48,6 +48,9 @@ public static class ResourceGraphNativeReference
 
     public static ResourceGraphRequirement TypeRequirement(string description, string kind, JsonElement value)
     {
+        if (HasPortableTypePin(value))
+            return new("type", description, kind, "definition.type")
+            { References = ReadPortableType(value, kind) is { } portable ? [portable] : [] };
         var requirement = Requirement("type", description, kind, "definition.type", value);
         if (Field(value, "extensionContribution") is { ValueKind: JsonValueKind.Object })
             return requirement with { References = [], ExternalSelector = value.Clone() };
@@ -59,6 +62,62 @@ public static class ResourceGraphNativeReference
             References = [reference with { TypePin = new(Text(selected, "schemaDigest"), Text(selected, "contractDigest")) }]
         };
     }
+
+    public static bool HasPortableSelector(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty("resourceRef", out _);
+
+    public static bool HasPortableTypePin(JsonElement value) =>
+        Field(value, "resourceRef") is { ValueKind: JsonValueKind.Object } selector
+        && (selector.TryGetProperty("schemaDigest", out _) || selector.TryGetProperty("contractDigest", out _));
+
+    public static ResourceGraphReference? ReadPortableType(JsonElement value, string kind)
+    {
+        var selector = Field(value, "resourceRef");
+        var version = Text(selector, "version");
+        var schema = Text(selector, "schemaDigest");
+        var contract = Text(selector, "contractDigest");
+        if (version is not { Length: >= 1 and <= 64 }
+            || version.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-'))
+            || !Digest(schema) || !Digest(contract)) return null;
+        return ReadPortable(value, kind, version) is { } reference
+            ? reference with { TypePin = new(schema, contract) } : null;
+    }
+
+    public static ResourceGraphReference? ReadPortableResource(JsonElement value, string kind) => ReadPortable(value, kind, null);
+
+    private static ResourceGraphReference? ReadPortable(JsonElement value, string kind, string? version)
+    {
+        var selector = Field(value, "resourceRef");
+        if (selector.ValueKind != JsonValueKind.Object || value.EnumerateObject().Count() != 1
+            || selector.EnumerateObject().Any(property => property.Name is not ("name" or "namespace" or "scopeRef" or "kind")
+                && !(version is not null && property.Name is ("version" or "schemaDigest" or "contractDigest")))
+            || Text(selector, "name") is not { Length: >= 1 and <= 128 } name || !char.IsAsciiLetterOrDigit(name[0])
+            || name.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_'))
+            || selector.TryGetProperty("kind", out _) && Text(selector, "kind") != kind)
+            return null;
+
+        ResourceNamespace? @namespace = null;
+        if (selector.TryGetProperty("namespace", out var namespaceField) && namespaceField.ValueKind != JsonValueKind.Null)
+        {
+            if (Text(selector, "namespace") is not { Length: >= 1 and <= 128 } ns || !char.IsAsciiLetterOrDigit(ns[0])
+                || ns.Any(character => character is not (>= 'a' and <= 'z') && !char.IsAsciiDigit(character) && character is not ('.' or '-')))
+                return null;
+            @namespace = new ResourceNamespace(ns);
+        }
+
+        ResourceScopeRef? scope = null;
+        if (selector.TryGetProperty("scopeRef", out var scopeField) && scopeField.ValueKind != JsonValueKind.Null)
+        {
+            if (Text(selector, "scopeRef") is not { } text || !ResourceScopeRef.TryParse(text, out var owner)
+                || owner.ToString() != text) return null;
+            scope = owner;
+        }
+
+        return new(new(name, scope, @namespace), version) { InConsumerScope = true };
+    }
+
+    private static bool Digest(string? value) => value is { Length: 71 } && value.StartsWith("sha256:", StringComparison.Ordinal)
+        && value.Skip(7).All(character => char.IsAsciiDigit(character) || character is >= 'a' and <= 'f');
 
     public static ResourceGraphRequirement Many(string name, string description, string kind, string field,
         JsonElement values, string? member = null)

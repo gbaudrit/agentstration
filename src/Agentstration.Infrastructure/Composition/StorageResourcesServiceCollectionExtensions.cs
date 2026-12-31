@@ -15,6 +15,7 @@ internal static class StorageResourcesServiceCollectionExtensions
     internal static IServiceCollection AddStorageResources(this IServiceCollection services)
     {
         services.AddDataProtection();
+        services.AddSingleton<IResourceManifestDefinitionValidator, StorageManifestDefinitionValidator>();
         services.AddSingleton<IResourceManifestDefinitionValidator, StorageTypeManifestDefinitionValidator>();
         services.AddSingleton<StorageTypeManagementService>();
         services.AddSingleton<StorageManagementService>();
@@ -30,6 +31,7 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<StorageAscRemoteAdapter>();
         services.AddSingleton<StoreService>();
         services.AddSingleton<StoreProfileManagementService>();
+        services.AddSingleton<IResourceManifestDefinitionValidator, StoreProfileManifestDefinitionValidator>();
         services.AddSingleton<StoreBindingService>();
         services.AddSingleton<StoreRetirementService>();
         services.AddSingleton<IStoreExecutionLeaseReader, StoreExecutionLeaseReader>();

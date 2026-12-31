@@ -298,9 +298,13 @@ public sealed class ConnectedServiceTypeManagementService(
         ConnectedServiceTypeProperties right) =>
         string.Equals(JsonSerializer.Serialize(left), JsonSerializer.Serialize(right), StringComparison.Ordinal);
 
-    private static string SchemaDigest(JsonElement schema)
+    public static string ContractDigest(ConnectedServiceTypeVersionDescriptor version) => Digest(version);
+
+    private static string SchemaDigest(JsonElement schema) => Digest(schema);
+
+    private static string Digest<T>(T value)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(schema, SchemaDigestJsonOptions);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, SchemaDigestJsonOptions);
         return $"sha256:{Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()}";
     }
 

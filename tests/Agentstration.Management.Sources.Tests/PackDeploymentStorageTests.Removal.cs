@@ -47,12 +47,19 @@ public sealed partial class PackDeploymentStorageTests
                 parameter = await store.PutExactAsync(owner, Parameter(parameterAddress), null, true, ct);
             var installation = await store.PutExactAsync(owner, new InstalledPackResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = owner, Kind = PackKinds.InstalledPack, Generation = 1,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = owner,
+                Kind = PackKinds.InstalledPack,
+                Generation = 1,
                 Metadata = new() { Name = legacyAddress.Name },
                 Definition = new()
                 {
-                    Publisher = pack.Publisher, PackName = pack.Name, Version = "1.0.0", Source = "fixture",
-                    InstalledAt = clock.GetUtcNow(), State = InstalledPackState.Installed,
+                    Publisher = pack.Publisher,
+                    PackName = pack.Name,
+                    Version = "1.0.0",
+                    Source = "fixture",
+                    InstalledAt = clock.GetUtcNow(),
+                    State = InstalledPackState.Installed,
                     ManagedResources = [new() { Name = parameterAddress.Name, Namespace = parameterAddress.Namespace,
                         Kind = parameterAddress.Kind, Path = "legacy.yaml", VersionToken = parameter.ETag }]
                 }

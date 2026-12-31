@@ -31,7 +31,8 @@ public sealed partial class DeclarativeBootstrapService(
     BootstrapVersionHistory? versionHistory = null,
     IResourceGovernanceContext? governance = null,
     BootstrapCompositionLoader? compositions = null,
-    ModelProfileManagementService? modelProfiles = null)
+    ModelProfileManagementService? modelProfiles = null,
+    BootstrapAepManagedTypes? managedTypes = null)
 {
     private readonly BootstrapExtensionReferencePreparation extensionPreparation = new(extensionReferences);
     internal const string ProfileRevisionChanged = "bootstrap_profile_revision_changed";
