@@ -3,6 +3,27 @@
   "baseline": "8f1645446d7ae9082ed2d00bd28cce98ebaa023a merged with previous promotion8b568e36; old captures retain recorded immutable sources",
   "frames": [
     {
+      "id": "pack-deployment-inventory",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackDeployments.razor",
+      "host": "console",
+      "routes": [
+        "/packs/deployments"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "PackDeploymentInventoryRow"
+    },
+    {
+      "id": "pack-verified-catalogue",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackAvailableVersions.razor",
+      "host": "console",
+      "routes": [
+        "/packs/available",
+        "/pack-projects/{ProjectId:guid}/builds/{BuildId:guid}/profiles"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "PackAvailableVersion"
+    },
+    {
       "id": "agent-runner-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
       "line": 60,
@@ -7902,6 +7923,46 @@
     }
   ],
   "specialized": [
+    {
+      "id": "pack-deployment-inventory-effects",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackDeploymentDetails.razor",
+      "host": "console",
+      "routes": [
+        "/packs/deployments/{Publisher}/{PackName}/{DeploymentUid:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists managed, borrowed and partial effects at the exact deployment scope."
+    },
+    {
+      "id": "pack-import-exact-profiles",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackImport.razor",
+      "host": "console",
+      "routes": [
+        "/packs/import"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Displays the exact archive contents reviewed before import."
+    },
+    {
+      "id": "bootstrap-scoped-effect-history",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ScopedBootstrapApplicationDetails.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap/applications/{ApplicationId:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists immutable outcomes for the selected application."
+    },
+    {
+      "id": "bootstrap-authoritative-preview-effects",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapDeclarativePlanPreview.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows the ordered effects and diagnostics returned by the planner."
+    },
     {
       "id": "execution-comparison-selection",
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",

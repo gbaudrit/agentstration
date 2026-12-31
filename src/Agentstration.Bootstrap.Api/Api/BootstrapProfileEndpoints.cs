@@ -83,7 +83,8 @@ public static class BootstrapProfileEndpoints
             })).Produces<BootstrapProfileFiles>().ProducesProblem(400).ProducesProblem(403)
             .WithSummary("Inspect original Bootstrap profile manifests without resolving configuration inputs");
         group.MapPost("/source-profile", GetSourceProfileAsync);
-        group.MapPost("/pack-profile", GetPackProfileAsync).Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403);
+        group.MapPost("/pack-profile", GetPackProfileAsync).Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Read an exact verified Pack Bootstrap profile");
         group.MapPost("/binding-targets", GetBindingTargetsAsync);
         group.MapPost("/profiles/preview", PreviewAsync);
         group.MapPost("/workspace-destination/preview", PreviewWorkspaceDestinationAsync)

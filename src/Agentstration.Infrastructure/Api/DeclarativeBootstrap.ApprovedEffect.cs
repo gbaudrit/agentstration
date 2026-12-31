@@ -31,8 +31,10 @@ public sealed partial class DeclarativeBootstrapService
             if (evidence.Dependencies is not { IsComplete: true } graph)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_dependencies_unavailable");
             var approved = execution.ApprovedPlan;
+            var revisions = evidence.Profiles.OrderBy(profile => profile.Profile, StringComparer.Ordinal)
+                .ThenBy(profile => profile.Version, StringComparer.Ordinal).ThenBy(profile => profile.CompositionDigest, StringComparer.Ordinal);
             if (approved.Variant != BootstrapVariantSelection.Active(loaded.Profiles)
-                || !approved.Profiles.Select(profile => profile.CompositionDigest).SequenceEqual(evidence.Profiles.Select(profile => profile.CompositionDigest)))
+                || !approved.Profiles.Select(profile => profile.CompositionDigest).SequenceEqual(revisions.Select(profile => profile.CompositionDigest)))
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_approval_stale");
             var pinned = evidence.Roots.Concat(graph.Discovered).ToDictionary(root => root.Target);
             var allowed = approved.Actions.Where(item => item.Resource is not null)

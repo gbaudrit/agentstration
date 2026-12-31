@@ -17,9 +17,11 @@ internal sealed class PackEndpoints : IManagementEndpoint
         group.MapPost("/packs/preview", PreviewAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/packs", InstallAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/packs", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        group.MapGet("/pack-deployments", ListDeploymentInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/pack-deployments", ListDeploymentInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources)
+            .Produces<PackDeploymentInventoryPage>().WithSummary("List Pack deployments in a Workspace");
         group.MapGet("/pack-deployments/{publisher}/{name}/profiles/{deploymentUid:guid}", GetDeploymentInventoryAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources).Produces<PackDeploymentInventoryDetails>().Produces(404)
+            .WithSummary("Read an exact Pack profile deployment and its resource inventory");
         group.MapGet("/packs/{publisher}/{name}", GetAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/packs/{publisher}/{name}/resources/source", ListInstalledPackResourcesAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/packs/{publisher}/{name}/source", AttachSourceAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -37,7 +39,8 @@ internal sealed class PackEndpoints : IManagementEndpoint
         group.MapPost("/pack-projects/{projectId:guid}/builds", BuildAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/pack-projects/{projectId:guid}/builds", ListBuildsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/pack-projects/{projectId:guid}/builds/{buildId:guid}/profiles", BrowseBuildProfilesAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources).Produces<PackAvailableVersion>().Produces(404)
+            .WithSummary("Browse the exact profiles of a verified Workspace Pack build");
         group.MapGet("/pack-projects/{projectId:guid}/builds/{buildId:guid}/download", DownloadBuildAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/pack-projects/{projectId:guid}/builds/{buildId:guid}/preview", PreviewBuildAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/pack-projects/{projectId:guid}/builds/{buildId:guid}/install", InstallBuildAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);

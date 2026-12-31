@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { seedPortablePackSchema } from '../fixtures/pack-composer.js';
 import { SharedFormTextByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 import { SharedFormsPage } from './shared-forms.page.js';
 
@@ -61,6 +62,7 @@ export class FormAdaptersPage {
   }
 
   public async exercisePackClassifications(base: string, locale: SupportedTestLocale): Promise<void> {
+    const fixture = await seedPortablePackSchema(this.page, base);
     await this.page.goto(`${base}/pack-projects/new`);
     const composer = this.page.getByTestId(TestIds.distribution.packComposer);
     await expect(composer).toHaveAttribute('data-interactive', 'true');
@@ -68,7 +70,7 @@ export class FormAdaptersPage {
     await this.page.getByTestId(TestIds.distribution.packProjectPublisher).press('Tab');
     await this.page.getByTestId(TestIds.distribution.packProjectDisplayName).fill('Shared classification contract');
     await composer.locator('[data-wizard-step=resources]').click();
-    await composer.locator('[data-resource-kind="Flow"][data-resource-name="system-direct-agent-dotnet-expert"]').getByTestId(TestIds.distribution.packProjectAddResource).click();
+    await composer.locator(`[data-resource-kind="Schema"][data-resource-name="${fixture}"]`).getByTestId(TestIds.distribution.packProjectAddResource).click();
     await composer.locator('[data-wizard-step=review]').click();
     const create = this.page.getByTestId(TestIds.distribution.packProjectCreate);
     await expect(create).toBeEnabled();

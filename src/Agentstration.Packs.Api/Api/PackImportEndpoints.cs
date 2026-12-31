@@ -11,11 +11,16 @@ internal static class PackImportEndpoints
     internal static void Map(IEndpointRouteBuilder endpoints)
     {
         var imports = endpoints.MapGroup("/api/pack-imports").RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
-        imports.MapGet("/catalogue", ListRetainedVersionsAsync).Produces<PackAvailableVersionPage>();
-        imports.MapPost("/preview", PreviewArchiveAsync).Produces<PackImportPreview>();
-        imports.MapPost("/", ImportArchiveAsync).Produces<PackImportResult>().Produces<PackImportResult>(201);
-        imports.MapPost("/source/preview", PreviewSourceAsync).Produces<PackImportPreview>();
-        imports.MapPost("/source", ImportSourceAsync).Produces<PackImportResult>().Produces<PackImportResult>(201);
+        imports.MapGet("/catalogue", ListRetainedVersionsAsync).Produces<PackAvailableVersionPage>()
+            .WithSummary("List retained Pack versions and their exact profiles");
+        imports.MapPost("/preview", PreviewArchiveAsync).Produces<PackImportPreview>()
+            .WithSummary("Verify a Pack archive before import");
+        imports.MapPost("/", ImportArchiveAsync).Produces<PackImportResult>().Produces<PackImportResult>(StatusCodes.Status201Created)
+            .WithSummary("Import the reviewed Pack archive into the catalogue");
+        imports.MapPost("/source/preview", PreviewSourceAsync).Produces<PackImportPreview>()
+            .WithSummary("Verify the Pack archive from an exact Source release");
+        imports.MapPost("/source", ImportSourceAsync).Produces<PackImportResult>().Produces<PackImportResult>(StatusCodes.Status201Created)
+            .WithSummary("Import the reviewed Pack archive from an exact Source release");
     }
 
     private static Task<IResult> ListRetainedVersionsAsync(string? publisher, string? name, string? version, string? scopeRef, int? limit,

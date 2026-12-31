@@ -1,6 +1,7 @@
 import { FlowCollectionPage } from './flow-collection.page.js';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { seedPortablePackSchema } from '../fixtures/pack-composer.js';
 import { fillAndCommit } from './controls.js';
 import { CollectionVersionTextByLocale, WorkspaceDestinationTitleByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 
@@ -268,6 +269,8 @@ export class DistributionPage {
   }
 
   public async createPackProject(consoleUrl: string, project: PackProjectDefinition): Promise<string> {
+    const resourceName = project.resourceName ?? await seedPortablePackSchema(this.page, consoleUrl);
+    const resourceKind = project.resourceKind ?? (project.resourceName ? 'Flow' : 'Schema');
     await this.open(consoleUrl, '/pack-projects/new', 'packComposer');
     await this.page.locator(`[data-testid="${TestIds.distribution.packComposer}"][data-interactive="true"]`).waitFor({ state: 'visible' });
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectPublisher), project.publisher);
@@ -275,8 +278,7 @@ export class DistributionPage {
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectVersion), project.version);
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectDisplayName), project.displayName);
     await expect(this.page.getByTestId(TestIds.distribution.packProjectName)).toHaveValue(project.name);
-    const resourceName = project.resourceName ?? 'system-direct-agent-dotnet-expert';
-    let resource = this.page.locator(`[data-resource-kind="${project.resourceKind ?? 'Flow'}"][data-resource-name="${resourceName}"]`);
+    let resource = this.page.locator(`[data-resource-kind="${resourceKind}"][data-resource-name="${resourceName}"]`);
     if (project.resourceNamespace) {
       resource = resource.filter({ has: this.page.getByText(`${project.resourceNamespace}/${resourceName}`, { exact: true }) });
     }
