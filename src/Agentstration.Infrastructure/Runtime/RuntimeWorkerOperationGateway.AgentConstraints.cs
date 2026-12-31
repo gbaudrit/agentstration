@@ -15,19 +15,30 @@ public sealed partial class RuntimeWorkerOperationGateway
         if (await ConstraintStepAsync(scope, runId, step, ct) is not { } exact) return null;
         var rules = exact.Step.Constraints!;
         var output = rules.OfType<FlowOutputContractConstraint>().SingleOrDefault();
-        ResolvedDataContract? contract = null;
-        if (output is not null)
-        {
-            var agent = exact.Step.Agent;
-            var origin = FormattableString.Invariant($"agent:{agent.Namespace ?? exact.Run.FlowId.Namespace}/{agent.ResourceId}@{agent.Version}/output");
-            contract = FlowDataContracts.AgentOutput(exact.Run.DefinitionSnapshot.Graph, step, runId, origin,
-                agent.OutputSchema, agent.OutputContract, exact.Run.ContractContext, agent.InputSchema)
-                ?? throw new RuntimeGovernedOperationException("agent_output_contract_required", "The Agent step requires an effective output contract.");
-        }
+        var contract = output is null ? null : ResolveAgentOutput(exact.Run, exact.Step);
         return candidate is null ? await constraints.ReadAsync(scope, runId, step, ct) ?? new(false, null, null, null, null)
             : session is { ValueKind: JsonValueKind.Object } checkpoint
                 ? await constraints.ReviewAsync(scope, runId, step, reviewId, rules.OfType<FlowToolCallsConstraint>().ToArray(), candidate, checkpoint, ct, output, contract)
                 : throw new RuntimeGovernedOperationException("agent_constraint_session_invalid", "The Agent constraint review requires its session checkpoint.");
+    }
+
+    public async Task ValidateAcceptedGraphAgentOutputAsync(ResourceScopeRef scope, string runId, string step, JsonElement? output,
+        CancellationToken cancellationToken)
+    {
+        if (await ConstraintStepAsync(scope, runId, step, cancellationToken) is not { } exact
+            || await constraints.ReadAsync(scope, runId, step, cancellationToken) is not { Accepted: true, Candidate: { } candidate }
+            || !SameOutput(output, DataContracts.ReadText(ResolveAgentOutput(exact.Run, exact.Step), candidate, "agent-output", runId, step)))
+            throw new RuntimeGovernedOperationException("agent_constraint_review_required",
+                "The Agent step output must match its accepted response.");
+    }
+
+    private static ResolvedDataContract ResolveAgentOutput(FlowRun run, AgentFlowStepDefinition step)
+    {
+        var agent = step.Agent;
+        var origin = FormattableString.Invariant($"agent:{agent.Namespace ?? run.FlowId.Namespace}/{agent.ResourceId}@{agent.Version}/output");
+        return FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, step.Name, run.Id, origin,
+            agent.OutputSchema, agent.OutputContract, run.ContractContext, agent.InputSchema)
+            ?? throw new RuntimeGovernedOperationException("agent_output_contract_required", "The Agent step requires an effective output contract.");
     }
 
     private async Task<IToolDispatchGate?> ResolveConstraintDispatchGateAsync(RuntimeGovernedToolRequest request, CancellationToken ct)

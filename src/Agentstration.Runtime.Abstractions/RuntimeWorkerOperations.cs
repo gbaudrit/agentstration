@@ -217,6 +217,15 @@ public interface IRuntimeWorkerOperationGateway
         string? candidate, JsonElement? session, CancellationToken ct) =>
         throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
 
+    Task ValidateAcceptedGraphAgentOutputAsync(ResourceScopeRef scope, string runId, string step, JsonElement? output,
+        CancellationToken cancellationToken) =>
+        throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
+
+    Task ValidateGraphToolInputAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow, string step,
+        JsonElement arguments, CancellationToken cancellationToken) =>
+        throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "The path to the Graph Tool could not be verified.");
+
     Task<bool> IsWaitingForInputAsync(ResourceScopeRef scope, string runId, string stateId, CancellationToken cancellationToken)
         => Task.FromResult(false);
 

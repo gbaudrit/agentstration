@@ -124,13 +124,44 @@ public sealed record RuntimeWorkerAssignment
                 && value.SchemaVersion == RuntimeDeferredToolProtocol.GraphCheckpointSchema);
     }
 
+    public bool HasGraphCorrectionCheckpoint(Guid? stepId) => stepId is { } id && Checkpoints.Any(value =>
+        value.SchemaVersion == RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema
+        && value.CheckpointId.StartsWith(RuntimeDeferredToolProtocol.GraphCorrectionCheckpointPrefix(id), StringComparison.Ordinal));
+
+    public IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> CompletedFlowSteps(string runId,
+        IReadOnlyList<RuntimeAssignmentExecutionEvent> pending)
+    {
+        var steps = StepExecutions.Where(step => step.FlowRunId == runId).ToDictionary(step => step.Id);
+        var completed = new Dictionary<string, RuntimeAssignmentExecutionEvent>(StringComparer.Ordinal);
+        foreach (var value in ExecutionEvents.Concat(pending))
+            if (value.RunId == runId && value.Kind == "StepCompleted" && value.StepExecutionId is { } id
+                && steps.TryGetValue(id, out var step))
+                completed[step.StepDefinitionId] = value;
+        return completed;
+    }
+
+    public void ValidateGraphCorrectionCheckpoint(RuntimeAssignmentCheckpoint checkpoint)
+    {
+        if (ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
+            || CancellationRequestedAt is not null || DeferredBatch?.Next is not null
+            || StepExecutions.LastOrDefault() is not { StepType: "agent" } step
+            || !checkpoint.CheckpointId.StartsWith(RuntimeDeferredToolProtocol.GraphCorrectionCheckpointPrefix(step.Id), StringComparison.Ordinal)
+            || GraphAdmission is not { UnsupportedStep: null } graph
+            || !graph.OutputCorrectionSteps.Contains(step.StepDefinitionId, StringComparer.Ordinal))
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot save a Graph correction checkpoint.");
+    }
+
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {
         // A direct Run is already cancelled while its active attempt winds down.
-        if (DeferredBatch is not { } batch
-            || (CancellationRequestedAt is null
-                && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
+        if (CancellationRequestedAt is null
+            && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled))
             return this;
+
+        var checkpoints = Checkpoints.Where(value => value.SchemaVersion != RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema
+            && value.CheckpointId != DeferredBatch?.CheckpointId).ToArray();
+        if (DeferredBatch is not { } batch)
+            return checkpoints.Length == Checkpoints.Count ? this : this with { Checkpoints = checkpoints };
 
         // Cancellation or expiry can win before the result is committed.
         // Preserve the effect identity before dropping the protected payloads.
@@ -142,7 +173,7 @@ public sealed record RuntimeWorkerAssignment
             TerminationErrorCode = (State is RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
                 && batch.Calls is [{ GraphToolStep: not null, OutcomeCode: "deferred_tool_outcome_uncertain" }]
                     ? "deferred_tool_outcome_uncertain" : TerminationErrorCode,
-            Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
+            Checkpoints = checkpoints,
             ApprovalWaitDuration = GetApprovalWaitDuration(CancellationRequestedAt ?? UpdatedAt),
             ApprovalWaitStartedAt = null,
             DeferredBatch = batch.ClearPayloads()

@@ -142,6 +142,8 @@ public sealed class RuntimeDeferredToolExecutor(
                 if (pin.RequiresApproval) await ValidateApprovalAsync(material);
                 var input = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
                     claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
+                if (assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection)
+                    await operations.ValidateGraphToolInputAsync(assignment, graph, stepName, input, executionToken);
                 EnsureAttemptActive();
                 dispatchStarted = true;
                 var response = await operations.DispatchGraphToolAsync(graph, pin,

@@ -15,14 +15,24 @@ public sealed partial class RuntimeWorkerOperationGateway
         return run?.Value is { Status: FlowRunStatus.WaitingForInput, RuntimeState: { } state } && state.StateId == stateId;
     }
 
-    public async Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
+    public Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
         IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, RuntimeAssignmentExecutionEvent? terminal,
-        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken)
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken) =>
+        ValidateFlowPathAsync(assignment, flow, completed, terminal, admission, null, cancellationToken);
+
+    public Task ValidateGraphToolInputAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow, string step,
+        JsonElement arguments, CancellationToken cancellationToken) =>
+        ValidateFlowPathAsync(assignment, flow, assignment.CompletedFlowSteps(flow.RunId, []), null, null,
+            (step, arguments), cancellationToken);
+
+    private async Task ValidateFlowPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
+        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, (string Step, JsonElement Arguments)? tool, CancellationToken cancellationToken)
     {
         var version = flow.Definition.Deserialize<FlowVersion>(ProcessJson) ?? throw Incomplete();
         if (version.Graph is not { } graph)
         {
-            if (admission is not null) throw Incomplete();
+            if (admission is not null || tool is not null) throw Incomplete();
             // A dynamic orchestration may select a subset, but cannot attest a required
             // participant's work with an empty trace or a manager-only response.
             if (version.Definition is OrchestrationFlowDefinition
@@ -60,6 +70,13 @@ public sealed partial class RuntimeWorkerOperationGateway
                 await ValidateChildInputAsync(assignment, step, context, admission, cancellationToken);
                 return;
             }
+            if (tool is { } request && request.Step == current)
+            {
+                if (step is not ToolFlowStepDefinition
+                    || !SameOutput(request.Arguments, await FlowTransformEvaluator.ToolArgumentsAsync(step, context, cancellationToken)))
+                    throw Incomplete();
+                return;
+            }
             if (!completed.TryGetValue(current, out var completion) || completion.AttemptEventSequence <= sequence)
                 throw Incomplete();
             sequence = completion.AttemptEventSequence;
@@ -70,7 +87,7 @@ public sealed partial class RuntimeWorkerOperationGateway
             if (!failed && !string.Equals(status.GetString(), "succeeded", StringComparison.OrdinalIgnoreCase)) throw Incomplete();
             if (step is OutputFlowStepDefinition output)
             {
-                if (admission is not null || failed || output.Outcome == FlowOutputOutcome.Error) throw Incomplete();
+                if (admission is not null || tool is not null || failed || output.Outcome == FlowOutputOutcome.Error) throw Incomplete();
                 // The parent consumes RunCompleted.output and the named exit, not the
                 // step payload. Bind both to the evaluated child output.
                 if (flow.RunId != assignment.TargetRunId)
@@ -148,6 +165,9 @@ public sealed partial class RuntimeWorkerOperationGateway
                     expectedEvent = failed ? "error" : "success";
                     break;
                 case AgentFlowStepDefinition:
+                    if (!failed && assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
+                        && assignment.GraphAdmission?.OutputCorrectionSteps.Contains(current, StringComparer.Ordinal) == true)
+                        await ValidateAcceptedGraphAgentOutputAsync(assignment.ExecutionScopeRef, flow.RunId, current, result, cancellationToken);
                     expectedEvent = failed ? "error" : "success";
                     break;
             }

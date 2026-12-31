@@ -95,6 +95,7 @@ public sealed partial class DataSourceDatasetTests
             var assignments = factory.Services.GetRequiredService<RuntimeWorkerAssignmentService>();
             var assignment = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
             Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection, assignment.ExecutionMaterialVersion);
+            Assert.AreEqual(behavior != "restart-before-review", assignment.HasGraphCorrectionCheckpoint(assignment.StepExecutions.Last().Id));
             if (cancel)
             {
                 using var cancelled = await client.PostAsync($"/api/flows/{flow.Value.Id.Value}/runs/{run.Id}/cancel", null, ct);
@@ -112,6 +113,7 @@ public sealed partial class DataSourceDatasetTests
 
         var execution = await WaitForFlowAssignmentAsync(factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>(), run, ct);
         Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection, execution.ExecutionMaterialVersion);
+        Assert.IsFalse(execution.Checkpoints.Any(item => item.SchemaVersion == RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema));
         Assert.AreEqual(1, execution.StepExecutions.Count(step => step.StepDefinitionId == "compose"));
         var status = cancel ? FlowRunStatus.Cancelled : succeeds ? FlowRunStatus.Succeeded : FlowRunStatus.Failed;
         Assert.AreEqual(status, run.Status, JsonSerializer.Serialize(run.Error));

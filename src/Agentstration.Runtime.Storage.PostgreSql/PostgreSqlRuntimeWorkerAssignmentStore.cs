@@ -315,7 +315,9 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         assignment = assignment with
         {
             UpdatedAt = observedAt,
-            StepExecutions = assignment.StepExecutions.Append(step).ToArray()
+            StepExecutions = assignment.StepExecutions.Append(step).ToArray(),
+            Checkpoints = assignment.Checkpoints.Where(value =>
+                value.SchemaVersion != RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema).ToArray()
         };
         Apply(document, assignment, document.OwnershipTokenDigest, assignment.CurrentAttempt!.LeaseExpiresAt);
         await SaveAsync(context, cancellationToken);
@@ -420,6 +422,11 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         if (existing is not null && (!string.Equals(existing.SchemaVersion, checkpoint.SchemaVersion, StringComparison.Ordinal)
             || !string.Equals(existing.CompatibilityKey, checkpoint.CompatibilityKey, StringComparison.Ordinal)))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.ReplayConflict, "A checkpoint cannot be replaced with a different schema or compatibility key.");
+        if (checkpoint.SchemaVersion == RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema)
+        {
+            assignment.ValidateGraphCorrectionCheckpoint(checkpoint);
+            if (existing is not null) return;
+        }
         var checkpoints = assignment.Checkpoints.Where(value => value.CheckpointId != checkpoint.CheckpointId).Append(checkpoint).ToArray();
         if (checkpoints.Length > 100)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LimitExceeded, "The assignment checkpoint limit was reached.");
@@ -449,6 +456,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
         if (assignment.CancellationRequestedAt is not null || assignment.TransientPayloads || assignment.DeferredBatch?.Next is not null
+            || assignment.HasGraphCorrectionCheckpoint(batch.Calls.FirstOrDefault()?.StepExecutionId)
             || assignment.Checkpoints.Count >= 100 || assignment.Checkpoints.Any(item => item.CheckpointId == checkpoint.CheckpointId))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot suspend for this Tool.");
         var attempt = assignment.CurrentAttempt! with { State = RuntimeAssignmentAttemptState.Suspended, CompletedAt = observedAt };

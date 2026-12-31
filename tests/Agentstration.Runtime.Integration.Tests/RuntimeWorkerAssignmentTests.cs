@@ -278,6 +278,41 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task GraphCorrectionCheckpointsAreRemovedAtRunDeadline(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        const string runId = "flowrun-correction-timeout";
+        const string version = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection;
+        var deadline = fixture.Clock.GetUtcNow().AddSeconds(30);
+        await fixture.Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), Guid.NewGuid(),
+            RuntimeAssignmentTargetKind.FlowRun, runId, "microsoft-agent-framework", "1.0", version,
+            "material-root", "sha256:flow", default, runDeadline: deadline,
+            graphAdmission: new(new Dictionary<string, Guid>(), []) { OutputCorrectionSteps = ["compose"] });
+        var claim = await fixture.Service.ClaimNextAsync(
+            new RuntimeWorkerId(Guid.NewGuid()), new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { version }, 1, default)
+            ?? throw new AssertFailedException("Expected a correction-capable Worker claim.");
+        var step = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, runId, "1.0.0", "sha256:def",
+            "compose", "compose", "agent", 0, default);
+        var checkpointId = RuntimeDeferredToolProtocol.GraphCorrectionCheckpointPrefix(step.Id) + Guid.NewGuid().ToString("N");
+        await fixture.Service.StoreCheckpointAsync(claim.Ownership, checkpointId,
+            RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema, claim.Assignment.ExecutionMaterialDigest,
+            JsonSerializer.SerializeToElement("protected-correction-session"), default);
+        Assert.IsNotNull(await fixture.Service.GetCheckpointAsync(claim.Ownership, checkpointId, default));
+        Assert.IsTrue((await fixture.Assignments.GetAsync(Workspace, claim.Assignment.Id, default))!.Value.HasGraphCorrectionCheckpoint(step.Id));
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        var terminal = (await fixture.Service.ExpireLeasesAsync(20, default)).Single();
+        Assert.AreEqual(RuntimeRunState.TimedOut, terminal.RunState);
+        var stored = (await fixture.Assignments.GetAsync(Workspace, claim.Assignment.Id, default))!.Value;
+        Assert.IsFalse(stored.HasGraphCorrectionCheckpoint(step.Id));
+    }
+
+    [TestMethod]
     public async Task WorkerCapacityIsEnforcedByTheAtomicStoreClaim()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();

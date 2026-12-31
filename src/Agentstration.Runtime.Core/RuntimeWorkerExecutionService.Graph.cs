@@ -73,6 +73,9 @@ public sealed partial class RuntimeWorkerExecutionService
             || !MatchesGraphCheckpoint(payload, flow, step.StepDefinitionId, null))
             throw InvalidGraphTool();
 
+        if (assigned.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection)
+            await operations.ValidateGraphToolInputAsync(assigned, flow, step.StepDefinitionId, arguments, cancellationToken);
+
         var id = Guid.NewGuid();
         var work = new RuntimeDeferredToolWork(id, checkpointId, pin.ToolName, pin.ToolUid, pin.ToolGeneration,
             step.StepDefinitionId, Guid.Empty, Guid.Empty, DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId,

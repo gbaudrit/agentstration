@@ -21,12 +21,14 @@ The worker and packaging catalogue both advertise the new capability.
 
 Use the existing Deferred checkpoint until the model has consumed every
 settled Tool result and produced a final candidate. Validate that candidate
-through the existing scoped constraint ledger. Save the review decision,
-protected Agent session and retry accounting before issuing a correction
-prompt. A replacement worker restores the decision first. Only the normal
-Agent phase may suspend for a Tool batch. The correction phase uses the
-existing session and applies a server-side dispatch fence. Expose no Tool
-declarations to the model during correction.
+through the existing scoped constraint ledger. Save the protected Agent
+session with the assignment before committing the review decision and retry
+accounting. The ledger records a reference rather than the session payload.
+A replacement worker restores the decision and revalidates current access
+before restoring its protected state. The assignment clears the session
+when the step advances or execution ends, including timeout. Only the normal
+Agent phase may suspend for a Tool batch. Assignment persistence enforces
+that boundary, and the model receives no Tool declarations during correction.
 
 Allow reassignment at a pinned output correction step. Completed Graph
 transitions, settled Deferred results, recorded model replies and the
@@ -36,7 +38,9 @@ reuse the recorded model response and Tool outcomes. An unresolved
 immediate dispatch never grants a replacement worker another attempt.
 Preserve existing cancellation, expiry, authorization and payload bounds.
 Return a terminal step error if output correction exhausts its budget.
-Only an accepted output can take the success transition.
+The authority binds a successful step to the accepted output. It verifies
+the published path and mapped arguments before permitting a downstream
+Deferred Graph Tool effect.
 
 ## Verification
 

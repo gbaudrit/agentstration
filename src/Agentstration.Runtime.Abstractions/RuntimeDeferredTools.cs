@@ -17,9 +17,12 @@ public static class RuntimeDeferredToolProtocol
     public const string CheckpointSchema = "maf-deferred-tool/1";
     public const string WorkflowCheckpointSchema = "maf-sequential-deferred-tool/1";
     public const string GraphCheckpointSchema = "maf-graph-deferred-tool/1";
+    public const string GraphCorrectionCheckpointSchema = "maf-graph-output-correction/1";
     public const string ContextCheckpointSchema = "context-preparation/1";
 
     public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema or GraphCheckpointSchema or ContextCheckpointSchema;
+
+    public static string GraphCorrectionCheckpointPrefix(Guid stepId) => $"graph-output-correction/{stepId:N}/";
 }
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
