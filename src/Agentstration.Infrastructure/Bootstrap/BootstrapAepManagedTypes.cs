@@ -29,13 +29,7 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
         var target = publication.Target;
         try
         {
-            var selection = BootstrapAepCompositionReader.Select(pin, target.ScopeRef);
-            var source = await catalogues.OpenManifestCatalogue(selection).GetAsync(unit.Reference, unit.IndexDigest, cancellationToken);
-            if (source.Entry.ManagementIntent != ResourceManifestManagementIntent.ExtensionManaged
-                || source.Entry.ContentDigest != unit.ContentDigest || source.Entry.CanonicalDigest != unit.CanonicalDigest
-                || source.BindingUses.Count != 0)
-                return false;
-            var definition = source.Manifest.GetProperty("definition");
+            var definition = await ReadVerifiedDefinitionAsync(publication, pin, cancellationToken);
             var (prepared, authority, registrationUid) = await PrepareAsync(publication, definition, cancellationToken);
             if (currentETag is null) return true;
             return target.Kind == StorageResourceKinds.StorageType
@@ -47,6 +41,39 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
         {
             return false;
         }
+    }
+
+    internal async Task<(StoredResource<ConnectedServiceTypeResource> Native, ResourceGovernance Authority)> VerifyReplacementTypeAsync(
+        BootstrapCompositionRootEvidence publication, CancellationToken cancellationToken)
+    {
+        if (!IsManagedType(publication) || publication.Target.Kind != ConnectedServiceResourceKinds.ConnectedServiceType
+            || publication.Catalog?.Aep is not { } pin)
+            throw MissingAuthority();
+        try
+        {
+            var definition = await ReadVerifiedDefinitionAsync(publication, pin, cancellationToken);
+            var (prepared, authority, _) = await PrepareAsync(publication, definition, cancellationToken);
+            var expected = ResourceManifestSerializer.FromJsonStrict<ConnectedServiceTypeProperties>(prepared.GetRawText());
+            var actual = await store.GetExactAsync<ConnectedServiceTypeResource>(publication.Target, cancellationToken);
+            if (actual is not { Value.Definition.Enabled: true } || (actual.Value.Governance with { AppliedBy = null }) != authority
+                || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(actual.Value.Definition, Json), JsonSerializer.SerializeToElement(expected, Json)))
+                throw MissingAuthority();
+            return (actual, authority);
+        }
+        catch (Exception exception) when (exception is AepProtocolException or BootstrapDependencyException or ResourceValidationException or JsonException)
+        { throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required", exception); }
+    }
+
+    private async Task<JsonElement> ReadVerifiedDefinitionAsync(BootstrapCompositionRootEvidence publication, BootstrapAepCataloguePin pin,
+        CancellationToken cancellationToken)
+    {
+        var unit = publication.Catalog!;
+        var selection = BootstrapAepCompositionReader.Select(pin, publication.Target.ScopeRef);
+        var source = await catalogues.OpenManifestCatalogue(selection).GetAsync(unit.Reference, unit.IndexDigest, cancellationToken);
+        if (source.Entry.ManagementIntent != ResourceManifestManagementIntent.ExtensionManaged || source.Entry.ContentDigest != unit.ContentDigest
+            || source.Entry.CanonicalDigest != unit.CanonicalDigest || source.BindingUses.Count != 0)
+            throw MissingAuthority();
+        return source.Manifest.GetProperty("definition");
     }
 
     internal async Task<(JsonElement Definition, ResourceGovernance Authority, Guid RegistrationUid)> PrepareAsync(

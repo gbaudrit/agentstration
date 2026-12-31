@@ -40,16 +40,17 @@ public sealed partial class BootstrapProfileManagementService
         catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
     }
 
-    private async Task<BootstrapDeclarativePlanAction> ReadUnlistPlanActionAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken)
+    private async Task<BootstrapDeclarativePlanAction> ReadUnlistPlanActionAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken,
+        BootstrapCatalogUnitPin? aepPredecessor = null)
     {
-        var current = await ReadUnlistTargetAsync(target, cancellationToken);
+        var current = await ReadReplacementUnlistTargetAsync(target, aepPredecessor, cancellationToken);
         if (!current.State.IsListed) throw new BootstrapApprovedPreflightException("bootstrap_unlist_already_unlisted");
         var impact = await ReadUnlistImpactAsync(target, current, cancellationToken);
         var actionId = target.Version is null ? Agentstration.ResourceGraph.ResourceGraph.Id(target.Address) : impact.Root;
         return new(actionId, BootstrapDeclarativeActionKind.Unlist, target.Address.Address, target.Address.ScopeRef,
             null, current.Revision, current.Governance, [], ["selected"])
         {
-            Unlist = new(target, current.ETag, LifecycleDigest(current.State with { IsListed = false }), impact)
+            Unlist = new(target, current.ETag, LifecycleDigest(current.State with { IsListed = false }), impact) { AepPredecessor = aepPredecessor }
         };
     }
 
@@ -84,18 +85,34 @@ public sealed partial class BootstrapProfileManagementService
         await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
         await VerifyUnlistTargetAsync(action, cancellationToken);
         if (migration is not null) await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
-        var changed = await resourceLifecycle!.ChangeAsync(new(approval.Target, CatalogueOperation.Unlist), approval.ExpectedLifecycleETag, cancellationToken);
-        var result = await ObserveUnlistAsync(action, key, observed: false, cancellationToken);
-        if (result?.Unlist?.LifecycleETag != changed.ETag || result is null)
-            throw new ResourceConcurrencyException("The approved unlist effect changed before its receipt could be confirmed.");
-        return result;
+        return approval.AepPredecessor is { } predecessor
+            ? await WithAepPredecessorAuthorityAsync(approval.Target, predecessor, async (authority, token) =>
+            {
+                await RequireDeclarativeFenceAsync(application, claim, token);
+                await VerifyUnlistTargetAsync(action, token, authority);
+                return await ChangeAndConfirmAsync(token, authority);
+            }, cancellationToken)
+            : await ChangeAndConfirmAsync(cancellationToken);
+
+        async Task<BootstrapDeclarativeEffectReceipt> ChangeAndConfirmAsync(CancellationToken token, ResourceGovernance? activeAuthority = null)
+        {
+            var changed = await resourceLifecycle!.ChangeAsync(new(approval.Target, CatalogueOperation.Unlist), approval.ExpectedLifecycleETag, token);
+            BootstrapDeclarativeEffectReceipt? result;
+            try { result = await ObserveUnlistAsync(action, key, observed: false, token, activeAuthority); }
+            catch (BootstrapApprovedPreflightException) when (activeAuthority is not null)
+            { throw new ResourceConcurrencyException("The approved unlist effect changed before its receipt could be confirmed."); }
+            if (result?.Unlist?.LifecycleETag != changed.ETag || result is null)
+                throw new ResourceConcurrencyException("The approved unlist effect changed before its receipt could be confirmed.");
+            return result;
+        }
     }
 
     private async Task<BootstrapDeclarativeEffectReceipt?> ObserveUnlistAsync(BootstrapDeclarativePlanAction action,
-        string key, bool observed, CancellationToken cancellationToken)
+        string key, bool observed, CancellationToken cancellationToken, ResourceGovernance? activeAuthority = null)
     {
         if (action.Unlist is not { } approval) return null;
-        var current = await ReadUnlistTargetAsync(approval.Target, cancellationToken);
+        var current = activeAuthority is null ? await ReadReplacementUnlistTargetAsync(approval.Target, approval.AepPredecessor, cancellationToken)
+            : await ReadUnlistTargetAsync(approval.Target, cancellationToken, activeAuthority);
         if (current.Revision != action.ExpectedRevision || current.Governance != action.ExpectedGovernance
             || current.State.IsListed || LifecycleDigest(current.State) != approval.ExpectedUnlistedStateDigest
             || string.IsNullOrWhiteSpace(current.ETag) || current.ETag == approval.ExpectedLifecycleETag)
@@ -160,17 +177,20 @@ public sealed partial class BootstrapProfileManagementService
             throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_changed");
     }
 
-    private async Task<UnlistTarget> VerifyUnlistTargetAsync(BootstrapDeclarativePlanAction action, CancellationToken cancellationToken)
+    private async Task<UnlistTarget> VerifyUnlistTargetAsync(BootstrapDeclarativePlanAction action, CancellationToken cancellationToken,
+        ResourceGovernance? activeAuthority = null)
     {
         var approval = action.Unlist ?? throw new BootstrapApprovedPreflightException("bootstrap_unlist_selection_invalid");
-        var current = await ReadUnlistTargetAsync(approval.Target, cancellationToken);
+        var current = activeAuthority is null ? await ReadReplacementUnlistTargetAsync(approval.Target, approval.AepPredecessor, cancellationToken)
+            : await ReadUnlistTargetAsync(approval.Target, cancellationToken, activeAuthority);
         if (current.Revision != action.ExpectedRevision || current.Governance != action.ExpectedGovernance || !current.State.IsListed
             || current.ETag != approval.ExpectedLifecycleETag || LifecycleDigest(current.State with { IsListed = false }) != approval.ExpectedUnlistedStateDigest)
             throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
         return current;
     }
 
-    private async Task<UnlistTarget> ReadUnlistTargetAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken)
+    private async Task<UnlistTarget> ReadUnlistTargetAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken,
+        ResourceGovernance? expectedAuthority = null)
     {
         if (resourceLifecycle is null || lifecycleState is null || lifecycleIdentities is null)
             throw new BootstrapApprovedPreflightException("bootstrap_unlist_unavailable");
@@ -184,7 +204,9 @@ public sealed partial class BootstrapProfileManagementService
                 || string.IsNullOrWhiteSpace(native.Identity.ETag)
                 || native.Identity.Generation < (target.Version is null ? 1 : 0))
                 throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
-            if (!visible.CanManage || native.Governance.ManagedBy is not null)
+            if (!visible.CanManage || native.Governance.ManagedBy is not null
+                && ((native.Governance with { AppliedBy = null }) != expectedAuthority
+                    || planGovernance?.CurrentFor(target.Address) != expectedAuthority))
                 throw new BootstrapApprovedPreflightException("bootstrap_unlist_authority_required");
             var state = await lifecycleState.GetAsync(target, cancellationToken);
             if (state?.ETag != visible.ETag || state is not null && state.State.Target != target)

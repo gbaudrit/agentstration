@@ -5,6 +5,7 @@ using Agentstration.DependencyGraph;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.SystemGraph.Contracts;
@@ -43,12 +44,14 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
         if (options.Replace is { } replacement)
         {
-            if (profiles.Count != 1 || !MatchesReplacement(replacement, target, actions, issues.Any(issue => issue.BlocksApproval)))
+            if (profiles.Count != (replacement.AepPredecessor is null ? 1 : 0)
+                || !MatchesReplacement(replacement, target, actions, issues.Any(issue => issue.BlocksApproval)))
                 throw new DeclarativeBootstrapException("bootstrap_replacement_selection_invalid");
         }
         else if (options.Unlist is { } unlist
             ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } approval }] || approval.Target != unlist.Target
                 || approval.SuccessorActionId is not null || approval.SuccessorPublicationActionId is not null || approval.SchemaMigration is not null
+                || approval.AepPredecessor is not null
                 || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
             : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Unlist || action.Unlist is not null))
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
@@ -138,10 +141,18 @@ internal static class BootstrapDeclarativePlanBuilder
                 DependsOn: [var prerequisite], SchemaPublication: null, SchemaMigration: null
             }
             || withdrawal.Target != replacement.Predecessor || withdrawal.SuccessorActionId != creation.Id
+            || withdrawal.AepPredecessor != replacement.AepPredecessor
             || withdrawal.SchemaMigration?.Selection != replacement.SchemaMigration
             || target.ExistingScope != withdrawal.Target.Address.ScopeRef
             || successor.Target.ScopeRef != target.ExistingScope || successor.Target == withdrawal.Target.Address)
             return false;
+
+        if (replacement.AepPredecessor is { } aep)
+            return !requiresPublication && replacement.SchemaMigration is null && withdrawal.SuccessorPublicationActionId is null
+                && prerequisite == creation.Id && creation.ExpectedPack is null && creation.Resource == successor.Target.Address
+                && creation.Owner == target.ExistingScope
+                && successor is { Catalog: { } unit, ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged }
+                && BootstrapProfileManagementService.IsAepReplacementPair(withdrawal.Target, aep, successor.Target, unit);
 
         if (replacement.SuccessorPublicationVersion is not { } version)
             return !migrate && withdrawal.SuccessorPublicationActionId is null && prerequisite == creation.Id;

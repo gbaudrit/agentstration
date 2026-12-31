@@ -14,6 +14,8 @@ public sealed partial class BootstrapProfileManagementService
     {
         BootstrapDeclarativePlanBuilder.ValidateOptions(options);
         var request = options.Replace!;
+        if (request.AepPredecessor is not null)
+            return await PreviewAepReplacementAsync(selection, options, request, actor, cancellationToken);
         var target = request.Predecessor;
         if (request.SuccessorPublicationVersion is { } version)
         {
@@ -118,6 +120,11 @@ public sealed partial class BootstrapProfileManagementService
         CancellationToken cancellationToken)
     {
         if (approval.SuccessorActionId is not { }) return;
+        if (approval.AepPredecessor is not null)
+        {
+            await RequireAepReplacementSuccessorAsync(execution, approval, cancellationToken);
+            return;
+        }
         var draft = await RequireReplacementDraftAsync(execution, approval, cancellationToken);
         if (approval.SuccessorPublicationActionId is null) return;
         var publication = await RequireReplacementPublicationAsync(execution, approval, draft, cancellationToken);

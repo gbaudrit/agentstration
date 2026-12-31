@@ -107,6 +107,8 @@ public sealed record BootstrapAepToolMaterializationApproval(BootstrapAepToolMat
 public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapCatalogUnitPin? AepPredecessor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SuccessorPublicationVersion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapSchemaMigrationRequest? SchemaMigration { get; init; }
@@ -147,6 +149,8 @@ public sealed record BootstrapUnlistImpact(string Root, string Digest, IReadOnly
 public sealed record BootstrapUnlistApproval(ResourceLifecycleTarget Target, string? ExpectedLifecycleETag,
     string ExpectedUnlistedStateDigest, BootstrapUnlistImpact Impact)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapCatalogUnitPin? AepPredecessor { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SuccessorActionId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

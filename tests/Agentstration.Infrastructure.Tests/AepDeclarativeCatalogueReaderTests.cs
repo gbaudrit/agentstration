@@ -289,10 +289,10 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
     private static BootstrapProfileSelection Select(IReadOnlyList<BootstrapPinnedProfile> profiles, IReadOnlyList<BootstrapCatalogUnitPin> units) =>
         new([], Target) { Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, profiles, units) };
 
-    private static async Task<(BootstrapCatalogUnitPin Unit, BootstrapPinnedProfile Profile)> VerifiedPinsAsync(Fixture fixture)
+    private static async Task<(BootstrapCatalogUnitPin Unit, BootstrapPinnedProfile Profile)> VerifiedPinsAsync(Fixture fixture, string unitName = "unit", string catalogueVersion = "7.0.0")
     {
         var overview = (await fixture.Reader.BrowseAsync(new() { Id = ExtensionId, InstanceId = Instance }, Scope, default))!;
-        var release = overview.Catalogues.Catalogues.Single();
+        var release = overview.Catalogues.Catalogues.Single(candidate => candidate.Version == catalogueVersion);
         var digest = AepDeclarativeCatalogueProtocol.ReleaseDigest(release);
         var runtime = new AepCatalogueSelection(overview.Installation, release.Namespace, release.Version, digest);
         var installed = overview.Installation;
@@ -300,7 +300,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             new(installed.RegistrationUid, installed.RegistrationGeneration, installed.RegistrationETag),
             new(installed.EnrollmentUid, installed.EnrollmentGeneration, installed.EnrollmentETag)), release.Namespace, release.Version, digest);
         var catalogue = await fixture.Reader.OpenManifestCatalogue(runtime).BrowseAsync(default);
-        var entry = catalogue.Entries.Single();
+        var entry = catalogue.Entries.Single(candidate => candidate.Identity.Name == unitName);
         var profile = release.Profiles.Single();
         var native = await fixture.Reader.ReadProfileAsync(runtime, new(profile.Name, profile.Version, profile.Locale, profile.Digest), default);
         return (new(new(catalogue.Pin.Identity, entry.Identity), catalogue.Pin.IndexDigest, entry.ContentDigest, entry.CanonicalDigest) { Aep = selected },
@@ -401,10 +401,10 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public string? Unlisted { get; set; }
 
         public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null,
-            object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null)
+            object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null, bool splitTypeReleases = false)
         {
             Manifests = new([unitValidator ?? new NativeValidator()]);
-            Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" }, managed)
+            Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" }, managed, splitTypeReleases)
             { RuntimeStorage = runtimeStorage };
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
             var registration = new ExtensionRegistrationResource
@@ -491,36 +491,13 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
 
         public AepStorageTypeContribution? RuntimeStorage { get; set; }
 
-        public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition, bool managed)
+        public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition, bool managed, bool splitTypeReleases)
         {
             var unitNamespace = managed ? ResourceNamespace.Parse(ExtensionId) : ResourceNamespace.Default;
-            var unit = JsonSerializer.SerializeToElement(new
-            {
-                ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = unitKind,
-                Metadata = new { Name = "unit", Namespace = unitNamespace },
-                Definition = unitDefinition
-            }, Json);
-            var raw = Encoding.UTF8.GetBytes(unit.GetRawText());
-            var index = JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = ResourceManifestCatalogContract.Kind,
-                Metadata = new { Name = "units" },
-                Definition = new
-                {
-                    Entries = new[] { new ResourceManifestCatalogEntry
-                    {
-                        Identity = new(unitKind, unitNamespace, "unit", "1.0.0"), Path = "unit.json",
-                        ContentDigest = ResourceManifestCatalogReader.Digest(raw), CanonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(unit),
-                        ManagementIntent = managed ? ResourceManifestManagementIntent.ExtensionManaged : ResourceManifestManagementIntent.Editable
-                    } }
-                }
-            }, Json);
-            var indexPin = Add("catalog.json", index);
-            var unitPin = Add("unit.json", raw);
+            var (entry, unitPin) = AddUnit("unit");
+            var indexPin = AddIndex("catalog.json", entry);
             var profileRoot = "profiles/choice/2.0.0/neutral";
-            var canonical = ResourceManifestCatalogReader.CanonicalDigest(unit);
+            var canonical = entry.CanonicalDigest;
             var catalogueName = profileUnit == ProfileUnit.WrongCatalogue ? "outside" : "units";
             BootstrapProfileUnitRoot[] unitRoots = profileUnit switch
             {
@@ -545,8 +522,45 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Add("profile.yaml", descriptor, profileRoot),
                 Add("resources.yaml", profileResource, profileRoot)
             ];
-            inventory = new(ExtensionId, "4.0.0", [new("units", "7.0.0", indexPin, [indexPin, unitPin],
-                [new("choice", "2.0.0", "neutral", profileRoot, AepDeclarativeCatalogueProtocol.ProfileDigest(profileFiles), profileFiles)])]);
+            AepCatalogueProfilePin[] profiles =
+                [new("choice", "2.0.0", "neutral", profileRoot, AepDeclarativeCatalogueProtocol.ProfileDigest(profileFiles), profileFiles)];
+            AepDeclarativeCatalogueRelease[] releases = [new("units", "7.0.0", indexPin, [indexPin, unitPin], profiles)];
+            if (splitTypeReleases)
+            {
+                var (successor, successorPin) = AddUnit("successor");
+                var nextIndex = AddIndex("successor-catalog.json", successor);
+                releases = [.. releases, new("units", "8.0.0", nextIndex, [nextIndex, successorPin], profiles)];
+            }
+            inventory = new(ExtensionId, "4.0.0", releases);
+
+            AepCatalogueFilePin AddIndex(string path, ResourceManifestCatalogEntry entry) => Add(path, JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ResourceManifestCatalogContract.Kind,
+                Metadata = new { Name = "units" },
+                Definition = new { Entries = new[] { entry } }
+            }, Json));
+
+            (ResourceManifestCatalogEntry Entry, AepCatalogueFilePin File) AddUnit(string name)
+            {
+                var unit = JsonSerializer.SerializeToElement(new
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = unitKind,
+                    Metadata = new { Name = name, Namespace = unitNamespace },
+                    Definition = unitDefinition
+                }, Json);
+                var path = $"{name}.json";
+                var raw = Encoding.UTF8.GetBytes(unit.GetRawText());
+                return (new()
+                {
+                    Identity = new(unitKind, unitNamespace, name, "1.0.0"),
+                    Path = path,
+                    ContentDigest = ResourceManifestCatalogReader.Digest(raw),
+                    CanonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(unit),
+                    ManagementIntent = managed ? ResourceManifestManagementIntent.ExtensionManaged : ResourceManifestManagementIntent.Editable
+                }, Add(path, raw));
+            }
         }
 
         private AepCatalogueFilePin Add(string path, byte[] bytes, string? root = null)
