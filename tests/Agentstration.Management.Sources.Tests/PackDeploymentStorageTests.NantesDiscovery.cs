@@ -1,11 +1,17 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Extensions.OpenApi;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Agentstration.Management.Tests;
 
@@ -31,29 +37,19 @@ public sealed partial class PackDeploymentStorageTests
             var sample = feed.Resource.Definition.GetProperty("bindings").EnumerateArray().Single().GetProperty("literal").GetString()!;
             candidates.Add(httpDiscovery.Flow.Flow.Name, BuiltinHttpOperation.Discover(sample, httpDiscovery.ProducedTypes.Single()));
             var response = profile.Resources.Single(item => item.Resource.Kind == "Schema" && item.Resource.Metadata.Name == "nantes-metropole-alertes-response");
-            using var input = JsonDocument.Parse("""
-                {"type":"object","properties":{
-                    "path":{"type":"object","properties":{"dataset_id":{"type":"string"}},"required":["dataset_id"],"additionalProperties":false},
-                    "query":{"type":"object","properties":{"limit":{"type":"integer"}},"additionalProperties":false}},
-                    "required":["path"],"additionalProperties":false}
-                """);
+            using var transport = new HttpClient(new NantesOpenApiContractTransport(response.Resource.Definition.GetProperty("content")));
+            var settings = Options.Create(new OpenApiOptions { AllowedDomains = ["offline.invalid"] });
+            var extension = new OpenApiService(transport, new(settings, new NantesOpenApiAddressResolver()), new(settings), settings,
+                NullLogger<OpenApiService>.Instance);
+            var manifest = await extension.DiscoverConnectionAsync("https://offline.invalid/", ["/nantes-openapi.json"], null, "nantes-offline", token);
+            var discovered = manifest.Operations.Single();
+            Assert.IsTrue(discovered.Definition.TryGetProperty("outputSchema", out _));
             candidates.Add(apiDiscovery.Flow.Flow.Name, new()
             {
-                ExternalId = "nantes-fixture-get-records",
-                DisplayName = "Nantes fixture records",
+                ExternalId = discovered.ExternalId,
+                DisplayName = discovered.DisplayName,
                 Type = apiDiscovery.ProducedTypes.Single(),
-                Definition = JsonSerializer.SerializeToElement(new
-                {
-                    contractUri = "https://offline.invalid/nantes-openapi.json",
-                    contractDigest = new string('0', 64),
-                    server = "https://offline.invalid/",
-                    operationId = "getRecords",
-                    method = "GET",
-                    path = "/catalog/datasets/{dataset_id}/records",
-                    readOnly = true,
-                    inputSchema = input.RootElement,
-                    outputSchema = response.Resource.Definition.GetProperty("content")
-                }, Json)
+                Definition = discovered.Definition
             });
         }
 
@@ -82,5 +78,59 @@ public sealed partial class PackDeploymentStorageTests
         public async Task<ConnectedServiceDiscoveryFlowRunSnapshot> CancelAsync(Guid workspaceId, string runId, Guid tenantId, Guid principalId,
             CancellationToken cancellationToken) => await GetAsync(workspaceId, runId, tenantId, principalId, cancellationToken)
                 ?? throw new AssertFailedException("The Nantes fixture cannot cancel an unknown discovery.");
+    }
+
+    private sealed class NantesOpenApiContractTransport : HttpMessageHandler
+    {
+        private readonly string document;
+
+        internal NantesOpenApiContractTransport(JsonElement response)
+        {
+            var output = JsonNode.Parse(response.GetRawText().Replace("#/$defs/", "#/components/schemas/", StringComparison.Ordinal))!.AsObject();
+            var schemas = output["$defs"]!.DeepClone().AsObject();
+            output.Remove("$schema");
+            output.Remove("$defs");
+            schemas["AlertsResponse"] = output;
+            var contract = JsonNode.Parse("""
+                {
+                  "openapi":"3.1.0",
+                  "info":{"title":"Nantes offline contract","version":"1.0.0"},
+                  "paths":{"/catalog/datasets/{dataset_id}/records":{"get":{
+                    "operationId":"getRecords",
+                    "parameters":[
+                      {"name":"dataset_id","in":"path","required":true,"schema":{"type":"string"}},
+                      {"name":"limit","in":"query","schema":{"type":"integer"}}
+                    ],
+                    "responses":{"200":{"description":"Records","content":{"application/json":{
+                      "schema":{"$ref":"#/components/schemas/AlertsResponse"}
+                    }}}}
+                  }}},
+                  "components":{}
+                }
+                """)!;
+            contract["components"]!["schemas"] = schemas;
+            document = contract.ToJsonString();
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual(new Uri("https://offline.invalid/nantes-openapi.json"), request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(document, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    private sealed class NantesOpenApiAddressResolver : IOpenApiAddressResolver
+    {
+        public Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.AreEqual("offline.invalid", host);
+            return Task.FromResult<IReadOnlyList<IPAddress>>([IPAddress.Parse("8.8.8.8")]);
+        }
     }
 }

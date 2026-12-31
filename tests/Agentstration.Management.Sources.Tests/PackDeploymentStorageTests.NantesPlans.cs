@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows.Application;
@@ -144,15 +145,21 @@ public sealed partial class PackDeploymentStorageTests
             Assert.HasCount(33, existingPreview.Composition!.Roots);
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
             Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
-            await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
-            await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            if (useOfflineDiscovery && useOfflineStore)
+            {
+                using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                await AssertNantesDataSourceReceiptAsync(appliedA, store, token);
+                await AssertNantesDataSourceReceiptAsync(appliedB, store, token);
+            }
             if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
                 TestContext.WriteLine($"Offline PostgreSQL descriptor responses={storage.DescriptorResponses}, native PostgreSQL model checks={native.GetRequiredService<NantesOfflineModelValidation>().Checks}.");
         }
         finally { root.Delete(recursive: true); }
     }
 
-    private async Task CheckNantesApprovedExecutionAsync(string name, BootstrapProfileSelection selection, BootstrapCompositionPreview preview,
+    private async Task<BootstrapDeclarativeExecution?> CheckNantesApprovedExecutionAsync(string name, BootstrapProfileSelection selection, BootstrapCompositionPreview preview,
         IServiceProvider native, TestClock clock, Guid actor, bool useOfflineDiscovery, CancellationToken token)
     {
         var management = native.GetRequiredService<BootstrapProfileManagementService>();
@@ -167,7 +174,7 @@ public sealed partial class PackDeploymentStorageTests
             var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => management.StartAsync(approval, actor, token));
             Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
             TestContext.WriteLine($"{name} exact approval was refused before journal creation.");
-            return;
+            return null;
         }
         Assert.IsTrue(preview.CanApply);
         Assert.HasCount(33, preview.DeclarativePlan.Actions.Where(action => action.ExpectedPack is not null));
@@ -221,6 +228,7 @@ public sealed partial class PackDeploymentStorageTests
         TestContext.WriteLine($"{name} native application {result.Definition.Status}; receipts={receipts.Length}, derived receipts={receipts.Count(step => step.Receipt!.Derived is not null)}; producer steps requiring attention:");
         foreach (var step in execution.Steps.Where(step => step.Code is not null))
             TestContext.WriteLine($"Journal: {step.Id} {step.State} {step.Code}");
+        return execution;
 
         async Task<BootstrapApplicationResource> DrainAsync(BootstrapProfileManagementService worker)
         {
@@ -234,6 +242,33 @@ public sealed partial class PackDeploymentStorageTests
             Assert.IsNotNull(checkpointed);
             return checkpointed;
         }
+    }
+
+    private static async Task AssertNantesDataSourceReceiptAsync(BootstrapDeclarativeExecution? execution,
+        IResourceStore store, CancellationToken token)
+    {
+        Assert.IsNotNull(execution);
+        var target = execution.CreatedWorkspace?.WorkspaceId ?? execution.ApprovedPlan.Target.ExistingScope?.TargetId;
+        Assert.IsNotNull(target);
+        var action = execution.ApprovedPlan.Actions.Single(item => item.Resource is { Kind: "DataSource", Name: "nantes-metropole-alertes" });
+        var step = execution.Steps.Single(item => item.Id == action.Id);
+        var receipt = step.Receipt;
+        var source = action.Resource!.Value;
+        var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(target.Value), source.Namespace, source.Kind, source.Name);
+        var stored = await store.GetExactAsync<DataSourceResource>(address, token);
+        Assert.IsNotNull(stored, step.Code);
+        Assert.AreEqual(execution.ApplicationId, stored.Value.Governance?.AppliedBy?.ApplicationId);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
+        Assert.AreEqual(address, receipt?.Address);
+        Assert.AreEqual(stored.Value.Uid, receipt?.Revision?.Uid);
+        Assert.AreEqual(stored.Value.Generation, receipt?.Revision?.Generation);
+        Assert.AreEqual(stored.ETag, receipt?.Revision?.ETag);
+        var operation = stored.Value.Definition.Dataset?.Acquisition.Operation;
+        Assert.IsNotNull(operation);
+        var discovered = execution.Steps.Where(prerequisite => action.DependsOn.Contains(prerequisite.Id, StringComparer.Ordinal))
+            .SelectMany(prerequisite => prerequisite.Receipt?.Derived?.Outputs ?? []);
+        Assert.IsTrue(discovered.Any(output => output.Address == operation.Operation
+            && output.Revision.Uid == operation.OperationUid && output.Revision.Generation == operation.Generation));
     }
 
     private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, CancellationToken token)

@@ -7,6 +7,7 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Extensions.OpenApi;
 using Agentstration.Extensions.PostgreSql;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.Storage;
@@ -31,6 +32,7 @@ public sealed partial class PackDeploymentStorageTests
         var store = native.GetRequiredService<IResourceStore>();
         var governance = native.GetRequiredService<IResourceGovernanceContext>();
         var access = native.GetRequiredService<IResourceAccessPolicyStore>();
+        var accessPolicies = native.GetRequiredService<IResourceAccessPolicyService>();
         var use = new DescendantUsePolicy { Grants = [new(tenant, IncludeDescendants: true)] };
         var types = native.GetRequiredService<ConnectedServiceTypeManagementService>();
         var operationTypes = native.GetRequiredService<ConnectedServiceOperationTypeManagementService>();
@@ -146,6 +148,17 @@ public sealed partial class PackDeploymentStorageTests
                 var saved = await operationTypes.PutExactAsync(instance, ns, current.Value.Name,
                     current.Value.Definition with { UsePolicy = use }, current.ETag, token);
                 await GrantAsync(saved.Value);
+                var acquisition = saved.Value.Definition.Versions.Single(item => item.Version == output.Version).Acquisition;
+                Assert.IsNotNull(acquisition);
+                var flow = acquisition.Flow;
+                Assert.AreEqual(instance, flow.Flow.ScopeRef);
+                Assert.IsNotNull(flow.Flow.Namespace);
+                var identity = new ResourceAccessIdentity(flow.FlowUid, instance, flow.Flow.Namespace.Value,
+                    FlowResourceKinds.Flow, Version: flow.Version);
+                var existing = await accessPolicies.GetAsync(flow.FlowUid, token);
+                var grants = (existing?.Policy.Grants ?? []).Where(grant => grant.TargetScopeRef != tenant);
+                await accessPolicies.PutAsync(new(identity, [.. grants, new(tenant, [ResourceAccessAction.Use], IncludeDescendants: true)]),
+                    existing?.ETag, token);
             }
         }
 

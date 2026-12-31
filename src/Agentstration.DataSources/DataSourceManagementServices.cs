@@ -526,7 +526,8 @@ public sealed class DataSourceManagementService(
     public async Task ValidateForCreateAsync(DataSourceResource resource, CancellationToken cancellationToken)
     {
         var scope = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(DataSourceResourceKinds.DataSource);
-        var desired = resource with { ScopeRef = scope };
+        // Dataset partition validation requires a server identity even before creation.
+        var desired = resource with { ScopeRef = scope, Uid = resource.Uid == Guid.Empty ? Guid.NewGuid() : resource.Uid };
         if (datasets is not null) desired = await datasets.AdoptSchemasAsync(desired, cancellationToken);
         _ = await ValidateAndResolveAsync(desired, false, cancellationToken);
     }

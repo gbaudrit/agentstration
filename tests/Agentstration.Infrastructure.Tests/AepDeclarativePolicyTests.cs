@@ -1,11 +1,11 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
-using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
-using Agentstration.Resources;
-using Agentstration.ResourceManagement;
+using Agentstration.Identity;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Web.Hosting;
 using Moq;
