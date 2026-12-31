@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.DataSources;
@@ -91,8 +92,9 @@ public sealed partial class PackDeploymentStorageTests
             services.AddAgentstrationLocalIdentity($"Data Source={Path.Combine(root.FullName, "identity.db")}", Path.Combine(root.FullName, "identity-keys"));
             services.AddAgentstrationModelProviders(builder.Configuration);
             services.AddAgentstrationModelManagement();
-            services.Replace(ServiceDescriptor.Singleton<IModelProviderDiscovery, NantesModelInventory>());
-            services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver, NantesModelInventory>());
+            var modelInventory = new NantesModelInventory(TestContext);
+            services.Replace(ServiceDescriptor.Singleton<IModelProviderDiscovery>(modelInventory));
+            services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver>(modelInventory));
             services.AddSingleton<IHttpMessageHandlerBuilderFilter, NoNantesNetwork>();
             if (provisionHindsight)
                 services.AddSingleton(new NantesOfflineHindsightTransport(useEmbeddedCatalogue));
@@ -205,9 +207,13 @@ public sealed partial class PackDeploymentStorageTests
                 using var outsider = native.GetRequiredService<IRequestContextScopeFactory>().PushTenant(actor.PrincipalId, deniedTenant);
                 Assert.IsNull(await store.GetExactAsync<StoreProfileVersionResource>(physical, token));
             }
+            var previewACalls = modelInventory.CallCount;
             var existingPreview = await planner.PreviewAsync(existing, actor.PrincipalId, token);
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewACalls, "bootstrap-ollama", "A preview");
             ReportPlan("A/Ollama", existingPreview);
+            var previewBCalls = modelInventory.CallCount;
             var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewBCalls, "foundry", "B preview");
             ReportPlan("B/Foundry", futurePreview);
             Assert.HasCount(33, existingPreview.Composition!.Roots);
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
@@ -219,8 +225,12 @@ public sealed partial class PackDeploymentStorageTests
                 TestContext.WriteLine("A/Ollama and B/Foundry retain the same exact Instance Hindsight publication in their approved-plan candidates.");
             }
             vault.AllowFixtureStatus = useOfflineDocuments;
+            var applyACalls = modelInventory.CallCount;
             var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyACalls, "bootstrap-ollama", "A apply and replay");
+            var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
             if (hindsight is not null)
             {
                 Assert.IsNotNull(appliedA);
@@ -230,8 +240,11 @@ public sealed partial class PackDeploymentStorageTests
                 Assert.AreNotEqual(appliedA.ApplicationId, appliedB.ApplicationId);
                 if (useEmbeddedCatalogue)
                 {
-                    await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, actor, token);
-                    await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, actor, token);
+                    var workspaceB = appliedB.CreatedWorkspace.WorkspaceId!.Value;
+                    var readers = await CreateNantesReadersAsync(native, actor.TenantId, actor.WorkspaceId, workspaceB, token);
+                    await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, readers.A, workspaceB, token);
+                    await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, readers.B, actor.WorkspaceId, token);
+                    TestContext.WriteLine("Each Nantes reader opened only its own Agent, Store and Pack deployment; neither could read the sibling Workspace.");
                 }
             }
             if (native.GetService<NantesOfflineStorageProtocol>() is { } storage)
@@ -513,15 +526,30 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private sealed class NantesModelInventory : IModelProviderDiscovery, IModelProviderCapabilitiesResolver
+    private sealed class NantesModelInventory(TestContext testContext) : IModelProviderDiscovery, IModelProviderCapabilitiesResolver
     {
+        private readonly ConcurrentQueue<string> calls = new();
+
+        public int CallCount => calls.Count;
         public string ProviderType => AepModelProvider.AdapterType;
 
-        public ValueTask<ModelProviderHealth> GetHealthAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(new ModelProviderHealth("available"));
+        public void AssertOnlyCalledSince(int before, string expectedProvider, string phase)
+        {
+            var observed = calls.ToArray()[before..];
+            Assert.IsTrue(observed.All(provider => provider == expectedProvider),
+                $"{phase} contacted an inactive provider. Expected only {expectedProvider}, observed {string.Join(", ", observed)}.");
+            testContext.WriteLine($"{phase} model-provider calls={observed.Length}, inactive provider calls=0.");
+        }
+
+        public ValueTask<ModelProviderHealth> GetHealthAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken)
+        {
+            calls.Enqueue(provider.Name);
+            return ValueTask.FromResult(new ModelProviderHealth("available"));
+        }
 
         public ValueTask<IReadOnlyList<DiscoveredModel>> ListModelsAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken)
         {
+            calls.Enqueue(provider.Name);
             var models = provider.Name switch
             {
                 "bootstrap-ollama" => new[] { "qwen3:1.7b" },
@@ -556,6 +584,7 @@ public sealed partial class PackDeploymentStorageTests
         public ValueTask<ResolvedModelProviderCapabilities> ResolveCapabilitiesAsync(ModelProviderConfiguration provider,
             ModelDeploymentConfiguration deployment, CancellationToken cancellationToken)
         {
+            calls.Enqueue(provider.Name);
             var capabilities = new AgentRuntimeCapabilities
             {
                 Streaming = new(CapabilitySupport.Native),

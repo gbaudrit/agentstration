@@ -236,13 +236,40 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
+    private static async Task<(RequestContext A, RequestContext B)> CreateNantesReadersAsync(IServiceProvider native,
+        Guid tenantId, Guid workspaceA, Guid workspaceB, CancellationToken token)
+    {
+        var identities = native.GetRequiredService<IIdentityStore>();
+        using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var role = new RoleDefinition(Guid.NewGuid(), "nantes-reader", "Nantes reader", [AuthorizationPermissions.ResourcesRead], false);
+        await identities.AddRoleDefinitionAsync(role, token);
+        return (await CreateReaderAsync("Nantes A reader", workspaceA), await CreateReaderAsync("Nantes B reader", workspaceB));
+
+        async Task<RequestContext> CreateReaderAsync(string name, Guid workspaceId)
+        {
+            var createdAt = DateTimeOffset.UnixEpoch;
+            var reader = new Principal(Guid.NewGuid(), PrincipalKind.Human, name, null, PrincipalStatus.Active, createdAt);
+            await identities.AddPrincipalAsync(reader, token);
+            await identities.AddMembershipAsync(new(Guid.NewGuid(), tenantId, reader.Id, MembershipStatus.Active, createdAt), token);
+            await identities.AddWorkspaceMembershipAsync(new(Guid.NewGuid(), workspaceId, reader.Id, MembershipStatus.Active, createdAt), token);
+            await identities.AddRoleAssignmentAsync(new(Guid.NewGuid(), tenantId, reader.Id, PrincipalType.User, role.Id,
+                AuthorizationScopes.Workspace(workspaceId)), token);
+            return new(reader.Id, tenantId, workspaceId);
+        }
+    }
+
     private async Task AssertEmbeddedNantesCompletionAsync(BootstrapDeclarativeExecution execution, StoreProfileVersionResource hindsight,
-        IResourceStore store, IServiceProvider native, RequestContext actor, CancellationToken token)
+        IResourceStore store, IServiceProvider native, RequestContext reader, Guid siblingWorkspaceId, CancellationToken token)
     {
         var workspaceId = execution.CreatedWorkspace?.WorkspaceId ?? execution.ApprovedPlan.Target.ExistingScope?.TargetId;
         Assert.IsNotNull(workspaceId);
-        var workspace = ResourceScopeRef.Workspace(workspaceId.Value);
-        using var owner = native.GetRequiredService<IRequestContextScopeFactory>().Push(new RequestContext(actor.PrincipalId, actor.TenantId, workspaceId.Value));
+        Assert.AreEqual(reader.WorkspaceId, workspaceId.Value);
+        var workspace = ResourceScopeRef.Workspace(reader.WorkspaceId);
+        var sibling = ResourceScopeRef.Workspace(siblingWorkspaceId);
+        var authorization = native.GetRequiredService<IAuthorizationService>();
+        await authorization.EnsurePermissionAsync(reader, AuthorizationPermissions.ResourcesRead, token);
+        Assert.IsFalse(await authorization.HasPermissionAsync(reader with { WorkspaceId = siblingWorkspaceId }, AuthorizationPermissions.ResourcesRead, token));
+        using var owner = native.GetRequiredService<IRequestContextScopeFactory>().Push(reader);
         var agentAction = execution.ApprovedPlan.Actions.Single(action => action.Resource is { Kind: AgentResourceKinds.Agent, Name: "nantes-veille-memoire" });
         var agentStep = execution.Steps.Single(step => step.Id == agentAction.Id);
         Assert.AreEqual(BootstrapDeclarativeStepState.Committed, agentStep.State, agentStep.Code);
@@ -274,9 +301,13 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(savedStore.Value.Generation, output?.Revision.Generation);
         Assert.AreEqual(savedStore.ETag, output?.Revision.ETag);
 
-        var deployment = await native.GetRequiredService<PackDeploymentService>().GetAsync(workspace,
-            execution.ApprovedPlan.PackDeployments!.Single().Archive.Identity, token);
+        var deployments = native.GetRequiredService<PackDeploymentService>();
+        var pack = execution.ApprovedPlan.PackDeployments!.Single().Archive.Identity;
+        var deployment = await deployments.GetAsync(workspace, pack, token);
         Assert.IsNotNull(deployment?.Value.Definition.Active);
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => store.GetExactAsync<AgentResource>(agentAddress with { ScopeRef = sibling }, token));
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => store.GetExactAsync<StoreResource>(storeAddress with { ScopeRef = sibling }, token));
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => deployments.GetAsync(sibling, pack, token));
         Assert.IsTrue(execution.Steps.All(step => step.State is BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained));
         TestContext.WriteLine($"Nantes {execution.ApprovedPlan.Variant} committed the memory Agent and the classified-record Store binding in its own Workspace.");
     }
