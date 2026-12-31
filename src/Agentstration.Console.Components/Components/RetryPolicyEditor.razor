@@ -2,6 +2,7 @@
 @using System.Linq.Expressions
 @using Agentstration.Runtime.Abstractions
 @using Microsoft.AspNetCore.Components.Forms
+@implements IDisposable
 @inject Microsoft.Extensions.Localization.IStringLocalizer<RetryPolicyEditor> Labels
 
 <FormSection Title="@Title" Description="@Description" TestId="@TestId">
@@ -22,9 +23,15 @@
                         ValueChanged="number => SetAsync(policy with { MaximumRetries = number })" />
                 </FormField>
                 <FormField Label="@Labels["InitialDelay"]" Id="@FieldId("initial")">
-                    <ClearableNumber TValue="double" min="0" step="any" disabled="@ReadOnly"
-                        Value="@InitialSeconds" ValueExpression="() => InitialSeconds"
-                        ValueChanged="seconds => SetDelayAsync(seconds, delay => policy with { InitialDelay = delay ?? TimeSpan.Zero })" />
+                    <ChildContent>
+                        <ClearableNumber TValue="double" min="0" step="any" disabled="@ReadOnly"
+                            Value="@InitialSeconds" ValueExpression="() => InitialSeconds"
+                            ValidateParsedValue="seconds => ValidateDelay(seconds)"
+                            ValueChanged="seconds => SetAsync(policy with { InitialDelay = TimeSpan.FromSeconds(seconds) })" />
+                    </ChildContent>
+                    <Validation>
+                        @if (EditContext is not null) { <ValidationMessage For="() => InitialSeconds" /> }
+                    </Validation>
                 </FormField>
                 <FormField Label="@Labels["Progression"]" Id="@FieldId("progression")">
                     <ClearableSelect TValue="RetryDelayProgression" AllowClear="false" disabled="@ReadOnly"
@@ -36,9 +43,15 @@
                     </ClearableSelect>
                 </FormField>
                 <FormField Label="@Labels["MaximumDelay"]" Id="@FieldId("maximum")">
-                    <ClearableNumber TValue="double?" min="0" step="any" disabled="@(ReadOnly || policy.Progression == RetryDelayProgression.Fixed)"
-                        Value="@MaximumSeconds" ValueExpression="() => MaximumSeconds"
-                        ValueChanged="seconds => SetDelayAsync(seconds, delay => policy with { MaximumDelay = delay })" />
+                    <ChildContent>
+                        <ClearableNumber @key="@(policy.Progression == RetryDelayProgression.Fixed)" TValue="double?" min="0" step="any" disabled="@(ReadOnly || policy.Progression == RetryDelayProgression.Fixed)"
+                            Value="@MaximumSeconds" ValueExpression="() => MaximumSeconds"
+                            ValidateParsedValue="ValidateDelay"
+                            ValueChanged="seconds => SetAsync(policy with { MaximumDelay = seconds is { } value ? TimeSpan.FromSeconds(value) : null })" />
+                    </ChildContent>
+                    <Validation>
+                        @if (EditContext is not null) { <ValidationMessage For="() => MaximumSeconds" /> }
+                    </Validation>
                 </FormField>
                 @if (!policy.IsValid)
                 {
@@ -63,6 +76,18 @@
     [Parameter] public Expression<Func<RetryPolicy?>>? ValueExpression { get; set; }
     [CascadingParameter] private EditContext? EditContext { get; set; }
 
+    private ValidationMessageStore? policyMessages;
+    private FieldIdentifier? policyField;
+    private string? associatedDelayError;
+    private readonly FieldIdentifier initialDelayField;
+    private readonly FieldIdentifier maximumDelayField;
+
+    public RetryPolicyEditor()
+    {
+        initialDelayField = new(this, nameof(InitialSeconds));
+        maximumDelayField = new(this, nameof(MaximumSeconds));
+    }
+
     private readonly string fieldPrefix = $"retry-{Guid.NewGuid():N}";
     private string FieldId(string name) => $"{fieldPrefix}-{name}";
 
@@ -72,6 +97,35 @@
     private double? MaximumSeconds => Value?.MaximumDelay?.TotalSeconds;
     private RetryDelayProgression Progression => Value?.Progression ?? default;
 
+    protected override void OnInitialized()
+    {
+        if (EditContext is null || ValueExpression is null) return;
+        policyField = FieldIdentifier.Create(ValueExpression);
+        policyMessages = new(EditContext);
+        EditContext.OnValidationStateChanged += AssociateDelayErrorWithPolicy;
+    }
+
+    private void AssociateDelayErrorWithPolicy(object? sender, ValidationStateChangedEventArgs args)
+    {
+        if (sender is not EditContext context || policyMessages is null || policyField is not { } field) return;
+        // The form uses the parent model property to reopen the section containing the invalid input.
+        var error = context.GetValidationMessages(initialDelayField).FirstOrDefault()
+            ?? context.GetValidationMessages(maximumDelayField).FirstOrDefault();
+        if (error == associatedDelayError) return;
+        associatedDelayError = error;
+        policyMessages.Clear(field);
+        if (error is not null) policyMessages.Add(field, error);
+        context.NotifyValidationStateChanged();
+    }
+
+    public void Dispose()
+    {
+        if (EditContext is null || policyMessages is null) return;
+        EditContext.OnValidationStateChanged -= AssociateDelayErrorWithPolicy;
+        policyMessages.Clear();
+        if (associatedDelayError is not null) EditContext.NotifyValidationStateChanged();
+    }
+
     private Task SetSourceAsync(string source) => SetAsync(source == "custom" ? Value ?? new() : null);
 
     private Task SetProgressionAsync(RetryDelayProgression progression) =>
@@ -79,12 +133,8 @@
             ? SetAsync(policy with { Progression = progression, MaximumDelay = progression == RetryDelayProgression.Fixed ? null : policy.MaximumDelay })
             : Task.CompletedTask;
 
-    private Task SetDelayAsync(double? seconds, Func<TimeSpan?, RetryPolicy> update)
-    {
-        if (seconds is null) return SetAsync(update(null));
-        return seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds
-            ? SetAsync(update(TimeSpan.FromSeconds(seconds.Value))) : Task.CompletedTask;
-    }
+    private string? ValidateDelay(double? seconds) =>
+        seconds is null || seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds ? null : Labels["DelayOutOfRange"].Value;
 
     private async Task SetAsync(RetryPolicy? value)
     {

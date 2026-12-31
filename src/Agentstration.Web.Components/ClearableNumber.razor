@@ -1,5 +1,6 @@
 @typeparam TValue
 @using Microsoft.AspNetCore.Components.Forms
+@using System.Diagnostics.CodeAnalysis
 @inherits InputNumber<TValue>
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Localizer
 
@@ -12,6 +13,7 @@
 </span>
 
 @code {
+    [Parameter] public Func<TValue, string?>? ValidateParsedValue { get; set; }
     [CascadingParameter] private FormFieldPresentation? Field { get; set; }
     private RenderFragment RenderInput => builder => base.BuildRenderTree(builder);
     private bool CanClear => (EditContext is not null || Nullable.GetUnderlyingType(typeof(TValue)) is not null) && !string.IsNullOrEmpty(CurrentValueAsString)
@@ -29,6 +31,14 @@
         if (Field.DescriptionId is { } descriptionId) attributes.TryAdd("aria-describedby", descriptionId);
         AdditionalAttributes = attributes;
     }
+    protected override bool TryParseValueFromString(string? value, [MaybeNullWhen(false)] out TValue result,
+        [NotNullWhen(false)] out string? validationErrorMessage)
+    {
+        if (!base.TryParseValueFromString(value, out result, out validationErrorMessage)) return false;
+        validationErrorMessage = ValidateParsedValue?.Invoke(result);
+        return validationErrorMessage is null;
+    }
+
     private async Task ClearAsync()
     {
         if (!CanClear) return;
