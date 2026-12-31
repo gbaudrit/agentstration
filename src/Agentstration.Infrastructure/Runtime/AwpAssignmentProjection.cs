@@ -96,8 +96,8 @@ public sealed class AwpAssignmentProjection(
             OutputName = StringProperty(terminalPayload, "outputName"),
             OutputOutcome = ParseOutcome(terminalPayload),
             Error = succeeded ? null : new FlowRunError(errorCode,
-                cancelled ? "The Flow Run was cancelled."
-                : diagnostic is not null ? diagnostic
+                diagnostic is not null ? diagnostic
+                : cancelled ? "The Flow Run was cancelled."
                 : functionalFailure ? StringProperty(terminalPayload, "error") ?? "Flow execution failed."
                 : SafeAssignmentFailureMessage(errorCode, result.ErrorMessage),
                 diagnostic is not null ? null : functionalFailure ? StringProperty(terminalPayload, "errorDetails")

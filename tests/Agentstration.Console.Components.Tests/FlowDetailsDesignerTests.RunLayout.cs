@@ -24,8 +24,10 @@ public sealed partial class FlowDetailsDesignerTests
     [DataRow("fr-FR", "flow_checkpoint_invalid", "état enregistré", "étapes terminées")]
     [DataRow("en-US", "deferred_tool_outcome_uncertain", "without confirmation", "Before resending manually")]
     [DataRow("fr-FR", "deferred_tool_outcome_uncertain", "sans confirmation", "Avant tout renvoi manuel")]
+    [DataRow("en-US", "deferred_tool_outcome_uncertain", "without confirmation", "Before resending manually", FlowRunStatus.Cancelled)]
+    [DataRow("fr-FR", "deferred_tool_outcome_uncertain", "sans confirmation", "Avant tout renvoi manuel", FlowRunStatus.Cancelled)]
     public void DeferredFlowRunExplainsTheFailureAndOnlyShowsRecordedReferences(
-        string language, string code, string cause, string action)
+        string language, string code, string cause, string action, FlowRunStatus status = FlowRunStatus.Failed)
     {
         using var locale = new TestCultureScope(language);
         using var context = RunLayoutContext();
@@ -40,9 +42,13 @@ public sealed partial class FlowDetailsDesignerTests
         };
         run = run with
         {
-            Status = FlowRunStatus.Failed,
+            Status = status,
             Error = error,
-            Steps = unknown ? [new() { StepName = node, StepType = "tool", Error = error, Status = FlowStepRunStatus.Failed }] : []
+            Steps = unknown ? [new()
+            {
+                StepName = node, StepType = "tool", Error = error,
+                Status = status == FlowRunStatus.Cancelled ? FlowStepRunStatus.Cancelled : FlowStepRunStatus.Failed
+            }] : []
         };
         context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run));
         var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
@@ -65,24 +71,33 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
-    [DataRow("en-US", false, "Dynamic tool routing", "selects a tool at run time", "explicit tool steps")]
-    [DataRow("fr-FR", false, "routage dynamique", "choisit l’outil en cours d’exécution", "désignent chacune un outil")]
-    [DataRow("en-US", true, "Agent constraints", "constraints on tool calls or output", "only immediate tools")]
-    [DataRow("fr-FR", true, "contraintes de l’agent", "contraintes sur les appels d’outils ou la sortie", "outils à exécution immédiate")]
+    [DataRow("en-US", "route", "Dynamic tool routing", "selects a tool at run time", "explicit tool steps")]
+    [DataRow("fr-FR", "route", "routage dynamique", "choisit l’outil en cours d’exécution", "désignent chacune un outil")]
+    [DataRow("en-US", "agent", "Agent constraints", "constraints on tool calls or output", "only immediate tools")]
+    [DataRow("fr-FR", "agent", "contraintes de l’agent", "contraintes sur les appels d’outils ou la sortie", "outils à exécution immédiate")]
+    [DataRow("en-US", "flow", "nested Flow call", "cannot resume through a nested Flow call", "run the child Flow separately")]
+    [DataRow("fr-FR", "flow", "appel de Flow imbriqué", "via un appel de Flow imbriqué", "exécutez le Flow enfant séparément")]
     public void DeferredFlowRunExplainsTheUnsupportedNodeBeforeAnyStepExecutes(
-        string language, bool constrainedAgent, string title, string cause, string action)
+        string language, string kind, string title, string cause, string action)
     {
         using var locale = new TestCultureScope(language);
         using var context = RunLayoutContext();
         var run = LayoutRun("admission");
-        FlowStepDefinition step = constrainedAgent
-            ? new AgentFlowStepDefinition
+        FlowStepDefinition step = kind switch
+        {
+            "agent" => new AgentFlowStepDefinition
             {
                 Name = "verify-output",
                 Agent = new("reviewer"),
                 Constraints = [new FlowOutputContractConstraint { Id = "format", Correction = "private-correction" }]
-            }
-            : new ToolRouteFlowStepDefinition { Name = "choose-target", Capability = "dispatch", ToolSet = new("targets", "1.0.0") };
+            },
+            "flow" => new FlowCallStepDefinition
+            {
+                Name = "invoke-child",
+                Flow = new("child", FlowCallVersionStrategy.Exact, "1.0.0")
+            },
+            _ => new ToolRouteFlowStepDefinition { Name = "choose-target", Capability = "dispatch", ToolSet = new("targets", "1.0.0") }
+        };
         run = run with
         {
             Status = FlowRunStatus.Failed,

@@ -117,7 +117,9 @@ public sealed class UnsupportedFlowToolExecutor : IFlowToolExecutor
 public interface IFlowRunQueue
 {
     ValueTask EnqueueAsync(FlowRunQueueItem item, CancellationToken cancellationToken);
-    ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    // A queue can return safe diagnostics captured atomically with the cancellation fence.
+    ValueTask<FlowRunError?> RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<FlowRunError?>(null);
 }
 
 public sealed record FlowRunQueueItem(string RunId, FlowRunScope Scope);

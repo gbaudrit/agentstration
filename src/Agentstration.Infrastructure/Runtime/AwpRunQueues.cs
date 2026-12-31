@@ -159,15 +159,27 @@ public sealed class AwpFlowRunQueue(
         }
     }
 
-    public async ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
+    public async ValueTask<FlowRunError?> RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
     {
         var run = await runs.GetRunExactAsync(item.Scope.ScopeRef, item.RunId, cancellationToken);
-        if (run is null) return;
+        if (run is null) return null;
         var rootRunId = run.Value.RootFlowRunId ?? run.Value.Id;
         var assignment = await assignments.GetByTargetExactAsync(item.Scope.ScopeRef,
             RuntimeAssignmentTargetKind.FlowRun, rootRunId, cancellationToken);
-        if (assignment is not null)
-            await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
+        if (assignment is null) return null;
+
+        var fenced = await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
+        if (item.RunId != fenced.Value.TargetRunId
+            || fenced.Value.DeferredBatch?.Calls is not [{ GraphToolStep: { } step, ExecutionId: { } attempt,
+                OutcomeCode: "deferred_tool_outcome_uncertain" } effect])
+            return null;
+
+        return new FlowRunError("deferred_tool_outcome_uncertain", "The Tool outcome could not be confirmed.")
+        {
+            Origin = new(item.RunId, step),
+            InvocationId = effect.Id,
+            AttemptId = attempt
+        };
     }
 
 }

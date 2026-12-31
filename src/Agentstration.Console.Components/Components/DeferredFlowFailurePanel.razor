@@ -34,6 +34,7 @@
         _ => Run.DefinitionSnapshot.Graph?.Steps.FirstOrDefault(step => step.Name == Node) switch
         {
             ToolRouteFlowStepDefinition => "Route",
+            FlowCallStepDefinition => "NestedFlow",
             AgentFlowStepDefinition { Constraints.Count: > 0 } => "AgentConstraints",
             _ => "Graph"
         }

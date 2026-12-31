@@ -122,14 +122,14 @@ public sealed record RuntimeWorkerAssignment
                 && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
             return this;
 
-        // The Run deadline can win the race with a lost dispatch lease. Keep the
-        // effect references even when no response could be recorded.
-        if (State == RuntimeAssignmentState.Failed
+        // Cancellation or expiry can win before the result is committed.
+        // Preserve the effect identity before dropping the protected payloads.
+        if (State is RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled
             && batch.Next is { GraphToolStep: not null, ExecutionId: not null, LeaseExpiresAt: not null } dispatched)
             batch = batch.Replace(dispatched with { OutcomeCode = "deferred_tool_outcome_uncertain" });
         return this with
         {
-            TerminationErrorCode = State == RuntimeAssignmentState.Failed
+            TerminationErrorCode = (State is RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
                 && batch.Calls is [{ GraphToolStep: not null, OutcomeCode: "deferred_tool_outcome_uncertain" }]
                     ? "deferred_tool_outcome_uncertain" : TerminationErrorCode,
             Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),

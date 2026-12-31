@@ -302,15 +302,16 @@ public sealed partial class FlowRunService
         if (stored.Value.Status.IsTerminal()) return stored;
         if (stored.Value.AuthorityCoordinated)
             throw new FlowValidationException("flow_authority_coordinator_required", "This Flow is controlled by its owning operation.");
-        await queue.RequestCancellationAsync(new(stored.Value.Id, stored.Value.Scope), cancellationToken);
+        var diagnostic = await queue.RequestCancellationAsync(new(stored.Value.Id, stored.Value.Scope), cancellationToken);
         cancellations.Cancel(new FlowRunKey(stored.Value.WorkspaceId, stored.Value.Id));
         foreach (var descendant in (await ListActiveDescendantsAsync(stored.Value, cancellationToken))
             .OrderByDescending(value => value.Value.NestingDepth))
-            await CancelSingleAsync(descendant, cancellationToken);
-        return await CancelSingleAsync(await RequiredAsync(runId, scope, cancellationToken), cancellationToken);
+            await CancelSingleAsync(descendant, null, cancellationToken);
+        return await CancelSingleAsync(await RequiredAsync(runId, scope, cancellationToken), diagnostic, cancellationToken);
     }
 
-    private async Task<StoredFlowRun> CancelSingleAsync(StoredFlowRun stored, CancellationToken cancellationToken)
+    private async Task<StoredFlowRun> CancelSingleAsync(
+        StoredFlowRun stored, FlowRunError? diagnostic, CancellationToken cancellationToken)
     {
         if (stored.Value.Status.IsTerminal()) return stored;
         cancellations.Cancel(new FlowRunKey(stored.Value.Scope.ScopeRef, stored.Value.Id));
@@ -322,7 +323,7 @@ public sealed partial class FlowRunService
         {
             Status = FlowRunStatus.Cancelled,
             CompletedAt = now,
-            Error = new FlowRunError("flow_run_cancelled", "The Flow Run was cancelled."),
+            Error = diagnostic ?? new FlowRunError("flow_run_cancelled", "The Flow Run was cancelled."),
             Steps = steps,
             ExecutionLeaseId = null,
             ExecutionLeaseExpiresAt = null

@@ -421,6 +421,9 @@
   <data name="Deferred.Route.Title" xml:space="preserve"><value>Dynamic tool routing prevents resumption</value></data>
   <data name="Deferred.Route.Cause" xml:space="preserve"><value>The graph requires deferred execution, but this step selects a tool at run time.</value></data>
   <data name="Deferred.Route.Action" xml:space="preserve"><value>Replace the dynamic route with explicit tool steps. Use conditions to select a branch.</value></data>
+  <data name="Deferred.NestedFlow.Title" xml:space="preserve"><value>A nested Flow call prevents resumption</value></data>
+  <data name="Deferred.NestedFlow.Cause" xml:space="preserve"><value>This graph requires deferred execution, but the worker cannot resume through a nested Flow call.</value></data>
+  <data name="Deferred.NestedFlow.Action" xml:space="preserve"><value>Replace the nested call with supported steps in this graph or run the child Flow separately.</value></data>
   <data name="Deferred.AgentConstraints.Title" xml:space="preserve"><value>Agent constraints prevent resumption</value></data>
   <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>This graph requires deferred execution. The worker cannot resume an agent step with constraints on tool calls or output.</value></data>
   <data name="Deferred.AgentConstraints.Action" xml:space="preserve"><value>Keep the required constraints in a separate Flow that uses only immediate tools.</value></data>

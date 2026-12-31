@@ -31,6 +31,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("agent-error")]
     [DataRow("rejected")]
     [DataRow("uncertain")]
+    [DataRow("cancel-dispatch")]
     [DataRow("explicit")]
     [DataRow("skipped")]
     public async Task DeferredGraphDispatchesOnlyTheSelectedPathAndNeverRepeatsAnEffect(string scenario)
@@ -38,10 +39,13 @@ public sealed partial class DataSourceDatasetTests
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
         using var probe = new DeferredKnowledgeProbe();
-        using var model = new DeferredWorkflowModel(scenario);
+        using var model = new DeferredWorkflowModel(scenario == "cancel-dispatch" ? "uncertain" : scenario);
         var explicitOnly = scenario is "explicit" or "skipped";
         var knowledge = scenario is "knowledge" or "partial" or "pages";
         var transportFault = scenario is "rejected" or "uncertain";
+        var cancelDuringDispatch = scenario == "cancel-dispatch";
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var notification = new Mock<IFlowToolExecutor>(MockBehavior.Strict);
         if (transportFault)
         {
@@ -52,11 +56,22 @@ public sealed partial class DataSourceDatasetTests
                 .ThrowsAsync(failure);
         }
 
+        if (cancelDuringDispatch)
+        {
+            notification.Setup(value => value.ExecuteAsync(It.IsAny<FlowToolExecutionRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(async (FlowToolExecutionRequest _, CancellationToken token) =>
+                {
+                    dispatched.SetResult();
+                    await release.Task.WaitAsync(token);
+                    throw new IOException("Acknowledgement lost.");
+                });
+        }
+
         await using var factory = DeferredFlowFactory(probe, model: model).WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
                 services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions()));
-                if (transportFault) services.Replace(ServiceDescriptor.Singleton(notification.Object));
+                if (transportFault || cancelDuringDispatch) services.Replace(ServiceDescriptor.Singleton(notification.Object));
             }));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
@@ -95,6 +110,22 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
         var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
         var runs = factory.Services.GetRequiredService<FlowRunService>();
+        if (cancelDuringDispatch)
+        {
+            try
+            {
+                await dispatched.Task.WaitAsync(ct);
+                using var cancelled = await client.PostAsync($"/api/flows/{flow.Value.Id.Value}/runs/{run.Id}/cancel", null, ct);
+                Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode, await cancelled.Content.ReadAsStringAsync(ct));
+                var returned = (await cancelled.Content.ReadFromJsonAsync<FlowRun>(ct))!;
+                Assert.AreEqual(FlowRunStatus.Cancelled, returned.Status);
+                Assert.AreEqual("deferred_tool_outcome_uncertain", returned.Error?.Code);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+        }
         while (!run.Status.IsTerminal())
         {
             await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
@@ -103,8 +134,9 @@ public sealed partial class DataSourceDatasetTests
 
         var execution = await WaitForFlowAssignmentAsync(factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>(), run, ct);
         Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraph, execution.ExecutionMaterialVersion);
-        Assert.AreEqual(transportFault || scenario == "agent-error" ? FlowRunStatus.Failed : FlowRunStatus.Succeeded,
-            run.Status, JsonSerializer.Serialize(run.Error));
+        var expectedStatus = cancelDuringDispatch ? FlowRunStatus.Cancelled
+            : transportFault || scenario == "agent-error" ? FlowRunStatus.Failed : FlowRunStatus.Succeeded;
+        Assert.AreEqual(expectedStatus, run.Status, JsonSerializer.Serialize(run.Error));
         var calls = scenario == "pages" ? 2 : knowledge ? 1 : 0;
         Assert.AreEqual(calls, model.DecisionsToUseTool);
         Assert.AreEqual(calls, model.Results);
@@ -147,18 +179,21 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(Guid.Empty, work.TurnId);
         Assert.AreEqual(Guid.Empty, work.TurnAttemptId);
         Assert.IsNotNull(work.ExecutionId);
-        if (transportFault)
+        if (transportFault || cancelDuringDispatch)
         {
             notification.Verify(value => value.ExecuteAsync(It.Is<FlowToolExecutionRequest>(request =>
                 request.InvocationOwner != null && request.InvocationOwner.ToolCallId == work.Id
                 && request.InvocationOwner.AttemptId == work.ExecutionId), It.IsAny<CancellationToken>()), Times.Once);
             Assert.IsEmpty(deliveries);
-            if (scenario == "uncertain")
+            if (scenario == "uncertain" || cancelDuringDispatch)
             {
                 Assert.IsNotNull(run.Error);
                 Assert.AreEqual("deferred_tool_outcome_uncertain", run.Error.Code);
-                Assert.AreEqual(RuntimeAssignmentState.Failed, execution.State);
+                Assert.AreEqual(cancelDuringDispatch ? RuntimeAssignmentState.Cancelled : RuntimeAssignmentState.Failed,
+                    execution.State);
                 Assert.AreEqual(run.Error.Code, execution.TerminationErrorCode);
+                Assert.IsNull(work.ProtectedArguments);
+                Assert.IsNull(work.ProtectedResult);
                 Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, execution.CurrentAttempt?.State,
                     "The authority must stop an uncertain delivery without readmitting a worker.");
                 Assert.AreEqual(work.Id, run.Error.InvocationId);
