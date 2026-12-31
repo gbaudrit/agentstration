@@ -582,7 +582,7 @@ public sealed partial class PackDeploymentStorageTests
     private sealed class FixtureAuthorization(Guid first, Guid second) : IAuthorizationService
     {
         private static readonly IReadOnlySet<string> Permissions = new HashSet<string>(StringComparer.Ordinal)
-        { AuthorizationPermissions.ResourcesWrite, AuthorizationPermissions.ResourcesRead };
+        { AuthorizationPermissions.ResourcesWrite, AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.ResourcesDelete };
 
         public Task<IReadOnlySet<string>> GetPermissionsAsync(RequestContext context, CancellationToken cancellationToken) =>
             Task.FromResult(context.PrincipalId == first || context.PrincipalId == second ? Permissions : new HashSet<string>());

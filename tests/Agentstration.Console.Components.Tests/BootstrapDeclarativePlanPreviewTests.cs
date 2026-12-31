@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Components.Bootstrap;
@@ -169,6 +170,71 @@ public sealed class BootstrapDeclarativePlanPreviewTests
         Assert.Contains(label, actions[1].TextContent);
         Assert.Contains(successor.ToString(), actions[1].TextContent);
         Assert.Contains(reason, actions[1].TextContent);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Current archive", "Proposed archive", "Retained active profile")]
+    [DataRow("fr-FR", "Archive actuelle", "Archive proposée", "Profil actif conservé")]
+    public void RendersBothArchivesAndTheRetainedProfilesInAnUpgrade(string culture, string current, string proposed, string retained)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var oldArchive = new PackArchivePin(new("fixture", "atlas"), "1.0.0", "sha256:old");
+        var newArchive = oldArchive with { Version = "2.0.0", ArchiveDigest = "sha256:new" };
+        var deploymentUid = Guid.NewGuid();
+        var retainedUid = Guid.NewGuid();
+        var plan = previous with
+        {
+            Profiles = [], Actions = [], Issues = [],
+            PackDeployments = [new(newArchive, null, ["schema"], deploymentUid, "deployment-etag")
+                { Upgrade = new(oldArchive, Guid.NewGuid(), [new(retainedUid, "schema")]) }]
+        };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        var upgrade = cut.Find(".plan-pack-upgrades");
+        var facts = upgrade.QuerySelectorAll("dt, dd").Select(item => item.TextContent.Trim()).ToArray();
+        Assert.AreEqual(current, facts[0]);
+        Assert.Contains("1.0.0 · sha256:old", facts[1]);
+        Assert.AreEqual(proposed, facts[2]);
+        Assert.Contains("2.0.0 · sha256:new", facts[3]);
+        Assert.AreEqual(deploymentUid.ToString("D"), facts[5]);
+        Assert.AreEqual(retained, facts[6]);
+        Assert.AreEqual($"schema · {retainedUid:D}", facts[7]);
+    }
+
+    [TestMethod]
+    public void RendersTheStoreActivationContractForApproval()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var owner = ResourceScopeRef.Instance;
+        var tool = new ResourceAddress(ResourceNamespace.Default, "Tool", "reflect");
+        var profile = new ScopedResourceAddress(owner, ResourceNamespace.Default, "StoreProfileVersion", "memory");
+        var installation = new ScopedResourceAddress(owner, ResourceNamespace.Default, "ExtensionRegistration", "provider");
+        var revision = previous.Actions[1].ExpectedRevision!;
+        var action = new BootstrapDeclarativePlanAction("activate", BootstrapDeclarativeActionKind.Update, tool,
+            owner, null, revision, null, [], ["selected"])
+        {
+            StoreToolActivation = new(new(profile, Guid.NewGuid(), "sha256:profile", "reflect", "memory-reflect", "1.2.0"),
+                installation, Guid.NewGuid(), 1, revision, "sha256:mapping")
+        };
+        var plan = previous with { Actions = [action], Issues = [], Profiles = [] };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        var row = cut.Find(".plan-actions > li").TextContent;
+        Assert.Contains("Update", row);
+        Assert.Contains(profile.ToString(), row);
+        Assert.Contains("sha256:profile", row);
+        Assert.Contains("memory-reflect@1.2.0", row);
+        Assert.Contains(installation.ToString(), row);
+        Assert.Contains("sha256:mapping", row);
+        Assert.Contains("operations", cut.Find(".plan-facts + [role='status']").TextContent);
     }
 
     private static (BootstrapDeclarativePlan Plan, string LongId) BuildPlan()

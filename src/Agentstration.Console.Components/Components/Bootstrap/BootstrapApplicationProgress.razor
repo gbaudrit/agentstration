@@ -12,6 +12,14 @@
         }
         <div class="bootstrap-application-metrics">
             <MetricCard Label="@Startup["Created"]" Value="@Count(BootstrapResourceDisposition.Create).ToString()" Status="UiStatus.Success" />
+            @if (CountCommitted(BootstrapDeclarativeActionKind.Update) is > 0 and var updated)
+            {
+                <MetricCard Label="@Startup["Updated"]" Value="@updated.ToString()" Status="UiStatus.Success" />
+            }
+            @if (CountCommitted(BootstrapDeclarativeActionKind.Unlist) is > 0 and var unlisted)
+            {
+                <MetricCard Label="@Startup["Unlisted"]" Value="@unlisted.ToString()" Status="UiStatus.Success" />
+            }
             <MetricCard Label="@Startup["Skipped"]" Value="@Count(BootstrapResourceDisposition.Skip).ToString()" />
             <MetricCard Label="@Startup["Conflicts"]" Value="@Count(BootstrapResourceDisposition.Conflict).ToString()" Status="@(Count(BootstrapResourceDisposition.Conflict) > 0 ? UiStatus.Warning : UiStatus.Neutral)" />
             <MetricCard Label="@Startup["ResourceFailures"]" Value="@Count(BootstrapResourceDisposition.Failed).ToString()" Status="@(Count(BootstrapResourceDisposition.Failed) > 0 ? UiStatus.Danger : UiStatus.Neutral)" />
@@ -76,7 +84,7 @@
     private IReadOnlyList<BootstrapApplicationProgressRow> journalRows = [];
     private int TotalResources => Application.Definition.DeclarativeExecution is null ? Application.Definition.TotalResources : journalRows.Count;
     private int ProcessedResources => Application.Definition.DeclarativeExecution is null ? Application.Definition.Resources.Count
-        : journalRows.Count(row => row.Result is not null);
+        : journalRows.Count(row => row.IsProcessed);
     private bool Prepared => Application.Definition.DeclarativeExecution is { } execution
         ? execution.ApprovedPlan.Target.PlannedWorkspace is null || execution.ApprovedPlan.Actions
             .Where(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace)
@@ -95,6 +103,7 @@
     private int Count(BootstrapResourceDisposition disposition) => Application.Definition.DeclarativeExecution is null
         ? Application.Definition.Resources.Count(row => row.Disposition == disposition)
         : journalRows.Count(row => row.Result?.Disposition == disposition);
+    private int CountCommitted(BootstrapDeclarativeActionKind action) => journalRows.Count(row => row.CommittedAction == action);
     protected override void OnParametersSet()
     {
         if (observedApplication != Application.Metadata.Name) following = true;
@@ -131,7 +140,7 @@
                 steps.Add(new("resources:" + group.Id, title, BootstrapApplicationProgressModel.Status(group.Rows), Panel(group.Rows, title))
                 {
                     ParentId = "resources",
-                    Summary = Startup["ResourceCount", group.Rows.Count(row => row.Result is not null), group.Rows.Count] + " · " + group.Rows[0].Resource.Profile
+                    Summary = Startup["ResourceCount", group.Rows.Count(row => row.IsProcessed), group.Rows.Count] + " · " + group.Rows[0].Resource.Profile
                 });
             }
             return steps;

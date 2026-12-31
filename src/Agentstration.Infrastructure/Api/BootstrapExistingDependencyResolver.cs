@@ -54,6 +54,9 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
     private async Task<ResourceGraphExternalTarget?> ResolveExactAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
         CancellationToken cancellationToken)
     {
+        var reference = lookup.Reference;
+        // Retained actions recheck the approved UID, generation and ETag at their caller.
+        var typePin = reference.TypePin;
         switch (address.Kind)
         {
             case ParameterResourceKinds.Parameter:
@@ -62,8 +65,11 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                     address.Name, lookup.Reference.Version), cancellationToken);
                 return native is not null ? new(address, new(native.Uid, native.Generation, native.ETag, native.Version), []) : null;
             case ConnectedServiceResourceKinds.ConnectedServiceType:
+                if (typePin is not null && !IsExactTypePin(reference, address)) return null;
                 var service = await store.GetExactAsync<ConnectedServiceTypeResource>(address, cancellationToken);
                 if (service is not { Value.Definition.Enabled: true }
+                    || typePin is not null && (service.Value.Uid != reference.Uid || string.IsNullOrWhiteSpace(service.ETag)
+                        || !service.Value.Definition.Versions.Any(version => version.Version == reference.Version && version.SchemaDigest == typePin.SchemaDigest))
                     || !await descendantUse.CanUseAsync(address.ScopeRef, lookup.Consumer.ScopeRef, service.Value.Definition.UsePolicy, cancellationToken))
                     return null;
                 return await AuthorizedAsync(service, lookup, address, service.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken);
@@ -79,8 +85,14 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 return backend is { Value.Definition.Enabled: true }
                     ? await AuthorizedAsync(backend, lookup, address, [], cancellationToken) : null;
             case StorageResourceKinds.StorageType:
+                if (typePin is not null && (!IsExactTypePin(reference, address) || string.IsNullOrWhiteSpace(typePin.ContractDigest))) return null;
                 var storage = await store.GetExactAsync<StorageTypeResource>(address, cancellationToken);
                 if (storage is not { Value.Definition.Enabled: true }
+                    || typePin is not null && (storage.Value.Uid != reference.Uid || string.IsNullOrWhiteSpace(storage.ETag)
+                        || !storage.Value.Definition.Versions.Any(version => version.Version == reference.Version
+                            && version.SchemaDigest == typePin.SchemaDigest
+                            && StorageDigests.Schema(version.ConfigurationSchema) == typePin.SchemaDigest
+                            && version.ContractDigest == typePin.ContractDigest))
                     || !await descendantUse.CanUseAsync(address.ScopeRef, lookup.Consumer.ScopeRef, storage.Value.Definition.UsePolicy, cancellationToken))
                     return null;
                 return await AuthorizedAsync(storage, lookup, address, storage.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken);
@@ -115,6 +127,10 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 return null;
         }
     }
+
+    private static bool IsExactTypePin(ResourceGraphReference reference, ScopedResourceAddress address) =>
+        reference.Resource.ScopeRef == address.ScopeRef && reference.Uid is { } uid && uid != Guid.Empty
+        && !string.IsNullOrWhiteSpace(reference.Version) && !string.IsNullOrWhiteSpace(reference.TypePin?.SchemaDigest);
 
     private async Task<ResourceGraphExternalTarget?> ResolveStoreProfileAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
         CancellationToken cancellationToken)

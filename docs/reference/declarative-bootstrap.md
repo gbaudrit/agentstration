@@ -72,6 +72,26 @@ Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**
 select the version and exact target to read the recorded outcomes, including
 partial attempts. After a resource is deleted the row remains, with no live link.
 
+## Upgrade a Pack deployment with retained Schema definitions
+
+Submit a Workspace composition containing the exact profile pins from the newer
+archive. Include every active profile in that deployment. Set
+`declarativePlanOptions.packUpgrade` to the deployment `deploymentUid` and its
+current `previousArchive` pin, including the archive identity, version and
+digest. Reuse the active variant. Send the selection to
+`POST /api/bootstrap/profiles/preview`.
+
+This upgrade applies when the complete managed inventory consists of Schema
+definitions that the preview can retain with the same native UIDs, revisions
+and materialization fingerprints. The preview blocks missing profiles, changed
+inputs or definitions, borrowed resources and unknown dependencies. It records
+both archive pins and the retained profile deployment UIDs.
+
+Approve the fingerprint with the same selection and a request ID via
+`POST /api/bootstrap/applications`. The previous archive stays active until
+Bootstrap has confirmed the exact retained inventory. A failed or interrupted
+attempt remains in the deployment and application histories.
+
 ## Publish a retained Store profile
 
 Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.

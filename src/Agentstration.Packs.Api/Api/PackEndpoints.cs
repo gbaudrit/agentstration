@@ -171,11 +171,8 @@ internal sealed class PackEndpoints : IManagementEndpoint
         PacksApiHttp.ExecuteAsync(async () =>
         {
             var identity = new PackIdentity(publisher, name);
-            var installed = await service.GetAsync(identity, cancellationToken) ?? throw new PackNotFoundException(identity);
-            var ifMatch = PacksApiHttp.IfMatch(request);
-            if (ifMatch is not null && !string.Equals(ifMatch, installed.ETag, StringComparison.Ordinal))
-                throw new ResourceConcurrencyException("The supplied ETag does not match the installed Pack.");
-            await service.UninstallAsync(identity, new PackRemovalOptions(removeDashboardReferences ?? false), cancellationToken);
+            await service.UninstallAsync(identity, new PackRemovalOptions(removeDashboardReferences ?? false),
+                PacksApiHttp.IfMatch(request), cancellationToken);
             return Results.NoContent();
         });
 

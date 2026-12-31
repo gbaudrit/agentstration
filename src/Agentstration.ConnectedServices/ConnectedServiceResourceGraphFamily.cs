@@ -11,9 +11,7 @@ public sealed class ConnectedServiceResourceGraphFamily : IResourceGraphFamily
         var requirements = new List<ResourceGraphRequirement>();
         var type = ResourceGraphNativeReference.Field(definition, "type");
         // Contribution selectors are resolved by the existing extension boundary, never joined to registrations by name.
-        var requirement = ResourceGraphNativeReference.Requirement("type", "Connected Service type defining the service contract.", "ConnectedServiceType", "definition.type", type);
-        if (ResourceGraphNativeReference.Field(type, "extensionContribution") is { ValueKind: JsonValueKind.Object })
-            requirement = requirement with { ExternalSelector = type.Clone() };
+        var requirement = ResourceGraphNativeReference.TypeRequirement("Connected Service type defining the service contract.", "ConnectedServiceType", type);
         requirements.Add(requirement);
         var bindings = ResourceGraphNativeReference.Field(definition, "bindings");
         requirements.Add(ResourceGraphNativeReference.Many("parameters", "Parameter values bound to this service.", "Parameter", "definition.bindings", bindings, "parameter"));

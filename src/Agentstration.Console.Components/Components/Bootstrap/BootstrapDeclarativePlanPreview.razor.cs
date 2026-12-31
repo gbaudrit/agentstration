@@ -21,7 +21,7 @@ public partial class BootstrapDeclarativePlanPreview
 
     private bool UsesRemoteProvider => Plan.Profiles.Any(profile => profile.Aep is not null || profile.ProvisionalAep is not null)
         || Plan.Actions.Any(action => action.Kind is BootstrapDeclarativeActionKind.Discover or BootstrapDeclarativeActionKind.Enroll
-            || (action.Manifest?.Catalog ?? action.UnboundPublication?.Pin)?.Aep is not null);
+            || action.StoreToolActivation is not null || (action.Manifest?.Catalog ?? action.UnboundPublication?.Pin)?.Aep is not null);
 
     private IEnumerable<PlanFact> ProfileEvidence(BootstrapProfileRevisionEvidence profile)
     {
@@ -157,9 +157,34 @@ public partial class BootstrapDeclarativePlanPreview
             if (revision.Version is { } version) yield return Fact("ProfileVersion", version);
             if (revision.ETag is { } etag) yield return Fact("PlanETag", etag);
         }
+        if (action.StoreProfilePublication is { } publication)
+        {
+            yield return Fact("PlanStoreDraft", publication.Definition.ToString());
+            yield return Fact("PlanPublication", publication.Version);
+            yield return Fact("PlanContentDigest", publication.Digest);
+        }
+        if (action.StoreToolActivation is { } activation)
+        {
+            yield return Fact("PlanPublication", $"{activation.Request.Profile} · {activation.Request.ProfileUid:D}");
+            yield return Fact("PlanContentDigest", activation.Request.ProfileDigest);
+            yield return Fact("PlanStoreOperation", activation.Request.Operation);
+            if (activation.Request.OperationProfile is { } profile)
+                yield return Fact("PlanStoreOperationProfile", $"{profile}@{activation.Request.OperationProfileVersion}");
+            yield return Fact("PlanInstallation", $"{activation.Installation} · {activation.InstallationUid:D}");
+            yield return Fact("PlanStoreMappingDigest", activation.MappingDigest);
+        }
         if (action.Unlist?.SuccessorActionId is { } successorId
             && Plan.Actions.FirstOrDefault(candidate => candidate.Id == successorId)?.Manifest is { Target: var successor })
             yield return Fact("PlanReplacementSuccessor", successor.ToString());
+    }
+
+    private IEnumerable<PlanFact> PackUpgradeEvidence(BootstrapApprovedPackDeployment deployment, BootstrapPackUpgradeEvidence upgrade)
+    {
+        yield return Fact("PlanPreviousPackArchive", $"{upgrade.PreviousArchive.Identity}@{upgrade.PreviousArchive.Version} · {upgrade.PreviousArchive.ArchiveDigest}");
+        yield return Fact("PlanNextPackArchive", $"{deployment.Archive.Identity}@{deployment.Archive.Version} · {deployment.Archive.ArchiveDigest}");
+        if (deployment.DeploymentUid is { } uid) yield return Fact("PlanPackDeploymentUid", uid.ToString("D"));
+        foreach (var profile in upgrade.ActiveProfiles)
+            yield return Fact("PlanRetainedPackProfile", $"{profile.Profile} · {profile.Uid:D}");
     }
 
     private IEnumerable<PlanFact> PackEvidence(BootstrapPackProfilePin pack)

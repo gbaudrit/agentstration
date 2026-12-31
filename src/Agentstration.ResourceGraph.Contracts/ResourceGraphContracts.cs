@@ -1,11 +1,18 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 
 namespace Agentstration.ResourceGraph.Contracts;
 
 /// <summary>Native reference intent, not a substitute for an immutable physical pin.</summary>
 public sealed record ResourceGraphReference(ResourceReference Resource, string? Version = null,
-    string? Output = null, string? ProducerKind = null, Guid? Uid = null, long? Generation = null);
+    string? Output = null, string? ProducerKind = null, Guid? Uid = null, long? Generation = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceGraphTypePin? TypePin { get; init; }
+}
+
+public sealed record ResourceGraphTypePin(string? SchemaDigest, string? ContractDigest);
 
 public sealed record ResourceGraphRequirement(string Name, string Description, string TargetKind, string SourceField)
 {

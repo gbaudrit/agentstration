@@ -26,6 +26,8 @@ A bounded replacement approves the creation of one distinct Schema from a pinned
 
 A Pack archive upgrade can advance one Workspace deployment when the candidate retains every managed Schema with the same profile supplier and exact materialization fingerprint and native revision. The approval binds the prior active archive and deployment ETag, the complete active profile set, and the variant. A split profile set, changed inventory, borrowed reference or unresolved effect blocks approval. The previous archive stays active until the attempt has confirmed the full retained inventory and committed activation under the deployment ETag.
 
+The legacy Pack uninstall selects an InstalledPack and carries the caller's ETag into native admission. Pack profile deployments have separate identities and ownership. Their destructive removal needs a complete, exact reverse-impact proof. The current authorized System Graph observation reports partial coverage, including when its visible paths are empty.
+
 ## Scoped history
 
 The existing scoped application endpoint projects a declarative application's immutable approval and per-action outcomes. Its profile list can be empty, contain one exact profile or contain several. Retained actions expose the observed revision and leave native creation provenance untouched. Resource and extension registration backlinks use exact UIDs under the authorized application scope. A Workspace created by the application can reopen the same record retained by its Tenant. The historical view reads the pins and receipts in the application and works when newer catalogue versions are available or the original resource has disappeared.

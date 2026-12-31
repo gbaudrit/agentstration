@@ -158,6 +158,15 @@
   <data name="WorkspaceDestinationError" xml:space="preserve"><value>The destination check could not be completed. Try again.</value></data>
   <data name="ProfileRevisionChanged" xml:space="preserve"><value>The selected profile has changed. Refresh the catalogue and select the profile version again.</value></data>
   <data name="PlanEffectBoundary"><value>Approved effects</value></data>
+  <data name="PlanPackUpgrade"><value>Pack deployment upgrade</value></data>
+  <data name="PlanPreviousPackArchive"><value>Current archive</value></data>
+  <data name="PlanNextPackArchive"><value>Proposed archive</value></data>
+  <data name="PlanPackDeploymentUid"><value>Pack deployment UID</value></data>
+  <data name="PlanRetainedPackProfile"><value>Retained active profile</value></data>
+  <data name="PlanStoreDraft"><value>Store profile draft</value></data>
+  <data name="PlanStoreOperation"><value>Store operation</value></data>
+  <data name="PlanStoreOperationProfile"><value>Store operation profile</value></data>
+  <data name="PlanStoreMappingDigest"><value>Tool mapping digest</value></data>
   <data name="PlanEffectCount"><value>{0} planned effects, up to {1} permitted by this plan.</value></data>
   <data name="PlanActiveVariant"><value>Active variant</value></data>
   <data name="PlanFingerprint"><value>Plan fingerprint</value></data>

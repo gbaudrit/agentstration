@@ -10,10 +10,7 @@ public sealed class StorageResourceGraphFamily : IResourceGraphFamily
     {
         var requirements = new List<ResourceGraphRequirement>();
         var type = ResourceGraphNativeReference.Field(definition, "type");
-        var requirement = ResourceGraphNativeReference.Requirement("type", "Storage type providing the selected storage capability.", "StorageType", "definition.type", type);
-        if (ResourceGraphNativeReference.Field(type, "extensionContribution") is { ValueKind: JsonValueKind.Object })
-            requirement = requirement with { ExternalSelector = type.Clone() };
-        requirements.Add(requirement);
+        requirements.Add(ResourceGraphNativeReference.TypeRequirement("Storage type providing the selected storage capability.", "StorageType", type));
         var service = ResourceGraphNativeReference.Field(definition, "connectedService");
         if (service.ValueKind == JsonValueKind.Object)
             requirements.Add(ResourceGraphNativeReference.Requirement("connection", "Connected Service owning the storage connection and protected exports.", "ConnectedService", "definition.connectedService", service));

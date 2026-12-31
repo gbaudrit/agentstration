@@ -7,6 +7,8 @@ public sealed record BootstrapApplicationProgressRow(BootstrapPlannedResource Re
 {
     public bool IsCurrent { get; init; }
     public BootstrapDeclarativeStep? JournalStep { get; init; }
+    internal BootstrapDeclarativeActionKind? CommittedAction { get; init; }
+    internal bool IsProcessed => Result is not null || CommittedAction is not null;
 }
 internal sealed record BootstrapApplicationProgressGroup(string Id, string Kind, IReadOnlyList<BootstrapApplicationProgressRow> Rows);
 
@@ -54,7 +56,8 @@ internal static class BootstrapApplicationProgressModel
             var resource = new BootstrapPlannedResource(profile, action.Manifest?.ManifestPath ?? action.Id, address.Kind, address.Name);
             var disposition = step.State switch
             {
-                BootstrapDeclarativeStepState.Committed => BootstrapResourceDisposition.Create,
+                BootstrapDeclarativeStepState.Committed when action.Kind is not (BootstrapDeclarativeActionKind.Update or BootstrapDeclarativeActionKind.Unlist)
+                    => BootstrapResourceDisposition.Create,
                 BootstrapDeclarativeStepState.Retained => BootstrapResourceDisposition.Skip,
                 BootstrapDeclarativeStepState.AwaitingApproval => BootstrapResourceDisposition.Conflict,
                 BootstrapDeclarativeStepState.Failed or BootstrapDeclarativeStepState.Blocked => BootstrapResourceDisposition.Failed,
@@ -70,7 +73,12 @@ internal static class BootstrapApplicationProgressModel
                 BootstrapDeclarativeStepState.Cancelled => ProgressStepStatus.Cancelled,
                 _ => ProgressStepStatus.Pending
             };
-            yield return new(resource, result, state) { IsCurrent = step.Id == current, JournalStep = step };
+            yield return new(resource, result, state)
+            {
+                IsCurrent = step.Id == current,
+                JournalStep = step,
+                CommittedAction = step.State == BootstrapDeclarativeStepState.Committed ? action.Kind : null
+            };
         }
     }
 

@@ -46,6 +46,20 @@ public static class ResourceGraphNativeReference
             References = Read(value, producerKind) is { } reference ? [reference] : []
         };
 
+    public static ResourceGraphRequirement TypeRequirement(string description, string kind, JsonElement value)
+    {
+        var requirement = Requirement("type", description, kind, "definition.type", value);
+        if (Field(value, "extensionContribution") is { ValueKind: JsonValueKind.Object })
+            return requirement with { References = [], ExternalSelector = value.Clone() };
+        if (requirement.References is not [var reference]) return requirement;
+        if (reference.Uid is null) return requirement with { References = [] };
+        var selected = value.TryGetProperty("resourceRef", out var wrapped) ? wrapped : value;
+        return requirement with
+        {
+            References = [reference with { TypePin = new(Text(selected, "schemaDigest"), Text(selected, "contractDigest")) }]
+        };
+    }
+
     public static ResourceGraphRequirement Many(string name, string description, string kind, string field,
         JsonElement values, string? member = null)
     {
@@ -80,6 +94,8 @@ public static class ResourceGraphNativeReference
         if (target.Output is not null && target.ProducerKind is { } producer) value["kind"] = producer;
         if (target.Uid is { } uid) value["resourceUid"] = uid;
         if (target.Generation is { } generation) value["generation"] = generation;
+        if (target.TypePin?.SchemaDigest is { } schemaDigest) value["schemaDigest"] = schemaDigest;
+        if (target.TypePin?.ContractDigest is { } contractDigest) value["contractDigest"] = contractDigest;
         parent[path[^1]] = selector ? new JsonObject { ["resourceRef"] = value } : value;
         return JsonSerializer.SerializeToElement(root, Json);
     }
