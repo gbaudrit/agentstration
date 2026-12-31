@@ -219,6 +219,7 @@
   <data name="PlanAction.Discover"><value>Découvrir les contributions</value></data>
   <data name="PlanAction.Enroll"><value>Inscrire l’extension</value></data>
   <data name="PlanAction.Unlist"><value>Retirer de la découverte</value></data>
+  <data name="PlanAction.Delete"><value>Supprimer définitivement</value></data>
   <data name="PlanUnlistEffect"><value>Les références autorisées existantes continuent d’utiliser la ressource exacte.</value></data>
   <data name="PlanUnlistImpact"><value>Chemins de dépendance observés</value></data>
   <data name="PlanUnlistPartialImpact"><value>Le graphe couvre les relations visibles par le compte actuel et les types de ressources pris en charge.</value></data>

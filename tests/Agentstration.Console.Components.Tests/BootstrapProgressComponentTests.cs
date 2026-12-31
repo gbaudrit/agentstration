@@ -308,10 +308,10 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Awaiting provider", "Created", "Updated", "Unlisted", "Already present")]
-    [DataRow("fr-FR", "En attente du fournisseur", "Créées", "Mises à jour", "Dérépertoriées", "Déjà présentes")]
+    [DataRow("en-US", "Awaiting provider", "Created", "Updated", "Unlisted", "Deleted", "Already present")]
+    [DataRow("fr-FR", "En attente du fournisseur", "Créées", "Mises à jour", "Dérépertoriées", "Supprimées", "Déjà présentes")]
     public async Task DeclarativeProgressUsesTheJournalAndKeepsTotalsWhileInspecting(
-        string locale, string waiting, string created, string updated, string unlisted, string retained)
+        string locale, string waiting, string created, string updated, string unlisted, string deleted, string retained)
     {
         using var culture = new TestCultureScope(locale);
         using var context = Context(new StubClient());
@@ -321,15 +321,16 @@ public sealed class BootstrapProgressComponentTests
             index switch
             {
                 2 => BootstrapDeclarativeActionKind.Retain,
-                3 or 5 => BootstrapDeclarativeActionKind.Update,
-                4 or 6 => BootstrapDeclarativeActionKind.Unlist,
+                3 or 6 => BootstrapDeclarativeActionKind.Update,
+                4 or 7 => BootstrapDeclarativeActionKind.Unlist,
+                5 or 8 => BootstrapDeclarativeActionKind.Delete,
                 _ => BootstrapDeclarativeActionKind.Create
             },
             new(ResourceNamespace.Default, "Parameter", "parameter-" + index), owner, null, null, null, [], ["profile:fixture"])).ToArray();
         BootstrapDeclarativeStepState[] states =
         [
             BootstrapDeclarativeStepState.Committed, BootstrapDeclarativeStepState.Retained,
-            BootstrapDeclarativeStepState.Committed, BootstrapDeclarativeStepState.Committed
+            BootstrapDeclarativeStepState.Committed, BootstrapDeclarativeStepState.Committed, BootstrapDeclarativeStepState.Committed
         ];
         var journal = actions.Select((action, index) => new BootstrapDeclarativeStep(action.Id, action.Id,
             index < states.Length ? states[index] : index == 28 ? BootstrapDeclarativeStepState.AwaitingProvider : BootstrapDeclarativeStepState.Pending,
@@ -348,20 +349,21 @@ public sealed class BootstrapProgressComponentTests
         Assert.Contains(waiting, cut.Find("[data-testid=bootstrap-journal-active-operation]").TextContent);
         Assert.Contains("parameter-29", cut.Find("[data-progress-current='true']").TextContent);
         Assert.AreEqual("30", cut.Find("progress").GetAttribute("max"));
-        Assert.AreEqual("4", cut.Find("progress").GetAttribute("value"));
-        Assert.AreEqual("4/30 · fixture", cut.Find(".step-progress-summary").TextContent.Trim());
+        Assert.AreEqual("5", cut.Find("progress").GetAttribute("value"));
+        Assert.AreEqual("5/30 · fixture", cut.Find(".step-progress-summary").TextContent.Trim());
         var metrics = cut.FindAll(".bootstrap-application-metrics .metric-card").ToDictionary(
             card => card.QuerySelector(".metric-label")!.TextContent.Trim(), card => card.QuerySelector("strong")!.TextContent.Trim());
         Assert.AreEqual("1", metrics[created]);
         Assert.AreEqual("1", metrics[updated]);
         Assert.AreEqual("1", metrics[unlisted]);
+        Assert.AreEqual("1", metrics[deleted]);
         Assert.AreEqual("1", metrics[retained]);
 
         await cut.InvokeAsync(cut.FindComponent<StepProgress>().Instance.PauseFollowingAsync);
         cut.Find("input[type=search]").Input("parameter-11");
         Assert.HasCount(1, cut.FindAll("[data-testid=bootstrap-application-resource]"));
         Assert.AreEqual("30", cut.Find("progress").GetAttribute("max"));
-        Assert.AreEqual("4", cut.Find("progress").GetAttribute("value"));
+        Assert.AreEqual("5", cut.Find("progress").GetAttribute("value"));
         cut.Find(".step-progress-follow").Click();
         Assert.Contains("parameter-29", cut.Find("[data-progress-current='true']").TextContent);
     }

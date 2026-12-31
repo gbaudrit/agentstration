@@ -56,7 +56,8 @@ internal static class BootstrapApplicationProgressModel
             var resource = new BootstrapPlannedResource(profile, action.Manifest?.ManifestPath ?? action.Id, address.Kind, address.Name);
             var disposition = step.State switch
             {
-                BootstrapDeclarativeStepState.Committed when action.Kind is not (BootstrapDeclarativeActionKind.Update or BootstrapDeclarativeActionKind.Unlist)
+                BootstrapDeclarativeStepState.Committed when action.Kind is not (BootstrapDeclarativeActionKind.Update
+                    or BootstrapDeclarativeActionKind.Unlist or BootstrapDeclarativeActionKind.Delete)
                     => BootstrapResourceDisposition.Create,
                 BootstrapDeclarativeStepState.Retained => BootstrapResourceDisposition.Skip,
                 BootstrapDeclarativeStepState.AwaitingApproval => BootstrapResourceDisposition.Conflict,

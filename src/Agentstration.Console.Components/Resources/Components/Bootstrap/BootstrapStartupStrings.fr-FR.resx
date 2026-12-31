@@ -90,6 +90,9 @@
   <data name="Unlisted" xml:space="preserve">
     <value>Dérépertoriées</value>
   </data>
+  <data name="Deleted" xml:space="preserve">
+    <value>Supprimées</value>
+  </data>
   <data name="Skipped" xml:space="preserve">
     <value>Déjà présentes</value>
   </data>

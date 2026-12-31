@@ -20,6 +20,10 @@
             {
                 <MetricCard Label="@Startup["Unlisted"]" Value="@unlisted.ToString()" Status="UiStatus.Success" />
             }
+            @if (CountCommitted(BootstrapDeclarativeActionKind.Delete) is > 0 and var deleted)
+            {
+                <MetricCard Label="@Startup["Deleted"]" Value="@deleted.ToString()" Status="UiStatus.Success" />
+            }
             <MetricCard Label="@Startup["Skipped"]" Value="@Count(BootstrapResourceDisposition.Skip).ToString()" />
             <MetricCard Label="@Startup["Conflicts"]" Value="@Count(BootstrapResourceDisposition.Conflict).ToString()" Status="@(Count(BootstrapResourceDisposition.Conflict) > 0 ? UiStatus.Warning : UiStatus.Neutral)" />
             <MetricCard Label="@Startup["ResourceFailures"]" Value="@Count(BootstrapResourceDisposition.Failed).ToString()" Status="@(Count(BootstrapResourceDisposition.Failed) > 0 ? UiStatus.Danger : UiStatus.Neutral)" />

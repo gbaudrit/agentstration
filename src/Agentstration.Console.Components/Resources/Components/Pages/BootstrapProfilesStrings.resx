@@ -219,6 +219,7 @@
   <data name="PlanAction.Discover"><value>Discover contributions</value></data>
   <data name="PlanAction.Enroll"><value>Enroll extension</value></data>
   <data name="PlanAction.Unlist"><value>Withdraw from discovery</value></data>
+  <data name="PlanAction.Delete"><value>Delete permanently</value></data>
   <data name="PlanUnlistEffect"><value>Existing authorized references keep using the exact resource.</value></data>
   <data name="PlanUnlistImpact"><value>Observed dependency paths</value></data>
   <data name="PlanUnlistPartialImpact"><value>The dependency graph covers only relationships visible to the current account and supported resource types.</value></data>
