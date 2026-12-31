@@ -253,13 +253,22 @@ public sealed class AepOptionSetVersionRegistry(IResourceStore resources, IResou
 
     private static bool SamePeer(InstallationStamp retained, InstallationStamp current) => retained.Endpoint is null
         ? SameRevision(retained, current)
-        : retained with { RegistrationETag = current.RegistrationETag, EnrollmentETag = current.EnrollmentETag,
-            ExtensionVersion = current.ExtensionVersion } == current;
+        : retained with
+        {
+            RegistrationETag = current.RegistrationETag,
+            EnrollmentETag = current.EnrollmentETag,
+            ExtensionVersion = current.ExtensionVersion
+        } == current;
 
     private static bool IsAuthenticated(ExtensionRegistrationResource registration) => registration is
-        { Kind: ExtensionKinds.ExtensionRegistration, ScopeRef: not null,
-            Definition: { Enabled: true, AuthenticationMode: AepTransportAuthenticationMode.StaticBearer, Credential: not null,
-                Endpoint: { IsAbsoluteUri: true } endpoint } }
+    {
+        Kind: ExtensionKinds.ExtensionRegistration, ScopeRef: not null,
+        Definition:
+        {
+            Enabled: true, AuthenticationMode: AepTransportAuthenticationMode.StaticBearer, Credential: not null,
+            Endpoint: { IsAbsoluteUri: true } endpoint
+        }
+    }
         && endpoint.Scheme is "http" or "https" && endpoint.UserInfo.Length == 0 && endpoint.Query.Length == 0 && endpoint.Fragment.Length == 0;
 
     private static bool SameContribution(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);

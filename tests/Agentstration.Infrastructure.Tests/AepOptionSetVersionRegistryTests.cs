@@ -218,25 +218,41 @@ public sealed class AepOptionSetVersionRegistryTests
         var endpoint = new Uri($"https://{name}.fixture.invalid/");
         _ = await store.PutExactAsync(owner, new ExtensionRegistrationResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = owner, Kind = ExtensionKinds.ExtensionRegistration,
-            Metadata = new() { Name = name }, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = owner,
+            Kind = ExtensionKinds.ExtensionRegistration,
+            Metadata = new() { Name = name },
+            Generation = 1,
             Definition = new()
             {
-                DisplayName = name, Endpoint = endpoint, ExpectedExtensionId = ExtensionId,
+                DisplayName = name,
+                Endpoint = endpoint,
+                ExpectedExtensionId = ExtensionId,
                 AuthenticationMode = AepTransportAuthenticationMode.StaticBearer,
-                EnrollmentMode = AepEnrollmentMode.SharedKeyFile, Source = ExtensionRegistrationSource.Configuration,
+                EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
+                Source = ExtensionRegistrationSource.Configuration,
                 Credential = new("fixture-reference", owner)
             }
         }, null, true, default);
         _ = await store.PutExactAsync(Owner, new AepEnrollmentRequestResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = Owner, Kind = ExtensionKinds.AepEnrollmentRequest,
-            Metadata = new() { Name = instanceId.ToString("N") }, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = Owner,
+            Kind = ExtensionKinds.AepEnrollmentRequest,
+            Metadata = new() { Name = instanceId.ToString("N") },
+            Generation = 1,
             Definition = new()
             {
-                InstanceId = instanceId, ExtensionId = ExtensionId, ExtensionName = ExtensionId, ExtensionVersion = "1.0.0",
-                TargetScopeRef = owner, RegistrationName = name, Endpoint = endpoint, AnnouncedAt = DateTimeOffset.UtcNow,
-                EnrollmentMode = AepEnrollmentMode.SharedKeyFile, State = AepEnrollmentState.Available
+                InstanceId = instanceId,
+                ExtensionId = ExtensionId,
+                ExtensionName = ExtensionId,
+                ExtensionVersion = "1.0.0",
+                TargetScopeRef = owner,
+                RegistrationName = name,
+                Endpoint = endpoint,
+                AnnouncedAt = DateTimeOffset.UtcNow,
+                EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
+                State = AepEnrollmentState.Available
             }
         }, null, true, default);
         return new(owner, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, name);
