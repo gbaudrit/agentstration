@@ -1,12 +1,12 @@
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceGraph.Contracts;
-using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
 

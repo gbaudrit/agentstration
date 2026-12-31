@@ -107,12 +107,14 @@ public sealed class BootstrapBundledPackTests
 
         internal Task<LoadedBootstrapProfile> ReadProfileAsync() => catalog.LoadPinnedAsync(Profile, 1024 * 1024, default);
 
-        internal async Task WritePackAsync(string kind, string name)
+        internal Task WritePackAsync(string kind, string name) => WritePackAsync(Resource(kind, name));
+
+        internal async Task WritePackAsync(string resource)
         {
             var files = new Dictionary<string, string>
             {
                 ["pack.yaml"] = Manifest("resources/one.yaml"),
-                ["resources/one.yaml"] = Resource(kind, name)
+                ["resources/one.yaml"] = resource
             };
             await using var bytes = CreateZip(files);
             await File.WriteAllBytesAsync(Path.Combine(path, "tools.zip"), bytes.ToArray());

@@ -20,12 +20,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         using var mixture = new CompositionFixture(aep, pack.Reader);
         var (unit, aepProfile) = await VerifiedPinsAsync(aep);
         await pack.WritePackAsync("Parameter", "caption");
-        var bundled = await pack.ReadProfileAsync();
-        var wrapper = Select([new(bundled.Summary.Version, bundled.Summary.Digest, LocalProfile: pack.Profile)], []);
-        await using var loadedPack = await pack.Loader.LoadAsync(wrapper.Composition!, Target, default);
-        var publication = loadedPack.Profiles.Single(item => item.CompositionRevision?.Pack is not null).CompositionRevision!;
-        var packPin = publication.Pack!;
-        var packProfile = new BootstrapPinnedProfile(publication.Version, publication.ContentDigest) { Pack = packPin };
+        var packProfile = await ReadBundledPackPinAsync(pack);
+        var packPin = packProfile.Pack!;
 
         var actor = Guid.NewGuid();
         var selection = Select([aepProfile, packProfile], []);
@@ -114,5 +110,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             return BootstrapDeclarativePlanBuilder.Build(actor, new(BootstrapDeclarativeSelectionMode.Explicit, 3),
                 new(BootstrapProfileScope.Workspace, Scope, null), null, evidence.Profiles, actions, [], default);
         }
+    }
+
+    private static async Task<BootstrapPinnedProfile> ReadBundledPackPinAsync(BootstrapBundledPackTests.Fixture pack)
+    {
+        var bundled = await pack.ReadProfileAsync();
+        var wrapper = Select([new(bundled.Summary.Version, bundled.Summary.Digest, LocalProfile: pack.Profile)], []);
+        await using var loaded = await pack.Loader.LoadAsync(wrapper.Composition!, Target, default);
+        var revision = loaded.Profiles.Single(item => item.CompositionRevision?.Pack is not null).CompositionRevision!;
+        return new(revision.Version, revision.ContentDigest) { Pack = revision.Pack };
     }
 }

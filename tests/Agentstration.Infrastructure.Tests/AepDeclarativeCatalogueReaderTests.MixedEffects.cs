@@ -1,0 +1,229 @@
+using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices;
+using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Packs;
+using Agentstration.Parameters;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Secrets.Abstractions;
+using Agentstration.Security.Contracts;
+using Agentstration.Web.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+
+namespace Agentstration.Infrastructure.Tests;
+
+public sealed partial class AepDeclarativeCatalogueReaderTests
+{
+    [TestMethod]
+    public async Task ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem()
+    {
+        var actor = Guid.NewGuid();
+        var clock = new FakeTimeProvider();
+        var type = new ConnectedServiceTypeResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
+            Metadata = new() { Name = "fixture-type" },
+            ScopeRef = Scope,
+            Generation = 1,
+            Definition = new()
+            {
+                DisplayName = "Fixture type",
+                PreferredVersion = "1.0.0",
+                Versions = [new("1.0.0", "fixture-contract", JsonSerializer.SerializeToElement(new { }), [], [])]
+            }
+        };
+        using var pack = new BootstrapBundledPackTests.Fixture(Target.TenantId, Target.WorkspaceId);
+        await pack.WritePackAsync("""
+            apiVersion: agentstration.io/v1
+            kind: Schema
+            metadata: { name: caption }
+            definition:
+              displayName: Pack fixture schema
+              format: json-schema
+              content: { type: object }
+            """);
+        var profile = await ReadBundledPackPinAsync(pack);
+        var packPin = profile.Pack!;
+        var schemaAddress = new ScopedResourceAddress(Scope, packPin.Selection.Archive.Identity.Namespace, SchemaResourceKinds.Schema, "caption");
+        var serviceAddress = new ScopedResourceAddress(Scope, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "unit");
+        using var interruption = new CancellationTokenSource();
+        Fixture? aep = null;
+        var schemaCalls = 0;
+        var serviceCalls = 0;
+        var root = Directory.CreateTempSubdirectory("bootstrap-mixed-effects-");
+        try
+        {
+            var connection = $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            string applicationName;
+            BootstrapDeclarativeExecution interrupted;
+            StoredResource<ConnectedServiceResource> service;
+            StoredResource<SchemaResource> schema;
+            await using (var host = BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres: false, clock))
+            {
+                using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+                var store = host.GetRequiredService<IResourceStore>();
+                await store.InitializeAsync(default);
+                var identity = host.GetRequiredService<IIdentityStore>();
+                await identity.AddTenantAsync(new(pack.Tenant, "mixed", "Mixed", TenantStatus.Active, clock.GetUtcNow()), default);
+                await identity.AddWorkspaceAsync(new(pack.Workspace, pack.Tenant, "mixed", "Mixed", WorkspaceStatus.Active, clock.GetUtcNow()), default);
+                type = (await store.PutExactAsync(Scope, type, null, true, default)).Value;
+                aep = new Fixture(ProfileUnit.None, new ConnectedServiceManifestDefinitionValidator(), new ConnectedServiceProperties
+                {
+                    DisplayName = "AEP fixture service",
+                    Type = new() { Type = new(type.Name, Scope, type.Namespace), TypeUid = type.Uid, Version = "1.0.0", SchemaDigest = "fixture-contract" },
+                    Options = JsonSerializer.SerializeToElement(new { })
+                });
+                var (unit, _) = await VerifiedPinsAsync(aep);
+                var selection = Select([profile], [unit]) with { DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) };
+                var (worker, composition, deployments) = BuildWorker(host, aep, failAfterService: true);
+                using var fixture = composition;
+                var plan = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
+                Assert.IsTrue(plan.CanApprove, string.Join(", ", plan.Issues.Select(issue => issue.Code + "/" + issue.ActionId)));
+                Assert.HasCount(3, plan.Actions);
+                Assert.AreEqual(serviceAddress.Address, plan.Actions[^1].Resource);
+                var request = new ApplyBootstrapProfilesRequest([], plan.Fingerprint, Target, RequestId: Guid.NewGuid())
+                { Composition = selection.Composition, DeclarativePlanOptions = selection.DeclarativePlanOptions };
+                applicationName = (await worker.StartAsync(request, actor, default)).Name;
+                for (var index = 0; index < plan.Actions.Count - 1; index++)
+                {
+                    Assert.IsTrue(await worker.ProcessNextAsync(interruption.Token));
+                    var step = (await worker.GetApplicationAsync(applicationName, actor, default))!.Definition.DeclarativeExecution!.Steps[index];
+                    Assert.IsTrue(step.State is BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained,
+                        $"{step.Id} is {step.State}: {step.Code}");
+                }
+                await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => worker.ProcessNextAsync(interruption.Token));
+
+                interrupted = (await worker.GetApplicationAsync(applicationName, actor, default))!.Definition.DeclarativeExecution!;
+                schema = (await store.GetExactAsync<SchemaResource>(schemaAddress, default))!;
+                service = (await store.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))!;
+                Assert.AreEqual(BootstrapDeclarativeStepState.Committed, StepFor(interrupted, schemaAddress).State);
+                Assert.AreEqual(BootstrapDeclarativeStepState.Running, StepFor(interrupted, serviceAddress).State);
+                Assert.IsNull(StepFor(interrupted, serviceAddress).Receipt);
+                Assert.IsNull((await deployments.GetAsync(Scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
+            }
+
+            clock.Advance(TimeSpan.FromMinutes(3));
+            await using var reopened = BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres: false, clock);
+            using var caller = reopened.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var (resumed, reopenedComposition, tracker) = BuildWorker(reopened, aep, failAfterService: false);
+            using var reopenedFixture = reopenedComposition;
+            Assert.IsTrue(await resumed.ProcessNextAsync(default));
+            var checkpoint = (await resumed.GetApplicationAsync(applicationName, actor, default))!.Definition;
+            Assert.AreEqual(BootstrapApplicationStatus.Running, checkpoint.Status);
+            AssertReceipt(checkpoint.DeclarativeExecution!, serviceAddress, service.Value, service.ETag);
+            Assert.IsTrue(await resumed.ProcessNextAsync(default));
+            var result = (await resumed.GetApplicationAsync(applicationName, actor, default))!;
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, result.Definition.Status);
+            var completed = result.Definition.DeclarativeExecution!;
+            Assert.AreEqual(interrupted.Fence + 1, completed.Fence);
+            AssertReceipt(completed, schemaAddress, schema.Value, schema.ETag);
+            AssertReceipt(completed, serviceAddress, service.Value, service.ETag);
+            Assert.IsFalse(await resumed.ProcessNextAsync(default));
+            Assert.AreEqual(1, schemaCalls);
+            Assert.AreEqual(1, serviceCalls);
+
+            var storeAfterRestart = reopened.GetRequiredService<IResourceStore>();
+            Assert.AreEqual(schema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(schemaAddress, default))?.ETag);
+            Assert.AreEqual(service.ETag, (await storeAfterRestart.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
+            Assert.IsNull(service.Value.Governance.ManagedBy);
+            var deployment = (await tracker.GetAsync(Scope, packPin.Selection.Archive.Identity, default))!.Value;
+            var active = deployment.Definition.Active!;
+            var deployedProfile = active.Profiles.Single();
+            var approvedPack = completed.ApprovedPlan.PackDeployments!.Single() with { DeploymentUid = deployment.Uid };
+            Assert.IsTrue(BootstrapPackApplication.MatchesOwner(approvedPack, deployedProfile.Deployment.Uid, Scope, schema.Value.Governance));
+            Assert.AreEqual(packPin.Selection.Archive.ArchiveDigest[7..], active.Release.ArchiveSha256);
+            Assert.AreEqual(schema.Value.Uid, deployedProfile.ManagedInventory.Single().Native.Uid);
+            Assert.AreEqual(schema.ETag, deployedProfile.ManagedInventory.Single().Native.ETag);
+        }
+        finally
+        {
+            aep?.Dispose();
+            root.Delete(recursive: true);
+        }
+
+        (BootstrapProfileManagementService Worker, CompositionFixture Composition, PackDeploymentService Deployments)
+            BuildWorker(IServiceProvider host, Fixture catalogue, bool failAfterService)
+        {
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            var store = host.GetRequiredService<IResourceStore>();
+            var scopes = host.GetRequiredService<IResourceScopeResolver>();
+            var identities = host.GetRequiredService<IIdentityStore>();
+            var governance = host.GetRequiredService<IResourceGovernanceContext>();
+            var useAuthority = new DescendantResourceUseAuthorizer(scopes);
+            var platform = new Mock<IPlatformAuthorizationService>();
+            platform.Setup(value => value.IsPlatformAdministratorAsync(actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var permissions = new Mock<IAuthorizationService>(MockBehavior.Strict);
+            permissions.Setup(value => value.EnsurePermissionAsync(It.Is<RequestContext>(request => request.PrincipalId == actor
+                && request.WorkspaceId == pack.Workspace), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            var operations = new ResourceScopeOperationService(context, context, permissions.Object, platform.Object, identities, scopes);
+            var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Strict);
+            var typeRevision = new ResourceAccessIdentity(type.Uid, Scope, type.Namespace, type.Kind, type.Generation);
+            access.Setup(value => value.EvaluateAsync(typeRevision, Scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceAccessDecision(true, "fixture"));
+            access.Setup(value => value.EvaluateReadOnlyAsync(typeRevision, Scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceAccessDecision(true, "fixture"));
+            var secrets = Mock.Of<ISecretResolver>(MockBehavior.Strict);
+            var audit = Mock.Of<ISecurityAuditWriter>();
+            var typedService = new ConnectedServiceManagementService(store, operations, useAuthority, [], Mock.Of<IParameterResolver>(),
+                secrets, access.Object, clock, context);
+            var schemaService = new SchemaManagementService(store, operations, useAuthority,
+                new SchemaFormatRegistry([new BuiltinJsonSchemaFormatHandler()]), audit, clock);
+            var resolver = new BootstrapExistingDependencyResolver(store, access.Object, useAuthority,
+                Mock.Of<IResourceManifestBindingReferenceResolver>(MockBehavior.Strict), host.GetRequiredService<Agentstration.Agents.IAgentResourceQueries>());
+            var composition = new CompositionFixture(catalogue, pack.Reader, new(scopes, resolver));
+            var bootstrap = new DeclarativeBootstrapService(new ConfigurationBuilder().Build(), composition.Catalog,
+                [new NativeEffectObserver(new SchemaBootstrapResourceHandler(schemaService), _ => schemaCalls++),
+                 new NativeEffectObserver(new ConnectedServiceBootstrapResourceHandler(typedService), token =>
+                 {
+                     serviceCalls++;
+                     if (failAfterService) interruption.Cancel();
+                     token.ThrowIfCancellationRequested();
+                 })], NullLogger<DeclarativeBootstrapService>.Instance, governance: governance, compositions: composition.Loader);
+            var deployments = new PackDeploymentService(store, operations, useAuthority, governance, clock);
+            return (new(composition.Catalog, null!, bootstrap, identities, platform.Object, context, store, audit, clock, new(),
+                planDependencyReader: resolver, packApplication: new(deployments, new(pack.Reader, deployments))), composition, deployments);
+        }
+    }
+
+    private static BootstrapDeclarativeStep StepFor(BootstrapDeclarativeExecution execution, ScopedResourceAddress address) =>
+        execution.Steps.Single(step => step.Id == execution.ApprovedPlan.Actions.Single(action => action.Resource == address.Address).Id);
+
+    private static void AssertReceipt(BootstrapDeclarativeExecution execution, ScopedResourceAddress address, Resource resource, string etag)
+    {
+        var step = StepFor(execution, address);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
+        Assert.AreEqual(1, step.Attempts);
+        Assert.AreEqual(step.Key, step.Receipt?.ActionKey);
+        Assert.AreEqual(address, step.Receipt?.Address);
+        Assert.AreEqual(new BootstrapCompositionDependencyRevision(resource.Uid, resource.Generation, etag, null), step.Receipt?.Revision);
+        Assert.AreEqual(execution.ApplicationId, resource.Governance.AppliedBy?.ApplicationId);
+    }
+
+    private sealed class NativeEffectObserver(IBootstrapResourceHandler handler, Action<CancellationToken> afterApply) : IBootstrapResourceHandler
+    {
+        public string Kind => handler.Kind;
+        public BootstrapProfileScope Scope => handler.Scope;
+        public bool SupportsProfileScope(BootstrapProfileScope scope) => handler.SupportsProfileScope(scope);
+        public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
+            BootstrapPlanningContext planning, CancellationToken cancellationToken) => handler.PlanAsync(resource, operation, planning, cancellationToken);
+
+        public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
+            CancellationToken cancellationToken)
+        {
+            var result = await handler.ApplyAsync(resource, operation, cancellationToken);
+            afterApply(cancellationToken);
+            return result;
+        }
+    }
+}

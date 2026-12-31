@@ -289,26 +289,26 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("aep-composition-");
         private readonly string local;
         private readonly string source;
-        private readonly BootstrapProfileCatalog catalog;
+        public BootstrapProfileCatalog Catalog { get; }
         public BootstrapCompositionLoader Loader { get; }
         public DeclarativeBootstrapService Service { get; }
         public CountingHandler Handler { get; } = new();
 
-        public CompositionFixture(Fixture fixture, BootstrapPackCompositionReader? packs = null)
+        public CompositionFixture(Fixture fixture, BootstrapPackCompositionReader? packs = null, BootstrapCompositionDependencyPlanner? dependencies = null)
         {
             local = root.CreateSubdirectory("local").FullName;
             source = root.CreateSubdirectory("source").FullName;
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             { ["Agentstration:Bootstrap:Path"] = local }).Build();
-            catalog = new(configuration, Mock.Of<IHostEnvironment>());
+            Catalog = new(configuration, Mock.Of<IHostEnvironment>());
             var aep = new BootstrapAepCompositionReader(fixture.Reader);
             var catalogue = new BootstrapCompositionCatalogReader(
                 new LocalCatalogReader(Mock.Of<IResourceManifestCatalog>(), Mock.Of<IInstallationIdentity>(),
                     Mock.Of<ICurrentRequestContext>(), Mock.Of<IPlatformAuthorizationService>()),
                 new SourceResourceManifestCatalog(Mock.Of<ISourceCatalogContentResolver>(), fixture.Manifests),
                 new DescendantResourceUseAuthorizer(Mock.Of<IResourceScopeResolver>()), aep);
-            Loader = new(catalog, ReadSourceAsync, catalogue.ReadAsync, new(fixture.Manifests), packs is null ? null : packs.ReadAsync, aepReader: aep);
-            Service = new(configuration, catalog, [Handler], NullLogger<DeclarativeBootstrapService>.Instance, compositions: Loader);
+            Loader = new(Catalog, ReadSourceAsync, catalogue.ReadAsync, new(fixture.Manifests), packs is null ? null : packs.ReadAsync, dependencies, aepReader: aep);
+            Service = new(configuration, Catalog, [Handler], NullLogger<DeclarativeBootstrapService>.Instance, compositions: Loader);
         }
 
         public async Task<BootstrapPinnedProfile> AddProfileAsync(string name, string resource, bool source = false)
@@ -321,14 +321,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Metadata = new { Name = resource },
                 Definition = new { Label = resource }
             }));
-            var profile = await catalog.LoadFromRootAsync(source ? this.source : local, name, default);
+            var profile = await Catalog.LoadFromRootAsync(source ? this.source : local, name, default);
             return new(profile.Summary.Version, profile.Summary.Digest, source ? null : name, source ? SourceRequest(name) : null);
         }
 
         private async Task<LoadedBootstrapSelection> ReadSourceAsync(BootstrapSourceProfileSelection request, long limit, CancellationToken token)
         {
             Assert.AreEqual(SourceRequest(request.EntryName), request);
-            var native = await catalog.LoadFromRootAsync(source, request.EntryName, token);
+            var native = await Catalog.LoadFromRootAsync(source, request.EntryName, token);
             Assert.IsTrue(native.ByteCount <= limit);
             return new([native], new(request.ScopeRef, Guid.Parse("da6f8a73-e660-42c6-816c-c42695806f2f"),
                 request.Publisher, request.SourceName, request.SourceVersionUid, "1.0.0", new string('b', 64), request.Channel,
@@ -372,13 +372,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         private static readonly Guid RegistrationUid = Guid.Parse("07546627-164a-43e4-8aba-4a675704bfdc");
         private static readonly Guid EnrollmentUid = Guid.Parse("351ca0cc-adb4-4604-ad51-e0b1514e6f4a");
         public CatalogueTransport Transport { get; }
-        public ResourceManifestCatalogReader Manifests { get; } = new([new NativeValidator()]);
+        public ResourceManifestCatalogReader Manifests { get; }
         public AepDeclarativeCatalogueReader Reader { get; }
         public string RegistrationRevision { get; set; } = "registration";
 
-        public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign)
+        public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null, object? unitDefinition = null)
         {
-            Transport = new(profileUnit);
+            Manifests = new([unitValidator ?? new NativeValidator()]);
+            Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" });
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
             var registration = new ExtensionRegistrationResource
             {
@@ -456,14 +457,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public int Requests { get; private set; }
         public int ContentRequests { get; private set; }
 
-        public CatalogueTransport(ProfileUnit profileUnit)
+        public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition)
         {
             var unit = JsonSerializer.SerializeToElement(new
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
-                Kind,
+                Kind = unitKind,
                 Metadata = new { Name = "unit" },
-                Definition = new { Label = "native content" }
+                Definition = unitDefinition
             }, Json);
             var raw = Encoding.UTF8.GetBytes(unit.GetRawText());
             var index = JsonSerializer.SerializeToUtf8Bytes(new
@@ -475,7 +476,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 {
                     Entries = new[] { new ResourceManifestCatalogEntry
                     {
-                        Identity = new(Kind, ResourceNamespace.Default, "unit", "1.0.0"), Path = "unit.json",
+                        Identity = new(unitKind, ResourceNamespace.Default, "unit", "1.0.0"), Path = "unit.json",
                         ContentDigest = ResourceManifestCatalogReader.Digest(raw), CanonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(unit)
                     } }
                 }
@@ -487,7 +488,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             var catalogueName = profileUnit == ProfileUnit.WrongCatalogue ? "outside" : "units";
             BootstrapProfileUnitRoot[] unitRoots = profileUnit switch
             {
-                ProfileUnit.SameRelease or ProfileUnit.WrongCatalogue => [new(new(new(new($"aep.{ExtensionId}", catalogueName), new(Kind, ResourceNamespace.Default, "unit", "1.0.0")),
+                ProfileUnit.SameRelease or ProfileUnit.WrongCatalogue => [new(new(new(new($"aep.{ExtensionId}", catalogueName), new(unitKind, ResourceNamespace.Default, "unit", "1.0.0")),
                     indexPin.Digest, unitPin.Digest, canonical))],
                 ProfileUnit.Foreign => [new(new(new(new("aep.extension.other", "foreign"), new(Kind, ResourceNamespace.Default, "independent", "1.0.0")),
                     indexPin.Digest, unitPin.Digest, canonical))],
