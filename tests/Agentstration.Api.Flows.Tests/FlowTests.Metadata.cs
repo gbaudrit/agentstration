@@ -4,8 +4,6 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Agentstration.Application.Tests;
 
@@ -14,7 +12,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task CurrentFlowLabelsAreProjectedAcrossPublicationsAndIsolatedByNamespace()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         const string flows = "/api/namespaces/team-a/flows";
         const string path = flows + "/shared-flow";
@@ -87,7 +85,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task FlowMetadataConflictsAndMalformedMapsLeaveTheDraftUntouched()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         const string path = "/api/flows/metadata-draft";
         using var created = await client.PostAsJsonAsync("/api/flows/drafts",

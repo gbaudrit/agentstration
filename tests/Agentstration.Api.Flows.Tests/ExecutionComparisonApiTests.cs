@@ -12,8 +12,6 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Tools;
 using Agentstration.Web.Hosting;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Application.Tests;
@@ -26,7 +24,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonPreservesOrderAndReusesCanonicalMetricsAcrossFamilies()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -154,7 +152,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ComparisonReturnsExactToolDeltasOnlyForReconciledRuns()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -231,7 +229,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonShowsToolAttemptsAndOnlyLinksTheFirstModelWithRecordedResults()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -368,7 +366,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonBoundsCallEvidenceAndDistinguishesZeroUnknownAndDifferentModelBases()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -410,7 +408,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonAcceptsEightAgentsAndExcludesUnverifiedDescendants()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -454,7 +452,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonOrdersParallelCallsByCompletionAndKeepsMissingTotalsUnknown()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -509,7 +507,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonValidatesTheSelectionAndHidesForeignRunExistence()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -576,7 +574,7 @@ public sealed partial class FlowTests
     [DataRow(false)]
     public async Task ExecutionComparisonChecksLogicalAdministrativeScopeAndRejectsDuplicateAliases(bool instance)
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         await factory.Services.GetRequiredService<IIdentityStore>().AddPlatformAdministratorAsync(new(caller.PrincipalId, Now), default);
@@ -619,7 +617,7 @@ public sealed partial class FlowTests
     [DataRow(65, 0, 0)]
     public async Task ExecutionComparisonReportsSharedAndPerRunDependencyLimits(int firstCount, int secondCount, int boundedIndex)
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -661,7 +659,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonPagesAndFiltersAllVerifiedLinksWithoutChangingSummaryLimits()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -726,7 +724,7 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonIsDocumentedInVersionedOpenApi()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var operation = document.RootElement.GetProperty("paths").GetProperty(ComparisonPath).GetProperty("post");
