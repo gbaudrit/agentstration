@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 
@@ -11,7 +12,10 @@ public sealed record AgentDeploymentAssignmentRequest(string Name, Guid Revision
 public sealed record AgentDeploymentView(Guid Uid, ResourceScopeRef ScopeRef, ResourceNamespace Namespace, string Name,
     string ETag, Guid? CurrentConfigurationId, IReadOnlyList<AgentDeploymentConfiguration> Configurations,
     string BindingCoverage, DateTimeOffset UpdatedAt);
-public sealed record AgentDefinitionCatalog(SystemGraphNode Agent, IReadOnlyList<SystemGraphNode> Revisions);
+public sealed record AgentDefinitionCatalog(SystemGraphNode Agent, IReadOnlyList<SystemGraphNode> Revisions)
+{
+    public IReadOnlyList<SystemGraphNode>? SelectableRevisions { get; init; }
+}
 public sealed class AgentDeploymentAssignmentException(string code, int status) : Exception(code)
 {
     public string Code { get; } = code;
@@ -20,7 +24,7 @@ public sealed class AgentDeploymentAssignmentException(string code, int status) 
 
 /// <summary>Owns durable assignment values; never provisions a process, routes work or adopts a revision.</summary>
 public sealed partial class AgentDeploymentAssignmentService(IResourceStore resources, IResourceScopeOperations scopes,
-    ISystemGraphAuthorization authorization, ISystemGraphReadScope metadata, TimeProvider clock)
+    ISystemGraphAuthorization authorization, ISystemGraphReadScope metadata, IResourceLifecycleStore lifecycle, TimeProvider clock)
 {
     public async Task<AgentDefinitionCatalog?> DefinitionsAsync(Guid uid, CancellationToken ct)
     {
@@ -63,9 +67,18 @@ public sealed partial class AgentDeploymentAssignmentService(IResourceStore reso
             if (revisions.Count == 128) throw Error("agent_definition_history_limit", 422);
             revisions.Add(ResourceSystemGraph.Node(stored.Value, state: "publication", publication: stored.Value.AgentVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), hash: stored.Value.DefinitionHash));
         }
-        return new(ResourceSystemGraph.Node(agent.Value) with { DisplayName = agent.Value.Definition.DisplayName },
-            revisions.OrderByDescending(node => long.Parse(node.Evidence!.Publication!, System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+        var agentNode = ResourceSystemGraph.Node(agent.Value) with { DisplayName = agent.Value.Definition.DisplayName };
+        var history = revisions.OrderByDescending(node => long.Parse(node.Evidence!.Publication!, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        var agentTarget = LifecycleTarget(agentNode);
+        var unlisted = await lifecycle.FindUnlistedTargetsAsync(history.Select(LifecycleTarget).Prepend(agentTarget).ToArray(), ct);
+        return new(agentNode, history)
+        {
+            SelectableRevisions = unlisted.Contains(agentTarget) ? [] : history.Where(node => !unlisted.Contains(LifecycleTarget(node))).ToArray()
+        };
     }
+
+    private static ResourceLifecycleTarget LifecycleTarget(SystemGraphNode node) => new(node.Identity.ResourceUid,
+        new(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name));
 
     public async Task<IReadOnlyList<AgentDeploymentView>> ListAsync(ResourceNamespace ns, Guid? agentUid, CancellationToken ct)
     {

@@ -272,6 +272,8 @@
   <data name="DeploymentConfigurationRelation" xml:space="preserve"><value>Selected configuration</value></data>
   <data name="DeployedRevisionRelation" xml:space="preserve"><value>Assigned revision</value></data>
   <data name="DeploymentNoAssignment" xml:space="preserve"><value>No authorized deployment assignment is available for this Agent.</value></data>
+  <data name="DeploymentNoSelectableRevision" xml:space="preserve"><value>No revision is available for a new assignment.</value></data>
+  <data name="DeploymentPinnedRevision" xml:space="preserve"><value>Revision {0} (recorded assignment only)</value></data>
   <data name="DeploymentRevisionHelp" xml:space="preserve"><value>Published revisions are available under Definition. Assign a revision to an environment and target from an authorized Workspace.</value></data>
   <data name="DeploymentOpenDefinition" xml:space="preserve"><value>View published revisions</value></data>
   <data name="DeploymentWorkspaces" xml:space="preserve"><value>Open deployment Workspace</value></data>

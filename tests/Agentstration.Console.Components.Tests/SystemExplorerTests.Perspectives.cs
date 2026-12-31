@@ -4,6 +4,7 @@ using Agentstration.SystemGraph.Contracts;
 using Agentstration.SystemOperations.Contracts;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.SystemExplorer;
+using AngleSharp.Html.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,6 +66,46 @@ public sealed partial class SystemExplorerTests
         await page.FindAll("button").Single(button => button.TextContent == "Record a new configuration").ClickAsync();
         Assert.AreEqual(ns, client.SavedAssignment!.Namespace); Assert.AreEqual(client.Owner, client.SavedAssignment.ScopeRef);
         Assert.AreEqual("expected-etag", client.SavedETag);
+    }
+
+    [TestMethod]
+    public async Task DeploymentUsesListedChoicesAndRetainsTheExistingPinnedRevision()
+    {
+        using var locale = new TestCultureScope("en-US");
+        var client = new StreamClient();
+        var agent = StreamNode(client.Owner, "agent");
+        var listed = StreamNode(client.Owner, "revision-1") with { State = "publication", Evidence = new(Publication: "1") };
+        var retired = StreamNode(client.Owner, "revision-2") with { State = "publication", Evidence = new(Publication: "2") };
+        client.Catalog = new(agent, [retired, listed]) { SelectableRevisions = [listed] };
+        using var context = StreamContext(client);
+        context.Services.AddSingleton<IConsoleContextProvider>(new PerspectiveProvider(client.Owner, [], write: true));
+        var nav = context.Services.GetRequiredService<NavigationManager>();
+        var url = $"/system-explorer?root={Uri.EscapeDataString(agent.Id)}&view=deployment";
+        nav.NavigateTo(url);
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        const string revisionSelector = "select[aria-label='Assigned revision']";
+        page.WaitForAssertion(() =>
+        {
+            var choices = page.Find(revisionSelector);
+            Assert.AreEqual(listed.Identity.ResourceUid.ToString("D"), ((IHtmlSelectElement)choices).Value);
+            Assert.HasCount(1, choices.QuerySelectorAll("option"));
+        });
+
+        var deploymentUid = Guid.NewGuid();
+        var ns = ResourceNamespace.Default;
+        var pinned = new AgentDeploymentConfiguration(Guid.NewGuid(), agent.Identity.ResourceUid, retired.Identity.ResourceUid,
+            client.Owner, ns, retired.Identity.Name, 2, "pinned-hash", "production", new("pool", "Pool"), DateTimeOffset.UnixEpoch);
+        client.Deployments = [new(deploymentUid, client.Owner, ns, "production-agent", "etag", pinned.Id, [pinned], "recorded", DateTimeOffset.UnixEpoch)];
+        var root = new SystemGraphNode($"deployment:{deploymentUid:D}:{pinned.Id:D}", new(deploymentUid, client.Owner, ns, "AgentDeployment", "production-agent"), "recorded-deployment-configuration");
+        client.Photo = new([root], [], "photo", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        await page.InvokeAsync(() => nav.NavigateTo(url + $"&deployment={deploymentUid:D}"));
+        page.WaitForAssertion(() =>
+        {
+            Assert.AreEqual(retired.Identity.ResourceUid.ToString("D"), ((IHtmlSelectElement)page.Find(revisionSelector)).Value);
+            Assert.IsTrue(page.Find("form button[type='submit']").HasAttribute("disabled"));
+        });
+        await page.FindAll("button").Single(button => button.TextContent == "Record a new configuration").ClickAsync();
+        Assert.AreEqual(retired.Identity.ResourceUid, client.SavedAssignment!.RevisionUid);
     }
 
     private sealed class PerspectiveProvider(ResourceScopeRef owner, IReadOnlyList<ConsoleContextOption> contexts, bool write) : IConsoleContextProvider
