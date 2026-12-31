@@ -142,4 +142,6 @@
   <data name="CompareCaptureCoverage" xml:space="preserve"><value>Retained parts · {0:N0}. This limit applies to recording the comparison.</value></data>
   <data name="CompareCaptureSetting" xml:space="preserve"><value>Length limit in the host appsettings</value></data>
   <data name="CompareRetainedMessages" xml:space="preserve"><value>Open All messages to view the retained parts.</value></data>
+  <data name="CaptureContentUnavailable" xml:space="preserve"><value>Content unavailable.</value></data>
+  <data name="CapturePartsUnavailable" xml:space="preserve"><value>Partial capture. Some results are unavailable.</value></data>
 </root>

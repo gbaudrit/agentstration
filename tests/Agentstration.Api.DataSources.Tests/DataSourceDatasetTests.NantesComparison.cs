@@ -19,6 +19,7 @@ using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
+using Agentstration.ResourceManagement;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Stores;
@@ -167,9 +168,14 @@ public sealed partial class DataSourceDatasetTests
         Assert.DoesNotContain("https://example.test/", compared.Sent);
         Assert.DoesNotContain("materializedPageEvidence", compared.Before);
         Assert.DoesNotContain("materializedPageEvidence", compared.Sent);
-        var sent = await client.GetFromJsonAsync<ToolResponseCapture>(
-            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/tool-input?scopeRef=/instance", ct);
-        Assert.IsNotNull(sent);
+        var sentPath = $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/tool-input?scopeRef=/instance";
+        var toolCall = cold.Status.ToolCalls.Single(call => call.Name == "nantes_actualites_query");
+        Assert.IsTrue(toolCall.HasResponse);
+        var rawPath = RawCapturePath("runtime", cold.Id, toolCall.Id, toolCall.InvocationId);
+        var raw = await ReadCaptureAsync(rawPath);
+        Assert.Contains("https://example.test/tram", raw.Content);
+        Assert.AreEqual(0, raw.UnavailableParts);
+        var sent = await ReadCaptureAsync(sentPath);
         Assert.DoesNotContain("https://example.test/", sent.Content);
         Assert.HasCount(4, compared.Changes);
         var urlChanges = compared.Changes.Where(change => change.RuleId == "builtin.url").ToArray();
@@ -202,12 +208,64 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
 
+        var flowEvents = await services.GetRequiredService<FlowRunService>().ListEventsAsync(queryFlow.Scope, queryFlow.Id, 0, ct);
+        var flowCaptureCall = flowEvents.Where(item => item.Type == FlowRunEventType.ModelCallCompleted)
+            .Select(item => item.Payload?.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web))
+            .Single(call => call?.HasToolInput == true)!;
+        var flowTool = flowEvents.Where(item => item.Type == FlowRunEventType.ToolCallCompleted)
+            .Select(item => item.Payload!.Value)
+            .Single(payload => payload.TryGetProperty("ToolName", out var name) && name.GetString() == "nantes_actualites_query");
+        var flowSentPath = $"/api/tool-governance/flow/{queryFlow.Id}/model-calls/{flowCaptureCall.Id:D}/tool-input?scopeRef=/instance";
+        var flowRawPath = RawCapturePath("flow", queryFlow.Id, flowTool.GetProperty("ToolCallId").GetString()!,
+            flowTool.GetProperty("InvocationId").GetString()!);
+        var flowRaw = await ReadCaptureAsync(flowRawPath);
+        Assert.Contains("https://example.test/tram", flowRaw.Content);
+        var flowSent = await ReadCaptureAsync(flowSentPath);
+        Assert.Contains("[[d:", flowSent.Content);
+
+        var resources = services.GetRequiredService<IResourceStore>();
+        var source = await resources.GetByUidAsync<DataSourceResource>(acquired.DataSourceUid, ct);
+        Assert.IsNotNull(source);
+        var disabled = await resources.PutExactAsync(Owner, source.Value with
+        {
+            Definition = source.Value.Definition with { Enabled = false }
+        }, source.ETag, false, ct);
+        var revokedRaw = await ReadCaptureAsync(rawPath);
+        Assert.AreEqual(1, revokedRaw.UnavailableParts);
+        Assert.AreEqual(string.Empty, revokedRaw.Content);
+        var revokedInput = await ReadCaptureAsync(sentPath);
+        Assert.AreEqual(1, revokedInput.UnavailableParts);
+        using var filtered = JsonDocument.Parse(revokedInput.Content);
+        var withheldPart = filtered.RootElement.EnumerateArray().Single();
+        Assert.IsTrue(withheldPart.GetProperty("contentUnavailable").GetBoolean());
+        Assert.IsFalse(withheldPart.TryGetProperty("result", out _));
+        Assert.IsNotNull(await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{cold.Id}?scopeRef=/instance", ct));
+        Assert.AreEqual(string.Empty, (await ReadCaptureAsync(flowRawPath)).Content);
+        Assert.AreEqual(1, (await ReadCaptureAsync(flowSentPath)).UnavailableParts);
+        await resources.PutExactAsync(Owner, source.Value, disabled.ETag, false, ct);
+        Assert.AreEqual(raw.Content, (await ReadCaptureAsync(rawPath)).Content);
+        Assert.AreEqual(sent.Content, (await ReadCaptureAsync(sentPath)).Content);
+        Assert.AreEqual(flowRaw.Content, (await ReadCaptureAsync(flowRawPath)).Content);
+        Assert.AreEqual(flowSent.Content, (await ReadCaptureAsync(flowSentPath)).Content);
+
         await services.GetRequiredService<RuntimeReferenceRegistry>().DeleteAsync(cold.ExecutionScopeRef, cold.Id, ct);
         var withoutReceipt = await client.GetFromJsonAsync<ModelInputComparison>(
             $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
         Assert.IsNotNull(withoutReceipt);
         Assert.IsTrue(withoutReceipt.Partial);
         Assert.IsEmpty(withoutReceipt.Parts);
+
+        static string RawCapturePath(string owner, string runId, string callId, string invocationId) =>
+            $"/api/tool-governance/{owner}/{runId}/response?scopeRef=/instance"
+            + $"&toolCallId={Uri.EscapeDataString(callId)}&invocationId={Uri.EscapeDataString(invocationId)}";
+
+        async Task<ToolResponseCapture> ReadCaptureAsync(string path)
+        {
+            using var response = await client.GetAsync(path, ct);
+            response.EnsureSuccessStatusCode();
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            return (await response.Content.ReadFromJsonAsync<ToolResponseCapture>(ct))!;
+        }
 
         async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
         {
@@ -236,7 +294,7 @@ public sealed partial class DataSourceDatasetTests
                 ResourceNamespace.Default, ct);
             var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
             using var response = await client.PostAsJsonAsync($"/api/flows/{name}/runs", new CreateFlowRunRequest(
-                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version), ct);
+                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version) { PersistToolResponses = deferred }, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
             var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
             var runs = services.GetRequiredService<FlowRunService>();

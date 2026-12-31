@@ -48,6 +48,13 @@
                     <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
                 </div>
             }
+            else if (capture is { UnavailableParts: > 0, Content.Length: 0 })
+            {
+                <div class="response-feedback">
+                    <p role="status">@T("CaptureContentUnavailable")</p>
+                    <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
+                </div>
+            }
             else
             {
                 @if (IsModelCapture)
@@ -83,6 +90,7 @@
                             <div class="response-info">
                                 <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
                                 @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
+                                @if (capture.UnavailableParts > 0) { <p role="status">@T("CapturePartsUnavailable")</p> }
                             </div>
                             <div class="response-actions">
                                 @if (formatted is not null)
@@ -143,10 +151,6 @@
         var next = (Owner, Scope, RunId, ModelCallId, ShowPrompt, RetainedReplacementCount.HasValue, Call?.CallId, Call?.InvocationId);
         if (identity == next) return;
         identity = next;
-        capture = null;
-        formatted = null;
-        capturedReferences = [];
-        showRaw = false;
         Close();
     }
 
@@ -161,10 +165,12 @@
     {
         isOpen = false;
         comparison = null;
+        capture = null;
+        formatted = null;
         feedback = null;
-        unpairedReferences = capturedReferences;
+        capturedReferences = unpairedReferences = [];
         referencedFields = [];
-        loading = showReferences = loadingReferences = loadedReferences = false;
+        loading = showRaw = showReferences = loadingReferences = loadedReferences = false;
         loadVersion++;
     }
 
@@ -181,21 +187,28 @@
                 return;
             }
 
-            var received = ModelCallId switch
-            {
-                { } id when ShowPrompt => await AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
-                { } id => await AuditClient.GetModelInputAsync(Owner, RunId, Scope, id, lifetime.Token),
-                _ => await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token)
-            };
-            if (version != loadVersion) return;
-            capture = received;
-            formatted = ModelInputInspection.FormatCapture(received);
-            if (ModelCallId is not null)
-                capturedReferences = unpairedReferences = ModelInputInspection.ScanCapture(received, ShowPrompt);
+            var received = await ReadCaptureAsync();
+            if (version == loadVersion) ApplyCapture(received);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { }
         finally { if (version == loadVersion) loading = false; }
+    }
+
+    private Task<ToolResponseCapture> ReadCaptureAsync() => ModelCallId switch
+    {
+        { } id when ShowPrompt => AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
+        { } id => AuditClient.GetModelInputAsync(Owner, RunId, Scope, id, lifetime.Token),
+        _ => AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token)
+    };
+
+    private void ApplyCapture(ToolResponseCapture received)
+    {
+        capture = received;
+        formatted = ModelInputInspection.FormatCapture(received);
+        capturedReferences = unpairedReferences = ModelCallId is not null ? ModelInputInspection.ScanCapture(received, ShowPrompt) : [];
+        referencedFields = [];
+        loadedReferences = loadingReferences = false;
     }
 
     private async Task SelectCaptureViewAsync(string view)
@@ -209,7 +222,7 @@
         try
         {
             var evidence = await AuditClient.GetModelComparisonAsync(Owner, RunId, Scope, callId, lifetime.Token);
-            if (version != loadVersion || evidence.ModelCallId != callId) return;
+            if (version != loadVersion || !ReferenceEquals(capture, retained) || evidence.ModelCallId != callId) return;
             referencedFields = ModelInputInspection.CapturedFields(retained, evidence, ShowPrompt);
             var paired = referencedFields.SelectMany(field => field.References.Select(alias => (Alias: alias, field.Path)))
                 .ToLookup(item => item.Alias, item => item.Path, StringComparer.Ordinal);
@@ -223,7 +236,7 @@
         }
         finally
         {
-            if (version == loadVersion)
+            if (version == loadVersion && ReferenceEquals(capture, retained))
             {
                 loadingReferences = false;
                 loadedReferences = true;
@@ -237,17 +250,27 @@
     private async Task SendCaptureAsync(bool copy)
     {
         if (capture is null) return;
+        var version = loadVersion;
         feedback = null;
         try
         {
+            var current = await ReadCaptureAsync();
+            if (version != loadVersion) return;
+            if (current != capture) ApplyCapture(current);
+            if (current is { UnavailableParts: > 0, Content.Length: 0 }) return;
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token,
                 "./_content/Agentstration.Console.Components/execution-inspection.js");
-            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(capture.Content)));
+            if (version != loadVersion) return;
+            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(current.Content)));
             await module.InvokeVoidAsync(copy ? "copyCapture" : "downloadCapture", lifetime.Token, streamReference);
             if (copy) feedback = Shared["Copied"];
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (JSDisconnectedException) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            if (version == loadVersion) capture = null;
+        }
         catch (JSException) { feedback = copy ? Shared["CopyFailed"] : Localizer["DownloadFailed"]; }
     }
 

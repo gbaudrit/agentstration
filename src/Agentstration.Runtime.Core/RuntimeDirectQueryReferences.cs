@@ -7,18 +7,6 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
-/// <summary>Server-only evidence for the exact page of an acquisition or Snapshot. No source values.</summary>
-public sealed record RuntimeDirectQueryRead(Guid Tenant, Guid Workspace, Guid Principal, ResourceScopeRef Consumer, string QueryReference,
-    Guid VersionUid, string DefinitionDigest, string ContractDigest, string Acquisition, Guid AcquisitionUid,
-    string Publication, string ProtectedPage)
-{
-    public bool IsSnapshot { get; init; }
-    public bool IsMaterialized { get; init; }
-    public override string ToString() => "[query receipt]";
-}
-
-public sealed record RuntimeQuerySourceTool(ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, Guid Uid, long Generation,
-    Guid ProviderUid, long ProviderGeneration);
 public sealed record RuntimeAuthorizedQueryPage(JsonElement Documents, JsonElement? RowSchema)
 {
     public override string ToString() => "[authorized query page]";
@@ -34,7 +22,6 @@ public sealed partial class RuntimeReferenceRegistry
     private const string QueryRead = "@direct-query";
     private const string QueryDocument = "@direct-document";
     private const string DocumentPath = "/result/page/documents/";
-    private sealed record SourceRead(RuntimeDirectQueryRead Read, RuntimeQuerySourceTool Tool);
     private sealed record Field(string Name, string Path, int Start, int Length);
     private sealed record GrantedDocument(int Index, string Id, string Revision, string Digest, Field[] Fields);
 
@@ -46,7 +33,7 @@ public sealed partial class RuntimeReferenceRegistry
             tool.ProviderUid is not { } provider || provider == Guid.Empty || tool.ProviderGeneration is not { } providerGeneration)
             return;
         var id = tool.CanonicalToolId ?? tool.Id;
-        var receipt = new SourceRead(query, new(scope, tool.Namespace, id[(id.LastIndexOf('/') + 1)..], uid, generation, provider, providerGeneration));
+        var receipt = new RuntimeQueryCaptureSource(query, new(scope, tool.Namespace, id[(id.LastIndexOf('/') + 1)..], uid, generation, provider, providerGeneration));
         var existing = await ReadBagAsync(run, ct);
         if (existing?.Entries.Any(entry => entry.Value.Origin == QueryRead && entry.Value.Location == location) == true)
             return; // A retry can seal a different ciphertext for the same verified page.
@@ -58,7 +45,7 @@ public sealed partial class RuntimeReferenceRegistry
     {
         var entry = bag.Entries.FirstOrDefault(e => e.Value.Location == location && e.Value.Origin == QueryRead);
         if (entry is null || queryAuthority is null) return null;
-        var evidence = JsonSerializer.Deserialize<SourceRead>(entry.Value.Value)!;
+        var evidence = JsonSerializer.Deserialize<RuntimeQueryCaptureSource>(entry.Value.Value)!;
         if (evidence.Read.Principal != run.PrincipalId || run.Scope != ResourceScopeRef.Workspace(evidence.Read.Workspace))
             return null;
         try
@@ -94,8 +81,7 @@ public sealed partial class RuntimeReferenceRegistry
         if (RuntimeReferenceJson.Property(RuntimeReferenceJson.Property(body, "page"), "documents")
             is not { ValueKind: JsonValueKind.Array } documentsInResult) return null;
         // A look-alike envelope has no document authority. Do not feed its cursors or IDs to the ordinary matcher.
-        (JsonElement Result, ModelInputQueryReceipt? Receipt)? unchanged = RuntimeReferenceJson.Property(body, "acquisitionUid") is not null &&
-            RuntimeReferenceJson.Property(result.Result, "queryVersionUid") is not null ? (result.Result, null) : null;
+        (JsonElement Result, ModelInputQueryReceipt? Receipt)? unchanged = IsQueryResult(result.Result) ? (result.Result, null) : null;
         const ReferenceOrigin origin = ReferenceOrigin.ToolResults;
         var policy = context.Policy;
         var enabled = policy?.IssuanceEnabled == true && policy.Processors.Any(processor =>
@@ -193,6 +179,10 @@ public sealed partial class RuntimeReferenceRegistry
 
         bool HasReceipt(string at) => bag.Entries.Any(e => e.Value.Location == at && e.Value.Origin == QueryRead);
     }
+
+    public static bool IsQueryResult(JsonElement result) =>
+        RuntimeReferenceJson.Property(result, "queryVersionUid") is not null
+        && RuntimeReferenceJson.Property(RuntimeReferenceJson.Property(result, "result"), "acquisitionUid") is not null;
 
     private async Task<string?> ResolveQueryDocumentAsync(RuntimeReferenceRun run, ReferenceBag bag,
         RuntimeReferenceValue value, string name, CancellationToken ct)

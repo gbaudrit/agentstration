@@ -28,10 +28,45 @@ public sealed class RuntimeDocumentReadCapture : IDisposable
     private static readonly AsyncLocal<RuntimeDocumentReadCapture?> Active = new();
     private readonly RuntimeDocumentReadCapture? previous = Active.Value;
     private readonly List<(JsonElement Result, RuntimeDocumentRead[] Reads, RuntimeDirectQueryRead? Query)> observations = [];
+    private ToolExecutionContext? captureTool;
 
     private RuntimeDocumentReadCapture() => Active.Value = this;
     public static RuntimeDocumentReadCapture Begin() => new();
     public static bool IsActive => Active.Value is not null;
+
+    internal static int StartToolCapture(ToolExecutionContext tool)
+    {
+        if (Active.Value is not { } target) return 0;
+        lock (target.observations)
+        {
+            target.captureTool ??= tool;
+            return target.observations.Count;
+        }
+    }
+
+    internal static (bool Required, RuntimeQueryCaptureSource? Source) CaptureQuerySource(JsonElement output, int start)
+    {
+        if (Active.Value is not { } target) return (RuntimeReferenceRegistry.IsQueryResult(output), null);
+        RuntimeDirectQueryRead[] queries;
+        ToolExecutionContext? tool;
+        bool observed;
+        lock (target.observations)
+        {
+            var reads = target.observations.Skip(start).Where(read => read.Query is not null).ToArray();
+            observed = reads.Length > 0;
+            // A relay's nested invocation shares the outer, published Tool's authority.
+            tool = target.captureTool;
+            queries = reads.Where(read => JsonElement.DeepEquals(read.Result, output)).Select(read => read.Query!).ToArray();
+        }
+        if (!observed) return (RuntimeReferenceRegistry.IsQueryResult(output), null);
+        if (tool is null || queries is not [var query] || string.IsNullOrEmpty(query.ProtectedPage) || query.Principal != tool.PrincipalId || query.Tenant != tool.TenantId
+            || query.Workspace != tool.WorkspaceId?.Value || tool.ToolScopeRef is not { } scope
+            || tool.ToolNamespace is not { } ns || tool.ToolUid is not { } uid || tool.ToolGeneration is not { } generation
+            || tool.ToolProviderUid is not { } provider || tool.ToolProviderGeneration is not { } providerGeneration)
+            return (true, null);
+        var name = tool.ToolId[(tool.ToolId.LastIndexOf('/') + 1)..];
+        return (true, new(query, new(scope, ns, name, uid, generation, provider, providerGeneration)));
+    }
 
     public static void Observe(JsonElement result, RuntimeDocumentRead[] reads)
     {
@@ -71,8 +106,8 @@ public sealed class RuntimeDocumentReadCapture : IDisposable
             query = observations[0].Query;
         }
         var location = Location(agent, tool, stepId, callId, result);
-        if (query is not null) await registry.ObserveQueryAsync(run, location, tool, query, ct);
-        else await registry.ObserveAsync(run, location, reads, ct);
+        if (query is null) await registry.ObserveAsync(run, location, reads, ct);
+        else if (!string.IsNullOrEmpty(query.ProtectedPage)) await registry.ObserveQueryAsync(run, location, tool, query, ct);
     }
 
     internal static string Location(RuntimeExecutionAgentMaterial agent, RuntimeExecutionToolMaterial tool,

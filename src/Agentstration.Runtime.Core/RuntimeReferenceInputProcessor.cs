@@ -84,7 +84,10 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                     {
                         if (transformed.Receipt is { } receipt) observation?.RequireQueryReceipt(messageIndex, contentIndex, receipt);
                         else observation?.Exclude(messageIndex, contentIndex);
-                        contents[contentIndex] = direct with { Result = transformed.Result };
+                        contents[contentIndex] = direct with
+                        {
+                            Result = transformed.Result, RequiresQuerySource = true, QueryReceipt = transformed.Receipt
+                        };
                         continue;
                     }
                     if (content is RuntimeGovernedModelToolResult native && calls.GetValueOrDefault(native.CallId) is { } source &&
@@ -97,6 +100,9 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                     if (content is not RuntimeGovernedModelToolResult result
                         || !calls.TryGetValue(result.CallId, out var tool) || !HasOrdinaryOutput(tool, result.Result))
                     {
+                        if (content is RuntimeGovernedModelToolResult governed && calls.GetValueOrDefault(governed.CallId)
+                            is { UsesDataSourceQueryCursor: true, KnowledgeDataSource: null })
+                            contents[contentIndex] = governed with { RequiresQuerySource = true };
                         observation?.Exclude(messageIndex, contentIndex);
                         continue;
                     }

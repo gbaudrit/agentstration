@@ -26,6 +26,38 @@ public sealed class ToolGovernanceAuditReaderTests
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [TestMethod]
+    public async Task UnavailableQueryDoesNotHideOtherCapturedToolResults()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var run = (await runtimeRuns.CreateAsync(RuntimeRun(), default)).Value;
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var context = CurrentContext();
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            var callId = Guid.NewGuid();
+            const string restricted = """{"callId":"query","result":{"items":["fixture-query"]}}""";
+            const string ordinary = """{"callId":"http","result":{"items":["fixture-http"]}}""";
+            var content = $"[{restricted},{ordinary}]";
+            var stored = new StoredToolCapture(new(content, content.Length)) { QuerySegments = [new(1, restricted.Length, null)] };
+            await captures.StoreModelInputAsync(ToolExecutionOwnerKind.RuntimeRun, run.ExecutionScopeRef, run.Id, callId,
+                stored, DateTimeOffset.UnixEpoch, default);
+
+            var read = await reader.GetModelInputAsync(new()
+            {
+                OwnerKind = ToolExecutionOwnerKind.RuntimeRun, ScopeRef = run.ExecutionScopeRef, RunId = run.Id
+            }, callId);
+
+            Assert.IsNotNull(read);
+            Assert.AreEqual(1, read.UnavailableParts);
+            Assert.IsFalse(read.IsTruncated);
+            Assert.DoesNotContain("fixture-query", read.Content);
+            Assert.Contains(ordinary, read.Content);
+            Assert.IsTrue(JsonDocument.Parse(read.Content).RootElement[0].GetProperty("contentUnavailable").GetBoolean());
+        });
+    }
+
+    [TestMethod]
     public async Task RuntimeAuditFiltersAndPaginatesDurableGovernanceEvents()
     {
         await WithStoresAsync(async (runtimeRuns, flowRuns) =>

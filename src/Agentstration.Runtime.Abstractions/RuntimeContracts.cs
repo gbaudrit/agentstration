@@ -443,7 +443,9 @@ public sealed record ToolExecutionCaptureOptions
 
 public sealed record ToolResponseCapture(string Content, int OriginalLength)
 {
-    public bool IsTruncated => Content.Length < OriginalLength;
+    public int UnavailableParts { get; init; }
+    public bool? TruncatedAtCapture { get; init; }
+    public bool IsTruncated => TruncatedAtCapture ?? Content.Length < OriginalLength;
 
     public static ToolResponseCapture Bounded(string content, int maximumLength)
     {
@@ -502,6 +504,8 @@ public sealed record ToolExecutionCompleted(
 {
     public int? EstimatedResultTokens { get; init; }
     public ToolResponseCapture? Response { get; init; }
+    [JsonIgnore] public bool RequiresQuerySource { get; init; }
+    [JsonIgnore] public RuntimeQueryCaptureSource? QuerySource { get; init; }
 }
 
 public sealed record ToolExecutionFailed(

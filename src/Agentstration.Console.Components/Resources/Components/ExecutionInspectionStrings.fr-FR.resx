@@ -142,4 +142,6 @@
   <data name="CompareCaptureCoverage" xml:space="preserve"><value>Parties conservées · {0:N0}. Ce plafond s’applique à l’enregistrement de la comparaison.</value></data>
   <data name="CompareCaptureSetting" xml:space="preserve"><value>Réglage de longueur dans l’appsettings de l’hôte</value></data>
   <data name="CompareRetainedMessages" xml:space="preserve"><value>Ouvrez Tous les messages pour consulter les parties conservées.</value></data>
+  <data name="CaptureContentUnavailable" xml:space="preserve"><value>Contenu indisponible.</value></data>
+  <data name="CapturePartsUnavailable" xml:space="preserve"><value>Capture partielle. Certains résultats sont indisponibles.</value></data>
 </root>

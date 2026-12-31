@@ -14,7 +14,11 @@ namespace Agentstration.Runtime.Abstractions;
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
-public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent;
+public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent
+{
+    [JsonIgnore] public bool RequiresQuerySource { get; init; }
+    [JsonIgnore] public ModelInputQueryReceipt? QueryReceipt { get; init; }
+}
 public sealed record RuntimeGovernedModelMessage(RuntimeMessageRole Role, IReadOnlyList<RuntimeGovernedModelContent> Contents);
 public sealed record RuntimeGovernedModelTool(string Name, string? Description, JsonElement Parameters);
 

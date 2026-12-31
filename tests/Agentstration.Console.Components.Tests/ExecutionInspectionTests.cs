@@ -497,9 +497,11 @@ public sealed class ExecutionInspectionTests
         StringAssert.Contains(rendered.Find("dialog").TextContent, "truncated at the host limit");
         rendered.Find("dialog header button").Click();
         Assert.HasCount(0, rendered.FindAll("dialog"));
+        audit.RefreshedCapture = new(string.Empty, contents.Length + 100) { UnavailableParts = 1, TruncatedAtCapture = true };
         rendered.Find(".tool-response-viewer button").Click();
-        Assert.AreEqual(1, audit.Reads);
-        Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
+        Assert.AreEqual(2, audit.Reads);
+        Assert.Contains("Content unavailable.", rendered.Find("dialog").TextContent);
+        Assert.IsEmpty(rendered.FindAll("dialog pre"));
     }
 
     [TestMethod]
@@ -730,10 +732,40 @@ public sealed class ExecutionInspectionTests
         Assert.IsEmpty(rendered.FindAll("[data-testid=captured-references]"));
     }
 
+    [TestMethod]
+    [DataRow("Copy raw text")]
+    [DataRow("Download capture")]
+    public void CaptureExportRechecksAccessBeforeUsingDisplayedContent(string action)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        const string displayed = """[{"callId":"tool-1","result":{"value":"fixture"}}]""";
+        var audit = new CaptureClient(new(displayed, displayed.Length));
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+        var rendered = context.Render<ToolResponseViewer>(parameters => parameters
+            .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+            .Add(value => value.Scope, ResourceScopeRef.Instance)
+            .Add(value => value.RunId, "run-1")
+            .Add(value => value.ModelCallId, Guid.NewGuid()));
+
+        rendered.Find(".response-trigger").Click();
+        Assert.Contains("fixture", rendered.Find("pre").TextContent);
+        audit.RefreshedCapture = new(string.Empty, displayed.Length) { UnavailableParts = 1, TruncatedAtCapture = false };
+        rendered.FindAll(".response-actions button").Single(button => button.TextContent.Trim() == action).Click();
+
+        Assert.AreEqual(2, audit.Reads);
+        Assert.Contains("Content unavailable.", rendered.Find("dialog").TextContent);
+        Assert.IsEmpty(rendered.FindAll("pre"));
+        Assert.IsEmpty(rendered.FindAll(".response-actions"));
+    }
+
     private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
     {
         public int Reads { get; private set; }
         public IReadOnlyList<ModelInputComparisonPart>? ComparisonParts { get; init; }
+        public ToolResponseCapture? RefreshedCapture { get; set; }
         public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }
 
         public (ResourceScopeRef Scope, string Run, Guid Call) ModelRequest { get; private set; }
@@ -743,7 +775,7 @@ public sealed class ExecutionInspectionTests
         {
             Reads++;
             ModelRequest = (scopeRef, runId, modelCallId);
-            return Task.FromResult(capture);
+            return Task.FromResult(RefreshedCapture ?? capture);
         }
 
         public (ResourceScopeRef Scope, string Run, Guid Call) PromptRequest { get; private set; }
@@ -772,7 +804,7 @@ public sealed class ExecutionInspectionTests
         {
             Reads++;
             Request = (scopeRef, runId, toolCallId, invocationId);
-            return Task.FromResult(capture);
+            return Task.FromResult(RefreshedCapture ?? capture);
         }
 
         public Task<ToolGovernanceAuditPage> GetAsync(ToolExecutionOwnerKind ownerKind, string runId,

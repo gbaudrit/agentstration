@@ -89,7 +89,7 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
         var snapshot = result.Snapshot is not null;
         var evidence = snapshot ? result.Result.SnapshotPageEvidence
             : result.Result.DirectPageEvidence ?? result.Result.MaterializedPageEvidence;
-        if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation && !string.IsNullOrEmpty(evidence))
+        if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation)
         {
             RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
                 invocation.TenantId, invocation.WorkspaceId.Value, invocation.PrincipalId,
@@ -101,7 +101,7 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
                 },
                 JsonSerializer.Serialize(result.Query, Json), result.QueryVersionUid, result.DefinitionDigest,
                 result.ContractDigest, result.Result.AcquisitionId, result.Result.AcquisitionUid,
-                result.Result.PublicationId, evidence)
+                result.Result.PublicationId, evidence ?? string.Empty)
             {
                 IsSnapshot = snapshot,
                 IsMaterialized = result.Result.MaterializedPageEvidence is not null
