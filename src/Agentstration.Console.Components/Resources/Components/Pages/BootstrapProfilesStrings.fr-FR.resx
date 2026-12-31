@@ -220,6 +220,8 @@
   <data name="PlanAction.Enroll"><value>Inscrire l’extension</value></data>
   <data name="PlanAction.Unlist"><value>Retirer de la découverte</value></data>
   <data name="PlanAction.Delete"><value>Supprimer définitivement</value></data>
+  <data name="PlanActionSummary"><value>Actions par type</value></data>
+  <data name="PlanActionTotal"><value>{0} ({1})</value></data>
   <data name="PlanUnlistEffect"><value>Les références autorisées existantes continuent d’utiliser la ressource exacte.</value></data>
   <data name="PlanDeleteEffect"><value>L’approbation supprime définitivement cette ressource exacte.</value></data>
   <data name="PlanDeleteImpactBasis"><value>Périmètre de la suppression</value></data>

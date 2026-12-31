@@ -25,9 +25,8 @@ public sealed class ToolCategoryConsoleTests
     public void BootstrapDeletionLinkRequiresApprovalAuthorityAndPinsTheSavedCategory(bool platformAdministrator)
     {
         var client = new CategoriesClient();
-        using var context = Context(client);
         using var http = new HttpClient(new CapabilitiesHandler(platformAdministrator)) { BaseAddress = new("http://localhost/") };
-        context.Services.AddSingleton<IIdentityAdministrationApiClient>(new IdentityAdministrationApiClient(http));
+        using var context = Context(client, identity: new IdentityAdministrationApiClient(http));
 
         var cut = context.Render<ToolCategoryEditor>(parameters => parameters.Add(value => value.Name, client.Resource.Name));
 
@@ -336,13 +335,15 @@ public sealed class ToolCategoryConsoleTests
             });
         }
     }
-    private static BunitContext Context(CategoriesClient client, bool create = false, string query = "", ResourceScopeRef? current = null, bool emptyCatalog = false)
+    private static BunitContext Context(CategoriesClient client, bool create = false, string query = "", ResourceScopeRef? current = null,
+        bool emptyCatalog = false, IIdentityAdministrationApiClient? identity = null)
     {
         var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
         context.Services.AddSingleton<IToolsClient>(new ToolsClient(emptyCatalog ? [] : null));
         context.Services.AddSingleton<IToolCategoriesClient>(client);
         if (current is { } scope) context.Services.AddSingleton<IConsoleNavigationContext>(new OwnerContext(scope));
+        if (identity is not null) context.Services.AddSingleton(identity);
         ConfigureNavigation(context, "http://localhost/tools/categories/" + (create ? "new" : "operations") + query);
         return context;
     }

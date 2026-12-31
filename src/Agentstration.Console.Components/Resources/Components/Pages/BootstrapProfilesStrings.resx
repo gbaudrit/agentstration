@@ -220,6 +220,8 @@
   <data name="PlanAction.Enroll"><value>Enroll extension</value></data>
   <data name="PlanAction.Unlist"><value>Withdraw from discovery</value></data>
   <data name="PlanAction.Delete"><value>Delete permanently</value></data>
+  <data name="PlanActionSummary"><value>Actions by kind</value></data>
+  <data name="PlanActionTotal"><value>{0} ({1})</value></data>
   <data name="PlanUnlistEffect"><value>Existing authorized references keep using the exact resource.</value></data>
   <data name="PlanDeleteEffect"><value>Approval permanently deletes this exact resource.</value></data>
   <data name="PlanDeleteImpactBasis"><value>Scope of deletion</value></data>

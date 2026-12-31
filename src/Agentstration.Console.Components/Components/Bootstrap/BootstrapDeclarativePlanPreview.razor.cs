@@ -26,6 +26,9 @@ public partial class BootstrapDeclarativePlanPreview
     private static BootstrapCatalogUnitPin? CataloguePin(BootstrapDeclarativePlanAction action) =>
         action.Manifest?.Catalog ?? action.UnboundPublication?.Pin ?? action.Unlist?.AepPredecessor;
 
+    private string ActionSummary => string.Join(" · ", Plan.Actions.GroupBy(action => action.Kind)
+        .Select(group => T("PlanActionTotal", T($"PlanAction.{group.Key}"), group.Count())));
+
     private IEnumerable<PlanFact> ProfileEvidence(BootstrapProfileRevisionEvidence profile)
     {
         if (profile.Aep is { Pin: var aep })

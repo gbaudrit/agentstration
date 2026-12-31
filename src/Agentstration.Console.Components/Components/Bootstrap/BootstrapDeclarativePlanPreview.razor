@@ -19,6 +19,11 @@
         @if (Plan.Variant is { } variant) { <dt>@T("PlanActiveVariant")</dt><dd><code>@variant</code></dd> }
         <dt>@T("PlanEffectBoundary")</dt>
         <dd>@T("PlanEffectCount", Plan.Actions.Count(action => action.Kind != BootstrapDeclarativeActionKind.Retain), Plan.MaximumEffects)</dd>
+        @if (Plan.Actions.Count > 0)
+        {
+            <dt>@T("PlanActionSummary")</dt>
+            <dd data-testid="bootstrap-plan-action-summary">@ActionSummary</dd>
+        }
         <dt>@T("PlanFingerprint")</dt><dd class="plan-fingerprint"><CopyableValue Value="@Plan.Fingerprint" /></dd>
     </dl>
 

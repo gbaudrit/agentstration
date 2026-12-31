@@ -160,6 +160,7 @@ public sealed class BootstrapDeclarativePlanPreviewTests
         var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
 
         Assert.Contains(label, cut.Find(".plan-actions summary").TextContent);
+        Assert.AreEqual($"{label} (1)", cut.Find("[data-testid='bootstrap-plan-action-summary']").TextContent);
         var contents = cut.Find(".plan-actions").TextContent;
         Assert.Contains(effect, contents);
         Assert.Contains(impactBasis, contents);
