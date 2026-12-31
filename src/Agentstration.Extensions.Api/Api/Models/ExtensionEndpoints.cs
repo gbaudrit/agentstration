@@ -14,8 +14,12 @@ public static class ExtensionEndpoints
         endpoints.MapGet("/api/extensions", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         endpoints.MapGet("/api/extensions/inventory", ListInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         endpoints.MapGet("/api/extensions/inventory/registrations/{name}", GetRegistrationInventoryAsync)
+            .Produces<ExtensionInventoryItemResponse>()
+            .WithSummary("Read inventory for an exact extension registration")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         endpoints.MapGet("/api/extensions/inventory/enrollments/{instanceId:guid}", GetEnrollmentInventoryAsync)
+            .Produces<ExtensionInventoryItemResponse>()
+            .WithSummary("Read inventory for an exact AEP enrollment")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         var registrations = endpoints.MapGroup("/api/extensionregistrations");
         registrations.MapGet("/{registrationName}/configuration", (string registrationName, string? resourceNamespace,

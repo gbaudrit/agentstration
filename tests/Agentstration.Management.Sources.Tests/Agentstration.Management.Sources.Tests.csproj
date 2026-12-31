@@ -1,5 +1,6 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <PackageReference Include="Moq" />
     <Compile Include="../SourceManifestFixtures/PinnedParameterSourceFixture.cs" Link="PinnedParameterSourceFixture.cs" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj" />
