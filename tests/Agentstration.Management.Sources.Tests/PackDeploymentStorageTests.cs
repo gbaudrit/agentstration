@@ -18,7 +18,7 @@ using PostgreSqlContext = Agentstration.ResourceManagement.Storage.PostgreSql.Re
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class PackDeploymentStorageTests
+public sealed partial class PackDeploymentStorageTests
 {
     [TestMethod]
     [DataRow(false, DisplayName = "Approved Pack activation on SQLite")]
