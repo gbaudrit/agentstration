@@ -85,8 +85,11 @@ public sealed partial class DataSourceDatasetTests
 
         var countRule = new FlowToolCallsConstraint
         {
-            Id = "uses-check", Tool = immediate.Name, Operator = FlowToolCallOperator.Exactly,
-            CountMode = FlowToolCallCountMode.Successful, Count = 1
+            Id = "uses-check",
+            Tool = immediate.Name,
+            Operator = FlowToolCallOperator.Exactly,
+            CountMode = FlowToolCallCountMode.Successful,
+            Count = 1
         };
         var counted = graph with
         {
