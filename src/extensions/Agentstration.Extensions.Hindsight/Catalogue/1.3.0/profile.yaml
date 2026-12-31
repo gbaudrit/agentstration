@@ -1,0 +1,69 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: hindsight-recall }
+definition:
+  version: "1.0.0"
+  displayName: Hindsight recall
+  description: Hindsight connection and recall-only Store profile draft.
+  targetScope: instance
+  unitRoots:
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.hindsight, name: hindsight }
+          manifest:
+            kind: ConnectedServiceType
+            namespace: agentstration.extensions.hindsight
+            name: hindsight
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:0483548c957c67504746f9654fbfb1715e19a4e381c2721b910103a371ed7a6b
+        contentDigest: sha256:82922d88cb43ecd8849d230f635e37bda47984c773bb20b1bf791696085d4a90
+        canonicalDigest: sha256:822974108041d9c1103681c0d685c9b20ee7097e152864681cd427caefb4d98b
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.hindsight, name: hindsight }
+          manifest:
+            kind: StorageType
+            namespace: agentstration.extensions.hindsight
+            name: hindsight
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:0483548c957c67504746f9654fbfb1715e19a4e381c2721b910103a371ed7a6b
+        contentDigest: sha256:72600ea079ddbe17f3d93560e30a9fda03b9a13cb6ce81ece57f1621831228bf
+        canonicalDigest: sha256:8f81e4ea5507c458351db794f254e0ad2a6384bed1dd9a051d028c8bebc6ca87
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.hindsight, name: hindsight }
+          manifest:
+            kind: ConnectedService
+            namespace: default
+            name: hindsight-development
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:0483548c957c67504746f9654fbfb1715e19a4e381c2721b910103a371ed7a6b
+        contentDigest: sha256:bf10df83fb5efb1385a85dcf353501c514497af2651698bddbd025bb0258d6bc
+        canonicalDigest: sha256:0fa784fbb2f87569960c53bd097176d560c1a319c19ee80339de59cc50a1364d
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.hindsight, name: hindsight }
+          manifest:
+            kind: Storage
+            namespace: default
+            name: hindsight-development
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:0483548c957c67504746f9654fbfb1715e19a4e381c2721b910103a371ed7a6b
+        contentDigest: sha256:d4da210d04e672e9d065751201f3822c56f98f9bbab52ed68ee518ef4aefc81a
+        canonicalDigest: sha256:467ae930b461f66beb9f5070aa14aa19f7c96a009153c10360e4428d1f182d6c
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.hindsight, name: hindsight }
+          manifest:
+            kind: StoreProfileDefinition
+            namespace: default
+            name: hindsight-recall
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:0483548c957c67504746f9654fbfb1715e19a4e381c2721b910103a371ed7a6b
+        contentDigest: sha256:f5b5c8d0f89647295d3b351908b906d268053e9bb737e2139bdea963819a38f9
+        canonicalDigest: sha256:19f718ad8041694c71779bc8ee6c106c08ab825259ab9cb8b2f3846d568a6c5c

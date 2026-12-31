@@ -18,14 +18,15 @@ public sealed partial class StoreService(
     IStoreProviderValidation provider,
     IEnumerable<IStoreModelFormat> formats,
     TimeProvider clock, IStoreCollectionSchemaValidator? collectionSchemas = null,
-    StoreProfileManagementService? profiles = null)
+    StoreProfileManagementService? profiles = null, IResourceLifecycleStore? lifecycle = null)
 {
     public Task<IReadOnlyList<StoredResource<StoreResource>>> ListAsync(int skip, int take, CancellationToken ct)
     {
         if (skip < 0 || take is < 1 or > 101)
             throw new StoreException("store_page_invalid", "The requested page is invalid.");
-        return resources.ListVisibleAsync<StoreResource>(scopes.DefaultScopeRef(StoreResourceKinds.Store),
-            StoreResourceKinds.Store, skip, take, ct);
+        var target = scopes.DefaultScopeRef(StoreResourceKinds.Store);
+        return lifecycle.ListPageAsync((offset, limit, token) => resources.ListVisibleAsync<StoreResource>(target,
+            StoreResourceKinds.Store, offset, limit, token), skip, take, ct);
     }
 
     public async Task<StoredResource<StoreResource>> GetAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct) =>

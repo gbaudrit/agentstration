@@ -68,7 +68,7 @@ public sealed partial class PackDeploymentStorageTests
             var scopes = host.GetRequiredService<CurrentRequestContext>();
             using var caller = scopes.Push(actor);
             var previous = await deployments.BeginAsync(owner, pack,
-                new(priorId, new("1.0.0", new string('a', 64)), ["notes"]) { Variant = "local" }, null, token);
+                new(priorId, new("1.0.0", new string('a', 64)), ["notes"]) { Variant = "connected" }, null, token);
             previous = await deployments.FinishAsync(owner, pack, priorId, PackDeploymentAttemptStatus.Succeeded, previous.ETag, token);
             var issues = new List<BootstrapDeclarativePlanIssue>();
             var approvals = await coordinator.DescribeAsync([profile], owner, "connected", issues, token);
@@ -249,7 +249,7 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(ResourceGovernance.User, parent.Value.Governance);
             Assert.AreEqual(ancestor.ETag, parent.ETag);
 
-            var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("1.1.0", new string('c', 64)), ["notes"]);
+            var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("1.1.0", new string('c', 64)), ["notes"]) { Variant = "local" };
             deployment = await deployments.BeginAsync(scope, pack, upgrade, deployment.ETag, token);
             var updated = await deployments.ReconcileVerifiedProfileResourceAsync(new(pack, upgrade.Release.Version, $"sha256:{upgrade.Release.ArchiveSha256}"),
                 application with { ApplicationId = upgrade.ApplicationId, Version = "3.1.0" }, address, governance, upgrade.Variant,
@@ -286,7 +286,7 @@ public sealed partial class PackDeploymentStorageTests
     {
         PackIdentity pack = new("fixtures", "field-notes");
         var first = new PackDeploymentAdmission(Guid.NewGuid(), new("1.0.0", new string('a', 64)), ["notes", "search"]) { Variant = "local" };
-        var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("2.0.0", new string('b', 64)), ["notes", "history"]) { Variant = "remote" };
+        var upgrade = new PackDeploymentAdmission(Guid.NewGuid(), new("2.0.0", new string('b', 64)), ["notes", "history"]) { Variant = "local" };
         PackIdentity secondPack = new("fixtures", "other-notes");
         var actorA = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var actorB = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());

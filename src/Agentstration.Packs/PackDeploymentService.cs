@@ -13,6 +13,7 @@ public sealed partial class PackDeploymentService(
     TimeProvider timeProvider)
 {
     private static readonly ResourceGovernance Authority = ResourceGovernance.Core("packs.deployment");
+    public const string VariantReconfigurationRequired = "pack_deployment_variant_reconfiguration_required";
 
     public Task<StoredResource<PackDeploymentResource>?> GetAsync(
         ResourceScopeRef target, PackIdentity identity, CancellationToken cancellationToken)
@@ -49,6 +50,7 @@ public sealed partial class PackDeploymentService(
                 throw Invalid("pack_deployment_application_superseded", "This application is no longer the latest approved attempt.");
             ValidateRelease(previous?.Active?.Release, admission.Release);
             ValidateRelease(previous?.LatestAttempt.Release, admission.Release);
+            RequireUnchangedVariant(previous?.Active, admission.Variant);
 
             var registry = (previous?.ProfileDeployments ?? []).ToDictionary(profile => profile.Profile, StringComparer.Ordinal);
             var enabled = new List<PackProfileDeployment>(names.Length);
@@ -92,6 +94,7 @@ public sealed partial class PackDeploymentService(
                 return current;
             }
             RequireRunning(attempt);
+            RequireUnchangedVariant(current.Active, attempt.Variant);
             if (evidence.Kind == PackDeploymentEffectKind.Managed)
             {
                 var native = evidence.Resource.Native;
@@ -113,6 +116,8 @@ public sealed partial class PackDeploymentService(
             var attempt = current.LatestAttempt;
             if (attempt.Status == outcome) return Task.FromResult(current);
             RequireRunning(attempt);
+            if (outcome == PackDeploymentAttemptStatus.Succeeded)
+                RequireUnchangedVariant(current.Active, attempt.Variant);
             var completed = timeProvider.GetUtcNow();
             var active = outcome == PackDeploymentAttemptStatus.Succeeded ? BuildActivation(attempt, completed) : current.Active;
             return Task.FromResult(current with { Active = active, LatestAttempt = attempt with { Status = outcome, CompletedAt = completed } });
@@ -232,7 +237,15 @@ public sealed partial class PackDeploymentService(
         if (attempt.Release != admission.Release || attempt.Variant != admission.Variant
             || !attempt.Profiles.Select(profile => profile.Profile).SequenceEqual(names, StringComparer.Ordinal))
             throw Invalid("pack_deployment_admission_conflict", "The application ID already has a different approved Pack release, profile set or variant.");
+        if (attempt.Status == PackDeploymentAttemptStatus.Running)
+            RequireUnchangedVariant(current.Value.Definition.Active, attempt.Variant);
         return current;
+    }
+
+    private static void RequireUnchangedVariant(PackDeploymentActivation? active, string? requestedVariant)
+    {
+        if (active?.RequiresVariantReconfiguration(requestedVariant) == true)
+            throw Invalid(VariantReconfigurationRequired, "Changing the active Pack variant requires a governed reconfiguration.");
     }
 
     private static void RequireRunning(PackDeploymentAttempt attempt)

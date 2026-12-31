@@ -80,7 +80,7 @@ public interface IStoreProfileImplementationResolver
 
 public sealed class StoreProfileManagementService(IResourceStore resources, IResourceScopeOperations scopes,
     IResourceAccessPolicyService access, IStorageResolver storages, ISchemaBindingResolver models,
-    IStoreProfileImplementationResolver implementations, TimeProvider clock)
+    IStoreProfileImplementationResolver implementations, TimeProvider clock, IResourceLifecycleStore? lifecycle = null)
 {
     public async Task<IReadOnlyList<StoreProfileTypeOption>> ListStoreTypesAsync(StorageRevisionReference storage,
         ResourceScopeRef? scope, ResourceNamespace? ns, CancellationToken ct)
@@ -94,8 +94,9 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
     {
         if (skip < 0 || take is < 1 or > 101)
             throw new StoreException("store_profile_page_invalid", "The requested Store profile page is invalid.");
-        return resources.ListVisibleAsync<StoreProfileDefinitionResource>(scopes.DefaultScopeRef(StoreProfileKinds.Definition),
-            StoreProfileKinds.Definition, skip, take, ct);
+        var target = scopes.DefaultScopeRef(StoreProfileKinds.Definition);
+        return lifecycle.ListPageAsync((offset, limit, token) => resources.ListVisibleAsync<StoreProfileDefinitionResource>(target,
+            StoreProfileKinds.Definition, offset, limit, token), skip, take, ct);
     }
 
     public async Task<StoredResource<StoreProfileDefinitionResource>> GetAsync(

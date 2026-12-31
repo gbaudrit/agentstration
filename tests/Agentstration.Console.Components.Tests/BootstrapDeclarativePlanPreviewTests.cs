@@ -208,6 +208,39 @@ public sealed class BootstrapDeclarativePlanPreviewTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Current variant", "Requested variant", "No variant", "requires a reconfiguration")]
+    [DataRow("fr-FR", "Variante actuelle", "Variante demandée", "Aucune variante", "exige une reconfiguration")]
+    public void RendersTheRecordedAndRequestedVariantsForABlockedPackChange(
+        string culture, string current, string requested, string noVariant, string requiresReconfiguration)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (original, _) = BuildPlan();
+        var archive = new PackArchivePin(new("fixture", "pack"), "1.0.0", "sha256:pack");
+        var deployment = new BootstrapApprovedPackDeployment(archive, null, ["schema"], Guid.NewGuid(), "pack-etag")
+        {
+            VariantComparison = new(Guid.NewGuid(), "local", null)
+        };
+        var unchanged = deployment with { VariantComparison = new(Guid.NewGuid(), null, null) };
+        var plan = original with
+        {
+            Actions = [],
+            Profiles = [],
+            Issues = [new("pack_deployment_variant_reconfiguration_required")],
+            PackDeployments = [unchanged, deployment]
+        };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        var section = cut.Find(".plan-pack-variant-changes");
+        var facts = section.QuerySelectorAll("dt, dd").Select(item => item.TextContent.Trim()).ToArray();
+        CollectionAssert.AreEqual(new[] { current, "local", requested, noVariant }, facts[2..]);
+        Assert.Contains("fixture/pack@1.0.0", facts[1]);
+        Assert.Contains(requiresReconfiguration, cut.Find(".plan-issues").TextContent);
+    }
+
+    [TestMethod]
     public void RendersTheStoreActivationContractForApproval()
     {
         using var locale = new TestCultureScope("en-US");

@@ -42,6 +42,17 @@
         </ul>
     }
 
+    @if (Plan.PackDeployments is { } variantDeployments && variantDeployments.Any(HasPackVariantChange))
+    {
+        <section class="plan-pack-variant-changes">
+            <h3>@T("PlanPackVariantChange")</h3>
+            @foreach (var deployment in variantDeployments.Where(HasPackVariantChange))
+            {
+                @Facts(PackVariantEvidence(deployment, deployment.VariantComparison!))
+            }
+        </section>
+    }
+
     @if (Plan.PackDeployments is { } deployments && deployments.Any(deployment => deployment.Upgrade is not null))
     {
         <section class="plan-pack-upgrades">

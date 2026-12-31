@@ -159,6 +159,12 @@
   <data name="ProfileRevisionChanged" xml:space="preserve"><value>The selected profile has changed. Refresh the catalogue and select the profile version again.</value></data>
   <data name="PlanEffectBoundary"><value>Approved effects</value></data>
   <data name="PlanPackUpgrade"><value>Pack deployment upgrade</value></data>
+  <data name="PlanPackVariantChange"><value>Pack variant change</value></data>
+  <data name="PlanPackVariantArchive"><value>Pack archive</value></data>
+  <data name="PlanPackCurrentVariant"><value>Current variant</value></data>
+  <data name="PlanPackRequestedVariant"><value>Requested variant</value></data>
+  <data name="PlanPackNoVariant"><value>No variant</value></data>
+  <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changing the active Pack variant requires a reconfiguration.</value></data>
   <data name="PlanPreviousPackArchive"><value>Current archive</value></data>
   <data name="PlanNextPackArchive"><value>Proposed archive</value></data>
   <data name="PlanPackDeploymentUid"><value>Pack deployment UID</value></data>

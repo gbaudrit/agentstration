@@ -21,6 +21,8 @@ public sealed class HindsightCatalogueTests
 {
     [TestMethod]
     [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
     [DataRow(true, true)]
     public async Task HostedCatalogueOffersTheExactNativeTypeContracts(bool reflectEnabled, bool retainEnabled)
     {
@@ -52,8 +54,15 @@ public sealed class HindsightCatalogueTests
         var inventory = await client.GetDeclarativeCataloguesAsync(cancellationToken);
         Assert.IsNotNull(inventory);
         Assert.AreEqual(technical.Extension.Version, inventory.ExtensionVersion);
-        CollectionAssert.AreEquivalent(retainEnabled ? new[] { "1.0.0", "1.1.0", "1.2.0" } : ["1.0.0", "1.1.0"],
-            inventory.Catalogues.Select(catalogue => catalogue.Version).ToArray());
+        var offers = new Dictionary<string, ExpectedOffer>(StringComparer.Ordinal)
+        {
+            ["1.0.0"] = new("hindsight-types"),
+            ["1.1.0"] = new("hindsight-connection"),
+            ["1.3.0"] = new("hindsight-recall", HindsightContracts.RecallStoreTypeId)
+        };
+        if (retainEnabled) offers.Add("1.2.0", new("hindsight-memory", HindsightContracts.MemoryStoreTypeId));
+        if (reflectEnabled) offers.Add("1.4.0", new("hindsight-reflect", HindsightContracts.StoreTypeId));
+        CollectionAssert.AreEquivalent(offers.Keys.ToArray(), inventory.Catalogues.Select(catalogue => catalogue.Version).ToArray());
         var release = inventory.Catalogues.Single(catalogue => catalogue.Version == "1.0.0");
         Assert.AreEqual("hindsight", release.Namespace);
         Assert.AreEqual("1.0.0", release.Version);
@@ -61,7 +70,8 @@ public sealed class HindsightCatalogueTests
         Assert.IsNotNull(indexPin);
 
         var reader = new ResourceManifestCatalogReader([new ConnectedServiceTypeManifestDefinitionValidator(), new StorageTypeManifestDefinitionValidator()]);
-        var index = reader.ReadIndex(await client.ReadDeclarativeManifestFileAsync(release, indexPin, cancellationToken), indexPin.Path, $"aep.{HindsightContracts.Id}");
+        var catalogue = OpenCatalogue(client, release, indexPin, reader, $"aep.{HindsightContracts.Id}");
+        var index = await catalogue.BrowseAsync(cancellationToken);
         Assert.AreEqual(release.Namespace, index.Pin.Identity.Name);
         Assert.AreEqual(indexPin.Digest, index.Pin.IndexDigest);
         Assert.HasCount(3, release.ManifestFiles);
@@ -75,31 +85,32 @@ public sealed class HindsightCatalogueTests
             Assert.AreEqual("hindsight", entry.Identity.Name);
             Assert.AreEqual(HindsightContracts.ContributionVersion, entry.Identity.Version);
             Assert.AreEqual("neutral", entry.Identity.Locale);
-            var file = release.ManifestFiles.Single(file => file.Path == entry.Path);
-            Assert.AreEqual(entry.ContentDigest, file.Digest);
-            var unit = reader.ReadManifest(index.Pin, entry, await client.ReadDeclarativeManifestFileAsync(release, file, cancellationToken));
+            var unit = await catalogue.GetAsync(index.Pin, entry.Identity, cancellationToken);
             VerifyTechnicalContract(entry.Identity.Kind, unit.Manifest.GetProperty("definition"), technical.Contributions);
         }
 
-        await VerifyProfileAsync(client, release, index, "hindsight-types", cancellationToken);
-        foreach (var consumers in inventory.Catalogues.Where(catalogue => catalogue.Version != "1.0.0"))
-            await VerifyConsumerReleaseAsync(client, consumers, index, cancellationToken);
+        await VerifyProfileAsync(client, release, index, offers[release.Version].Profile, cancellationToken);
+        var connection = inventory.Catalogues.Single(catalogue => catalogue.Version == "1.1.0");
+        var connectionIndex = await VerifyConsumerReleaseAsync(client, connection, index, offers[connection.Version], technical.Contributions,
+            cancellationToken);
+        foreach (var consumers in inventory.Catalogues.Where(catalogue => catalogue.Version is not ("1.0.0" or "1.1.0")))
+            await VerifyConsumerReleaseAsync(client, consumers, connectionIndex, offers[consumers.Version], technical.Contributions, cancellationToken);
     }
 
     public TestContext TestContext { get; set; } = null!;
 
-    private static async Task VerifyConsumerReleaseAsync(AepClient client, AepDeclarativeCatalogueRelease release,
-        ResourceManifestCatalogIndex typesIndex, CancellationToken cancellationToken)
+    private static async Task<ResourceManifestCatalogIndex> VerifyConsumerReleaseAsync(AepClient client, AepDeclarativeCatalogueRelease release,
+        ResourceManifestCatalogIndex shared, ExpectedOffer offer, AepContributions published, CancellationToken cancellationToken)
     {
         var indexPin = release.ManifestIndex;
         Assert.IsNotNull(indexPin);
         var reader = new ResourceManifestCatalogReader([new ConnectedServiceTypeManifestDefinitionValidator(), new StorageTypeManifestDefinitionValidator(),
             new ConnectedServiceManifestDefinitionValidator(), new StorageManifestDefinitionValidator()]);
-        var index = reader.ReadIndex(await client.ReadDeclarativeManifestFileAsync(release, indexPin, cancellationToken), indexPin.Path, typesIndex.Pin.Identity.Provider);
-        var memory = release.Version == "1.2.0";
-        Assert.HasCount(memory ? 5 : 4, index.Entries);
+        var catalogue = OpenCatalogue(client, release, indexPin, reader, shared.Pin.Identity.Provider);
+        var index = await catalogue.BrowseAsync(cancellationToken);
+        Assert.HasCount(offer.StoreType is null ? 4 : 5, index.Entries);
         Assert.HasCount(index.Entries.Count + 1, release.ManifestFiles);
-        foreach (var old in typesIndex.Entries)
+        foreach (var old in shared.Entries)
         {
             var entry = index.Entries.Single(candidate => candidate.Identity == old.Identity);
             Assert.AreEqual(old.ContentDigest, entry.ContentDigest);
@@ -109,24 +120,22 @@ public sealed class HindsightCatalogueTests
         var units = new Dictionary<string, CatalogResourceManifest>(StringComparer.Ordinal);
         foreach (var entry in index.Entries)
         {
-            var file = release.ManifestFiles.Single(file => file.Path == entry.Path);
-            var bytes = await client.ReadDeclarativeManifestFileAsync(release, file, cancellationToken);
-            Assert.AreEqual(entry.ContentDigest, file.Digest);
             if (entry.Identity.Kind == "StoreProfileDefinition")
             {
-                using var draft = JsonDocument.Parse(bytes);
+                var file = release.ManifestFiles.Single(file => file.Path == entry.Path);
+                Assert.AreEqual(entry.ContentDigest, file.Digest);
+                using var draft = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(release, file, cancellationToken));
                 Assert.AreEqual(entry.CanonicalDigest, ResourceManifestCatalogReader.CanonicalDigest(draft.RootElement));
-                Assert.AreEqual("hindsight-memory", draft.RootElement.GetProperty("metadata").GetProperty("name").GetString());
-                Assert.IsFalse(draft.RootElement.GetProperty("definition").TryGetProperty("publish", out _));
+                VerifyDraft(entry, draft.RootElement, offer, published);
             }
-            else units.Add(entry.Identity.Kind, reader.ReadManifest(index.Pin, entry, bytes));
+            else units.Add(entry.Identity.Kind, await catalogue.GetAsync(index.Pin, entry.Identity, cancellationToken));
         }
 
         var connection = units[ConnectedServiceResourceKinds.ConnectedService];
         var connectionType = ResourceManifestSerializer.FromJsonStrict<ConnectedServiceTypeProperties>(
             units[ConnectedServiceResourceKinds.ConnectedServiceType].Manifest.GetProperty("definition").GetRawText()).Versions.Single();
-        Assert.AreEqual(ConnectedServiceTypeResourceGraphFamily.PortablePin(connectionType), ResourceGraphNativeReference.ReadPortableType(
-            connection.Manifest.GetProperty("definition").GetProperty("type"), ConnectedServiceResourceKinds.ConnectedServiceType)!.TypePin);
+        AssertTypeReference(connection.Manifest.GetProperty("definition").GetProperty("type"),
+            units[ConnectedServiceResourceKinds.ConnectedServiceType].Entry.Identity, ConnectedServiceTypeResourceGraphFamily.PortablePin(connectionType));
         CollectionAssert.AreEquivalent(new[] { ("endpoint", ResourceManifestBindingKind.Text), ("token", ResourceManifestBindingKind.SecretReference) },
             connection.BindingUses.Select(use => (use.Slot.Name, use.Slot.Kind)).ToArray());
         Assert.IsTrue(connection.BindingUses.All(use => use.Slot.Required && use.Slot.Default is null));
@@ -134,12 +143,68 @@ public sealed class HindsightCatalogueTests
         var storage = units[StorageResourceKinds.Storage].Manifest.GetProperty("definition");
         var storageType = ResourceManifestSerializer.FromJsonStrict<StorageTypeProperties>(
             units[StorageResourceKinds.StorageType].Manifest.GetProperty("definition").GetRawText()).Versions.Single();
-        Assert.AreEqual(StorageTypeResourceGraphFamily.PortablePin(storageType), ResourceGraphNativeReference.ReadPortableType(
-            storage.GetProperty("type"), StorageResourceKinds.StorageType)!.TypePin);
-        Assert.AreEqual(connection.Entry.Identity.Name, ResourceGraphNativeReference.ReadPortableResource(
-            storage.GetProperty("connectedService"), ConnectedServiceResourceKinds.ConnectedService)!.Resource.Name);
-        await VerifyProfileAsync(client, release, index, memory ? "hindsight-memory" : "hindsight-connection", cancellationToken);
+        AssertTypeReference(storage.GetProperty("type"), units[StorageResourceKinds.StorageType].Entry.Identity,
+            StorageTypeResourceGraphFamily.PortablePin(storageType));
+        var service = ResourceGraphNativeReference.ReadPortableResource(storage.GetProperty("connectedService"), ConnectedServiceResourceKinds.ConnectedService);
+        Assert.IsNotNull(service);
+        Assert.AreEqual(connection.Entry.Identity.Name, service.Resource.Name);
+        Assert.AreEqual(connection.Entry.Identity.Namespace, service.Resource.Namespace);
+        Assert.IsTrue(service.InConsumerScope);
+        Assert.IsNull(service.Resource.ScopeRef);
+        await VerifyProfileAsync(client, release, index, offer.Profile, cancellationToken);
+        return index;
     }
+
+    private static ResourceManifestCatalog OpenCatalogue(AepClient client, AepDeclarativeCatalogueRelease release,
+        AepCatalogueFilePin index, ResourceManifestCatalogReader reader, string provider) =>
+        new(reader, provider, index.Path, (path, _, token) =>
+            client.ReadDeclarativeManifestFileAsync(release, release.ManifestFiles.Single(file => file.Path == path), token));
+
+    private static void AssertTypeReference(JsonElement type, ResourceManifestIdentity identity, ResourceGraphTypePin expected)
+    {
+        var reference = ResourceGraphNativeReference.ReadPortableType(type, identity.Kind);
+        Assert.IsNotNull(reference);
+        Assert.AreEqual(identity.Namespace, reference.Resource.Namespace);
+        Assert.AreEqual(identity.Name, reference.Resource.Name);
+        Assert.AreEqual(identity.Version, reference.Version);
+        Assert.AreEqual(expected, reference.TypePin);
+        Assert.IsTrue(reference.InConsumerScope);
+        Assert.IsNull(reference.Resource.ScopeRef);
+    }
+
+    private static void VerifyDraft(ResourceManifestCatalogEntry entry, JsonElement document, ExpectedOffer offer, AepContributions published)
+    {
+        Assert.AreEqual(ResourceManifestManagementIntent.Editable, entry.ManagementIntent);
+        Assert.AreEqual("default", entry.Identity.Namespace.Value);
+        Assert.AreEqual(offer.Profile, entry.Identity.Name);
+        Assert.AreEqual("1.0.0", entry.Identity.Version);
+        Assert.AreEqual(entry.Identity.Kind, document.GetProperty("kind").GetString());
+        Assert.AreEqual(entry.Identity.Name, document.GetProperty("metadata").GetProperty("name").GetString());
+        Assert.AreEqual(entry.Identity.Namespace.Value, document.GetProperty("metadata").GetProperty("namespace").GetString());
+        var draft = document.GetProperty("definition");
+        Assert.IsFalse(draft.TryGetProperty("publish", out _));
+        var storage = draft.GetProperty("storage");
+        Assert.AreEqual("hindsight-development", storage.GetProperty("name").GetString());
+        Assert.AreEqual("default", storage.GetProperty("namespace").GetString());
+        Assert.IsFalse(storage.TryGetProperty("scopeRef", out _));
+
+        var storeType = published.StoreTypes!.Single(type => type.Id == offer.StoreType);
+        Assert.AreEqual(storeType.Id, draft.GetProperty("storeType").GetString());
+        var version = storeType.Versions.Single(type => type.Version == draft.GetProperty("storeTypeVersion").GetString());
+        Assert.AreEqual("1.0.0", version.Version);
+        Assert.IsEmpty(AepOptionSchemaValidator.Validate(draft.GetProperty("options"), version.OptionSchema));
+        var storageType = published.StorageTypes!.Single(type => type.Id == HindsightContracts.StorageTypeId).Versions.Single();
+        Assert.IsTrue(version.Supports(new(HindsightContracts.StorageTypeId, storageType.Version, AepStorageProtocol.Digest(storageType))));
+        var technicalOperations = version.Profiles
+            .SelectMany(profile => profile.Operations.Select(operation => (operation.Operation, Profile: (string?)profile.Profile, Version: (string?)profile.Version)))
+            .Concat(version.NativeOperations.Select(operation => (operation.Operation, Profile: (string?)null, Version: (string?)null)));
+        var draftOperations = draft.GetProperty("operations").EnumerateArray().Select(operation => (operation.GetProperty("operation").GetString()!,
+            Profile: operation.TryGetProperty("profile", out var profile) ? profile.GetString() : null,
+            Version: operation.TryGetProperty("profileVersion", out var release) ? release.GetString() : null));
+        CollectionAssert.AreEquivalent(technicalOperations.ToArray(), draftOperations.ToArray());
+    }
+
+    private sealed record ExpectedOffer(string Profile, string? StoreType = null);
 
     private static async Task VerifyProfileAsync(AepClient client, AepDeclarativeCatalogueRelease release,
         ResourceManifestCatalogIndex index, string name, CancellationToken cancellationToken)

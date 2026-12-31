@@ -15,7 +15,7 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
 
     internal async Task<IReadOnlyList<BootstrapApprovedPackDeployment>?> DescribeAsync(
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, ResourceScopeRef? workspace, string? variant,
-        ICollection<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken)
+        ICollection<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, bool includesArchiveUpgrade = false)
     {
         var groups = profiles.Where(profile => profile.Pack is not null)
             .GroupBy(profile => profile.Pack!.Selection.Archive.Identity).OrderBy(group => group.Key.ToString(), StringComparer.Ordinal);
@@ -32,8 +32,12 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
                 ? await deployments.GetAsync(target, group.Key, cancellationToken) : null;
             if (native?.Value.Definition.LatestAttempt.Status == PackDeploymentAttemptStatus.Running)
                 issues.Add(new("pack_deployment_attempt_in_progress"));
+            var active = native?.Value.Definition.Active;
+            if (!includesArchiveUpgrade && active?.RequiresVariantReconfiguration(variant) == true)
+                issues.Add(new(PackDeploymentService.VariantReconfigurationRequired));
             result.Add(new(archives[0], variant, group.Select(profile => profile.Profile).Order(StringComparer.Ordinal).ToArray(),
-                native?.Value.Uid, native?.ETag));
+                native?.Value.Uid, native?.ETag)
+            { VariantComparison = active is null ? null : new(active.ApplicationId, active.Variant, variant) });
         }
         return result.Count == 0 ? null : result;
     }
@@ -173,8 +177,15 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
             && (definition.LatestAttempt.ApplicationId != execution.ApplicationId || definition.LatestAttempt.Status != PackDeploymentAttemptStatus.Succeeded)
             && !MatchesPreviousActivation(definition.Active, upgrade, approval.Variant))
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_changed");
-        return await deployments.BeginAsync(workspace, approval.Archive.Identity,
-            new(execution.ApplicationId, Release(approval), approval.Profiles) { Variant = approval.Variant }, approval.ETag, cancellationToken);
+        try
+        {
+            return await deployments.BeginAsync(workspace, approval.Archive.Identity,
+                new(execution.ApplicationId, Release(approval), approval.Profiles) { Variant = approval.Variant }, approval.ETag, cancellationToken);
+        }
+        catch (PackValidationException exception) when (exception.Code == PackDeploymentService.VariantReconfigurationRequired)
+        {
+            throw new BootstrapApprovedPreflightException(exception.Code, exception);
+        }
     }
 
     private async Task<StoredResource<PackDeploymentResource>> CurrentAsync(BootstrapDeclarativeExecution execution,

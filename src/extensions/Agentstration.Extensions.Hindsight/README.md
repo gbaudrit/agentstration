@@ -8,6 +8,10 @@ Catalogue `hindsight@1.1.0` includes `hindsight-connection@1.0.0`. Supply the Hi
 
 With `Hindsight:RetainEnabled` enabled, catalogue `hindsight@1.2.0` offers `hindsight-memory@1.0.0`. It adds the `hindsight-memory` read-write Store profile draft. After approval creates or retains the draft, publish its exact version. Materialize `recall` and `retain` from the exact enrolled installation when needed, then activate them using the published Store profile. Each step uses its own [approved Bootstrap operation](../../../docs/reference/declarative-bootstrap.md).
 
+Catalogue `hindsight@1.3.0` offers `hindsight-recall@1.0.0` in every configuration. It uses `hindsight-bank-recall` and keeps the existing Instance Store profile address `default/hindsight-recall`.
+
+With `Hindsight:ReflectEnabled` enabled, catalogue `hindsight@1.4.0` offers `hindsight-reflect@1.0.0`. It uses `hindsight-bank` with both `recall` and `reflect`. Both catalogues reuse the connection inputs above. Publish the selected draft and activate its Tools through the separate approved operations.
+
 ## Develop with Aspire
 
 ```sh

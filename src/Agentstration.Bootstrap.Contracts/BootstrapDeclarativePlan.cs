@@ -111,11 +111,15 @@ public sealed record BootstrapPackUpgradeRequest(Guid DeploymentUid, PackArchive
 public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
     IReadOnlyList<PackProfileDeployment> ActiveProfiles);
 
+public sealed record BootstrapPackVariantComparison(Guid ActiveApplicationUid, string? ActiveVariant, string? RequestedVariant);
+
 public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, string? Variant, IReadOnlyList<string> Profiles,
     Guid? DeploymentUid, string? ETag)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackUpgradeEvidence? Upgrade { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantComparison? VariantComparison { get; init; }
 }
 
 public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,

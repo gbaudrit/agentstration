@@ -34,6 +34,7 @@ public sealed partial class PackDeploymentService
                 || current.LatestAttempt.Variant != approvedVariant)
                 throw Invalid("pack_deployment_authority_mismatch", "The Workspace Pack deployment does not match the approved release and application.");
             RequireRunning(current.LatestAttempt);
+            RequireUnchangedVariant(current.Active, approvedVariant);
             var profile = current.LatestAttempt.Profiles.SingleOrDefault(value => value.Profile == application.Profile);
             if (profile is null || profile.Uid == Guid.Empty)
                 throw Invalid("pack_deployment_authority_mismatch", "The approved profile is not enabled for this Workspace Pack deployment.");

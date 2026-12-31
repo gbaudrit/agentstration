@@ -178,6 +178,17 @@ public partial class BootstrapDeclarativePlanPreview
             yield return Fact("PlanReplacementSuccessor", successor.ToString());
     }
 
+    private static bool HasPackVariantChange(BootstrapApprovedPackDeployment deployment) =>
+        deployment.VariantComparison is { } comparison
+        && !string.Equals(comparison.ActiveVariant, comparison.RequestedVariant, StringComparison.Ordinal);
+
+    private IEnumerable<PlanFact> PackVariantEvidence(BootstrapApprovedPackDeployment deployment, BootstrapPackVariantComparison comparison)
+    {
+        yield return Fact("PlanPackVariantArchive", $"{deployment.Archive.Identity}@{deployment.Archive.Version}");
+        yield return Fact("PlanPackCurrentVariant", comparison.ActiveVariant ?? T("PlanPackNoVariant"), comparison.ActiveVariant is not null);
+        yield return Fact("PlanPackRequestedVariant", comparison.RequestedVariant ?? T("PlanPackNoVariant"), comparison.RequestedVariant is not null);
+    }
+
     private IEnumerable<PlanFact> PackUpgradeEvidence(BootstrapApprovedPackDeployment deployment, BootstrapPackUpgradeEvidence upgrade)
     {
         yield return Fact("PlanPreviousPackArchive", $"{upgrade.PreviousArchive.Identity}@{upgrade.PreviousArchive.Version} · {upgrade.PreviousArchive.ArchiveDigest}");

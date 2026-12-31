@@ -1,0 +1,36 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StoreProfileDefinition",
+  "metadata": {
+    "name": "hindsight-reflect",
+    "namespace": "default"
+  },
+  "definition": {
+    "displayName": "Hindsight recall and reflect",
+    "storage": {
+      "name": "hindsight-development",
+      "namespace": "default"
+    },
+    "storeType": "hindsight-bank",
+    "storeTypeVersion": "1.0.0",
+    "options": {},
+    "operations": [
+      {
+        "operation": "store.ensure",
+        "profile": "asc.store/1",
+        "profileVersion": "1.0.0"
+      },
+      {
+        "operation": "store.inspect",
+        "profile": "asc.store/1",
+        "profileVersion": "1.0.0"
+      },
+      {
+        "operation": "recall"
+      },
+      {
+        "operation": "reflect"
+      }
+    ]
+  }
+}

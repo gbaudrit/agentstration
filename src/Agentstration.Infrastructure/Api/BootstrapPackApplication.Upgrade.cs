@@ -32,7 +32,7 @@ public sealed partial class BootstrapPackApplication
             || activeProfiles.Select(profile => profile.Uid).Distinct().Count() != activeProfiles.Length
             || activeProfiles.Any(profile => profile.Uid == Guid.Empty || !stored.Value.Definition.ProfileDeployments.Contains(profile)))
             return Block("bootstrap_pack_upgrade_profiles_split");
-        if (active.Variant != candidate.Variant)
+        if (active.RequiresVariantReconfiguration(candidate.Variant))
             return Block("bootstrap_pack_upgrade_variant_unsupported");
         if (!dependenciesComplete || actions.Count == 0 || active.Profiles.Any(profile => profile.BorrowedReferences.Count != 0))
             return Block("bootstrap_pack_upgrade_impact_unknown");

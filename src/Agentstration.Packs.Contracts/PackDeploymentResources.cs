@@ -52,6 +52,8 @@ public sealed record PackDeploymentActivation(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
+
+    public bool RequiresVariantReconfiguration(string? requestedVariant) => Variant != requestedVariant;
 }
 
 public sealed record PackDeploymentProperties(

@@ -152,7 +152,7 @@ public sealed partial class PackDeploymentStorageTests
                 IReadOnlyList<BootstrapDeclarativePlanAction> proposedActions, string variant)
             {
                 var findings = new List<BootstrapDeclarativePlanIssue>();
-                var candidate = await coordinator.DescribeAsync(proposed, workspace, variant, findings, token);
+                var candidate = await coordinator.DescribeAsync(proposed, workspace, variant, findings, token, includesArchiveUpgrade: true);
                 candidate = await coordinator.DescribeUpgradeAsync(request, workspace, true, proposed, proposedActions, candidate, findings, token);
                 Assert.IsNull(candidate!.Single().Upgrade);
                 Assert.IsTrue(findings.Any(finding => finding.Code == code && finding.BlocksApproval));
