@@ -105,12 +105,27 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(2, live.Reads);
         Assert.AreEqual(text, model.Inputs[1]);
         Assert.AreEqual(link, await Reader(principal).ReadAsync(aliases[0], true, default));
+        var suspendedRevision = live.Current.Revision;
+
+        live.Resume();
+        var newLink = link + "&item=2";
+        var history = new RuntimeGovernedModelMessage(RuntimeMessageRole.Assistant,
+            [new RuntimeGovernedModelText($"{aliases[0]} {newLink}")]);
+        await execution.InvokeModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, [history], [], default);
+        Assert.AreEqual(3, live.Reads);
+        var resumedInput = model.Inputs[2];
+        var resumedAliases = resumedInput.Split(' ');
+        Assert.HasCount(2, resumedAliases);
+        Assert.AreEqual(aliases[0], resumedAliases[0]);
+        Assert.DoesNotContain(newLink, resumedInput);
+        Assert.AreEqual($"{link} {newLink}", await Reader(principal).ReadAsync(resumedInput, true, default));
+
         await fixture.Service.RequestCancellationAsync(Workspace, assignment.Id, default);
         Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, await Reader(principal).ReadAsync(aliases[0], true, default));
         var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
         var calls = events.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
-        Assert.HasCount(2, calls);
-        Assert.AreNotEqual(calls[0].Id, calls[1].Id);
+        Assert.HasCount(3, calls);
+        Assert.HasCount(3, calls.Select(call => call.Id).Distinct().ToArray());
         Assert.IsTrue(calls.All(item => item.TurnAttemptId == turn.AttemptId));
         Assert.DoesNotContain(link, JsonSerializer.Serialize(events));
         Assert.AreEqual(12, calls[1].Usage.TotalTokens);
@@ -143,9 +158,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
             part.Changes.Select(match => match.RuleId).ToArray());
         var suspended = retained[calls[1].Id];
         Assert.IsFalse(suspended.ReplacementEnabled);
-        Assert.AreEqual(live.Current.Revision, suspended.PolicyRevision);
+        Assert.AreEqual(suspendedRevision, suspended.PolicyRevision);
         Assert.AreEqual(text, suspended.Parts.Single().Sent);
         Assert.AreEqual(0, calls[1].RetainedReplacementCount);
+        var resumed = retained[calls[2].Id];
+        Assert.IsTrue(resumed.ReplacementEnabled);
+        Assert.AreEqual(live.Current.Revision, resumed.PolicyRevision);
+        Assert.AreEqual(resumedInput, resumed.Parts.Single().Sent);
+        Assert.AreEqual(1, calls[2].RetainedReplacementCount);
     }
 
     [TestMethod]
@@ -393,6 +413,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         public void Suspend() => Current = evaluator.Resolve(scope, "suspended", new(),
             [new(ResourceScopeRef.Instance, new() { IssuanceEnabled = false })]);
+
+        public void Resume() => Current = evaluator.Resolve(scope, "resumed", new(), [new(ResourceScopeRef.Instance, new())]);
 
         public Task<ReferencePolicySnapshot> ReadAsync(ResourceScopeRef target, CancellationToken ct)
         {
