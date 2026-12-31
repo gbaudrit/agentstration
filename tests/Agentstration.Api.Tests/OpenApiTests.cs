@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Agentstration.Web.Tests;
@@ -15,15 +16,22 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class OpenApiTests
 {
+    private static OpenApiTestFactory sharedFactory = null!;
+
+    [ClassInitialize]
+    public static void InitializeHost(TestContext _) => sharedFactory = new OpenApiTestFactory();
+
+    [ClassCleanup]
+    public static async Task DisposeHostAsync() => await sharedFactory.DisposeAsync();
+
     [TestMethod]
     public async Task EveryApplicationBoundaryHasAnEffectivePolicyOrIsExplicitlyAnonymous()
     {
-        await using var factory = CreateFactory();
-        var options = factory.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
+        var options = sharedFactory.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
         Assert.IsNotNull(options.FallbackPolicy);
         Assert.IsTrue(options.FallbackPolicy.Requirements.OfType<DenyAnonymousAuthorizationRequirement>().Any());
-        var provider = factory.Services.GetRequiredService<IAuthorizationPolicyProvider>();
-        var endpoints = factory.Services.GetServices<EndpointDataSource>()
+        var provider = sharedFactory.Services.GetRequiredService<IAuthorizationPolicyProvider>();
+        var endpoints = sharedFactory.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
             .Where(endpoint => IsApplicationBoundary(endpoint.RoutePattern.RawText))
@@ -72,10 +80,9 @@ public sealed class OpenApiTests
     }
 
     [TestMethod]
-    public async Task SecuritySensitiveRoutesDeclareTheirContextualPolicies()
+    public void SecuritySensitiveRoutesDeclareTheirContextualPolicies()
     {
-        await using var factory = CreateFactory();
-        var endpoints = factory.Services.GetServices<EndpointDataSource>()
+        var endpoints = sharedFactory.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
             .ToArray();
@@ -135,8 +142,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task OpenApiDocumentCoversEveryRegisteredHttpApiRoute()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
 
         var documented = document.RootElement.GetProperty("paths")
@@ -145,7 +151,7 @@ public sealed class OpenApiTests
                 .Where(operation => IsHttpMethod(operation.Name))
                 .Select(operation => $"{operation.Name.ToUpperInvariant()} {path.Name}"))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var registered = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+        var registered = sharedFactory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Where(endpoint => IsApiRoute(endpoint.RoutePattern.RawText))
             .SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods
@@ -159,8 +165,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task OpenApiDocumentHasStableOperationsTagsAndSecurityMetadata()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
         var root = document.RootElement;
 
@@ -212,8 +217,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task SwaggerUiUsesTheGeneratedOpenApiDocument()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var client = sharedFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         using var response = await client.GetAsync($"{OpenApiConfiguration.SwaggerPath}/index.html");
 
@@ -227,7 +231,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task SwaggerUiRequiresAuthenticationWhenDevelopmentAutoAuthenticationIsDisabled()
     {
-        await using var factory = CreateFactory("Local");
+        await using var factory = new OpenApiTestFactory("Local");
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         using var response = await client.GetAsync($"{OpenApiConfiguration.SwaggerPath}/index.html");
@@ -239,8 +243,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task FlowOperationsExposeTheirActualSuccessContracts()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
         var paths = document.RootElement.GetProperty("paths");
 
@@ -263,8 +266,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task ProjectionWritesExposeTheirActualSuccessContracts()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
         var paths = document.RootElement.GetProperty("paths");
         var start = paths.GetProperty("/api/projections/{name}/runs").GetProperty("post");
@@ -278,8 +280,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task BootstrapApplicationsDocumentAcceptanceProgressAndCancellation()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
         var paths = document.RootElement.GetProperty("paths");
         var start = paths.GetProperty("/api/bootstrap/applications").GetProperty("post");
@@ -294,8 +295,7 @@ public sealed class OpenApiTests
     [TestMethod]
     public async Task EveryApiOperationHasADocumentedSuccessOutcome()
     {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
+        using var client = sharedFactory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
         var gaps = document.RootElement.GetProperty("paths")
             .EnumerateObject()
@@ -319,13 +319,19 @@ public sealed class OpenApiTests
         Assert.IsEmpty(gaps, $"Operations without a typed success response ({gaps.Length}):{Environment.NewLine}{string.Join(Environment.NewLine, gaps)}");
     }
 
-    private static WebApplicationFactory<global::Program> CreateFactory(string? authenticationMode = null) =>
-        new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
+    private sealed class OpenApiTestFactory(string? authenticationMode = null) : WebApplicationFactory<global::Program>
+    {
+        protected override IHost CreateHost(IHostBuilder builder) =>
+            Agentstration.Tests.TestHostMetrics.Start("OpenApi", () => base.CreateHost(builder));
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            base.ConfigureWebHost(builder);
             builder.UseEnvironment("Testing");
             if (authenticationMode is not null)
                 builder.UseSetting("Agentstration:Authentication:Mode", authenticationMode);
-        });
+        }
+    }
 
     private static bool IsApiRoute(string? route) => route is not null
         && (route.Equals("health", StringComparison.OrdinalIgnoreCase)

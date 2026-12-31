@@ -1,6 +1,7 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
     <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../BootstrapApiOnlyWebApplicationFactory.cs" Link="Fixtures/BootstrapApiOnlyWebApplicationFactory.cs" />
     <Compile Include="../FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" Link="FlowAuthoringGraphFixtures.cs" />
     <ProjectReference Include="../../awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
     <ProjectReference Include="../../src/Agentstration.Agents.Contracts/Agentstration.Agents.Contracts.csproj" />

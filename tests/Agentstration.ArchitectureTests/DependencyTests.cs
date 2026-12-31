@@ -1572,9 +1572,10 @@ public sealed class DependencyTests
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
-                // independently bounded Bootstrap test processes.
+                // independently bounded API and Bootstrap test processes.
                 if (include.Replace('\\', '/') == "../BootstrapApiOnlyWebApplicationFactory.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Api.Flows.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"

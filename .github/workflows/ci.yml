@@ -298,11 +298,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [management-api, data-sources, other]
+        group: [management-api, data-sources, other, bootstrap-aep]
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    # The other group runs the remaining hosted modules sequentially.
     timeout-minutes: ${{ matrix.group == 'other' && 40 || 30 }}
     steps:
       - name: Check out repository
@@ -329,7 +328,7 @@ jobs:
             @{ Name = 'Agentstration.Api.Resources.Tests'; Tests = 77; Warning = 2048; Failure = 2432 },
             # The runner counts executed cases. PostgreSQL cases have their own conformance gate.
             @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; Tests = 75; Warning = 2048; Failure = 3072 },
-            @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Tests = 3; Warning = 2048; Failure = 2432 },
+            @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Group = 'data-sources'; Tests = 3; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 38; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Management.Api.Tests'; Group = 'management-api'; Tests = 98; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Tools.Integration.Tests'; Group = 'management-api'; Tests = 20; Warning = 1920; Failure = 2560 },
@@ -337,16 +336,16 @@ jobs:
             @{ Name = 'Agentstration.SystemGraph.Api.Tests'; Group = 'management-api'; Tests = 34; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Stores.Integration.Tests'; Group = 'management-api'; Tests = 9; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Models.Api.Tests'; Group = 'management-api'; Tests = 39; Warning = 1920; Failure = 2560 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Tests = 35; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Startup.Tests'; Tests = 17; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Scenarios.Tests'; Tests = 9; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Composition.Integration.Tests'; Tests = 16; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Progress.Tests'; Tests = 7; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Plans.Tests'; Tests = 12; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.History.Integration.Tests'; Tests = 8; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Security.Tests'; Tests = 64; Warning = 1280; Failure = 1664 },
-            @{ Name = 'Agentstration.Management.Aep.Tests'; Tests = 34; Warning = 832; Failure = 1024 },
-            @{ Name = 'Agentstration.Management.Aep.Automatic.Tests'; Tests = 16; Warning = 832; Failure = 1024 }
+            @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Group = 'bootstrap-aep'; Tests = 35; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Startup.Tests'; Group = 'bootstrap-aep'; Tests = 17; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Scenarios.Tests'; Group = 'bootstrap-aep'; Tests = 9; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Composition.Integration.Tests'; Group = 'bootstrap-aep'; Tests = 16; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Progress.Tests'; Group = 'bootstrap-aep'; Tests = 7; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Plans.Tests'; Group = 'bootstrap-aep'; Tests = 12; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.History.Integration.Tests'; Group = 'bootstrap-aep'; Tests = 8; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Security.Tests'; Group = 'management-api'; Tests = 64; Warning = 1280; Failure = 1664 },
+            @{ Name = 'Agentstration.Management.Aep.Tests'; Group = 'bootstrap-aep'; Tests = 34; Warning = 832; Failure = 1024 },
+            @{ Name = 'Agentstration.Management.Aep.Automatic.Tests'; Group = 'bootstrap-aep'; Tests = 16; Warning = 832; Failure = 1024 }
           )
           $modules = @($modules | Where-Object { ($_.Group ?? 'other') -eq '${{ matrix.group }}' })
           ./scripts/ci/run-hosted-module-diagnostics.ps1 -Modules $modules
