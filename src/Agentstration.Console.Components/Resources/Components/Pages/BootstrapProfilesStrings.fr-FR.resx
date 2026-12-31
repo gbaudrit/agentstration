@@ -156,4 +156,5 @@
   <data name="WorkspaceDestinationConflict" xml:space="preserve"><value>Ce nom est déjà utilisé dans le tenant sélectionné.</value></data>
   <data name="WorkspaceDestinationForbidden" xml:space="preserve"><value>Vous n’avez pas l’autorisation de préparer cet espace de travail.</value></data>
   <data name="WorkspaceDestinationError" xml:space="preserve"><value>Impossible de vérifier la destination. Réessayez.</value></data>
+  <data name="ProfileRevisionChanged" xml:space="preserve"><value>Le profil sélectionné a changé. Actualisez le catalogue et sélectionnez à nouveau la version du profil.</value></data>
 </root>

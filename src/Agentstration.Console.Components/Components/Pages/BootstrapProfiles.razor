@@ -9,7 +9,7 @@
 <PageTitle>@T("PageTitle")</PageTitle>
 @if (screen == BootstrapScreen.Prepare)
 {
-<div class="bootstrap-catalog">
+<div class="bootstrap-catalog" tabindex="-1" role="region" aria-label="@T("Title")" @ref="catalogRegion">
 <ResourceCollectionTemplate TItem="BootstrapProfileSummary" Title="@T("Title")" Description="@T("Description")"
                             TestId="distribution-bootstrap-profiles" RowTestId="bootstrap-profile-row" ContextKey="bootstrap-catalog"
                             IdentityColumn="ProfileIdentity" Columns="ProfileColumns" Items="@ProfilePage" Query="catalogQuery" QueryChanged="CatalogQueryChanged"
@@ -58,7 +58,7 @@ else
                         var profile = Profile(name);
                         var index = selectedProfiles.IndexOf(name);
                         <li @key="name" data-bootstrap-profile="@name">
-                            <div><strong>@profile.DisplayName</strong><small><code>@name</code></small></div>
+                            <div><strong>@profile.DisplayName</strong><small><code>@name</code> · @T("ProfileVersion") @profile.Version</small></div>
                             @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
                             else
                             {
@@ -144,7 +144,7 @@ else
         <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
             @foreach (var profile in preview.Profiles)
             {
-                <div><strong>@profile.DisplayName</strong><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                <div><strong>@profile.DisplayName</strong> <small>@T("ProfileVersion") @profile.Version</small><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
             }
         </ChildContent></FormSection>
         @if (preview.Inputs.Count > 0)
@@ -255,12 +255,17 @@ else
     [SupplyParameterFromQuery(Name = "entry")] public string? SourceEntry { get; set; }
     [SupplyParameterFromQuery(Name = "locale")] public string? SourceLocale { get; set; }
     [SupplyParameterFromQuery(Name = "path")] public string? SourcePath { get; set; }
+    [SupplyParameterFromQuery(Name = "catalogSearch")] public string? CatalogSearch { get; set; }
+    [SupplyParameterFromQuery(Name = "catalogScope")] public string? CatalogScope { get; set; }
+    [SupplyParameterFromQuery(Name = "catalogPage")] public string? CatalogPage { get; set; }
+    [SupplyParameterFromQuery(Name = "catalogPageSize")] public string? CatalogPageSize { get; set; }
 
     private CollectionQuery catalogQuery = new() { PageSize = 20 };
     private ResourceLoadState CatalogLoadState => denied ? new(ResourceLoadStatus.Forbidden)
         : view is null ? error is null ? new(ResourceLoadStatus.Loading) : new(ResourceLoadStatus.Failed) { Message = error }
         : busy ? new(ResourceLoadStatus.Refreshing) { HasContent = true } : new(ResourceLoadStatus.Ready);
-    private IReadOnlyList<BootstrapProfileSummary> CatalogProfiles => sourceProfile is not null ? [sourceProfile] : view?.Catalog.Profiles ?? [];
+    private IReadOnlyList<BootstrapProfileSummary> CatalogProfiles => sourceSelection is null ? view?.Catalog.Profiles ?? []
+        : sourceProfile is null ? [] : [sourceProfile];
     private IReadOnlyList<BootstrapProfileSummary> FilteredProfiles => CatalogProfiles.Where(profile =>
         (string.IsNullOrWhiteSpace(catalogQuery.Search) || profile.Name.Contains(catalogQuery.Search, StringComparison.OrdinalIgnoreCase)
             || profile.DisplayName.Contains(catalogQuery.Search, StringComparison.OrdinalIgnoreCase)
@@ -269,7 +274,38 @@ else
     private IReadOnlyList<BootstrapProfileSummary> ProfilePage => FilteredProfiles.Skip((catalogQuery.Page - 1) * catalogQuery.PageSize).Take(catalogQuery.PageSize).ToArray();
     private CollectionPagination ProfilePagination => new(catalogQuery.Page, catalogQuery.PageSize, catalogQuery.Page * catalogQuery.PageSize < FilteredProfiles.Count)
     { Total = FilteredProfiles.Count, SupportsDirectNavigation = true, PageSizes = [20, 50, 100] };
-    private void CatalogQueryChanged(CollectionQuery query) => catalogQuery = query;
+    private void CatalogQueryChanged(CollectionQuery query)
+    {
+        catalogQuery = query;
+        ClampCatalogPage();
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["catalogSearch"] = string.IsNullOrWhiteSpace(catalogQuery.Search) ? null : catalogQuery.Search,
+            ["catalogScope"] = catalogQuery.Filter("scope").IsActive ? catalogQuery.Filter("scope").Value : null,
+            ["catalogPage"] = catalogQuery.Page == 1 ? null : catalogQuery.Page,
+            ["catalogPageSize"] = catalogQuery.PageSize == 20 ? null : catalogQuery.PageSize
+        }), replace: true);
+    }
+
+    private void ReadCatalogQuery()
+    {
+        catalogQuery = new()
+        {
+            Search = CatalogSearch ?? string.Empty,
+            PageSize = int.TryParse(CatalogPageSize, out var pageSize) && pageSize is 50 or 100 ? pageSize : 20
+        };
+        if (Enum.GetNames<BootstrapProfileScope>().Contains(CatalogScope, StringComparer.Ordinal))
+            catalogQuery = catalogQuery.WithFilter("scope", new(CatalogScope!));
+        catalogQuery = catalogQuery with { Page = int.TryParse(CatalogPage, out var page) ? Math.Max(1, page) : 1 };
+        ClampCatalogPage();
+    }
+
+    private void ClampCatalogPage()
+    {
+        if (view is null) return;
+        var maximum = Math.Max(1, (int)Math.Ceiling((double)FilteredProfiles.Count / catalogQuery.PageSize));
+        catalogQuery = catalogQuery with { Page = Math.Clamp(catalogQuery.Page, 1, maximum) };
+    }
     private CollectionColumn<BootstrapProfileSummary> ProfileIdentity => new("identity", T("Profile"), profile => @<label class="bootstrap-profile-card @(selectedProfiles.Contains(profile.Name) ? "selected" : null)">
         <FormCheckbox Value="@selectedProfiles.Contains(profile.Name)" disabled="@(!CanSelect(profile) || busy)" ValueChanged="changed => ToggleProfile(profile, new ChangeEventArgs { Value = changed })" data-profile-name="@profile.Name" />
         <span><strong>@profile.DisplayName</strong><small><code>@profile.Name</code></small>@if (!profile.Valid) { <span class="inline-warning">@profile.Error</span> }</span>
@@ -291,6 +327,7 @@ else
     private BootstrapApplicationResource? lastApplication;
     private BootstrapApplicationResource? selectedApplication;
     private readonly List<string> selectedProfiles = [];
+    private readonly Dictionary<string, BootstrapProfileSummary> selectedRevisions = new(StringComparer.Ordinal);
     private BootstrapSourceProfileSelection? sourceSelection;
     private BootstrapProfileSummary? sourceProfile;
     private readonly Dictionary<string, BindingInput> bindingTargets = new(StringComparer.Ordinal);
@@ -298,6 +335,8 @@ else
     private readonly Dictionary<string, string> targetChoices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BootstrapWorkspaceDestination> workspaceDestinations = new(StringComparer.Ordinal);
     private BootstrapScreen screen;
+    private ElementReference catalogRegion;
+    private bool focusCatalog;
     private bool configurationOpen;
     private BootstrapProfileSelection? previewSelection;
     private enum BootstrapScreen { Prepare, Preview, Application }
@@ -320,16 +359,27 @@ else
     private IReadOnlyList<BootstrapProfileApplicationPreview> PreviewTargets => preview?.Applications is { Count: > 0 } entries ? entries
         : preview?.Profiles.Select(item => new BootstrapProfileApplicationPreview(item.Name, item.Scope, TargetLabel(preview.Target),
             preview.Resources.Any(resource => resource.Profile == item.Name && resource.ValidationDeferred))).ToArray() ?? [];
-    private BootstrapProfileSummary Profile(string name) => sourceProfile?.Name == name ? sourceProfile : view!.Catalog.Profiles.Single(profile => profile.Name == name);
+    private BootstrapProfileSummary Profile(string name) => selectedRevisions[name];
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
     protected override async Task OnParametersSetAsync()
     {
+        if (view is not null && TrySourceSelection() != sourceSelection) await LoadAsync();
+        ReadCatalogQuery();
+        var previous = screen;
         screen = ApplicationId is not null ? BootstrapScreen.Application : Stage == "preview" && preview is not null ? BootstrapScreen.Preview : BootstrapScreen.Prepare;
+        focusCatalog |= previous != BootstrapScreen.Prepare && screen == BootstrapScreen.Prepare;
         if (view is not null && !string.IsNullOrWhiteSpace(ApplicationId)
             && lastApplication?.Metadata.Name != ApplicationId)
             await ShowApplicationAsync(ApplicationId);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusCatalog || screen != BootstrapScreen.Prepare) return;
+        focusCatalog = false;
+        await catalogRegion.FocusAsync(preventScroll: true);
     }
 
     private async Task LoadAsync()
@@ -351,16 +401,31 @@ else
                 selectedApplication ??= lastApplication;
             }
             observation ??= ObserveApplicationsAsync();
-            if (TrySourceSelection() is { } selection)
+            var selection = TrySourceSelection();
+            if (sourceSelection != selection || selection is not null && sourceProfile is null)
             {
                 sourceSelection = selection;
-                sourceProfile = await Client.GetSourceProfileAsync(selection, lifetime.Token);
+                sourceProfile = null;
                 selectedProfiles.Clear();
+                selectedRevisions.Clear();
+                targetChoices.Clear();
                 workspaceDestinations.Clear();
-                selectedProfiles.Add(sourceProfile.Name);
+                inputSelections = [];
+                preview = null;
+                previewSelection = null;
+                bindingOptions.Clear();
+                if (selection is not null)
+                {
+                    var refreshedSource = await Client.GetSourceProfileAsync(selection, lifetime.Token);
+                    if (selection != sourceSelection || selection != TrySourceSelection()) return;
+                    sourceProfile = refreshedSource;
+                    selectedProfiles.Add(sourceProfile.Name);
+                    selectedRevisions.Add(sourceProfile.Name, sourceProfile);
+                }
                 SyncBindings();
                 await LoadBindingOptionsAsync();
             }
+            ClampCatalogPage();
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden) { Deny(); }
         catch (Exception exception) when (exception is not OperationCanceledException) { error = ApplicationError(exception.Message); }
@@ -370,16 +435,21 @@ else
     private void Deny()
     {
         denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; preview = null;
-        selectedProfiles.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
+        selectedProfiles.Clear(); selectedRevisions.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
     }
 
     private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
-        if (args.Value is true && !selectedProfiles.Contains(profile.Name)) selectedProfiles.Add(profile.Name);
+        if (args.Value is true && !selectedProfiles.Contains(profile.Name))
+        {
+            selectedProfiles.Add(profile.Name);
+            selectedRevisions.Add(profile.Name, profile);
+        }
         else if (args.Value is not true)
         {
             selectedProfiles.Remove(profile.Name);
+            selectedRevisions.Remove(profile.Name);
             targetChoices.Remove(profile.Name);
             workspaceDestinations.Remove(profile.Name);
         }
@@ -477,6 +547,7 @@ else
     private void BackToPreparation()
     {
         screen = BootstrapScreen.Prepare; confirmApply = false;
+        focusCatalog = true;
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["stage"] = null, ["applicationId"] = null }));
     }
     private IReadOnlyList<BootstrapBindingSelection> Bindings() => SelectedBindings
@@ -616,26 +687,29 @@ else
     }
     private BootstrapProfileSelection Selection()
     {
+        var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
+        var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
         if (sourceSelection is not null || selectedProfiles.Count == 1)
             return new(sourceSelection is null ? selectedProfiles.ToArray() : [], SelectedTarget(selectedProfiles[0])?.Target, Bindings(), sourceSelection,
-                Inputs: inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray());
-        return new([], Applications: Applications(), Inputs: inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray());
+                Inputs: inputs) { ExpectedProfiles = expected };
+        return new([], Applications: Applications(), Inputs: inputs) { ExpectedProfiles = expected };
     }
     private IReadOnlyList<BootstrapProfileApplication> Applications() => selectedProfiles.Select(name => new BootstrapProfileApplication(name,
         SelectedTarget(name)?.Target, Bindings().Where(binding => binding.Profile == name).ToArray(), SelectedTarget(name)?.Planned)).ToArray();
     private BootstrapSourceProfileSelection? TrySourceSelection()
     {
-        if (string.IsNullOrWhiteSpace(SourceScope) || string.IsNullOrWhiteSpace(SourcePublisher) || string.IsNullOrWhiteSpace(SourceName)
+        if (!ResourceScopeRef.TryParse(SourceScope, out var scope) || string.IsNullOrWhiteSpace(SourcePublisher) || string.IsNullOrWhiteSpace(SourceName)
             || SourceVersionUid is null || string.IsNullOrWhiteSpace(SourceChannel) || SourceSnapshotUid is null
             || string.IsNullOrWhiteSpace(SourceCatalog) || string.IsNullOrWhiteSpace(SourceEntry)
             || string.IsNullOrWhiteSpace(SourceLocale) || string.IsNullOrWhiteSpace(SourcePath)) return null;
-        return new(ResourceScopeRef.Parse(SourceScope), SourcePublisher, SourceName, SourceVersionUid.Value, SourceChannel, SourceSnapshotUid.Value, SourceCatalog, SourceEntry, SourceLocale, SourcePath);
+        return new(scope, SourcePublisher, SourceName, SourceVersionUid.Value, SourceChannel, SourceSnapshotUid.Value, SourceCatalog, SourceEntry, SourceLocale, SourcePath);
     }
     private string ProgressLabel(BootstrapApplicationResource application) => application.Definition.TotalResources > 0
         ? T("ProcessedCount", application.Definition.Resources.Count, application.Definition.TotalResources)
         : T("ProcessedResources", application.Definition.Resources.Count);
     private string ApplicationError(string code) => code switch
     {
+        "bootstrap_profile_revision_changed" => T("ProfileRevisionChanged"),
         "bootstrap_target_invalid" or "bootstrap_target_not_planned" or "bootstrap_target_not_ready" => T("PlanTargetInvalid"),
         "bootstrap_bindings_invalid" => T("PlanBindingsInvalid"),
         "bootstrap_input_selection_invalid" => T("Diagnostic.bootstrap_input_selection_invalid"),

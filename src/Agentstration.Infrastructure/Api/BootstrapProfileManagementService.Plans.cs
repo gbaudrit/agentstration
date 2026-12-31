@@ -29,6 +29,7 @@ public sealed partial class BootstrapProfileManagementService
         var applications = selection.Applications!;
         var profiles = await catalog.LoadAsync(applications.Select(item => item.Profile).ToArray(), token);
         profiles = BootstrapVariantSelection.Select(profiles, selection.Variant, out _);
+        DeclarativeBootstrapService.ValidateExpectedProfiles(selection.ExpectedProfiles, profiles);
         await bootstrap.ValidateVersionsAsync(profiles, token);
         var ordered = applications.Select((application, index) => (Application: application, Profile: profiles[index]))
             .OrderBy(item => item.Profile.Summary.Scope).ToArray();
@@ -144,11 +145,13 @@ public sealed partial class BootstrapProfileManagementService
                 {
                     preview = await bootstrap.PreviewAsync(new([item.Application.Profile], item.ResolvedTarget, await ResolvePlanBindingsAsync(item.Application, plan, token),
                         Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray())
-                    { Variant = item.Profile.SelectedVariant?.Name }, token, actor);
+                    { Variant = item.Profile.SelectedVariant?.Name, ExpectedProfiles = [DeclarativeBootstrapService.Revision(item.Profile.Summary)] }, token, actor);
                     inputs.AddRange(preview.Inputs);
                     deferred = predecessorCreates && !preview.CanApply && item.Profile.SelectedVariant is null;
                 }
-                catch (DeclarativeBootstrapException) when (predecessorCreates && item.Profile.SelectedVariant is null) { deferred = true; }
+                catch (DeclarativeBootstrapException exception) when (predecessorCreates && item.Profile.SelectedVariant is null
+                    && exception.Message != DeclarativeBootstrapService.ProfileRevisionChanged)
+                { deferred = true; }
             }
             var rows = preview?.Resources ?? item.Profile.Resources.Select(source => new BootstrapResourcePreview(
                 item.Application.Profile, source.Location, source.Resource.Kind, source.Resource.Metadata.Name, BootstrapResourceDisposition.Create)).ToArray();
@@ -208,7 +211,7 @@ public sealed partial class BootstrapProfileManagementService
                 var completed = resources.ToArray();
                 var execution = await bootstrap.ExecuteAsync(new([profile.Name], target, await ResolvePlanBindingsAsync(application, await LoadPlanAsync(selection, actor, token), token),
                     Inputs: selection.Inputs?.Where(input => input.Profile == profile.Name).ToArray())
-                { Variant = loaded.Summary.Infrastructure is null ? null : preview.ActiveVariant }, token,
+                { Variant = loaded.Summary.Infrastructure is null ? null : preview.ActiveVariant, ExpectedProfiles = [DeclarativeBootstrapService.Revision(profile)] }, token,
                     expectedDigest: preview.Applications.Single(item => item.Profile == profile.Name).Digest,
                     reportProgress: (progress, cancellation) => report(new(preview,
                         completed.Concat(progress.Resources).ToArray(), progress.CurrentResource is { } current

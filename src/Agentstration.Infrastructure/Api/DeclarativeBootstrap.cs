@@ -34,6 +34,7 @@ public sealed partial class DeclarativeBootstrapService(
     ModelProfileManagementService? modelProfiles = null)
 {
     private readonly BootstrapExtensionReferencePreparation extensionPreparation = new(extensionReferences);
+    internal const string ProfileRevisionChanged = "bootstrap_profile_revision_changed";
     private const string ConfigurationSection = "Agentstration:Bootstrap";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly IReadOnlyDictionary<string, IBootstrapResourceHandler> handlers = resourceHandlers
@@ -510,6 +511,7 @@ public sealed partial class DeclarativeBootstrapService(
             {
                 var profiles = BootstrapVariantSelection.Select(sourceSelection.Profiles, selection.Variant, out _);
                 RequireInlineProfiles(profiles);
+                ValidateExpectedProfiles(selection.ExpectedProfiles, profiles);
                 return new(profiles, sourceSelection.SourceProvenance, retainedSources: [sourceSelection]);
             }
             catch
@@ -522,6 +524,7 @@ public sealed partial class DeclarativeBootstrapService(
             : await catalog.LoadDirectoriesAsync(startupPaths, cancellationToken);
         loaded = BootstrapVariantSelection.Select(loaded, selection.Variant, out _);
         RequireInlineProfiles(loaded);
+        ValidateExpectedProfiles(selection.ExpectedProfiles, loaded);
         return new(phase == BootstrapStartupPhase.All ? loaded : loaded.Select(profile => profile with
         {
             Resources = profile.Resources.Where(item => Includes(phase, item.Resource.Kind)).ToArray()
@@ -530,9 +533,18 @@ public sealed partial class DeclarativeBootstrapService(
 
     private static void ValidateVersionedSelection(BootstrapProfileSelection selection)
     {
-        if (selection.Profiles.Count != 0 || selection.Source is not null || selection.Applications is { Count: > 0 })
+        if (selection.Profiles.Count != 0 || selection.Source is not null || selection.Applications is { Count: > 0 }
+            || selection.ExpectedProfiles is not null)
             throw new DeclarativeBootstrapException("Select versioned Bootstrap roots using the composition field.");
     }
+
+    internal static void ValidateExpectedProfiles(IReadOnlyList<BootstrapProfileRevision>? expected, IReadOnlyList<LoadedBootstrapProfile> profiles)
+    {
+        if (expected is not null && (expected.Count != profiles.Count || !profiles.Select(profile => Revision(profile.Summary)).SequenceEqual(expected)))
+            throw new DeclarativeBootstrapException(ProfileRevisionChanged);
+    }
+
+    internal static BootstrapProfileRevision Revision(BootstrapProfileSummary profile) => new(profile.Name, profile.Version, profile.Digest);
 
     private static void RequireInlineProfiles(IReadOnlyList<LoadedBootstrapProfile> profiles)
     {

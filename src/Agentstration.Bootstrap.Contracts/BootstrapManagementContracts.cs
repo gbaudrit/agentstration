@@ -41,6 +41,8 @@ public sealed record BootstrapCatalogSnapshot(
     IReadOnlyList<BootstrapProfileSummary> Profiles,
     string? Error = null);
 
+public sealed record BootstrapProfileRevision(string Name, string Version, string Digest);
+
 public sealed record BootstrapProfileSelection(
     IReadOnlyList<string> Profiles,
     BootstrapApplicationTarget? Target = null,
@@ -49,6 +51,8 @@ public sealed record BootstrapProfileSelection(
     IReadOnlyList<BootstrapProfileApplication>? Applications = null,
     IReadOnlyList<BootstrapInputSelection>? Inputs = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapProfileRevision>? ExpectedProfiles { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -140,6 +144,8 @@ public sealed record BootstrapProfilePreviewRequest(
     IReadOnlyList<BootstrapInputSelection>? Inputs = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapProfileRevision>? ExpectedProfiles { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapVersionedComposition? Composition { get; init; }
@@ -157,6 +163,8 @@ public sealed record ApplyBootstrapProfilesRequest(
     IReadOnlyList<BootstrapProfileApplication>? Applications = null,
     IReadOnlyList<BootstrapInputSelection>? Inputs = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapProfileRevision>? ExpectedProfiles { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

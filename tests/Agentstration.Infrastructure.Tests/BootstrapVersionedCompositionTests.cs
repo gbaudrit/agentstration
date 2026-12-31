@@ -30,6 +30,26 @@ public sealed class BootstrapVersionedCompositionTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [TestMethod]
+    public async Task LegacyPreviewRequiresTheExactSelectedProfileRevision()
+    {
+        using var fixture = new Fixture();
+        var directory = fixture.WriteProfile("selected", [], ["original"]);
+        var pin = await fixture.PinAsync("selected");
+        var selection = new BootstrapProfileSelection(["selected"], Target)
+        { ExpectedProfiles = [new("selected", pin.Version, pin.Digest)] };
+        var preview = await fixture.Service.PreviewAsync(selection, default);
+        Assert.AreEqual("original", preview.Resources.Single().Name);
+
+        await File.WriteAllTextAsync(Path.Combine(directory, "10.yaml"), Fixture.Inline("changed"));
+
+        var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => fixture.Service.ExecuteAsync(selection, default,
+            expectedDigest: preview.Digest));
+        Assert.AreEqual("bootstrap_profile_revision_changed", failure.Message);
+        Assert.AreEqual(0, fixture.Handler.Applications);
+        Assert.HasCount(1, fixture.Handler.Planned);
+    }
+
+    [TestMethod]
     public async Task NativePreviewComposesOrderedLocalAndSourceProfilesAndDeduplicatesTheirSharedUnit()
     {
         using var fixture = new Fixture();

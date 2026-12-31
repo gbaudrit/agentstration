@@ -67,6 +67,23 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    public void DeniedYamlKeepsTheExactProfileDigestAndDisplaysNoFile()
+    {
+        var client = new StubClient { DenyFiles = true };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfileSourceViewer>(p => p.Add(value => value.Profile, "fixture")
+            .Add(value => value.ExpectedDigest, "selected-digest"));
+        Assert.AreEqual("false", cut.Find("button").GetAttribute("aria-expanded"));
+
+        cut.Find("button").Click();
+
+        Assert.AreEqual("true", cut.Find("button").GetAttribute("aria-expanded"));
+        Assert.AreEqual("selected-digest", client.LastFileRequest?.ExpectedDigest);
+        Assert.HasCount(1, cut.FindAll("[role='alert']"));
+        Assert.HasCount(0, cut.FindAll("textarea"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Waiting for a Worker", "View discovery Flow Run")]
     [DataRow("fr-FR", "En attente d’un Worker", "Voir l’exécution de la découverte")]
     public void DiscoveryWaitUsesLocalizedDurableStageAndLogicalRunContext(string cultureName, string stage, string link)
@@ -259,6 +276,32 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    public async Task ReturningFromPreviewRestoresTheFilteredPageAndKeepsTheSelectedVersion()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new StubClient { ExposeCatalog = true, AdditionalProfiles = 24 };
+        using var context = Context(client, application: false);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        var cut = context.Render<BootstrapProfiles>();
+        var query = new CollectionQuery { Search = "Base" }.WithFilter("scope", new("Instance")) with { Page = 2 };
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceCollectionTemplate<BootstrapProfileSummary>>().Instance.QueryChanged.InvokeAsync(query));
+        Assert.HasCount(5, cut.FindAll("[data-testid='bootstrap-profile-row']"));
+        Assert.Contains("catalogPage=2", navigation.Uri, StringComparison.Ordinal);
+        await cut.InvokeAsync(() => cut.Find("[data-profile-name='base-21']").ChangeAsync(new() { Value = true }));
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Preview application").ClickAsync(new()));
+        Assert.AreEqual(new BootstrapProfileRevision("base-21", "2.3.4", new string('a', 64)), client.LastSelection?.ExpectedProfiles?.Single());
+
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Back to preparation").ClickAsync(new()));
+
+        Assert.Contains("catalogSearch=Base", navigation.Uri, StringComparison.Ordinal);
+        Assert.Contains("catalogScope=Instance", navigation.Uri, StringComparison.Ordinal);
+        Assert.Contains("catalogPage=2", navigation.Uri, StringComparison.Ordinal);
+        Assert.HasCount(5, cut.FindAll("[data-testid='bootstrap-profile-row']"));
+        Assert.IsTrue(cut.Find("[data-profile-name='base-21']").HasAttribute("checked"));
+        Assert.AreEqual(1, context.JSInterop.Invocations.Count(call => call.Identifier == "Blazor._internal.domWrapper.focus"));
+    }
+
+    [TestMethod]
     public void InvalidPreviewIsAPreparationFailureWithoutPretendingResourcesWereApplied()
     {
         using var context = Context(new StubClient());
@@ -284,31 +327,39 @@ public sealed class BootstrapProgressComponentTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void MixedScopesHaveIndividualTargetsAndPreviewIsASeparateScreenWithPreservedPreparation(bool plannedTargets)
+    public async Task MixedScopesHaveIndividualTargetsAndPreviewIsASeparateScreenWithPreservedPreparation(bool plannedTargets)
     {
         using var culture = new TestCultureScope("en-US");
         var client = new StubClient { MixedCatalog = true };
         using var context = Context(client, application: false);
         var cut = context.Render<BootstrapProfiles>();
-        foreach (var name in new[] { "workspace", "tenant", "base" }) cut.Find($"[data-profile-name='{name}']").Change(true);
+        foreach (var name in new[] { "workspace", "tenant", "base" })
+            await cut.InvokeAsync(() => cut.Find($"[data-profile-name='{name}']").ChangeAsync(new() { Value = true }));
         CollectionAssert.AreEqual(new[] { "base", "tenant", "workspace" }, cut.FindAll("[data-bootstrap-profile]").Select(node => node.GetAttribute("data-bootstrap-profile")).ToArray());
-        var tenantSelect = cut.Find("[data-target-profile='tenant']");
-        tenantSelect.Change(plannedTargets ? tenantSelect.QuerySelectorAll("option").Single(option => option.TextContent.Contains("future-tenant", StringComparison.Ordinal)).GetAttribute("value") : StubClient.TenantId.ToString());
-        var workspaceSelect = cut.Find("[data-target-profile='workspace']");
-        workspaceSelect.Change(plannedTargets ? workspaceSelect.QuerySelectorAll("option").Single(option => option.TextContent.Contains("future-workspace", StringComparison.Ordinal)).GetAttribute("value") : StubClient.WorkspaceId.ToString());
-        cut.FindAll("button").Single(button => button.TextContent == "Preview application").Click();
+        await cut.InvokeAsync(() => ChooseTargetAsync("tenant", "future-tenant", StubClient.TenantId));
+        await cut.InvokeAsync(() => ChooseTargetAsync("workspace", "future-workspace", StubClient.WorkspaceId));
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Preview application").ClickAsync(new()));
         var selection = client.LastSelection;
         Assert.IsNotNull(selection);
         Assert.IsNotNull(selection.Applications);
         CollectionAssert.AreEqual(new[] { "base", "tenant", "workspace" }, selection.Applications.Select(item => item.Profile).ToArray());
+        CollectionAssert.AreEqual(new[] { "base", "tenant", "workspace" }, selection.ExpectedProfiles!.Select(item => item.Name).ToArray());
         Assert.AreEqual(0, cut.FindAll("[data-testid='distribution-bootstrap-profiles']").Count);
         Assert.AreEqual(1, cut.FindAll(".bootstrap-preview-summary").Count);
         Assert.AreEqual(0, client.Submissions);
-        cut.FindAll("button").Single(button => button.TextContent == "Back to preparation").Click();
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Back to preparation").ClickAsync(new()));
         Assert.AreEqual(1, cut.FindAll("[data-testid='distribution-bootstrap-profiles']").Count);
         Assert.AreEqual(0, cut.FindAll(".bootstrap-preview-summary").Count);
         Assert.IsFalse(string.IsNullOrEmpty(cut.Find("[data-target-profile='workspace']").GetAttribute("value")));
         Assert.HasCount(3, cut.FindAll("input[data-profile-name]:checked"));
+
+        Task ChooseTargetAsync(string profile, string plannedName, Guid existing)
+        {
+            var select = cut.Find($"[data-target-profile='{profile}']");
+            var value = plannedTargets ? select.QuerySelectorAll("option").Single(option => option.TextContent.Contains(plannedName, StringComparison.Ordinal)).GetAttribute("value")
+                : existing.ToString();
+            return select.ChangeAsync(new() { Value = value });
+        }
     }
 
     [TestMethod]
@@ -469,6 +520,7 @@ public sealed class BootstrapProgressComponentTests
     private static BunitContext Context(StubClient client, bool application = true)
     {
         var context = new BunitContext();
+        context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/collection-ui.js").Mode = JSRuntimeMode.Loose;
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/step-progress.js").Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -545,10 +597,14 @@ public sealed class BootstrapProgressComponentTests
     {
         public int FileReads { get; private set; }
         public bool FailFiles { get; set; }
+        public bool DenyFiles { get; init; }
+        public BootstrapProfileFilesRequest? LastFileRequest { get; private set; }
         public Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request, CancellationToken cancellationToken)
         {
             FileReads++;
+            LastFileRequest = request;
             if (FailFiles) throw new HttpRequestException("private-transport-sentinel");
+            if (DenyFiles) throw new AgentstrationApiException("private-file-details", "fixture", System.Net.HttpStatusCode.Forbidden);
             return Task.FromResult(new BootstrapProfileFiles(request.Profile, "digest", ["profile.yaml"], request.File,
                 request.File is null ? null : "kind: BootstrapProfile"));
         }
@@ -569,6 +625,7 @@ public sealed class BootstrapProgressComponentTests
             }
         };
         public bool ExposeCatalog { get; init; }
+        public int AdditionalProfiles { get; init; }
         public bool MixedCatalog { get; init; }
         public bool EmptyWorkspaces { get; init; }
         public bool EmptyTenants { get; init; }
@@ -593,6 +650,9 @@ public sealed class BootstrapProgressComponentTests
         private BootstrapApplicationResource? submitted;
         private BootstrapProfileSummary CatalogProfile => new("base", "Base", "Fixture profile", BootstrapProfileScope.Instance, 1, 1, new string('a', 64),
             ConnectionBinding ? [new("database", BootstrapBindingTargetKind.ConnectedService, "Database", null, true, null)] : []);
+        private IReadOnlyList<BootstrapProfileSummary> CatalogProfiles => MixedCatalog ? MixedProfiles : ExposeCatalog
+            ? [CatalogProfile, .. Enumerable.Range(1, AdditionalProfiles).Select(index => CatalogProfile with { Name = $"base-{index:D2}", Version = "2.3.4" })]
+            : [];
         public bool DisconnectOnce { get; init; }
         public bool IncludeNewerApplication { get; init; }
         private BootstrapApplicationResource Newer => application with
@@ -604,7 +664,7 @@ public sealed class BootstrapProgressComponentTests
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
         public Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
-            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []),
+            new BootstrapManagementView(new(null, false, [], CatalogProfiles),
                 MixedCatalog && !EmptyTenants ? [new(TenantId, "current", "Current Tenant")] : [],
                 MixedCatalog && !EmptyWorkspaces ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [],
                 IncludeNewerApplication ? [Newer, application] : [application]));
@@ -662,7 +722,8 @@ public sealed class BootstrapProgressComponentTests
                 return Task.FromResult(new BootstrapCompositionPreview(applications.Select(item => MixedProfiles.Single(profile => profile.Name == item.Profile)).ToArray(), BootstrapProfileScope.Instance, null, [], new string('a', 64),
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())
                 { Applications = applications.Select(item => new BootstrapProfileApplicationPreview(item.Profile, MixedProfiles.Single(profile => profile.Name == item.Profile).Scope, item.PlannedTarget?.TenantName ?? item.Target?.TenantId?.ToString() ?? "/instance", item.PlannedTarget is not null)).ToArray() });
-            return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
+            var profile = CatalogProfiles.Single(item => item.Name == selection.Profiles.Single());
+            return Task.FromResult(new BootstrapCompositionPreview([profile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
                 [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
         }
         public Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(

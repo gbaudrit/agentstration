@@ -269,7 +269,7 @@ public sealed partial class BootstrapProfileManagementService(
         if (string.IsNullOrWhiteSpace(request.ExpectedDigest) || request.RequestId == Guid.Empty)
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
         var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
-        { Variant = request.Variant };
+        { Variant = request.Variant, ExpectedProfiles = request.ExpectedProfiles };
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         // Validate authored input declarations before persisting any application-local selections.
         if (selection.Inputs is { Count: > 0 })
