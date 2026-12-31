@@ -22,7 +22,7 @@ public sealed partial class BootstrapProfileManagementService
             || selection.Bindings is { Count: > 0 } || selection.Applications is { Count: > 0 } || selection.Inputs is { Count: > 0 }
             || selection.ExpectedProfiles is { Count: > 0 })
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
-        var owner = UnlistOwner(selection.Target, unlist);
+        var owner = UnlistOwner(selection.Target, unlist.Target);
         var scope = owner.Kind switch
         {
             ResourceScopeKind.Workspace => BootstrapProfileScope.Workspace,
@@ -32,22 +32,27 @@ public sealed partial class BootstrapProfileManagementService
         try
         {
             using var actorScope = PushStagedActorScope(owner, actor, await ResolveTargetContextAsync(selection.Target, actor, cancellationToken));
-            var current = await ReadUnlistTargetAsync(unlist.Target, cancellationToken);
-            if (!current.State.IsListed) throw new BootstrapApprovedPreflightException("bootstrap_unlist_already_unlisted");
-            var impact = await ReadUnlistImpactAsync(unlist.Target, current.Revision, cancellationToken);
-            var actionId = unlist.Target.Version is null ? Agentstration.ResourceGraph.ResourceGraph.Id(unlist.Target.Address) : impact.Root;
-            var action = new BootstrapDeclarativePlanAction(actionId,
-                BootstrapDeclarativeActionKind.Unlist, unlist.Target.Address.Address, owner, null, current.Revision, current.Governance, [], ["selected"])
-            {
-                Unlist = new(unlist.Target, current.ETag, LifecycleDigest(current.State with { IsListed = false }), impact)
-            };
+            var action = await ReadUnlistPlanActionAsync(unlist.Target, cancellationToken);
             var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(scope, owner, null), null, [], [action], [], cancellationToken);
             return new([], scope, selection.Target, [], plan.Fingerprint, []) { DeclarativePlan = plan };
         }
         catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
     }
 
-    private static ResourceScopeRef UnlistOwner(BootstrapApplicationTarget? selection, BootstrapUnlistRequest request)
+    private async Task<BootstrapDeclarativePlanAction> ReadUnlistPlanActionAsync(ResourceLifecycleTarget target, CancellationToken cancellationToken)
+    {
+        var current = await ReadUnlistTargetAsync(target, cancellationToken);
+        if (!current.State.IsListed) throw new BootstrapApprovedPreflightException("bootstrap_unlist_already_unlisted");
+        var impact = await ReadUnlistImpactAsync(target, current.Revision, cancellationToken);
+        var actionId = target.Version is null ? Agentstration.ResourceGraph.ResourceGraph.Id(target.Address) : impact.Root;
+        return new(actionId, BootstrapDeclarativeActionKind.Unlist, target.Address.Address, target.Address.ScopeRef,
+            null, current.Revision, current.Governance, [], ["selected"])
+        {
+            Unlist = new(target, current.ETag, LifecycleDigest(current.State with { IsListed = false }), impact)
+        };
+    }
+
+    private static ResourceScopeRef UnlistOwner(BootstrapApplicationTarget? selection, ResourceLifecycleTarget target)
     {
         var owner = selection switch
         {
@@ -56,7 +61,7 @@ public sealed partial class BootstrapProfileManagementService
             { TenantId: { } tenant, WorkspaceId: null } when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
             _ => throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid")
         };
-        if (request.Target is not { Uid: var uid, Version: var version, Address: { } address } || uid == Guid.Empty || address.ScopeRef != owner
+        if (target is not { Uid: var uid, Version: var version, Address: { } address } || uid == Guid.Empty || address.ScopeRef != owner
             || string.IsNullOrWhiteSpace(address.Kind) || string.IsNullOrWhiteSpace(address.Name)
             || (address.Kind == ResourceLifecycleKinds.FlowVersion
                 ? string.IsNullOrWhiteSpace(version) || version.Length > 128
@@ -65,7 +70,7 @@ public sealed partial class BootstrapProfileManagementService
         return owner;
     }
 
-    private async Task<BootstrapDeclarativeEffectReceipt> ExecuteUnlistAsync(BootstrapApplicationResource application,
+    private async Task<BootstrapDeclarativeEffectReceipt> ExecuteUnlistAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
         BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, string key, Guid actor, CancellationToken cancellationToken)
     {
         var approval = action.Unlist ?? throw new BootstrapApprovedPreflightException("bootstrap_unlist_selection_invalid");
@@ -73,6 +78,7 @@ public sealed partial class BootstrapProfileManagementService
             await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
         await VerifyUnlistPreflightAsync(action, cancellationToken);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
+        await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
         await VerifyUnlistTargetAsync(action, cancellationToken);
         var changed = await resourceLifecycle!.ChangeAsync(new(approval.Target, CatalogueOperation.Unlist), approval.ExpectedLifecycleETag, cancellationToken);
         var result = await ObserveUnlistAsync(action, key, observed: false, cancellationToken);
@@ -93,7 +99,7 @@ public sealed partial class BootstrapProfileManagementService
         return new(key, approval.Target.Address, current.Revision) { Unlist = new(current.ETag, observed) };
     }
 
-    private async Task<BootstrapDeclarativeEffectReceipt?> ReconcileUnlistAsync(BootstrapApplicationResource application,
+    private async Task<BootstrapDeclarativeEffectReceipt?> ReconcileUnlistAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction action, string key, Guid actor, CancellationToken cancellationToken)
     {
         if (action.Unlist is not { } approval) return null;
@@ -101,6 +107,7 @@ public sealed partial class BootstrapProfileManagementService
         {
             using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
                 await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
+            await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
             return await ObserveUnlistAsync(action, key, observed: true, cancellationToken);
         }
         catch (Exception exception) when (exception is BootstrapApprovedPreflightException or DeclarativeBootstrapException or ResourceScopeAccessDeniedException)
@@ -110,20 +117,25 @@ public sealed partial class BootstrapProfileManagementService
     private async Task VerifyUnlistResumeAsync(BootstrapApplicationResource application, BootstrapDeclarativeExecution execution,
         Guid actor, CancellationToken cancellationToken)
     {
-        if (execution.ApprovedPlan.Actions is not [var action] || action.Unlist is not { } approval) return;
-        var step = execution.Steps.Single();
+        var action = execution.ApprovedPlan.Actions.SingleOrDefault(candidate => candidate.Kind == BootstrapDeclarativeActionKind.Unlist);
+        if (action?.Unlist is not { } approval) return;
+        var step = execution.Steps.Single(candidate => candidate.Id == action.Id);
         if (step.State is BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain)
         {
-            if (await ReconcileUnlistAsync(application, action, step.Key, actor, cancellationToken) is null)
+            if (await ReconcileUnlistAsync(application, execution, action, step.Key, actor, cancellationToken) is null)
                 throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
         }
         else if (step.State is BootstrapDeclarativeStepState.Pending or BootstrapDeclarativeStepState.AwaitingProvider)
         {
+            // A predecessor change must not prevent read-only recovery of a previously attempted creation.
+            if (approval.SuccessorActionId is { } successor && execution.Steps.Single(candidate => candidate.Id == successor).State != BootstrapDeclarativeStepState.Committed)
+                return;
             try
             {
                 using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
                     await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
                 await VerifyUnlistPreflightAsync(action, cancellationToken);
+                await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
             }
             catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
         }

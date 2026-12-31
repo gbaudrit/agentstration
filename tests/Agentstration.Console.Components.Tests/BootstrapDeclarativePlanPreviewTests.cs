@@ -135,6 +135,41 @@ public sealed class BootstrapDeclarativePlanPreviewTests
         Assert.Contains("exact-publication → pinned-consumer", path);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Planned successor", "after confirming creation")]
+    [DataRow("fr-FR", "Successeur prévu", "après confirmation de la création")]
+    public void RendersTheSuccessorAndOrderOfAReplacementPlan(string culture, string label, string reason)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var owner = ResourceScopeRef.Instance;
+        var successor = new ScopedResourceAddress(owner, ResourceNamespace.Default, "Schema", "atlas-next");
+        var predecessor = successor with { Name = "atlas" };
+        var revision = previous.Actions[1].ExpectedRevision! with { Version = null };
+        var target = new ResourceLifecycleTarget(revision.Uid, predecessor);
+        var create = new BootstrapDeclarativePlanAction("create-atlas-next", BootstrapDeclarativeActionKind.Create, successor.Address,
+            owner, new(successor, "content-digest"), null, ResourceGovernance.User, [], ["selected"]);
+        var withdraw = new BootstrapDeclarativePlanAction("withdraw-atlas", BootstrapDeclarativeActionKind.Unlist, predecessor.Address,
+            owner, null, revision, ResourceGovernance.User, [create.Id], ["replacement"])
+        {
+            Unlist = new(target, "lifecycle-etag", "state-digest", new("predecessor", "graph-digest", [], false, false, false, []))
+            { SuccessorActionId = create.Id }
+        };
+        var plan = previous with { Actions = [create, withdraw], Issues = [], Profiles = [] };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        var actions = cut.FindAll(".plan-actions > li");
+        Assert.HasCount(2, actions);
+        Assert.AreEqual(successor.Address.ToString(), actions[0].QuerySelector("summary code")!.TextContent);
+        Assert.AreEqual(predecessor.Address.ToString(), actions[1].QuerySelector("summary code")!.TextContent);
+        Assert.Contains(label, actions[1].TextContent);
+        Assert.Contains(successor.ToString(), actions[1].TextContent);
+        Assert.Contains(reason, actions[1].TextContent);
+    }
+
     private static (BootstrapDeclarativePlan Plan, string LongId) BuildPlan()
     {
         var tenant = Guid.Parse("d24e129f-993f-45ad-8456-ddaa2ddab77d");

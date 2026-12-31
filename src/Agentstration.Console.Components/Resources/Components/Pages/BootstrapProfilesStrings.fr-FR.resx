@@ -209,6 +209,7 @@
   <data name="PlanUnlistPartialImpact"><value>Le graphe couvre les relations visibles par le compte actuel et les types de ressources pris en charge.</value></data>
   <data name="PlanUnlistTruncatedImpact"><value>Le graphe a atteint sa limite de recherche. D’autres chemins peuvent exister.</value></data>
   <data name="PlanUnlistCyclicImpact"><value>Le graphe contient un cycle.</value></data>
+  <data name="PlanReplacementSuccessor"><value>Successeur prévu</value></data>
   <data name="PlanImpactAssessment.recorded-dependency-review"><value>Dépendance enregistrée</value></data>
   <data name="PlanImpactAssessment.historical-publication"><value>Publication historique</value></data>
   <data name="PlanImpactAssessment.dynamic-selection-review"><value>Sélection dynamique à vérifier</value></data>
@@ -216,6 +217,7 @@
   <data name="PlanReason.Selected"><value>Sélection explicite</value></data>
   <data name="PlanReason.Dependency"><value>Dépendance requise</value></data>
   <data name="PlanReason.Target"><value>Requis pour créer l’espace de travail cible</value></data>
+  <data name="PlanReason.Replacement"><value>Retirer le prédécesseur après confirmation de la création du successeur.</value></data>
   <data name="PlanReason.Profile"><value>Requis par le profil {0}</value></data>
   <data name="PlanNativeOrigin.User"><value>Définition utilisateur</value></data>
   <data name="PlanNativeOrigin.BuiltIn"><value>Définition intégrée</value></data>

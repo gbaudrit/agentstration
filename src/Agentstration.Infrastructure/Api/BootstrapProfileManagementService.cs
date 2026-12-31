@@ -110,9 +110,13 @@ public sealed partial class BootstrapProfileManagementService(
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         if (selection.DeclarativePlanOptions is { } planOptions)
-            return planOptions.Unlist is null
-                ? await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken)
-                : await PreviewUnlistAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+        {
+            if (planOptions.Replace is not null)
+                return await PreviewReplacementAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            return planOptions.Unlist is not null
+                ? await PreviewUnlistAsync(selection, planOptions, actorPrincipalId, cancellationToken)
+                : await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+        }
         if (selection.Composition is null && selection.Applications is { Count: > 0 })
             return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
@@ -407,7 +411,7 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (selection.DeclarativePlanOptions?.Unlist is not null)
+        if (selection.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null })
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         if (selection.Composition is not null)
             throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");

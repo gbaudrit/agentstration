@@ -6,8 +6,10 @@ using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
+using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -34,6 +36,7 @@ namespace Agentstration.Web.Tests;
 public sealed class StandaloneRegistrationContractTests
 {
     private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType"];
+    private static readonly Type[] IdentityContributors = [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor)];
 
     [TestMethod]
     [DataRow("Sqlite", "Deterministic", false)]
@@ -98,6 +101,8 @@ public sealed class StandaloneRegistrationContractTests
             });
             CollectionAssert.AreEquivalent(ManifestKinds,
                 provider.GetServices<IResourceManifestDefinitionValidator>().Select(validator => validator.Kind).ToArray());
+            CollectionAssert.AreEquivalent(IdentityContributors,
+                provider.GetServices<IResourceIdentityContributor>().Select(contributor => contributor.GetType()).ToArray());
             const string snapshotRelay = "datasource.queries.execute-snapshot";
             var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
                 .Single(item => item.Definition.Name == snapshotRelay).Definition;
@@ -166,6 +171,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IPackResourceHandler)] = 14,
             [typeof(ISourceCatalogHandler)] = 2,
             [typeof(IResourceManifestDefinitionValidator)] = ManifestKinds.Length,
+            [typeof(IResourceIdentityContributor)] = IdentityContributors.Length,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,

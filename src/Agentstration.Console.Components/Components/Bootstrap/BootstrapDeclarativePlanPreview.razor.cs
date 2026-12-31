@@ -157,6 +157,9 @@ public partial class BootstrapDeclarativePlanPreview
             if (revision.Version is { } version) yield return Fact("ProfileVersion", version);
             if (revision.ETag is { } etag) yield return Fact("PlanETag", etag);
         }
+        if (action.Unlist?.SuccessorActionId is { } successorId
+            && Plan.Actions.FirstOrDefault(candidate => candidate.Id == successorId)?.Manifest is { Target: var successor })
+            yield return Fact("PlanReplacementSuccessor", successor.ToString());
     }
 
     private IEnumerable<PlanFact> PackEvidence(BootstrapPackProfilePin pack)
@@ -207,6 +210,7 @@ public partial class BootstrapDeclarativePlanPreview
         "selected" => T("PlanReason.Selected"),
         "dependency" => T("PlanReason.Dependency"),
         "target" => T("PlanReason.Target"),
+        "replacement" => T("PlanReason.Replacement"),
         _ when reason.StartsWith("profile:", StringComparison.Ordinal) => T("PlanReason.Profile", reason["profile:".Length..]),
         _ => null
     };

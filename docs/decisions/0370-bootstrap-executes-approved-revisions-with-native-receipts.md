@@ -22,6 +22,8 @@ An explicit Flow publication withdrawal selects the parent Flow UID and one exac
 
 The journal distinguishes a confirmed write from observed convergence after interruption. Recovery compares the unchanged native revision and the full expected lifecycle state, then records the observed lifecycle ETag without repeating the command. An unexpected revision or lifecycle state requires a new decision.
 
+A bounded replacement approves the creation of one distinct Schema from a pinned local profile and then the withdrawal of the existing user-governed Schema in the same scope. The profile declares one Schema definition without publication and the retirement step depends on the durable creation receipt. Bootstrap checks the old Schema before creating its successor and reads the confirmed successor's exact revision and lifecycle under the approving actor before withdrawal or reconciliation. Existing references stay pinned. Replacement metadata and successor publication require their own explicit decisions.
+
 ## Scoped history
 
 The existing scoped application endpoint projects a declarative application's immutable approval and per-action outcomes. Its profile list can be empty, contain one exact profile or contain several. Retained actions expose the observed revision and leave native creation provenance untouched. Resource and extension registration backlinks use exact UIDs under the authorized application scope. A Workspace created by the application can reopen the same record retained by its Tenant. The historical view reads the pins and receipts in the application and works when newer catalogue versions are available or the original resource has disappeared.

@@ -170,7 +170,7 @@ public sealed partial class BootstrapProfileManagementService
         if (action.ProvisionalCatalogues is { Count: > 0 })
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
         if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
-            return await ExecuteUnlistAsync(application, claim, action, key, actor, cancellationToken);
+            return await ExecuteUnlistAsync(application, execution, claim, action, key, actor, cancellationToken);
 
         var selection = application.Definition.Selection ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
         var (nativeSelection, nativeExecution, nativeAction) = ReadAepExecutionSelection(selection, execution, action);
@@ -224,7 +224,7 @@ public sealed partial class BootstrapProfileManagementService
         else if (action.Kind == BootstrapDeclarativeActionKind.Create)
         {
             await bootstrap.ApplyApprovedResourceAsync(nativeSelection, targetScope, nativeExecution, nativeAction, address, actor,
-                token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken, packApplication?.Authority);
+                token => RequireCreationFenceAsync(application, execution, claim, action, actor, token), cancellationToken, packApplication?.Authority);
             var created = await ReadPlanResourceAsync(address, cancellationToken);
             if (created is null || created.Governance.AppliedBy?.ApplicationId != execution.ApplicationId)
                 throw new InvalidOperationException("The approved native effect returned no exact application receipt.");
@@ -249,7 +249,7 @@ public sealed partial class BootstrapProfileManagementService
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {
-            observed = await ReconcileUnlistAsync(application, action, step.Key, actor, cancellationToken);
+            observed = await ReconcileUnlistAsync(application, execution, action, step.Key, actor, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace && execution.ReservedWorkspaceUid is { } uid
             && execution.ApprovedPlan.Target.PlannedWorkspace is { } planned)

@@ -16,7 +16,9 @@ using Agentstration.Infrastructure.Runtime;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
+using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -62,6 +64,10 @@ public sealed class RegistrationContractTests
         CollectionAssert.AreEquivalent(graphContributors, services
             .Where(descriptor => descriptor.ServiceType == typeof(ISystemGraphContributor))
             .Select(descriptor => descriptor.ImplementationType).ToArray());
+        Type[] identityContributors = [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor)];
+        CollectionAssert.AreEquivalent(identityContributors, services
+            .Where(descriptor => descriptor.ServiceType == typeof(IResourceIdentityContributor))
+            .Select(descriptor => descriptor.ImplementationType).ToArray());
         var contributions = new Dictionary<Type, (int Count, ServiceLifetime Lifetime)>
         {
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsService)] = (1, ServiceLifetime.Singleton),
@@ -82,6 +88,7 @@ public sealed class RegistrationContractTests
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
             [typeof(IResourceManifestDefinitionValidator)] = (4, ServiceLifetime.Singleton),
+            [typeof(IResourceIdentityContributor)] = (identityContributors.Length, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),

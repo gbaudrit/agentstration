@@ -23,6 +23,8 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
     public string? AepPolicy { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapUnlistRequest? Unlist { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapReplacementRequest? Replace { get; init; }
 }
 
 public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
@@ -57,13 +59,19 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
 
+public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor);
+
 public sealed record BootstrapUnlistImpactPath(IReadOnlyList<string> Nodes, string Assessment);
 
 public sealed record BootstrapUnlistImpact(string Root, string Digest, IReadOnlyList<BootstrapUnlistImpactPath> Paths,
     bool Truncated, bool HasCycles, bool GloballyComplete, IReadOnlyList<string> Limitations);
 
 public sealed record BootstrapUnlistApproval(ResourceLifecycleTarget Target, string? ExpectedLifecycleETag,
-    string ExpectedUnlistedStateDigest, BootstrapUnlistImpact Impact);
+    string ExpectedUnlistedStateDigest, BootstrapUnlistImpact Impact)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SuccessorActionId { get; init; }
+}
 
 public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile);
 

@@ -23,7 +23,7 @@ using Moq;
 namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
-public sealed class BootstrapUnlistTests
+public sealed partial class BootstrapUnlistTests
 {
     [TestMethod]
     [DataRow(false, false)]
@@ -242,7 +242,7 @@ public sealed class BootstrapUnlistTests
         return (new(created.Value.Uid, new(ResourceScopeRef.Instance, created.Value.Namespace, created.Value.Kind, created.Value.Name)), created.ETag);
     }
 
-    private sealed class TestDatabase : IDisposable
+    private sealed partial class TestDatabase : IDisposable
     {
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("bootstrap-unlist-");
         private readonly Mock<ISystemGraphImpactService> graph = new(MockBehavior.Strict);
@@ -271,7 +271,8 @@ public sealed class BootstrapUnlistTests
                 });
         }
 
-        public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false, IFlowRepository? flows = null)
+        public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false,
+            IFlowRepository? flows = null, bool replacement = false, bool loseCreationReceipt = false)
         {
             var scopes = host.GetRequiredService<CurrentRequestContext>();
             graphScopes = scopes;
@@ -283,10 +284,19 @@ public sealed class BootstrapUnlistTests
                 identities, host.GetRequiredService<IResourceScopeResolver>());
             var lifecycle = new CountingStore(host.GetRequiredService<IResourceLifecycleStore>(), loseReceipt, () => Writes++);
             var native = new ResourceIdentityCatalog(store, flows is null ? [] : [new FlowResourceIdentityContributor(flows)]);
-            var audit = Mock.Of<ISecurityAuditWriter>();
-            var service = new ResourceLifecycleService(native, lifecycle, operations, Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict),
-                host.GetRequiredService<IResourceGovernanceContext>(), audit);
-            return new(null!, null!, null!, identities, platform.Object, scopes, store, audit, Clock, new(),
+            var audit = new Mock<ISecurityAuditWriter>();
+            audit.Setup(value => value.WriteAsync(It.Is<SecurityAuditWrite>(entry => entry.Action == SecurityAuditActions.SchemaCreated), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    SchemaCreates++;
+                    return loseCreationReceipt ? Task.FromException(new ResourceConcurrencyException("Injected loss of acknowledgement after Schema commit."))
+                        : Task.CompletedTask;
+                });
+            var access = Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict);
+            var service = new ResourceLifecycleService(native, lifecycle, operations, access,
+                host.GetRequiredService<IResourceGovernanceContext>(), audit.Object);
+            var (catalog, bootstrap) = replacement ? CreateReplacementBootstrap(host, operations, audit.Object, access) : default;
+            return new(catalog!, null!, bootstrap!, identities, platform.Object, scopes, store, audit.Object, Clock, new(),
                 resourceLifecycle: service, lifecycleState: lifecycle, lifecycleIdentities: native,
                 lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes, flows) : graph.Object);
         }

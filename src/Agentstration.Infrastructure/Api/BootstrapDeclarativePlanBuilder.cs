@@ -28,9 +28,18 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
         if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
             throw new DeclarativeBootstrapException("bootstrap_dependency_only_profile_roots_invalid");
-        if (options.Unlist is { } unlist
+        if (options.Replace is { } replacement)
+        {
+            if (actions is not [{ Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } successor } creation,
+                { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } withdrawal, DependsOn: [var prerequisite] }]
+                || profiles.Count != 1 || withdrawal.Target != replacement.Predecessor || withdrawal.SuccessorActionId != creation.Id
+                || prerequisite != creation.Id || target.ExistingScope != withdrawal.Target.Address.ScopeRef
+                || successor.Target.ScopeRef != target.ExistingScope || successor.Target == withdrawal.Target.Address)
+                throw new DeclarativeBootstrapException("bootstrap_replacement_selection_invalid");
+        }
+        else if (options.Unlist is { } unlist
             ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } approval }] || approval.Target != unlist.Target
-                || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
+                || approval.SuccessorActionId is not null || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
             : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Unlist || action.Unlist is not null))
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
 
@@ -82,6 +91,8 @@ internal static class BootstrapDeclarativePlanBuilder
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {
         if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects
+            || options.Replace is not null && (options.Unlist is not null || options.Mode != BootstrapDeclarativeSelectionMode.Explicit
+                || options.PlannedWorkspace is not null || options.AepPolicy is not null)
             || options.AepPolicy is { } policy && (string.IsNullOrWhiteSpace(policy) || policy.Length > 256
                 || options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null))
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
