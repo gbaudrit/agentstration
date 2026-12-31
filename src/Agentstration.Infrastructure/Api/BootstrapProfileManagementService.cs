@@ -15,6 +15,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.Extensions.Logging;
 
@@ -53,7 +54,8 @@ public sealed partial class BootstrapProfileManagementService(
     ResourceLifecycleService? resourceLifecycle = null,
     IResourceLifecycleStore? lifecycleState = null,
     IResourceIdentityCatalog? lifecycleIdentities = null,
-    Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null) : IBootstrapProfileApiService
+    Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null,
+    StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -111,6 +113,10 @@ public sealed partial class BootstrapProfileManagementService(
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         if (selection.DeclarativePlanOptions is { } planOptions)
         {
+            if (planOptions.ActivateStoreTool is not null)
+                return await PreviewStoreToolActivationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            if (planOptions.PublishStoreProfile is not null)
+                return await PreviewStoreProfilePublicationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
             if (planOptions.Replace is not null)
                 return await PreviewReplacementAsync(selection, planOptions, actorPrincipalId, cancellationToken);
             return planOptions.Unlist is not null
@@ -411,7 +417,7 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (selection.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null })
+        if (selection.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null } or { PublishStoreProfile: not null } or { ActivateStoreTool: not null })
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         if (selection.Composition is not null)
             throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");

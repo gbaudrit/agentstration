@@ -35,10 +35,10 @@ internal static class StorageValidation
             foreach (var item in value.EnumerateArray()) CheckDepth(item, depth + 1);
     }
 
-    public static async Task SchemaAsync(JsonElement schema, CancellationToken token)
+    public static void Schema(JsonElement schema, CancellationToken token)
     {
         Json(schema);
-        var result = await new BuiltinJsonSchemaFormatHandler().ValidateDefinitionAsync(schema, null, token);
+        var result = new BuiltinJsonSchemaFormatHandler().ValidateDefinition(schema, null, token);
         if (!result.IsValid)
             throw new StorageException("storage_schema_invalid", "The schema is outside the supported bounded JSON Schema profile.");
     }

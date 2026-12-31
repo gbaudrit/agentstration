@@ -64,6 +64,9 @@ public sealed record StoreProfileVersionResource : Resource, IImmutableResource
 
 public sealed record StoreProfileVersionReference(ScopedResourceAddress Address, Guid Uid, string Digest);
 
+public sealed record StoreProfilePublicationProof(ScopedResourceAddress Address, Guid DefinitionUid, long DefinitionGeneration,
+    string DefinitionETag, string Version, string Digest);
+
 public sealed record CreateStoreProfileDefinitionRequest(string Name, StoreProfileProperties Definition,
     ResourceScopeRef? ScopeRef = null, ResourceNamespace? Namespace = null);
 
@@ -173,23 +176,44 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
         }, ct);
     }
 
-    public async Task<StoredResource<StoreProfileVersionResource>> PublishAsync(ResourceScopeRef scope, ResourceNamespace ns,
-        string name, string version, string? etag, CancellationToken ct)
+    public async Task<StoreProfilePublicationProof> PreviewPublicationAsync(ScopedResourceAddress definition, string version, CancellationToken ct)
+    {
+        SchemaManagementService.ValidatePublicationVersion(version);
+        var saved = await GetAsync(definition.ScopeRef, definition.Namespace, definition.Name, ct);
+        EnsureEnabled(saved.Value);
+        var snapshot = await SnapshotAsync(saved.Value, ct);
+        return PublicationProof(saved, definition, version, snapshot);
+    }
+
+    public Task<StoredResource<StoreProfileVersionResource>> PublishAsync(ResourceScopeRef scope, ResourceNamespace ns,
+        string name, string version, string? etag, CancellationToken ct) =>
+        PublishAsync(scope, ns, name, version, etag, null, ct);
+
+    public Task<StoredResource<StoreProfileVersionResource>> PublishApprovedAsync(ScopedResourceAddress definition,
+        StoreProfilePublicationProof proof, CancellationToken ct) =>
+        PublishAsync(definition.ScopeRef, definition.Namespace, definition.Name, proof.Version, proof.DefinitionETag, proof, ct);
+
+    private async Task<StoredResource<StoreProfileVersionResource>> PublishAsync(ResourceScopeRef scope, ResourceNamespace ns,
+        string name, string version, string? etag, StoreProfilePublicationProof? approved, CancellationToken ct)
     {
         SchemaManagementService.ValidatePublicationVersion(version);
         var saved = await GetAsync(scope, ns, name, ct);
         if (etag is null || saved.ETag != etag)
             throw new StoreException("store_profile_conflict", "Refresh the Store profile before publication.", 409);
         var source = saved.Value;
-        if (!source.Definition.Enabled)
-            throw new StoreException("store_profile_disabled", "The Store profile is disabled.", 409);
+        EnsureEnabled(source);
+        if (approved is not null && (source.Governance.IsManaged || source.Uid != approved.DefinitionUid
+            || source.Generation != approved.DefinitionGeneration))
+            throw new StoreException("store_profile_conflict", "The approved Store profile draft has changed.", 409);
         return await scopes.WriteAsync(source, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var snapshot = await SnapshotAsync(source, token);
             var definitionAddress = new ScopedResourceAddress(scope, ns, StoreProfileKinds.Definition, name);
-            var versionName = VersionName(source.Uid, version);
-            var address = new ScopedResourceAddress(scope, ns, StoreProfileKinds.Version, versionName);
-            var digest = Digest(source.Uid, definitionAddress, version, snapshot);
+            var proof = PublicationProof(saved, definitionAddress, version, snapshot);
+            if (approved is not null && proof != approved)
+                throw new StoreException("store_profile_conflict", "The approved Store profile publication has changed.", 409);
+            var address = proof.Address;
+            var digest = proof.Digest;
             var current = await GetAsync(scope, ns, name, token);
             if (current.Value.Uid != source.Uid || current.ETag != etag)
                 throw new StoreException("store_profile_conflict", "The Store profile changed before publication.", 409);
@@ -199,7 +223,7 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = StoreProfileKinds.Version,
-                Metadata = new() { Name = versionName, Namespace = ns },
+                Metadata = new() { Name = address.Name, Namespace = ns },
                 ScopeRef = scope,
                 Generation = 1,
                 Definition = definitionAddress,
@@ -304,6 +328,17 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
 
     public static StoreProfileVersionReference Reference(StoreProfileVersionResource version) =>
         new(new(version.ScopeRef!.Value, version.Namespace, version.Kind, version.Name), version.Uid, version.Digest);
+
+    private static void EnsureEnabled(StoreProfileDefinitionResource source)
+    {
+        if (!source.Definition.Enabled)
+            throw new StoreException("store_profile_disabled", "The Store profile is disabled.", 409);
+    }
+
+    private static StoreProfilePublicationProof PublicationProof(StoredResource<StoreProfileDefinitionResource> saved,
+        ScopedResourceAddress definition, string version, StoreProfileSnapshot snapshot) =>
+        new(new(definition.ScopeRef, definition.Namespace, StoreProfileKinds.Version, VersionName(saved.Value.Uid, version)),
+            saved.Value.Uid, saved.Value.Generation, saved.ETag, version, Digest(saved.Value.Uid, definition, version, snapshot));
 
     private static StoredResource<StoreProfileVersionResource> Match(StoredResource<StoreProfileVersionResource> existing, string digest) =>
         existing.Value.Digest == digest ? existing

@@ -72,6 +72,12 @@ Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**
 select the version and exact target to read the recorded outcomes, including
 partial attempts. After a resource is deleted the row remains, with no live link.
 
+## Publish a retained Store profile
+
+Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.
+
+The preview pins the draft UID, generation, ETag and the digest of the proposed publication. Submit the same selection and preview fingerprint with a request ID to `POST /api/bootstrap/applications`. The worker writes the immutable `StoreProfileVersion` and reports its native receipt. An existing version or a changed draft blocks a new publication. After an interruption the journal confirms the exact version and application provenance before accepting the receipt.
+
 ## Approve an AEP catalogue before enrollment
 
 The `POST /api/aep/enrollments/{requestId}/assign-enrollment-only` endpoint
@@ -1235,6 +1241,21 @@ for an operation of an exact published Instance Store Profile. Declare it after
 the Store Profile publication. Bootstrap verifies the operation mapping, Tool
 schema, and ownership by the profile's extension before enabling the Tool.
 An already enabled Tool is skipped. Calls still require an admitted Store binding.
+
+For an approved declarative application, set `declarativePlanOptions.activateStoreTool`
+with `mode: explicit` and an effect budget of at least one. Supply the physical
+Instance `StoreProfileVersion` address, its `profileUid` and `profileDigest`,
+and the exact operation. Supply `operationProfile` and `operationProfileVersion`
+together for an ASC-profile operation. Use this selection without profile roots
+or a composition. Bootstrap resolves the Tool from the installed extension
+mapping, and the preview contains one update to that Tool.
+
+Approval binds the native Tool revision, the installation, the provider
+and the operation mapping. The worker checks these again before applying the
+update. If the Tool is already enabled, preview refuses the selection. If
+the application loses its result, the worker can confirm the write from the
+receipt saved in the same Tool revision. Recovery stops for reconciliation
+if a subsequent change has replaced that revision.
 
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
 Query as a Tool. Its metadata name and namespace identify the Data Source in

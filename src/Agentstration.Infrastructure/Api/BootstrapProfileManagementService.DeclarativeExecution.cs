@@ -169,6 +169,10 @@ public sealed partial class BootstrapProfileManagementService
         await RequireDeclarativeAepAuthorityAsync(application, execution.ApprovedPlan, cancellationToken);
         if (action.ProvisionalCatalogues is { Count: > 0 })
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
+        if (action.StoreToolActivation is not null)
+            return await ExecuteStoreToolActivationAsync(application, execution, claim, action, key, cancellationToken);
+        if (action.StoreProfilePublication is not null)
+            return await ExecuteStoreProfilePublicationAsync(application, execution, claim, action, key, cancellationToken);
         if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
             return await ExecuteUnlistAsync(application, execution, claim, action, key, actor, cancellationToken);
 
@@ -246,6 +250,16 @@ public sealed partial class BootstrapProfileManagementService
         if (action.ProvisionalCatalogues is { Count: > 0 })
         {
             observed = await ObserveApprovedAepEnrollmentAsync(application, execution, action, step.Key, actor, cancellationToken);
+        }
+        else if (action.StoreToolActivation is not null)
+        {
+            using var system = scopes.PushSystem();
+            observed = await ObserveStoreToolActivationAsync(execution.ApplicationId, action, step.Key, cancellationToken);
+        }
+        else if (action.StoreProfilePublication is not null)
+        {
+            using var system = scopes.PushSystem();
+            observed = await ObserveStoreProfilePublicationAsync(execution.ApplicationId, action, step.Key, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {

@@ -15,15 +15,21 @@ namespace Agentstration.Infrastructure.Storage;
 internal sealed record StoreToolContract(StoreProfileVersionReference Profile, StoreOperationRequirement Operation,
     string MappingDigest, JsonElement CallerSchema, AepStorageOperationBinding Mapping, ToolResource Tool, ToolProviderResource Provider);
 
+internal interface IStoreToolActivationContractReader
+{
+    Task<StoreToolContract> DescribeForActivationAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
+        StorageResolutionContext consumer, CancellationToken ct);
+}
+
 internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceAccessPolicyService access,
     IInstallationIdentity installation, StoreService stores, StoreProfileManagementService profiles, IStorageResolver storages,
     StoreProfileImplementationResolver implementations, StoreRetirementService retirement, StoreAllocationAdapter allocation,
-    StorageAscRemoteAdapter remote, TimeProvider clock, Lazy<StoreReadToolExecution>? reads = null) : IRuntimeBoundToolInvoker
+    StorageAscRemoteAdapter remote, TimeProvider clock, Lazy<StoreReadToolExecution>? reads = null) : IRuntimeBoundToolInvoker, IStoreToolActivationContractReader
 {
     internal Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
         StorageResolutionContext consumer, CancellationToken ct) => DescribeAsync(profile, operation, consumer, null, ct);
 
-    internal Task<StoreToolContract> DescribeForActivationAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
+    public Task<StoreToolContract> DescribeForActivationAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
         StorageResolutionContext consumer, CancellationToken ct) => DescribeAsync(profile, operation, consumer, null, ct, requireEnabled: false);
 
     private async Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,

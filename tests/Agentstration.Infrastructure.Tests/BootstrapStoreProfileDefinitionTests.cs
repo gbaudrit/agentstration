@@ -17,6 +17,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -29,11 +30,11 @@ public sealed class BootstrapStoreProfileDefinitionTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task SQLitePlanPersistsOneNativeDraftAndRefusesMissingStorageOrCombinedPublication()
+    public async Task SQLitePlanKeepsDraftAndExplicitPublicationAsSeparateRecoverableEffects()
     {
         var root = Directory.CreateTempSubdirectory("bootstrap-store-profile-");
         var token = TestContext.CancellationToken;
-        var clock = TimeProvider.System;
+        var clock = new FakeTimeProvider();
         var connection = $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
         try
         {
@@ -103,7 +104,7 @@ public sealed class BootstrapStoreProfileDefinitionTests
                 [new StoreProfileBootstrapResourceHandler(profiles, storage, resources)], NullLogger<DeclarativeBootstrapService>.Instance,
                 governance: governance, compositions: composition);
             var management = new BootstrapProfileManagementService(catalog, null!, bootstrap, identities, platform.Object, context,
-                resources, audit, clock, new(), planDependencyReader: native);
+                resources, audit, clock, new(), planDependencyReader: native, planStoreProfiles: profiles, planGovernance: governance);
 
             var missing = await SelectionAsync("missing-storage");
             var missingPlan = (await management.PreviewAsync(missing, actor, token)).DeclarativePlan!;
@@ -165,6 +166,77 @@ public sealed class BootstrapStoreProfileDefinitionTests
             Assert.AreEqual(stored.Value.Uid, replayedRevision.Uid);
             Assert.AreEqual(stored.Value.Generation, replayedRevision.Generation);
             Assert.AreEqual(stored.ETag, replayedRevision.ETag);
+
+            var publication = PublicationSelection("1.0.0");
+            var approvedPublication = (await management.PreviewAsync(publication, actor, token)).DeclarativePlan!;
+            Assert.IsTrue(approvedPublication.CanApprove);
+            var publicationAction = approvedPublication.Actions.Single();
+            var publicationProof = publicationAction.StoreProfilePublication!;
+            Assert.AreEqual(stored.ETag, publicationProof.Draft.ETag);
+            Assert.IsEmpty(await reopenedStore.ListExactAsync<StoreProfileVersionResource>(Owner, StoreProfileKinds.Version, 0, 10, token));
+            var acceptedPublication = await management.StartAsync(Request(publication, approvedPublication), actor, token);
+            Assert.IsTrue(await management.ProcessNextAsync(token));
+            var published = await profiles.GetVersionAsync(Owner, Namespace, profileAddress.Name, "1.0.0", token);
+            var completedPublication = (await management.GetApplicationAsync(acceptedPublication.Name, actor, token))!.Definition;
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completedPublication.Status, completedPublication.Error);
+            Assert.AreEqual(published.Value.Uid, completedPublication.DeclarativeExecution!.Steps.Single().Receipt?.Revision?.Uid);
+            Assert.AreEqual(publicationProof.Digest, published.Value.Digest);
+            Assert.AreEqual(stored.ETag, (await profiles.GetAsync(Owner, Namespace, profileAddress.Name, token)).ETag);
+            var alreadyPublished = (await management.PreviewAsync(publication, actor, token)).DeclarativePlan!;
+            Assert.IsFalse(alreadyPublished.CanApprove);
+            Assert.IsTrue(alreadyPublished.Issues.Any(issue => issue.Code == "bootstrap_store_profile_publication_exists"));
+
+            var nextPublication = PublicationSelection("1.1.0");
+            var nextPlan = (await management.PreviewAsync(nextPublication, actor, token)).DeclarativePlan!;
+            var nextAction = nextPlan.Actions.Single();
+            var nextRequest = Request(nextPublication, nextPlan);
+            var pending = await management.StartAsync(nextRequest, actor, token);
+            var running = BootstrapDeclarativeJournal.Claim(pending.Definition.DeclarativeExecution!, "departed-worker",
+                clock.GetUtcNow(), TimeSpan.FromSeconds(30));
+            running = BootstrapDeclarativeJournal.Begin(running, running.Lease!, nextAction.Id, clock.GetUtcNow());
+            await resources.PutExactAsync(Owner, pending with
+            {
+                Generation = checked(pending.Generation + 1),
+                Definition = pending.Definition with { DeclarativeExecution = running }
+            }, pending.ETag, false, token);
+            var nextProof = nextAction.StoreProfilePublication!;
+            var nextAddress = new ScopedResourceAddress(Owner, nextAction.Resource!.Value.Namespace, nextAction.Resource.Value.Kind, nextAction.Resource.Value.Name);
+            var appliedBy = new ResourceBootstrapApplication("store-profile-publication", "Store profile publication",
+                nextProof.Version, running.ApplicationId, Owner, profileAddress.Name);
+            StoredResource<StoreProfileVersionResource> nativePublication;
+            using (governance.PushBootstrap(appliedBy,
+                       (kind, ns, name, _) => kind == nextAddress.Kind && ns == nextAddress.Namespace && name == nextAddress.Name,
+                       (_, _, _, _, _) => { }))
+                nativePublication = await profiles.PublishApprovedAsync(profileAddress,
+                    new(nextAddress, nextProof.Draft.Uid, nextProof.Draft.Generation!.Value, nextProof.Draft.ETag!,
+                        nextProof.Version, nextProof.Digest), token);
+            clock.Advance(TimeSpan.FromSeconds(31));
+            Assert.IsTrue(await management.ProcessNextAsync(token));
+            var recovered = (await management.GetApplicationAsync(pending.Name, actor, token))!.Definition;
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, recovered.Status, recovered.Error);
+            var recoveredStep = recovered.DeclarativeExecution!.Steps.Single();
+            Assert.AreEqual(1, recoveredStep.Attempts);
+            Assert.AreEqual(nativePublication.Value.Uid, recoveredStep.Receipt?.Revision?.Uid);
+            Assert.AreEqual(nativePublication.ETag, recoveredStep.Receipt?.Revision?.ETag);
+            Assert.AreEqual(stored.ETag, (await profiles.GetAsync(Owner, Namespace, profileAddress.Name, token)).ETag);
+
+            var publications = await reopenedStore.ListExactAsync<StoreProfileVersionResource>(Owner, StoreProfileKinds.Version, 0, 10, token);
+            Assert.HasCount(2, publications);
+            var drifted = PublicationSelection("2.0.0");
+            var stalePlan = (await management.PreviewAsync(drifted, actor, token)).DeclarativePlan!;
+            await profiles.UpdateAsync(Owner, Namespace, profileAddress.Name, stored.Value.Definition with { DisplayName = "Revised notes" }, stored.ETag, token);
+            var stale = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+                management.StartAsync(Request(drifted, stalePlan), actor, token));
+            Assert.AreEqual("bootstrap_plan_approval_stale", stale.Message);
+            Assert.HasCount(2, await reopenedStore.ListExactAsync<StoreProfileVersionResource>(Owner, StoreProfileKinds.Version, 0, 10, token));
+
+            BootstrapProfileSelection PublicationSelection(string number) => new([])
+            {
+                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1)
+                {
+                    PublishStoreProfile = new(profileAddress, stored.Value.Uid, number)
+                }
+            };
 
             async Task<BootstrapProfileSelection> SelectionAsync(string name)
             {

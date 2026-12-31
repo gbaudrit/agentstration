@@ -89,6 +89,22 @@ public sealed class BootstrapDeclarativePlanBuilderTests
             options: Options with { Mode = BootstrapDeclarativeSelectionMode.DependenciesOnly }));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void PackUpgradeCannotBeCombinedWithAnExplicitStoreEffect(bool activate)
+    {
+        var options = Options with { PackUpgrade = new(Revision.Uid, new(new("fixture", "archive"), "1.0.0", "sha256:pack")) };
+        var definition = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "StoreProfileDefinition", "memory");
+        options = activate
+            ? options with { ActivateStoreTool = new(definition with { Kind = "StoreProfileVersion" }, Revision.Uid, "sha256:profile", "retain") }
+            : options with { PublishStoreProfile = new(definition, Revision.Uid, "1.0.0") };
+
+        var error = Assert.ThrowsExactly<DeclarativeBootstrapException>(() => Build([], [], options: options));
+
+        Assert.AreEqual("bootstrap_plan_scope_or_budget_invalid", error.Message);
+    }
+
     private static BootstrapDeclarativePlan Build(IReadOnlyList<BootstrapDeclarativePlanAction> actions,
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, string? variant = "ollama", BootstrapDeclarativePlanOptions? options = null) =>
         BootstrapDeclarativePlanBuilder.Build(Actor, options ?? Options, Target, variant, profiles, actions, [], default);

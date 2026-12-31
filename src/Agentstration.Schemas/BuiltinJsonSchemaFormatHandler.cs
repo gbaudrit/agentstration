@@ -34,6 +34,9 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         IsDefault: true);
 
     public ValueTask<SchemaFormatValidationResult> ValidateDefinitionAsync(JsonElement definition, string? dialect,
+        CancellationToken cancellationToken) => ValueTask.FromResult(ValidateDefinition(definition, dialect, cancellationToken));
+
+    public SchemaFormatValidationResult ValidateDefinition(JsonElement definition, string? dialect,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -41,7 +44,7 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         ValidateDialect(definition, dialect, issues);
         try { ValidateSchema(JsonSchemaSelection.ResolveLocalReferences(definition), "$", 0, issues); }
         catch (SchemaSelectionException exception) { Add(issues, "$", exception.Code, "The schema contains an unsupported or unresolvable local reference."); }
-        return ValueTask.FromResult(new SchemaFormatValidationResult(issues));
+        return new(issues);
     }
 
     public async ValueTask<SchemaFormatValidationResult> ValidateInstanceAsync(JsonElement definition,

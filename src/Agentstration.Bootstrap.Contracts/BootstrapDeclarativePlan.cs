@@ -25,6 +25,12 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
     public BootstrapUnlistRequest? Unlist { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapReplacementRequest? Replace { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapStoreProfilePublicationRequest? PublishStoreProfile { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapStoreToolActivationRequest? ActivateStoreTool { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackUpgradeRequest? PackUpgrade { get; init; }
 }
 
 public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
@@ -55,9 +61,25 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public IReadOnlyList<BootstrapPackConsumer>? PackConsumers { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapUnlistApproval? Unlist { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapStoreProfilePublicationApproval? StoreProfilePublication { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapStoreToolActivationApproval? StoreToolActivation { get; init; }
 }
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
+
+public sealed record BootstrapStoreProfilePublicationRequest(ScopedResourceAddress Definition, Guid DefinitionUid, string Version);
+
+public sealed record BootstrapStoreProfilePublicationApproval(ScopedResourceAddress Definition,
+    BootstrapCompositionDependencyRevision Draft, string Version, string Digest);
+
+public sealed record BootstrapStoreToolActivationRequest(ScopedResourceAddress Profile, Guid ProfileUid,
+    string ProfileDigest, string Operation, string? OperationProfile = null, string? OperationProfileVersion = null);
+
+public sealed record BootstrapStoreToolActivationApproval(BootstrapStoreToolActivationRequest Request,
+    ScopedResourceAddress Installation, Guid InstallationUid, long InstallationGeneration,
+    BootstrapCompositionDependencyRevision Provider, string MappingDigest);
 
 public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor);
 
@@ -75,8 +97,17 @@ public sealed record BootstrapUnlistApproval(ResourceLifecycleTarget Target, str
 
 public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile);
 
+public sealed record BootstrapPackUpgradeRequest(Guid DeploymentUid, PackArchivePin PreviousArchive);
+
+public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
+    IReadOnlyList<PackProfileDeployment> ActiveProfiles);
+
 public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, string? Variant, IReadOnlyList<string> Profiles,
-    Guid? DeploymentUid, string? ETag);
+    Guid? DeploymentUid, string? ETag)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackUpgradeEvidence? Upgrade { get; init; }
+}
 
 public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,
     SourceCatalogProvenance? Source, string? BindingDigest, ResourceManifestManagementIntent? ManagementIntent = null,

@@ -105,6 +105,12 @@ public sealed partial class BootstrapProfileManagementService
                 revision, current.Governance, [], borrowed.Select(ReasonFor).ToArray())
             { PackConsumers = PreflightPackConsumers(borrowed, null) });
         }
+        if (options.PackUpgrade is { } upgrade)
+        {
+            if (packApplication is null) issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
+            else packDeployments = await packApplication.DescribeUpgradeAsync(upgrade, target, dependency.IsComplete, proof.Profiles,
+                actions, packDeployments, issues, cancellationToken);
+        }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
             proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest, packDeployments);
         if (options.AepPolicy is { } policy && plan.CanApprove)

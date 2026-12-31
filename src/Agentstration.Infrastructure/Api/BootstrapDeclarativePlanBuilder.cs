@@ -28,6 +28,10 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
         if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
             throw new DeclarativeBootstrapException("bootstrap_dependency_only_profile_roots_invalid");
+        if (options.PackUpgrade is null && packDeployments?.Any(deployment => deployment.Upgrade is not null) == true
+            || options.PackUpgrade is not null && issues.All(issue => !issue.BlocksApproval)
+            && packDeployments is not [{ Upgrade: not null }])
+            throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
         if (options.Replace is { } replacement)
         {
             if (actions is not [{ Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } successor } creation,
@@ -42,6 +46,24 @@ internal static class BootstrapDeclarativePlanBuilder
                 || approval.SuccessorActionId is not null || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
             : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Unlist || action.Unlist is not null))
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
+
+        if (options.PublishStoreProfile is { } publish
+            ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Create, StoreProfilePublication: { } publication }]
+                || profiles.Count != 0 || target.ExistingScope != ResourceScopeRef.Instance || publication.Definition != publish.Definition
+                || publication.Draft.Uid != publish.DefinitionUid || publication.Version != publish.Version
+            : actions.Any(action => action.StoreProfilePublication is not null))
+            throw new DeclarativeBootstrapException("bootstrap_store_profile_publication_selection_invalid");
+
+        if (options.ActivateStoreTool is { } activate
+            ? actions is not [
+                {
+                    Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
+                    Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
+                }]
+                || profiles.Count != 0 || target.ExistingScope != ResourceScopeRef.Instance || owner != target.ExistingScope
+                || activation.Request != activate
+            : actions.Any(action => action.StoreToolActivation is not null))
+            throw new DeclarativeBootstrapException("bootstrap_store_tool_activation_selection_invalid");
 
         var byId = new Dictionary<string, BootstrapDeclarativePlanAction>(StringComparer.Ordinal);
         foreach (var action in actions)
@@ -91,6 +113,14 @@ internal static class BootstrapDeclarativePlanBuilder
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {
         if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects
+            || options.PublishStoreProfile is not null && (options.Unlist is not null || options.Replace is not null
+                || options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null || options.AepPolicy is not null)
+            || options.ActivateStoreTool is not null && (options.Unlist is not null || options.Replace is not null
+                || options.PublishStoreProfile is not null || options.Mode != BootstrapDeclarativeSelectionMode.Explicit
+                || options.PlannedWorkspace is not null || options.AepPolicy is not null)
+            || options.PackUpgrade is not null && (options.Mode != BootstrapDeclarativeSelectionMode.Explicit
+                || options.PlannedWorkspace is not null || options.Unlist is not null || options.Replace is not null
+                || options.PublishStoreProfile is not null || options.ActivateStoreTool is not null || options.AepPolicy is not null)
             || options.Replace is not null && (options.Unlist is not null || options.Mode != BootstrapDeclarativeSelectionMode.Explicit
                 || options.PlannedWorkspace is not null || options.AepPolicy is not null)
             || options.AepPolicy is { } policy && (string.IsNullOrWhiteSpace(policy) || policy.Length > 256

@@ -140,6 +140,12 @@ internal static class BootstrapDeclarativeJournal
             return;
         }
         if (receipt.Unlist is not null) throw Invalid("bootstrap_execution_unlist_receipt_mismatch");
+        if (action.StoreToolActivation is not null
+            && (action.ExpectedRevision is not { Generation: { } generation } approved || receipt.Revision is not { } activated
+                || activated.Uid != approved.Uid || activated.Generation != generation + 1 || activated.ETag == approved.ETag || activated.Version is not null))
+            throw Invalid("bootstrap_execution_resource_receipt_mismatch");
+        if (action.StoreProfilePublication is { } publication && receipt.Revision?.Version != publication.Version)
+            throw Invalid("bootstrap_execution_resource_receipt_mismatch");
         if (action.ProvisionalCatalogues is { Count: > 0 } catalogues)
         {
             if (action.Kind != BootstrapDeclarativeActionKind.Enroll || receipt.AepEnrollment is not { } enrollment

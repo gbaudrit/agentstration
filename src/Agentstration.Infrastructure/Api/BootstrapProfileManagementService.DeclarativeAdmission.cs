@@ -13,9 +13,11 @@ public sealed partial class BootstrapProfileManagementService
         Guid actor, CancellationToken cancellationToken)
     {
         if (request.RequestId is not { } requestId || requestId == Guid.Empty || string.IsNullOrWhiteSpace(request.ExpectedDigest)
-            || request.DeclarativePlanOptions is null || request.Composition is null && request.DeclarativePlanOptions.Unlist is null)
+            || request.DeclarativePlanOptions is null || request.Composition is null
+                && request.DeclarativePlanOptions is { Unlist: null, PublishStoreProfile: null, ActivateStoreTool: null })
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
-        var owner = request.DeclarativePlanOptions.Unlist is { } unlist ? UnlistOwner(request.Target, unlist.Target) :
+        var owner = request.DeclarativePlanOptions is { PublishStoreProfile: not null } or { ActivateStoreTool: not null } ? ResourceScopeRef.Instance
+            : request.DeclarativePlanOptions.Unlist is { } unlist ? UnlistOwner(request.Target, unlist.Target) :
             (request.Composition!.Scope, request.DeclarativePlanOptions.PlannedWorkspace, request.Target) switch
             {
                 (BootstrapProfileScope.Workspace, { TenantId: var tenant }, null) when tenant != Guid.Empty => ResourceScopeRef.Tenant(tenant),
@@ -34,7 +36,7 @@ public sealed partial class BootstrapProfileManagementService
         {
             Composition = request.Composition,
             Variant = request.Variant,
-            ExpectedProfiles = request.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null } ? request.ExpectedProfiles : null,
+            ExpectedProfiles = request.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null } or { PublishStoreProfile: not null } or { ActivateStoreTool: not null } ? request.ExpectedProfiles : null,
             DeclarativePlanOptions = request.DeclarativePlanOptions
         };
         BootstrapInputSelectionValidation.Validate(selection.Inputs);

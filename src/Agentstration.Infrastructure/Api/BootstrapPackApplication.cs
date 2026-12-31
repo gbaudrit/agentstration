@@ -9,7 +9,7 @@ using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;
 
-public sealed class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority)
+public sealed partial class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority)
 {
     internal BootstrapPackResourceAuthority Authority => authority;
 
@@ -153,8 +153,13 @@ public sealed class BootstrapPackApplication(PackDeploymentService deployments, 
             admitted.Add(stored);
         }
         foreach (var stored in admitted)
+        {
+            var approval = Approval(execution, stored.Value.Definition.Identity);
+            if (success && approval.Upgrade is not null && stored.Value.Definition.LatestAttempt.Status != PackDeploymentAttemptStatus.Succeeded)
+                RequireUpgradeReceipts(stored.Value.Definition, approval);
             await deployments.FinishAsync(workspace, stored.Value.Definition.Identity, execution.ApplicationId,
                 success ? PackDeploymentAttemptStatus.Succeeded : PackDeploymentAttemptStatus.Failed, stored.ETag, cancellationToken);
+        }
     }
 
     private async Task<StoredResource<PackDeploymentResource>> AdmitAsync(BootstrapDeclarativeExecution execution,
@@ -163,6 +168,10 @@ public sealed class BootstrapPackApplication(PackDeploymentService deployments, 
         var current = await deployments.GetAsync(workspace, approval.Archive.Identity, cancellationToken);
         if (current?.Value.Definition.LatestAttempt.ApplicationId != execution.ApplicationId
             && (current?.Value.Uid != approval.DeploymentUid || current?.ETag != approval.ETag))
+            throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_changed");
+        if (approval.Upgrade is { } upgrade && current?.Value.Definition is { } definition
+            && (definition.LatestAttempt.ApplicationId != execution.ApplicationId || definition.LatestAttempt.Status != PackDeploymentAttemptStatus.Succeeded)
+            && !MatchesPreviousActivation(definition.Active, upgrade, approval.Variant))
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_changed");
         return await deployments.BeginAsync(workspace, approval.Archive.Identity,
             new(execution.ApplicationId, Release(approval), approval.Profiles) { Variant = approval.Variant }, approval.ETag, cancellationToken);
