@@ -170,7 +170,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
         var contract = FlowDataContracts.AgentOutput(graph, "agent", "run", "agent:fixture", null, null, null);
         var instructions = RuntimeExecutionMaterialResolver.UpstreamAgentInstructions(graph);
         await gateway.InvokeModelAsync(new(Agent() with
-            { Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) },
+        { Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) },
             [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
             new RuntimeExecutionOptions(), tenant, workspace, principal)
         { UpstreamAgentInstructions = instructions.GetValueOrDefault("agent") }, default);
@@ -223,7 +223,11 @@ public sealed class RuntimeWorkerOperationGatewayTests
         };
         var run = new FlowRun
         {
-            Id = "run", Scope = scope, FlowId = new("routed"), FlowVersion = "1.0.0", CreatedAt = DateTimeOffset.UnixEpoch,
+            Id = "run",
+            Scope = scope,
+            FlowId = new("routed"),
+            FlowVersion = "1.0.0",
+            CreatedAt = DateTimeOffset.UnixEpoch,
             Input = JsonSerializer.SerializeToElement("SQL"),
             DefinitionSnapshot = new(scope.ScopeRef, new("routed"), "1.0.0", null,
                 new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")), new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, graph),

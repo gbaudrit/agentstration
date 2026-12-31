@@ -92,7 +92,8 @@ public sealed class MainLayoutPlatformStatusTests
         Assert.IsEmpty(rendered.FindAll(".notification-filter"));
         source.Load.SetResult(new ConsoleNotificationInbox(
             [new NotificationItem(Guid.NewGuid(), "Backup", "Ready", DateTimeOffset.UnixEpoch, UiStatus.Info)
-                { Category = "storage", ActionUrl = "/agents" }], 1) { Categories = ["storage"] });
+                { Category = "storage", ActionUrl = "/agents" }], 1)
+        { Categories = ["storage"] });
         await opening;
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".notification-filter")));
         context.JSInterop.VerifyFocusAsyncInvoke(1);

@@ -23,8 +23,10 @@ public sealed class FlowDraftPublicationTests
         var old = JsonSerializer.SerializeToElement(new { type = "object", properties = new { old = new { type = "integer" } } });
         var current = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string", minLength = 1 }, outputContract = new { type = "object" } },
-            required = new[] { "title", "outputContract" }, additionalProperties = false
+            type = "object",
+            properties = new { title = new { type = "string", minLength = 1 }, outputContract = new { type = "object" } },
+            required = new[] { "title", "outputContract" },
+            additionalProperties = false
         });
         var output = JsonSerializer.SerializeToElement(new { type = "string" });
         var title = enumeratedTitle
@@ -38,11 +40,14 @@ public sealed class FlowDraftPublicationTests
                 title,
                 outputContract = new { type = "object", @enum = new[] { new { schema = output } } }
             },
-            required = new[] { "title", "outputContract" }, additionalProperties = false
+            required = new[] { "title", "outputContract" },
+            additionalProperties = false
         }) : JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title },
-            required = new[] { "title" }, additionalProperties = false
+            type = "object",
+            properties = new { title },
+            required = new[] { "title" },
+            additionalProperties = false
         });
         var previous = new FlowToolReference("send") { InputSchema = old };
         var graph = new FlowGraphDefinition
@@ -115,7 +120,9 @@ public sealed class FlowDraftPublicationTests
         var agents = new Mock<IFlowAgentReferenceResolver>();
         agents.Setup(r => r.ResolveAsync(owner, id.Namespace, target, default)).ReturnsAsync(() => target with
         {
-            ScopeRef = owner, Namespace = id.Namespace, Version = "3",
+            ScopeRef = owner,
+            Namespace = id.Namespace,
+            Version = "3",
             OutputSchema = JsonSerializer.SerializeToElement(new { type = "integer" })
         });
         var service = new FlowService(repository.Object, TimeProvider.System, [], Mock.Of<ISchemaBindingResolver>(), agentReferences: agents.Object);

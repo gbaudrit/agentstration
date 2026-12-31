@@ -51,7 +51,9 @@ public sealed class FlowAgentConstraintExecutionTests
         var agents = services.GetRequiredService<AgentManagementService>();
         var resource = (await agents.PutAgentAsync(new AgentResource
         {
-            ApiVersion = template.ApiVersion, Kind = template.Kind, ScopeRef = owner,
+            ApiVersion = template.ApiVersion,
+            Kind = template.Kind,
+            ScopeRef = owner,
             Metadata = new() { Name = "draft-handoff-author" },
             Definition = template.Definition with { Tools = [], OutputSchema = JsonSerializer.SerializeToElement(new { type = "string" }) }
         }, null, true, ct)).Value;

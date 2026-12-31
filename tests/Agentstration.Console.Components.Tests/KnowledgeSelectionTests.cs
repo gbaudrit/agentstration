@@ -469,8 +469,11 @@ public sealed partial class KnowledgeSelectionTests
 
         public StoreProfileDefinitionResource Profile { get; } = new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = ResourceScopeRef.Instance,
-            Kind = StoreProfileKinds.Definition, Uid = Guid.NewGuid(), Metadata = new() { Name = "articles" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = ResourceScopeRef.Instance,
+            Kind = StoreProfileKinds.Definition,
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "articles" },
             Definition = new("Articles",
                 new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, StorageResourceKinds.Storage, "backend"), Guid.NewGuid(), 1, "digest"),
                 new("documents", "1.0.0", "version"), JsonSerializer.SerializeToElement(new { }), [])

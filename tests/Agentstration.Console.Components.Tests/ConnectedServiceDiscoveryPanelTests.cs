@@ -217,8 +217,11 @@ public sealed class ConnectedServiceDiscoveryPanelTests
                     Type = null!,
                     Provenance = null!,
                     Definition = responseName is null ? JsonSerializer.SerializeToElement(new { outputSchema = new { type = "object" } })
-                        : JsonSerializer.SerializeToElement(new { responseShape = new Dictionary<string, object>
-                            { ["x-agentstration-response"] = new { status = "200", mediaType = "application/json; charset=utf-8" } } }),
+                        : JsonSerializer.SerializeToElement(new
+                        {
+                            responseShape = new Dictionary<string, object>
+                            { ["x-agentstration-response"] = new { status = "200", mediaType = "application/json; charset=utf-8" } }
+                        }),
                     Service = new() { ServiceUid = Service.Uid, Generation = Service.Generation, Service = new(Service.Address, Service.ScopeRef!.Value) }
                 },
                 ObservedState = new() { Availability = ConnectedServiceOperationAvailability.Available, ObservedAt = DateTimeOffset.UtcNow }

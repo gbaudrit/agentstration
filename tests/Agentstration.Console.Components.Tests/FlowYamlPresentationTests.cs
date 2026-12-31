@@ -33,7 +33,8 @@ public sealed class FlowYamlPresentationTests
             Namespace = new("team.reviews"),
             Metadata = new()
             {
-                Name = "review", Namespace = new("team.reviews"),
+                Name = "review",
+                Namespace = new("team.reviews"),
                 Tags = new Dictionary<string, string> { ["code"] = "012" },
                 Annotations = new Dictionary<string, string> { ["note"] = "null" }
             },

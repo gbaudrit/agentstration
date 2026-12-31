@@ -18,7 +18,8 @@ public sealed partial class AwpAssignmentExecutorTests
             {"type":"object","$defs":{"Title":{"type":"string"}},"properties":{"title":{"$ref":"#/$defs/Title"}},"required":["title"]}
             """) : JsonSerializer.SerializeToElement(new
         {
-            type = "object", additionalProperties = false,
+            type = "object",
+            additionalProperties = false,
             required = new[] { "title", "outputContract" },
             properties = new { title = new { type = "string" }, outputContract = new { type = "object" } }
         });
@@ -47,8 +48,12 @@ public sealed partial class AwpAssignmentExecutorTests
 
         // Include the same contract instructions as the authority's execution material.
         var contract = FlowDataContracts.AgentOutput(graph, "answer", "flowrun-root", "agent:assistant", null, null, null);
-        var agent = AgentMaterial() with { ParticipantId = "answer", AgentName = "assistant",
-            Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) };
+        var agent = AgentMaterial() with
+        {
+            ParticipantId = "answer",
+            AgentName = "assistant",
+            Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null)
+        };
         var (result, handler) = await ExecuteGraphAsync(graph, JsonSerializer.SerializeToElement(new { }),
             new GraphHandler(TestNow) { ModelOutput = response },
             agentMaterial: agent);

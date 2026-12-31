@@ -56,12 +56,16 @@ public sealed class FlowDesignerBackendTests
         var configuration = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "sample/v1" };
         var metadata = new ResourceMetadata
         {
-            Name = "sample", Namespace = ns, Annotations = new Dictionary<string, string> { ["note"] = "current" }
+            Name = "sample",
+            Namespace = ns,
+            Annotations = new Dictionary<string, string> { ["note"] = "current" }
         };
         var flow = new FlowResponse("sample", "Sample", null, "1.0.0", true, "1.0.0", definition,
             configuration, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
         {
-            ScopeRef = ResourceScopeRef.Instance, Namespace = ns, Metadata = metadata,
+            ScopeRef = ResourceScopeRef.Instance,
+            Namespace = ns,
+            Metadata = metadata,
             Governance = extension
                 ? ResourceGovernance.Extension("/instance/ExtensionBundleInstallation/sample", "Sample.Extension", "1.0.0")
                 : ResourceGovernance.Pack("/instances/local/InstalledPack/sample", "publisher/sample", "1.0.0")
@@ -78,7 +82,8 @@ public sealed class FlowDesignerBackendTests
                 Content = request.RequestUri.AbsolutePath.EndsWith("/versions/1.0.0", StringComparison.Ordinal)
                     ? JsonContent.Create(version) : JsonContent.Create(flow)
             };
-        })) { BaseAddress = new Uri("http://localhost/") };
+        }))
+        { BaseAddress = new Uri("http://localhost/") };
         var backend = new FlowDesignerBackend(new FlowApiClient(http));
         var target = new FlowDesignerTarget(ns, flow.Id, flow.ScopeRef);
         var loaded = await backend.LoadAsync(target, default);

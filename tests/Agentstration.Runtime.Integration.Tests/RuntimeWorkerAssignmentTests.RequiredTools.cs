@@ -168,12 +168,19 @@ public sealed partial class RuntimeWorkerAssignmentTests
         StringAssert.Contains(results[0]!.Prompt, "tool-a");
         await fixture.Runs.AppendEventAsync(new RuntimeRunEvent
         {
-            EventId = Guid.NewGuid(), ScopeRef = run.ExecutionScopeRef, RunId = run.Id, Timestamp = fixture.Clock.GetUtcNow(),
+            EventId = Guid.NewGuid(),
+            ScopeRef = run.ExecutionScopeRef,
+            RunId = run.Id,
+            Timestamp = fixture.Clock.GetUtcNow(),
             Kind = RuntimeRunEventKind.ToolCallCompleted,
             ToolCall = new RuntimeToolCall
             {
-                Id = "actual-call", InvocationId = $"awp:{turn.AttemptId:D}:{Guid.NewGuid():D}", AgentTurnAttemptId = turn.AttemptId,
-                ToolId = "tool-a", Name = "tool-a", State = RuntimeRunState.Succeeded
+                Id = "actual-call",
+                InvocationId = $"awp:{turn.AttemptId:D}:{Guid.NewGuid():D}",
+                AgentTurnAttemptId = turn.AttemptId,
+                ToolId = "tool-a",
+                Name = "tool-a",
+                State = RuntimeRunState.Succeeded
             }
         }, default);
         Assert.AreEqual(results[0], await Review(request));
@@ -229,8 +236,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var terminal = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid());
         var finish = new RuntimeAssignmentExecutionEvent
         {
-            EventId = Guid.NewGuid(), RunId = runId, Kind = "RunCompleted", AttemptEventSequence = 1,
-            OccurredAt = fixture.Clock.GetUtcNow(), Payload = JsonSerializer.SerializeToElement(new { status = "succeeded" })
+            EventId = Guid.NewGuid(),
+            RunId = runId,
+            Kind = "RunCompleted",
+            AttemptEventSequence = 1,
+            OccurredAt = fixture.Clock.GetUtcNow(),
+            Payload = JsonSerializer.SerializeToElement(new { status = "succeeded" })
         };
         var rejected = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
             service.AppendEventsAsync(claim.Ownership, [finish], default));
@@ -242,7 +253,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             var step = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, runId, "1", "hash", name, name, type, sequence, default);
             return finish with
             {
-                EventId = Guid.NewGuid(), Kind = "StepCompleted", AttemptEventSequence = sequence, StepExecutionId = step.Id,
+                EventId = Guid.NewGuid(),
+                Kind = "StepCompleted",
+                AttemptEventSequence = sequence,
+                StepExecutionId = step.Id,
                 Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", selectedTransition, output })
             };
         }
@@ -250,8 +264,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var transform = await Step("decide", "transform", 2, "next", material.Input);
         var check = await Step("check", "condition", 3, "review-it", true);
         var end = await Step("output", "output", 4, null, false);
-        finish = finish with { AttemptEventSequence = 5,
-            Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", outputName = "output", output = false }) };
+        finish = finish with
+        {
+            AttemptEventSequence = 5,
+            Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", outputName = "output", output = false })
+        };
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
             service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, finish], default));
         check = check with { Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", selectedTransition = "skip", output = false }) };
@@ -259,12 +276,18 @@ public sealed partial class RuntimeWorkerAssignmentTests
         {
             await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
                 service.AppendEventsAsync(claim.Ownership, [input, transform, check, end, finish], default));
-            var changed = transform with { Payload = JsonSerializer.SerializeToElement(new
-                { status = "succeeded", selectedTransition = "next", output = new { route = "skip" } }) };
+            var changed = transform with
+            {
+                Payload = JsonSerializer.SerializeToElement(new
+                { status = "succeeded", selectedTransition = "next", output = new { route = "skip" } })
+            };
             await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
                 service.AppendEventsAsync(claim.Ownership, [input, changed, check, end, finish], default));
-            var failed = check with { Payload = JsonSerializer.SerializeToElement(new
-                { status = "failed", selectedTransition = "skip", output = false }) };
+            var failed = check with
+            {
+                Payload = JsonSerializer.SerializeToElement(new
+                { status = "failed", selectedTransition = "skip", output = false })
+            };
             await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
                 service.AppendEventsAsync(claim.Ownership, [input, transform, failed, end, finish], default));
             await service.AppendEventsAsync(claim.Ownership, [input, transform, failed, end], default);

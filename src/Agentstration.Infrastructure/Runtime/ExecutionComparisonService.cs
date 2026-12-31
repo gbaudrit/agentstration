@@ -102,7 +102,8 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
         var skip = (query.Page - 1) * query.PageSize;
         var items = matches.Skip(skip).Take(query.PageSize)
             .Select(edge => new ComparedDependency(PublicReference(edge.Parent, scope), PublicReference(edge.Child, scope),
-                edge.Kind.ToString(), Tokens(scan.Included[edge.Child].Direct.Tokens)) { ParentStep = scan.Steps[edge] }).ToArray();
+                edge.Kind.ToString(), Tokens(scan.Included[edge.Child].Direct.Tokens))
+            { ParentStep = scan.Steps[edge] }).ToArray();
         return new(new(ResourceApiVersions.CoreV1, query.Page, query.PageSize, skip + items.Length < matches.Length,
             scan.HasIncompleteLinks(root.Direct.Reference), scan.Steps.Count, matches.Length, steps, items));
 

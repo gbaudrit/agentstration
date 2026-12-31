@@ -63,13 +63,13 @@ public sealed class FlowManagedManifestHttpTests
                 await identities.AddPlatformAdministratorAsync(new PlatformAdministrator(context.PrincipalId, DateTimeOffset.UtcNow), default);
             Assert.AreEqual(administrator, await identities.IsPlatformAdministratorAsync(context.PrincipalId, default));
             foreach (var format in new[] { "json", "yaml" })
-            foreach (var value in new string?[] { null, "local" })
-            {
-                await ImportAsync(value, collision: false, replace: false, format, "pack_already_installed");
-                await ImportAsync(value, collision: true, replace: true, format, "pack_resource_conflict");
-                await AssertUnchangedAsync(packaged);
-                await AssertUnchangedAsync(extension);
-            }
+                foreach (var value in new string?[] { null, "local" })
+                {
+                    await ImportAsync(value, collision: false, replace: false, format, "pack_already_installed");
+                    await ImportAsync(value, collision: true, replace: true, format, "pack_resource_conflict");
+                    await AssertUnchangedAsync(packaged);
+                    await AssertUnchangedAsync(extension);
+                }
         }
 
         // An explicitly requested replacement that contains only the installation's own Flow may reconcile it.

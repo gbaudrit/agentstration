@@ -1029,7 +1029,8 @@ public sealed partial class FlowDetailsDesignerTests
                 Definition = Graph,
                 CreatedAt = Now,
                 UpdatedAt = Now
-            }, "\"etag-1\"") { Metadata = savedMetadata ?? new() { Name = flowId, Tags = Tags }, MetadataETag = metadataETag };
+            }, "\"etag-1\"")
+            { Metadata = savedMetadata ?? new() { Name = flowId, Tags = Tags }, MetadataETag = metadataETag };
             return Task.FromResult(storedDraft);
         }
         public Task<FlowDraftResponse> SaveDraftAsync(string flowId, UpdateFlowDraftRequest request, string etag, CancellationToken cancellationToken)
@@ -1047,7 +1048,8 @@ public sealed partial class FlowDetailsDesignerTests
                 Configuration = request.Configuration ?? new Dictionary<string, string>(),
                 Definition = request.Definition,
                 Revision = current.Value.Revision + 1
-            }, "\"etag-2\"") { Metadata = storedDraft!.Metadata, MetadataETag = storedDraft.MetadataETag };
+            }, "\"etag-2\"")
+            { Metadata = storedDraft!.Metadata, MetadataETag = storedDraft.MetadataETag };
             AfterConfiguration?.Invoke();
             return Task.FromResult(storedDraft);
         }

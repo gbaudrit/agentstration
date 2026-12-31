@@ -676,7 +676,7 @@ public sealed partial class FlowTests
             await flows.CreateRunAsync(run with { ParentFlowRunId = root.Id, RootFlowRunId = root.Id, NestingDepth = 1 }, default);
         }
         await flows.CreateRunAsync(ComparisonFlow(caller, "grandchild", []) with
-            { ParentFlowRunId = children[0], RootFlowRunId = root.Id, NestingDepth = 2 }, default);
+        { ParentFlowRunId = children[0], RootFlowRunId = root.Id, NestingDepth = 2 }, default);
         var query = new ExecutionLinkQuery(new("FlowRun", scope.Value, root.Id), PageSize: 50);
         var first = await ReadAsync(query);
         Assert.AreEqual(82, first.Total);

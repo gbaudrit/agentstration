@@ -1,8 +1,8 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
-using Agentstration.ResourceManagement;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
 using Microsoft.Extensions.DependencyInjection;

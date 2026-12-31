@@ -518,7 +518,8 @@ public sealed class ProjectionCompositionService(
         if (!resource.Definition.Enabled) AddIssue("KnowledgeSource is disabled.", new("knowledge_projection_source_disabled"));
         return new(resource.Definition.Enabled && issues.Count == 0 && projection is not null
                 && dataSources.Where((_, index) => resource.Definition.DataSources[index].Required).All(value => value.Ready),
-            resource.Definition.Enabled, retrieval, issues, projection, dataSources) { IssueDetails = issueDetails };
+            resource.Definition.Enabled, retrieval, issues, projection, dataSources)
+        { IssueDetails = issueDetails };
 
         void AddIssue(string message, KnowledgeProposalIssue detail)
         {

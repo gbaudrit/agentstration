@@ -327,16 +327,16 @@ public sealed class AepEnrollmentBundleProvisioner(
                     var desired = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(document).Definition;
                     matches = AepBundleInventory.DefinitionHash(current.Value.ResourceMetadata) == AepBundleInventory.DefinitionHash(document.Metadata)
                         && FlowDraftHash(current.Value) == FlowDraftHash(current.Value with
-                    {
-                        Name = document.Metadata.Name,
-                        Description = desired.Description,
-                        Version = desired.Version,
-                        Enabled = desired.Enabled,
-                        Definition = desired.Spec,
-                        Graph = desired.Graph,
-                        Metadata = desired.Metadata,
-                        DisplayName = desired.DisplayName
-                    });
+                        {
+                            Name = document.Metadata.Name,
+                            Description = desired.Description,
+                            Version = desired.Version,
+                            Enabled = desired.Enabled,
+                            Definition = desired.Spec,
+                            Graph = desired.Graph,
+                            Metadata = desired.Metadata,
+                            DisplayName = desired.DisplayName
+                        });
                 }
             }
             if (!matches) throw Conflict("resource_drift", $"Resource '{document.Kind}/{document.Metadata.Namespace}/{document.Metadata.Name}' differs from its bundle manifest.");

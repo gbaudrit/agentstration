@@ -28,7 +28,8 @@ public sealed partial class FlowTests
                 Namespace = ns,
                 Metadata = new ResourceMetadata
                 {
-                    Name = "shared-flow", Namespace = ns,
+                    Name = "shared-flow",
+                    Namespace = ns,
                     Tags = new Dictionary<string, string> { ["team"] = team },
                     Annotations = new Dictionary<string, string> { ["note"] = "original" }
                 }

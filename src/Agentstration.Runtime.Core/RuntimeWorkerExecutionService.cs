@@ -245,7 +245,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             // A durable input request releases this assignment before the workflow has a final result.
             if (terminal is null && runId == assignment.TargetRunId
                 && assignment.ExecutionEvents.LastOrDefault(value => value.RunId == runId) is
-                    { Kind: "WaitingForInput", Payload: { ValueKind: JsonValueKind.Object } request }
+                { Kind: "WaitingForInput", Payload: { ValueKind: JsonValueKind.Object } request }
                 && request.TryGetProperty("stateId", out var state) && state.ValueKind == JsonValueKind.String
                 && state.GetString() is { Length: > 0 } stateId
                 && assignment.Checkpoints.Any(checkpoint => checkpoint.CheckpointId == stateId

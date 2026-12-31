@@ -94,17 +94,27 @@ public sealed class AgentResourceTemplateTests
 
         static ToolSetResource ToolSet(ResourceScopeRef scope) => new()
         {
-            Uid = Guid.NewGuid(), ScopeRef = scope, ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ToolResourceKinds.ToolSet, Metadata = new() { Name = "documentation" },
+            Uid = Guid.NewGuid(),
+            ScopeRef = scope,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSet,
+            Metadata = new() { Name = "documentation" },
             Definition = new() { DisplayName = "Documentation" }
         };
 
         static ToolSetVersionResource Version(ToolSetResource toolSet) => new()
         {
-            Uid = Guid.NewGuid(), ScopeRef = toolSet.ScopeRef, ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ToolResourceKinds.ToolSetVersion, Metadata = new() { Name = "documentation-v1" },
-            ToolSetUid = toolSet.Uid, ToolSetName = toolSet.Name, ToolSetGeneration = 1,
-            Version = "1.0.0", DefinitionHash = "retained", PublishedAt = DateTimeOffset.UnixEpoch
+            Uid = Guid.NewGuid(),
+            ScopeRef = toolSet.ScopeRef,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSetVersion,
+            Metadata = new() { Name = "documentation-v1" },
+            ToolSetUid = toolSet.Uid,
+            ToolSetName = toolSet.Name,
+            ToolSetGeneration = 1,
+            Version = "1.0.0",
+            DefinitionHash = "retained",
+            PublishedAt = DateTimeOffset.UnixEpoch
         };
     }
 

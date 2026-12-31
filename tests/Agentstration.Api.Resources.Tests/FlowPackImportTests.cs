@@ -179,8 +179,11 @@ public sealed class FlowPackImportTests
                 {
                     var current = new ManagedPackResource
                     {
-                        Name = Id.Value, Namespace = Id.Namespace, Kind = FlowResourceKinds.Flow,
-                        VersionToken = original.ETag, Path = manifest.Path
+                        Name = Id.Value,
+                        Namespace = Id.Namespace,
+                        Kind = FlowResourceKinds.Flow,
+                        VersionToken = original.ETag,
+                        Path = manifest.Path
                     };
                     var denied = await Assert.ThrowsExactlyAsync<ResourceGovernanceViolationException>(() =>
                         handler.UpdateAsync(manifest, current, Pack, "2.0.0", default));

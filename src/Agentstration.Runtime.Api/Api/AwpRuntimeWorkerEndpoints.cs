@@ -568,7 +568,7 @@ public static class AwpRuntimeWorkerEndpoints
         var correction = await execution.ReviewRequiredToolsAsync(ToProof(request.Context), request.ParticipantId,
             request.TurnId.Value, request.TurnAttemptId.Value, envelope.MessageId, cancellationToken);
         return Envelope(envelope.MessageId, timeProvider.GetUtcNow(), new AwpReviewRequiredToolsResponse(correction?.Prompt)
-            { AvailableAt = correction?.AvailableAt });
+        { AvailableAt = correction?.AvailableAt });
     }, principal);
 
     private static async Task<IResult> ReviewAgentConstraintsAsync(AwpEnvelope<AwpReviewAgentConstraintsRequest> envelope,

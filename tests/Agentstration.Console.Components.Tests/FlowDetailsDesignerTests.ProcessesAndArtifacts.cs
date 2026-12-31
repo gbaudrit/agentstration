@@ -31,7 +31,8 @@ public sealed partial class FlowDetailsDesignerTests
         var run = LayoutRun("unit-owner");
         var logical = ResourceScopeRef.Tenant(run.Scope.TenantId);
         var admission = new FlowProcessAdmission(1, "batches", true,
-            [new("a", 1, "child-a", "Part B"), new("z", 0, "child-z", "Part A")]) { TotalUnits = 2 };
+            [new("a", 1, "child-a", "Part B"), new("z", 0, "child-z", "Part A")])
+        { TotalUnits = 2 };
         var cut = context.Render<FlowProcessSummary>(p => p
             .Add(c => c.OwnerRunId, run.Id).Add(c => c.StepName, "collect")
             .Add(c => c.Scope, run.ExecutionScopeRef).Add(c => c.LogicalScope, logical)

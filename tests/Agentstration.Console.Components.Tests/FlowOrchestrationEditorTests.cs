@@ -185,8 +185,12 @@ public sealed class FlowOrchestrationEditorTests
                 new OrchestrationFlowDefinition([new(FlowTargetKind.Agent, "agent-a"), new(FlowTargetKind.Agent, "agent-b")], new SequentialOrchestrationPattern(true)),
                 new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "review/v1" }, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
             {
-                Uid = Uid, ScopeRef = Owner, Namespace = new("team"), DisplayName = "Review team",
-                Metadata = new() { Name = "review", Namespace = new("team") }, MetadataETag = "\"metadata-1\""
+                Uid = Uid,
+                ScopeRef = Owner,
+                Namespace = new("team"),
+                DisplayName = "Review team",
+                Metadata = new() { Name = "review", Namespace = new("team") },
+                MetadataETag = "\"metadata-1\""
             };
         }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

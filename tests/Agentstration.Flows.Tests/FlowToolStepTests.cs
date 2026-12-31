@@ -144,19 +144,25 @@ public sealed class FlowToolStepTests
     {
         var input = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
-            required = new[] { "title", "outputContract" }, additionalProperties = false
+            type = "object",
+            properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            required = new[] { "title", "outputContract" },
+            additionalProperties = false
         });
         var output = JsonSerializer.SerializeToElement(new { type = "string" });
         var properties = new Dictionary<string, object> { ["title"] = new { type } };
         if (explicitContractType is not null) properties["outputContract"] = new { type = explicitContractType };
         var producer = passThrough ? JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties, required = properties.Keys, additionalProperties = false
+            type = "object",
+            properties,
+            required = properties.Keys,
+            additionalProperties = false
         }) : JsonSerializer.SerializeToElement(new { type });
         var tool = new ToolFlowStepDefinition
         {
-            Name = "publish", Tool = new("publish") { InputSchema = input, OutputSchema = output },
+            Name = "publish",
+            Tool = new("publish") { InputSchema = input, OutputSchema = output },
             ArgumentsMapping = passThrough ? JsonSerializer.SerializeToElement("${transition.output}") : null
         };
         var graph = new FlowGraphDefinition
@@ -238,8 +244,12 @@ public sealed class FlowToolStepTests
             {"type":"object","properties":{"outputContract":{"type":"object"},"metadata":{"$ref":"#/properties/outputContract"}},
              "required":["metadata","outputContract"],"additionalProperties":false}
             """);
-        var tool = new ToolFlowStepDefinition { Name = "send", Tool = new("send"),
-            ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}") };
+        var tool = new ToolFlowStepDefinition
+        {
+            Name = "send",
+            Tool = new("send"),
+            ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}")
+        };
         var inferred = DataContracts.Declared(FlowDataContracts.ToolHandoffInput(tool, "writer", input), "agent-output");
         Assert.IsNotNull(inferred);
         DataContracts.ReadText(inferred, """{"metadata":{}}""", "agent-output");
@@ -275,8 +285,10 @@ public sealed class FlowToolStepTests
     {
         var input = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
-            required = new[] { "title", "outputContract" }, additionalProperties = false
+            type = "object",
+            properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            required = new[] { "title", "outputContract" },
+            additionalProperties = false
         });
         var graph = HandoffGraph(input, null, JsonSerializer.SerializeToElement(mapping));
         var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:author", null, null, null);
@@ -301,8 +313,10 @@ public sealed class FlowToolStepTests
     {
         var input = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string", minLength = 1 } },
-            required = new[] { "title" }, additionalProperties = false
+            type = "object",
+            properties = new { title = new { type = "string", minLength = 1 } },
+            required = new[] { "title" },
+            additionalProperties = false
         });
         var values = new[] { "yes", second };
         var title = excludeEmpty
@@ -310,8 +324,10 @@ public sealed class FlowToolStepTests
             : JsonSerializer.SerializeToElement(new { type = "string", @enum = values });
         var producer = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title },
-            required = new[] { "title" }, additionalProperties = false
+            type = "object",
+            properties = new { title },
+            required = new[] { "title" },
+            additionalProperties = false
         });
         var graph = HandoffGraph(input, producer, JsonSerializer.SerializeToElement("${transition.output}"));
         var result = await new FlowGraphValidator(new ToolResolver(input)).ValidateAsync(graph, new(true, Workspace, new FlowId("test")), default);
@@ -346,7 +362,9 @@ public sealed class FlowToolStepTests
     {
         static JsonElement Title(string type) => JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type } }, required = new[] { "title" }
+            type = "object",
+            properties = new { title = new { type } },
+            required = new[] { "title" }
         });
         var schema = Title("string");
         var graph = new FlowGraphDefinition
@@ -415,7 +433,8 @@ public sealed class FlowToolStepTests
         var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
         var router = new RouterFlowStepDefinition
         {
-            Name = "router", Candidates = [new("author", target)],
+            Name = "router",
+            Candidates = [new("author", target)],
             Fallback = target with { Version = ambiguous ? 4 : 3 }
         };
         var graph = new FlowGraphDefinition

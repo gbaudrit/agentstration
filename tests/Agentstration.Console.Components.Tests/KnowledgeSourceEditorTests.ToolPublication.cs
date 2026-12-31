@@ -306,9 +306,14 @@ public sealed partial class KnowledgeSourceEditorTests
         };
         client.ToolProposal = new()
         {
-            SourceUid = source.Uid, SourceGeneration = source.Generation, Digest = "proposal-a",
-            ToolSetName = source.Name + ".access", Ready = false, Tools = [tool],
-            Issues = [diagnostic, diagnostic], IssueDetails = [issue, issue]
+            SourceUid = source.Uid,
+            SourceGeneration = source.Generation,
+            Digest = "proposal-a",
+            ToolSetName = source.Name + ".access",
+            Ready = false,
+            Tools = [tool],
+            Issues = [diagnostic, diagnostic],
+            IssueDetails = [issue, issue]
         };
 
         using var context = CreateContext(client);
@@ -350,8 +355,12 @@ public sealed partial class KnowledgeSourceEditorTests
         {
             ToolProposal = new()
             {
-                SourceUid = source.Uid, SourceGeneration = source.Generation, Digest = "proposal-a",
-                ToolSetName = source.Name + ".access", Ready = false, Issues = [diagnostic, code]
+                SourceUid = source.Uid,
+                SourceGeneration = source.Generation,
+                Digest = "proposal-a",
+                ToolSetName = source.Name + ".access",
+                Ready = false,
+                Issues = [diagnostic, code]
             }
         };
         using var context = CreateContext(client);

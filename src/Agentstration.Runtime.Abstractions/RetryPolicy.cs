@@ -17,7 +17,8 @@ public sealed record RetryPolicy
     public RetryDelayProgression Progression { get; init; }
     public TimeSpan? MaximumDelay { get; init; }
 
-    [JsonIgnore] public bool IsValid => MaximumRetries >= 0 && InitialDelay >= TimeSpan.Zero
+    [JsonIgnore]
+    public bool IsValid => MaximumRetries >= 0 && InitialDelay >= TimeSpan.Zero
         && Enum.IsDefined(Progression) && (MaximumDelay is null || MaximumDelay >= InitialDelay);
 
     public TimeSpan DelayForRetry(int retryNumber)

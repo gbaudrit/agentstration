@@ -59,7 +59,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var check = await OpenAsync("check", "condition", 2);
         var end = await OpenAsync("end", "output", 3);
         var checkedStep = CompletionEvent(fixture, root.RunId, "StepCompleted", 2, new
-            { status = "succeeded", selectedTransition = "skip", output = false }) with { StepExecutionId = check.Id };
+        { status = "succeeded", selectedTransition = "skip", output = false }) with
+        { StepExecutionId = check.Id };
         var done = CompletionEvent(fixture, root.RunId, "StepCompleted", 3, new { status = "succeeded" }) with { StepExecutionId = end.Id };
         var finish = CompletionEvent(fixture, root.RunId, "RunCompleted", 4, new { status = "succeeded" });
         Task<RuntimeAssignmentStepExecution> OpenAsync(string name, string type, int position) =>
@@ -172,8 +173,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
             CompletionEvent(fixture, root.RunId, "StepCompleted", 2, new { status = "succeeded" }) with { StepExecutionId = end.Id }, finish], default);
         FlowRun Child(string id, JsonElement input, JsonElement output) => parent with
         {
-            Id = id, FlowId = new("child"), ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id, NestingDepth = 1,
-            Input = input, Output = output, Status = FlowRunStatus.Succeeded
+            Id = id,
+            FlowId = new("child"),
+            ParentFlowRunId = parent.Id,
+            RootFlowRunId = parent.Id,
+            NestingDepth = 1,
+            Input = input,
+            Output = output,
+            Status = FlowRunStatus.Succeeded
         };
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => Append(1, [], final));
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => Append(0, [], final));
@@ -210,7 +217,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var parent = PreparedGraph(claim.Assignment, root.PrincipalId);
         parent = parent with
         {
-            WorkspaceId = Workspace, DefinitionSnapshot = parent.DefinitionSnapshot with { Graph = graph },
+            WorkspaceId = Workspace,
+            DefinitionSnapshot = parent.DefinitionSnapshot with { Graph = graph },
             Steps = graph.Steps.Select(step => new FlowStepRun { StepName = step.Name, StepType = step.Type(), Attempt = 1 }).ToArray()
         };
         repository.Setup(value => value.GetRunExactAsync(root.ScopeRef, root.RunId, It.IsAny<CancellationToken>()))

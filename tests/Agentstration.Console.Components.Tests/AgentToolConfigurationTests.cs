@@ -189,7 +189,8 @@ public sealed class AgentToolConfigurationTests
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         var version = AgentToolSetConfigurationTests.Version("agentstration-documentation", "1.0.0");
         var tools = version.Members.Select(m => Tool(m.ToolName, m.Capability, "documentation", scopeRef: m.ToolScopeRef)
-            with { Uid = m.ToolUid }).ToArray();
+            with
+        { Uid = m.ToolUid }).ToArray();
         var model = new AgentEditorModel { Tools = [new ResourceReference(tools[0].Name, ResourceScopeRef.Instance)] };
         var cut = context.Render<AgentBoundTools>(p => p.Add(c => c.Model, model).Add(c => c.Scope, ResourceScopeRef.Instance)
             .Add(c => c.Tools, tools).Add(c => c.Versions, [version])

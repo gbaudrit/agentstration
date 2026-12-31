@@ -185,12 +185,17 @@ public sealed class FlowAgentConstraintLedgerTests
             { TechnicalRetry = new() { MaximumRetries = 1 } }
         };
         var request = new RuntimeGovernedToolRequest(null!, tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", EmptySession, false) { ExecutionScopeRef = Scope };
+            Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", EmptySession, false)
+        { ExecutionScopeRef = Scope };
         var gate = new RetryTestGate(authority);
         var context = new ToolExecutionContext
         {
-            ToolId = tool.Id, ToolName = tool.Name, ToolCallId = "call", InvocationId = "invocation",
-            Arguments = EmptySession, DispatchGate = gate
+            ToolId = tool.Id,
+            ToolName = tool.Name,
+            ToolCallId = "call",
+            InvocationId = "invocation",
+            Arguments = EmptySession,
+            DispatchGate = gate
         };
         var attempts = new List<string>();
         var events = new List<ToolExecutionLifecycleEvent>();

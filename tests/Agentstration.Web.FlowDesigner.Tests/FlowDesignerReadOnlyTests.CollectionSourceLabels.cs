@@ -39,8 +39,14 @@ public sealed partial class FlowDesignerReadOnlyTests
         var documents = resources.Select((resource, index) => new FlowDesignerNode(
             $"loop-{index}", "foreach", "Loop", new(index * 280, 0), null, ["completed", "process", "error"])
         {
-            CollectionSource = new() { Kind = "knowledge", Resource = index == 0 ? new(local.Name) : resource,
-                Output = "alerts", Operation = "list-alerts", OutputRevision = "live" }
+            CollectionSource = new()
+            {
+                Kind = "knowledge",
+                Resource = index == 0 ? new(local.Name) : resource,
+                Output = "alerts",
+                Operation = "list-alerts",
+                OutputRevision = "live"
+            }
         }).ToArray();
         var doc = new FlowDesignerDocument(documents, []);
         var drops = new List<CollectionSourceDrop>();

@@ -498,7 +498,8 @@ public sealed class FlowBootstrapResourceHandler(
             definition.Spec,
             definition.Metadata,
             definition.Graph,
-            definition.DisplayName) { DescriptiveMetadata = descriptive }, value.Metadata.Namespace, cancellationToken);
+            definition.DisplayName)
+        { DescriptiveMetadata = descriptive }, value.Metadata.Namespace, cancellationToken);
         if (definition.Publish)
             _ = await service.PublishVersionExactAsync(scopeRef, flowId, definition.Version, definition.Activate, cancellationToken);
         return BootstrapResourceApplyResult.Created;

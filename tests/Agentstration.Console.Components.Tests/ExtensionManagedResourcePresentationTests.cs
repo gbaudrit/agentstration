@@ -432,10 +432,17 @@ public sealed class ExtensionManagedResourcePresentationTests
 
     private static ToolSetVersionResource Publication(string name, string version, int day) => new()
     {
-        ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolSetVersion, Uid = Guid.NewGuid(),
-        Metadata = new ResourceMetadata { Name = name }, ScopeRef = Scope,
-        ToolSetUid = ToolSetUid, ToolSetName = ToolSetName, ToolSetGeneration = 1,
-        Version = version, PublishedAt = DateTimeOffset.UnixEpoch.AddDays(day), DefinitionHash = name,
+        ApiVersion = ResourceApiVersions.CoreV1,
+        Kind = ToolResourceKinds.ToolSetVersion,
+        Uid = Guid.NewGuid(),
+        Metadata = new ResourceMetadata { Name = name },
+        ScopeRef = Scope,
+        ToolSetUid = ToolSetUid,
+        ToolSetName = ToolSetName,
+        ToolSetGeneration = 1,
+        Version = version,
+        PublishedAt = DateTimeOffset.UnixEpoch.AddDays(day),
+        DefinitionHash = name,
         Members = [new()
         {
             ToolName = name, ToolScopeRef = Scope, ToolUid = Guid.NewGuid(), ToolNamespace = Namespace, ToolGeneration = 1,

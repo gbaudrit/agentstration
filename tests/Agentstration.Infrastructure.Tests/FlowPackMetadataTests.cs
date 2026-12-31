@@ -96,7 +96,8 @@ public sealed class FlowPackMetadataTests
         };
         var version = new FlowVersion(Scope, Id, "1.0.0", null, spec,
             new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "published", [PackProvenanceAnnotations.Name] = "private" },
-            DateTimeOffset.UnixEpoch, DefinitionHash: FlowDefinitionHash.Compute(spec)) { ResourceUid = owner.Uid };
+            DateTimeOffset.UnixEpoch, DefinitionHash: FlowDefinitionHash.Compute(spec))
+        { ResourceUid = owner.Uid };
         var repository = new Mock<IFlowRepository>(MockBehavior.Strict);
         repository.Setup(repo => repo.GetAsync(workspace, Id, default))
             .ReturnsAsync(new StoredFlow(owner, "config", DateTimeOffset.UnixEpoch));

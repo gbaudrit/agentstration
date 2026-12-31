@@ -19,7 +19,9 @@ public sealed partial class KnowledgeSelectionTests
         var operation = offer.Operations.Single();
         return new AgentEditorModel
         {
-            Name = "reader", RuntimeProfileName = "runtime", ModelProfileName = "profile",
+            Name = "reader",
+            RuntimeProfileName = "runtime",
+            ModelProfileName = "profile",
             Knowledge = [new("support", true, new(new(ResourceScopeRef.Instance, binding.Namespace, binding.Kind, binding.Name), binding.Uid),
                 ToolOfferDigest: offer.Digest, Operations: [new(operation.UnitUid, operation.Name)])],
             PrivateStores = [new(Guid.NewGuid(), "memoire", new(null,
@@ -30,8 +32,11 @@ public sealed partial class KnowledgeSelectionTests
     }
 
     private static HttpResponseMessage PreviewResponse(params string[] names) =>
-        new(HttpStatusCode.OK) { Content = JsonContent.Create(new AgentKnowledgePreview([], names.Select(name =>
-            new AgentKnowledgeToolPreview(name, "Description", JsonSerializer.SerializeToElement(new { type = "object" }), null, false)).ToArray(), [])) };
+        new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new AgentKnowledgePreview([], names.Select(name =>
+            new AgentKnowledgeToolPreview(name, "Description", JsonSerializer.SerializeToElement(new { type = "object" }), null, false)).ToArray(), []))
+        };
 
     [TestMethod]
     public async Task AgentAutomaticallySeparatesKnowledgeFromPrivateMemoryAndPreservesTheTarget()

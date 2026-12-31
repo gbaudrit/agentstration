@@ -43,7 +43,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var repository = new Mock<IFlowRepository>();
         var run = PreparedGraph(claim.Assignment, root.PrincipalId) with
         {
-            Status = FlowRunStatus.WaitingForInput, RuntimeState = new("maf", "other", fixture.Clock.GetUtcNow())
+            Status = FlowRunStatus.WaitingForInput,
+            RuntimeState = new("maf", "other", fixture.Clock.GetUtcNow())
         };
         repository.Setup(value => value.GetRunExactAsync(root.ScopeRef, root.RunId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new StoredFlowRun(run, "etag", fixture.Clock.GetUtcNow()));
@@ -107,8 +108,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var id = FlowRunService.ChildFlowRunId(parent, "call", 1);
         var child = parent with
         {
-            Id = id, ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id, NestingDepth = 1,
-            FlowId = new("child"), Status = FlowRunStatus.Running, Output = root.Input
+            Id = id,
+            ParentFlowRunId = parent.Id,
+            RootFlowRunId = parent.Id,
+            NestingDepth = 1,
+            FlowId = new("child"),
+            Status = FlowRunStatus.Running,
+            Output = root.Input
         };
         var repository = new Mock<IFlowRepository>();
         repository.Setup(value => value.GetRunExactAsync(root.ScopeRef, parent.Id, It.IsAny<CancellationToken>()))
@@ -127,7 +133,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var call = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, root.RunId, "1.0", "sha256:root", "call", "call", "flow", 1, default);
         var end = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, root.RunId, "1.0", "sha256:root", "end", "end", "output", 2, default);
         var invoked = CompletionEvent(fixture, root.RunId, "StepCompleted", 1, new
-            { status = "succeeded", selectedTransition = "next", childFlowRunIds = new[] { id }, output = root.Input }) with { StepExecutionId = call.Id };
+        { status = "succeeded", selectedTransition = "next", childFlowRunIds = new[] { id }, output = root.Input }) with
+        { StepExecutionId = call.Id };
         var done = CompletionEvent(fixture, root.RunId, "StepCompleted", 2, new { status = "succeeded" }) with { StepExecutionId = end.Id };
         Task Append() => service.AppendEventsAsync(claim.Ownership, [invoked, done, finish], default);
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Append);
@@ -167,7 +174,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
     private static RuntimeAssignmentExecutionEvent CompletionEvent(AssignmentFixture fixture, string runId, string kind, int sequence, object payload) =>
         new()
         {
-            EventId = Guid.NewGuid(), RunId = runId, Kind = kind, AttemptEventSequence = sequence,
-            OccurredAt = fixture.Clock.GetUtcNow(), Payload = JsonSerializer.SerializeToElement(payload)
+            EventId = Guid.NewGuid(),
+            RunId = runId,
+            Kind = kind,
+            AttemptEventSequence = sequence,
+            OccurredAt = fixture.Clock.GetUtcNow(),
+            Payload = JsonSerializer.SerializeToElement(payload)
         };
 }

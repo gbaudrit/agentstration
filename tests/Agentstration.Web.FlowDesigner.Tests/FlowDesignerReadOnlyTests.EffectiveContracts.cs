@@ -91,7 +91,8 @@ public sealed partial class FlowDesignerReadOnlyTests
         var current = JsonSerializer.SerializeToElement(new { type = "integer" });
         var author = pinned
             ? new FlowResourceReference("author", Version: 1, ScopeRef: TestScope, ResourceUid: Guid.NewGuid(),
-                RevisionUid: Guid.NewGuid(), DefinitionHash: "v1") { OutputContract = new() { Mode = DataContractMode.Absent } }
+                RevisionUid: Guid.NewGuid(), DefinitionHash: "v1")
+            { OutputContract = new() { Mode = DataContractMode.Absent } }
             : new FlowResourceReference("author");
         var graph = new FlowGraphDefinition
         {
