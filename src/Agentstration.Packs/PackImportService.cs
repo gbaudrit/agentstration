@@ -9,7 +9,6 @@ namespace Agentstration.Packs;
 /// <summary>Retains reviewed distributions in the Instance catalogue independently from installation.</summary>
 public sealed class PackImportService(IPackArchiveReader archiveReader, PackProfileCatalog profiles, IPackArtifactStore artifacts,
     IResourceStore resources, IRequestContextScopeFactory scopes, TimeProvider time, IResourceLifecycleStore? lifecycle = null)
-    : IResourceIdentityContributor
 {
     private const string HistoryKind = "PackImportHistory";
 
@@ -50,33 +49,6 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
         }
         return new(items, histories.Count > limit ? new(packOffset + limit, 0) : null);
     }
-
-    async Task<ResourceLifecycleIdentity?> IResourceIdentityContributor.GetLifecycleIdentityAsync(Guid uid, string? version,
-        CancellationToken cancellationToken)
-    {
-        if (version is null || await resources.GetIdentityByUidAsync(uid, cancellationToken) is not
-            { ScopeRef: var owner, Kind: HistoryKind } identity || owner != ResourceScopeRef.Instance)
-            return null;
-
-        var stored = await resources.GetExactAsync<ImportHistory>(new(owner, identity.Namespace, HistoryKind, identity.Name), cancellationToken);
-        if (stored is null || stored.Value.Uid != uid || !stored.Value.Entries.Any(entry => entry.Index.Version == version)) return null;
-
-        var target = PublicationTarget(stored.Value, version);
-        return new(identity with
-        {
-            Kind = target.Address.Kind,
-            Version = version,
-            ETag = stored.ETag,
-            AccessPolicySource = identity.AccessPolicySource ?? new(uid, owner, identity.Namespace, HistoryKind)
-        }, stored.Value.Governance, version);
-    }
-
-    // The native store supplies the history identity and inventory entry.
-    Task<ResourceIdentitySnapshot?> IResourceIdentityContributor.GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) =>
-        Task.FromResult<ResourceIdentitySnapshot?>(null);
-
-    Task<IReadOnlyList<ResourceInventoryEntry>> IResourceIdentityContributor.ListExactInventoryAsync(ResourceScopeRef scopeRef,
-        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ResourceInventoryEntry>>([]);
 
     public async Task<PackAvailableVersion?> ReadRetainedVersionAsync(PackArchivePin pin, CancellationToken cancellationToken)
     {
@@ -249,5 +221,34 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
     private sealed record ImportHistory : Resource
     {
         public IReadOnlyList<ImportEntry> Entries { get; init; } = [];
+    }
+
+    public sealed class ArchiveIdentityContributor(IResourceStore resources) : IResourceIdentityContributor
+    {
+        public async Task<ResourceLifecycleIdentity?> GetLifecycleIdentityAsync(Guid uid, string? version, CancellationToken cancellationToken)
+        {
+            if (version is null || await resources.GetIdentityByUidAsync(uid, cancellationToken) is not
+                { ScopeRef: var owner, Kind: HistoryKind } identity || owner != ResourceScopeRef.Instance)
+                return null;
+
+            var stored = await resources.GetExactAsync<ImportHistory>(new(owner, identity.Namespace, HistoryKind, identity.Name), cancellationToken);
+            if (stored is null || stored.Value.Uid != uid || !stored.Value.Entries.Any(entry => entry.Index.Version == version)) return null;
+
+            var target = PublicationTarget(stored.Value, version);
+            return new(identity with
+            {
+                Kind = target.Address.Kind,
+                Version = version,
+                ETag = stored.ETag,
+                AccessPolicySource = identity.AccessPolicySource ?? new(uid, owner, identity.Namespace, HistoryKind)
+            }, stored.Value.Governance, version);
+        }
+
+        // The native store supplies the history identity and inventory entry.
+        public Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) =>
+            Task.FromResult<ResourceIdentitySnapshot?>(null);
+
+        public Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ResourceInventoryEntry>>([]);
     }
 }

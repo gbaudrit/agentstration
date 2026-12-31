@@ -36,7 +36,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
         services.AddSingleton<PackProfileCatalog>();
         services.AddSingleton<PackImportService>();
-        services.AddSingleton<IResourceIdentityContributor>(provider => provider.GetRequiredService<PackImportService>());
+        services.AddSingleton<IResourceIdentityContributor, PackImportService.ArchiveIdentityContributor>();
         services.AddScoped<Agentstration.Web.Hosting.BootstrapPackCompositionReader>();
         services.AddScoped(provider => new Agentstration.Web.Hosting.BootstrapPackResourceAuthority(
             provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapPackCompositionReader>(),

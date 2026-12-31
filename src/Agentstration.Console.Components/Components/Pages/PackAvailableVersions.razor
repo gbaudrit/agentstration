@@ -25,7 +25,7 @@
         <CollectionIdentity DisplayName="@($"{version.Archive.Identity.Publisher}/{version.Archive.Identity.Name}")" IconName="package">
             <Versions><CollectionVersion Label="@T("Version")" Value="@version.Archive.Version" /></Versions>
         </CollectionIdentity>
-        @if (version.ImportCatalogueUid is { } uid)
+        @if (version.ImportCatalogueUid is { } uid && Context.Current?.SelectedScopeRef == ResourceScopeRef.Instance.Value)
         {
             <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Archive.Version)">@LifecycleLabels["Title"]</a>
         }

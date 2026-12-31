@@ -70,7 +70,7 @@ public sealed class PackImportPersistenceTests
         var normal = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
         var version = normal.Items.Single();
         var catalogueUid = version.ImportCatalogueUid!.Value;
-        var lifecycle = fixture.LifecycleService(reader);
+        var lifecycle = fixture.LifecycleService();
         var initial = await lifecycle.GetAsync(catalogueUid, "1.1.0", default);
         var target = initial.State.Target;
         Assert.AreEqual(ResourceLifecycleKinds.PackArchiveVersion, target.Address.Kind);
@@ -94,7 +94,7 @@ public sealed class PackImportPersistenceTests
         Assert.AreEqual(profile.Digest, PackProfileCatalog.ProfileDigest(selected.Content.Pin));
         Assert.AreEqual(2, fixture.ArtifactCount);
 
-        lifecycle = fixture.LifecycleService(reader);
+        lifecycle = fixture.LifecycleService();
         await lifecycle.ChangeAsync(new(target, CatalogueOperation.List), withdrawn.ETag, default);
         var restored = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
         Assert.AreEqual(version.Archive, restored.Items.Single().Archive);
@@ -266,7 +266,7 @@ public sealed class PackImportPersistenceTests
 
         internal IDisposable EnterInstance() => context.PushSystem();
 
-        internal ResourceLifecycleService LifecycleService(PackImportService reader)
+        internal ResourceLifecycleService LifecycleService()
         {
             var scope = new Mock<IResourceScopeOperations>();
             scope.SetupGet(value => value.IsSystemContext).Returns(true);
@@ -279,7 +279,8 @@ public sealed class PackImportPersistenceTests
                     ResourceScopePolicy.EnsureAllowed(ResourceLifecycleKinds.PackArchiveVersion, ResourceScopeKind.Instance);
                     return operation(ct);
                 });
-            return new(new ResourceIdentityCatalog(Resources, [reader]), provider!.GetRequiredService<IResourceLifecycleStore>(),
+            var identities = provider!.GetRequiredService<IResourceIdentityCatalog>();
+            return new(identities, provider!.GetRequiredService<IResourceLifecycleStore>(),
                 scope.Object, Mock.Of<IResourceAccessPolicyService>(), new ResourceGovernanceContext(), Mock.Of<ISecurityAuditWriter>());
         }
 
@@ -347,6 +348,8 @@ public sealed class PackImportPersistenceTests
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton<ICurrentRequestContext>(context);
             services.AddSqliteResourceManagement($"Data Source={Path.Combine(root.FullName, "catalogue.db")};Pooling=False");
+            services.AddSingleton<IResourceIdentityContributor, PackImportService.ArchiveIdentityContributor>();
+            services.AddSingleton<IResourceIdentityCatalog, ResourceIdentityCatalog>();
             return services.BuildServiceProvider();
         }
 
