@@ -7,6 +7,8 @@ using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.SystemGraph.Contracts;
+using Agentstration.Tools;
 
 namespace Agentstration.Web.Hosting;
 
@@ -31,6 +33,10 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
         if (options.Mode == BootstrapDeclarativeSelectionMode.DependenciesOnly && profiles.Count != 0)
             throw new DeclarativeBootstrapException("bootstrap_dependency_only_profile_roots_invalid");
+        if (options.Delete is { } deletion
+            ? !MatchesDelete(deletion, target, profiles, actions, issues)
+            : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Delete || action.Delete is not null))
+            throw new DeclarativeBootstrapException("bootstrap_delete_selection_invalid");
         if (options.PackUpgrade is null && packDeployments?.Any(deployment => deployment.Upgrade is not null) == true
             || options.PackUpgrade is not null && issues.All(issue => !issue.BlocksApproval)
             && packDeployments is not [{ Upgrade: not null }])
@@ -181,9 +187,31 @@ internal static class BootstrapDeclarativePlanBuilder
             && dependency == published.Id && prerequisite == update.Id;
     }
 
+    private static bool MatchesDelete(BootstrapDeleteRequest deletion, BootstrapDeclarativePlanTarget target,
+        IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
+        IReadOnlyList<BootstrapDeclarativePlanIssue> issues) =>
+        profiles.Count == 0 && target is { Scope: BootstrapProfileScope.Workspace, ExistingScope: { } owner }
+        && deletion.Target is { Version: null, Address.Kind: ToolResourceKinds.ToolCategory } requested
+        && requested.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(requested.Address.Name) && requested.Address.ScopeRef == owner
+        && actions is [
+        {
+            Kind: BootstrapDeclarativeActionKind.Delete, Delete: { } approval, Manifest: null, Deferred: false, DependsOn: [],
+            ExpectedRevision: { Version: null, Generation: >= 1 } revision, ExpectedGovernance: { Origin.Kind: ResourceOriginKind.User, IsManaged: false },
+            ExpectedPack: null, UnboundPublication: null, ProvisionalCatalogues: null, PackConsumers: null
+        } action]
+        && approval.Target == requested && action.Owner == owner && action.Resource == requested.Address.Address
+        && revision.Uid == requested.Uid && !string.IsNullOrWhiteSpace(revision.ETag)
+        && approval.ImpactBasis == BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis
+        && approval.ObservedGraph.Root == SystemGraphIds.Definition(requested.Uid) && !string.IsNullOrWhiteSpace(approval.ObservedGraph.Digest)
+        && (BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph) is not { } code
+            || issues.Any(issue => issue.BlocksApproval && issue.ActionId == action.Id && issue.Code == code));
+
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {
         if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects
+            || options.Delete is not null && (options.Mode != BootstrapDeclarativeSelectionMode.Explicit
+                || options.PlannedWorkspace is not null || options.AepPolicy is not null || options.Unlist is not null || options.Replace is not null
+                || options.PublishStoreProfile is not null || options.ActivateStoreTool is not null || options.MaterializeAepTool is not null || options.PackUpgrade is not null)
             || options.PublishStoreProfile is not null && (options.Unlist is not null || options.Replace is not null
                 || options.Mode != BootstrapDeclarativeSelectionMode.Explicit || options.PlannedWorkspace is not null || options.AepPolicy is not null)
             || options.ActivateStoreTool is not null && (options.Unlist is not null || options.Replace is not null

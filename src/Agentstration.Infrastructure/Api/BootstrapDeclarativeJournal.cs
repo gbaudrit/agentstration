@@ -129,6 +129,15 @@ internal static class BootstrapDeclarativeJournal
         var requiresStoreState = BootstrapPackStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
         if (requiresStoreState ? !BootstrapPackStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
             throw Invalid("bootstrap_execution_store_state_mismatch");
+        if (action.Kind == BootstrapDeclarativeActionKind.Delete)
+        {
+            if (action.Delete is not { } deletion || receipt.Address != deletion.Target.Address || receipt.Revision is not { } deleted
+                || deleted != action.ExpectedRevision || deleted.Uid != deletion.Target.Uid || deleted.Version is not null || !ValidNativeRevision(deleted)
+                || receipt.CreatedWorkspace is not null || receipt.WorkspaceName is not null || receipt.Derived is not null
+                || receipt.AepEnrollment is not null || receipt.Unlist is not null || receipt.ProviderReceipt is not null)
+                throw Invalid("bootstrap_execution_delete_receipt_mismatch");
+            return;
+        }
         if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {
             if (action.Unlist is not { } approval || receipt.Unlist is not { } unlist || receipt.Address != approval.Target.Address

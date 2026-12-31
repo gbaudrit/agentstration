@@ -1,0 +1,335 @@
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.SystemGraph;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Security.Contracts;
+using Agentstration.SystemGraph;
+using Agentstration.SystemGraph.Contracts;
+using Agentstration.Systems;
+using Agentstration.Systems.Contracts;
+using Agentstration.Tools;
+using Agentstration.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+using PostgreSqlContext = Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext;
+
+namespace Agentstration.Infrastructure.Tests;
+
+[TestClass]
+public sealed class BootstrapToolCategoryDeleteTests
+{
+    [TestMethod]
+    [DataRow(false, DisplayName = "Approved Tool Category Delete on SQLite")]
+    [DataRow(true, DisplayName = "Approved Tool Category Delete on PostgreSQL")]
+    public async Task ApprovedDeletePreservesMemberToolsAndExactAdministrativeReferences(bool postgres)
+    {
+        using var root = new Fixture();
+        await using var host = root.Open(postgres);
+        if (postgres)
+        {
+            await using var database = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync();
+            await database.Database.MigrateAsync();
+        }
+        var (category, tool, foreign) = await root.SeedAsync(host);
+        var target = Target(category.Value);
+        var store = host.GetRequiredService<IResourceStore>();
+        var lifecycle = host.GetRequiredService<IResourceLifecycleStore>();
+        var contexts = host.GetRequiredService<CurrentRequestContext>();
+        StoredResource<SystemResource> system;
+        ResourceLifecycleTarget alternative;
+        using (contexts.PushSystem())
+        {
+            system = await store.PutExactAsync(root.Owner, new SystemResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = SystemResourceKinds.System,
+                Metadata = new() { Name = "system" },
+                ScopeRef = root.Owner,
+                Generation = 1,
+                Definition = new("System", null, [new(target.Uid, root.Owner, target.Address.Namespace, target.Address.Kind, target.Address.Name)])
+            }, null, true, default);
+            alternative = Target((await SaveCategoryAsync(store, root.Owner, "alternative")).Value);
+            await lifecycle.PutAsync(new(alternative, IsDeprecated: true, Replacement: target), null, default);
+        }
+
+        var (worker, _) = root.Worker(host);
+        var selected = root.Selection(target);
+        var plan = (await worker.PreviewAsync(selected, root.Actor, default)).DeclarativePlan!;
+        Assert.IsTrue(plan.CanApprove);
+        var effect = plan.Actions.Single();
+        Assert.AreEqual(BootstrapDeclarativeActionKind.Delete, effect.Kind);
+        Assert.AreEqual(target, effect.Delete?.Target);
+        Assert.AreEqual("tool-category-presentation-only", effect.Delete?.ImpactBasis);
+        Assert.IsFalse(effect.Delete!.ObservedGraph.GloballyComplete);
+        Assert.AreEqual(category.ETag, effect.ExpectedRevision?.ETag);
+        Assert.IsNotNull(await ReadCategoryAsync(host, target.Address));
+
+        var application = await worker.StartAsync(Request(selected, plan.Fingerprint), root.Actor, default);
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var committed = (await worker.GetApplicationAsync(application.Name, root.Actor, default))!.Definition;
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, committed.Status);
+        var step = committed.DeclarativeExecution!.Steps.Single();
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
+        Assert.AreEqual(effect.ExpectedRevision, step.Receipt?.Revision);
+        Assert.AreEqual(step.Key, step.Receipt?.ActionKey);
+        Assert.IsNull(await ReadCategoryAsync(host, target.Address));
+
+        using var owner = contexts.PushSystem();
+        Assert.AreEqual(foreign.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(foreign.Value).Address, default))?.ETag);
+        Assert.AreEqual(tool.ETag, (await store.GetExactAsync<ToolResource>(new(root.Owner, tool.Value.Namespace, tool.Value.Kind, tool.Value.Name), default))?.ETag);
+        var group = await store.GetExactAsync<SystemResource>(new(root.Owner, system.Value.Namespace, system.Value.Kind, system.Value.Name), default);
+        Assert.AreEqual(system.ETag, group?.ETag);
+        Assert.AreEqual(target.Uid, group?.Value.Definition.Members.Single().Uid);
+        Assert.AreEqual(target, (await lifecycle.GetAsync(alternative, default))?.State.Replacement);
+        var replacement = await SaveCategoryAsync(store, root.Owner, target.Address.Name);
+        Assert.AreNotEqual(target.Uid, replacement.Value.Uid);
+        Assert.IsNull((await root.Lifecycle(host).GetAsync(alternative.Uid, null, default)).State.Replacement);
+    }
+
+    [TestMethod]
+    [DataRow("truncated", "bootstrap_delete_impact_unknown")]
+    [DataRow("consumer", "bootstrap_delete_in_use")]
+    public async Task UnknownOrConflictingImpactBlocksApproval(string shape, string code)
+    {
+        using var root = new Fixture { Impact = shape };
+        await using var host = root.Open();
+        var (category, _, _) = await root.SeedAsync(host);
+        var target = Target(category.Value);
+        var (worker, _) = root.Worker(host);
+        var selected = root.Selection(target);
+        var plan = (await worker.PreviewAsync(selected, root.Actor, default)).DeclarativePlan!;
+        Assert.IsFalse(plan.CanApprove);
+        Assert.AreEqual(code, plan.Issues.Single().Code);
+        var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+            worker.StartAsync(Request(selected, plan.Fingerprint), root.Actor, default));
+        Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
+        Assert.AreEqual(category.ETag, (await ReadCategoryAsync(host, target.Address))?.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ApprovedDeleteStopsOnNativeRevisionOrImpactDrift(bool changeRevision)
+    {
+        using var root = new Fixture();
+        await using var host = root.Open();
+        var (category, _, _) = await root.SeedAsync(host);
+        var target = Target(category.Value);
+        var (worker, _) = root.Worker(host);
+        var selected = root.Selection(target);
+        var preview = await worker.PreviewAsync(selected, root.Actor, default);
+        var application = await worker.StartAsync(Request(selected, preview.Digest), root.Actor, default);
+        if (changeRevision)
+        {
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            await host.GetRequiredService<IResourceStore>().PutExactAsync(root.Owner, category.Value with
+            { Generation = 2, Definition = category.Value.Definition with { DisplayName = "Changed" } }, category.ETag, false, default);
+        }
+        else root.Impact = "consumer";
+
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var halted = (await worker.GetApplicationAsync(application.Name, root.Actor, default))!.Definition.DeclarativeExecution!.Steps.Single();
+        Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, halted.State);
+        Assert.AreEqual(changeRevision ? "bootstrap_delete_target_changed" : "bootstrap_delete_impact_changed", halted.Code);
+        Assert.AreEqual(target.Uid, (await ReadCategoryAsync(host, target.Address))?.Value.Uid);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManagedCategoryOrMissingDeletePermissionCannotBeApproved(bool managed)
+    {
+        using var root = new Fixture { PermitDelete = managed };
+        await using var host = root.Open();
+        var (category, _, _) = await root.SeedAsync(host, managed);
+        var target = Target(category.Value);
+        var (worker, _) = root.Worker(host);
+        var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => worker.PreviewAsync(root.Selection(target), root.Actor, default));
+        Assert.AreEqual("bootstrap_delete_authority_required", refusal.Message);
+        Assert.AreEqual(category.ETag, (await ReadCategoryAsync(host, target.Address))?.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InterruptedDeleteIsNeverInferredOrReplayed(bool recreate)
+    {
+        using var root = new Fixture();
+        string applicationId;
+        string fingerprint;
+        ResourceLifecycleTarget target;
+        Guid? recreatedUid = null;
+        await using (var host = root.Open())
+        {
+            var (category, _, _) = await root.SeedAsync(host);
+            target = Target(category.Value);
+            var (worker, writer) = root.Worker(host);
+            var selection = root.Selection(target);
+            fingerprint = (await worker.PreviewAsync(selection, root.Actor, default)).Digest;
+            applicationId = (await worker.StartAsync(Request(selection, fingerprint), root.Actor, default)).Name;
+
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var store = host.GetRequiredService<IResourceStore>();
+            var saved = (await store.GetExactAsync<BootstrapApplicationResource>(new(root.Owner, ResourceNamespace.Default,
+                BootstrapKinds.BootstrapApplication, applicationId), default))!;
+            var claim = BootstrapDeclarativeJournal.Claim(saved.Value.Definition.DeclarativeExecution!, "departed", root.Clock.GetUtcNow(), TimeSpan.FromSeconds(30));
+            var running = BootstrapDeclarativeJournal.Begin(claim, claim.Lease!, claim.Steps.Single().Id, root.Clock.GetUtcNow());
+            await store.PutExactAsync(root.Owner, saved.Value with { Definition = saved.Value.Definition with { DeclarativeExecution = running } }, saved.ETag, false, default);
+            await writer.DeleteApprovedAsync(root.Owner, target.Address.Namespace, target.Address.Name, target.Uid,
+                category.Value.Generation, category.ETag, default);
+            if (recreate)
+                recreatedUid = (await SaveCategoryAsync(store, root.Owner, target.Address.Name)).Value.Uid;
+        }
+
+        root.Clock.Advance(TimeSpan.FromSeconds(31));
+        await using var reopened = root.Open();
+        var (resumed, _) = root.Worker(reopened);
+        Assert.IsTrue(await resumed.ProcessNextAsync(default));
+        var interrupted = (await resumed.GetApplicationAsync(applicationId, root.Actor, default))!.Definition;
+        Assert.AreEqual(BootstrapApplicationStatus.Interrupted, interrupted.Status);
+        var uncertain = interrupted.DeclarativeExecution!.Steps.Single();
+        Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, uncertain.State);
+        Assert.AreEqual(1, uncertain.Attempts);
+        Assert.IsNull(uncertain.Receipt);
+        var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+            resumed.ResumeDeclarativeAsync(applicationId, new(fingerprint), root.Actor, default));
+        Assert.AreEqual("bootstrap_execution_reconciliation_required", refusal.Message);
+        Assert.AreEqual(recreatedUid, (await ReadCategoryAsync(reopened, target.Address))?.Value.Uid);
+    }
+
+    private static ApplyBootstrapProfilesRequest Request(BootstrapProfileSelection selection, string fingerprint) =>
+        new([], fingerprint, Target: selection.Target, RequestId: Guid.NewGuid()) { DeclarativePlanOptions = selection.DeclarativePlanOptions };
+
+    private static ResourceLifecycleTarget Target(ToolCategoryResource category) => new(category.Uid,
+        new(category.ScopeRef!.Value, category.Namespace, category.Kind, category.Name));
+
+    private static async Task<StoredResource<ToolCategoryResource>?> ReadCategoryAsync(IServiceProvider host, ScopedResourceAddress address)
+    {
+        using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+        return await host.GetRequiredService<IResourceStore>().GetExactAsync<ToolCategoryResource>(address, default);
+    }
+
+    private static Task<StoredResource<ToolCategoryResource>> SaveCategoryAsync(IResourceStore store, ResourceScopeRef owner, string name, ToolResource? tool = null) =>
+        store.PutExactAsync(owner, new ToolCategoryResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = owner,
+            Kind = ToolResourceKinds.ToolCategory,
+            Metadata = new() { Name = name },
+            Generation = 1,
+            Definition = new() { DisplayName = name, Tools = tool is null ? [] : [new(tool.Name, owner, tool.Namespace)] }
+        }, null, true, default);
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("bootstrap-tool-category-delete-");
+        private readonly Guid tenant = Guid.NewGuid();
+        private readonly Guid workspace = Guid.NewGuid();
+        private readonly Guid foreignWorkspace = Guid.NewGuid();
+        public Guid Actor { get; } = Guid.NewGuid();
+        public FakeTimeProvider Clock { get; } = new();
+        public ResourceScopeRef Owner => ResourceScopeRef.Workspace(workspace);
+        public bool PermitDelete { get; init; } = true;
+        public string? Impact { get; set; }
+
+        public ServiceProvider Open(bool postgres = false)
+        {
+            var connection = postgres ? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES")
+                : $"Data Source={Path.Combine(directory.FullName, "app.db")};Pooling=False";
+            if (string.IsNullOrWhiteSpace(connection))
+                Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
+            return BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres, Clock);
+        }
+
+        public BootstrapProfileSelection Selection(ResourceLifecycleTarget target) => new([], new(tenant, workspace))
+        {
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1) { Delete = new(target) }
+        };
+
+        public async Task<(StoredResource<ToolCategoryResource> Category, StoredResource<ToolResource> Tool, StoredResource<ToolCategoryResource> Foreign)>
+            SeedAsync(IServiceProvider host, bool managed = false)
+        {
+            var store = host.GetRequiredService<IResourceStore>();
+            var identities = host.GetRequiredService<IIdentityStore>();
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            await store.InitializeAsync(default);
+            await identities.AddTenantAsync(new(tenant, "tool-delete", "Tool Delete", TenantStatus.Active, Clock.GetUtcNow()), default);
+            await identities.AddWorkspaceAsync(new(workspace, tenant, "target", "Target", WorkspaceStatus.Active, Clock.GetUtcNow()), default);
+            await identities.AddWorkspaceAsync(new(foreignWorkspace, tenant, "other", "Other", WorkspaceStatus.Active, Clock.GetUtcNow()), default);
+            var tool = await store.PutExactAsync(Owner, new ToolResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ToolResourceKinds.Tool,
+                Metadata = new() { Name = "member" },
+                ScopeRef = Owner,
+                Generation = 1,
+                Definition = new() { DisplayName = "Member" }
+            }, null, true, default);
+            var foreign = await SaveCategoryAsync(store, ResourceScopeRef.Workspace(foreignWorkspace), "category");
+            var governance = host.GetRequiredService<IResourceGovernanceContext>();
+            using var authority = managed ? governance.PushExact(ResourceGovernance.Pack("installation", "pack", "1.0.0"),
+                new(Owner, ResourceNamespace.Default, ToolResourceKinds.ToolCategory, "category")) : null;
+            return (await SaveCategoryAsync(store, Owner, "category", tool.Value), tool, foreign);
+        }
+
+        public (BootstrapProfileManagementService Worker, ToolCategoryService Writer) Worker(IServiceProvider host)
+        {
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            var store = host.GetRequiredService<IResourceStore>();
+            var identities = host.GetRequiredService<IIdentityStore>();
+            var platform = new Mock<IPlatformAuthorizationService>();
+            platform.Setup(value => value.IsPlatformAdministratorAsync(Actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var authorization = new Mock<IAuthorizationService>();
+            if (!PermitDelete)
+                authorization.Setup(value => value.EnsurePermissionAsync(It.IsAny<RequestContext>(), AuthorizationPermissions.ResourcesDelete,
+                    It.IsAny<CancellationToken>())).ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.ResourcesDelete));
+            var operations = new ResourceScopeOperationService(context, context, authorization.Object, platform.Object,
+                identities, host.GetRequiredService<IResourceScopeResolver>());
+            var references = Mock.Of<IResourceReferenceResolver>(MockBehavior.Strict);
+            var writer = new ToolCategoryService(store, references, operations);
+
+            var access = new Mock<ISystemGraphAuthorization>();
+            access.Setup(value => value.GetContextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            {
+                Assert.AreEqual(Actor, context.ActorPrincipalId);
+                Assert.AreEqual(Owner, ResourceScopeRef.Workspace(context.Current.WorkspaceId));
+                return new SystemGraphReadContext("workspace", [Owner]);
+            });
+            access.Setup(value => value.EvaluateAsync(It.IsAny<SystemGraphIdentity>(), It.IsAny<SystemGraphReadContext>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new SystemGraphAccess(true, true));
+            var catalog = new ResourceIdentityCatalog(store, []);
+            var graph = new SystemGraphQueryService([new ToolSystemGraphContributor(store, catalog, references), new SystemModelGraphContributor(store, catalog)],
+                access.Object, Clock, new SystemGraphReadScope(context));
+            var impact = new Mock<ISystemGraphImpactService>(MockBehavior.Strict);
+            impact.Setup(value => value.AnalyzeAsync(It.IsAny<SystemGraphImpactQuery>(), It.IsAny<CancellationToken>()))
+                .Returns(async (SystemGraphImpactQuery query, CancellationToken token) =>
+                {
+                    var observed = await graph.AnalyzeAsync(query, token);
+                    return Impact switch
+                    {
+                        "truncated" => observed with { Truncated = true },
+                        "consumer" => observed with { Paths = [new([query.Root, "consumer"], [], "recorded-dependency-review")] },
+                        _ => observed
+                    };
+                });
+            return (new(null!, null!, null!, identities, platform.Object, context, store, Mock.Of<ISecurityAuditWriter>(), Clock, new(),
+                lifecycleImpact: impact.Object, planToolCategories: writer), writer);
+        }
+
+        public ResourceLifecycleService Lifecycle(IServiceProvider host)
+        {
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            return new(new ResourceIdentityCatalog(host.GetRequiredService<IResourceStore>(), []), host.GetRequiredService<IResourceLifecycleStore>(),
+                new ResourceScopeOperationService(context, context, Mock.Of<IAuthorizationService>(), Mock.Of<IPlatformAuthorizationService>(),
+                    host.GetRequiredService<IIdentityStore>(), host.GetRequiredService<IResourceScopeResolver>()),
+                Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict), host.GetRequiredService<IResourceGovernanceContext>(), Mock.Of<ISecurityAuditWriter>());
+        }
+
+        public void Dispose() => directory.Delete(recursive: true);
+    }
+}

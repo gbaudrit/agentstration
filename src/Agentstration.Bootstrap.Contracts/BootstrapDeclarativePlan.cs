@@ -24,6 +24,8 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapUnlistRequest? Unlist { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeleteRequest? Delete { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapReplacementRequest? Replace { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreProfilePublicationRequest? PublishStoreProfile { get; init; }
@@ -47,7 +49,8 @@ public enum BootstrapDeclarativeActionKind
     [JsonStringEnumMemberName("createWorkspace")] CreateWorkspace,
     [JsonStringEnumMemberName("discover")] Discover,
     [JsonStringEnumMemberName("enroll")] Enroll,
-    [JsonStringEnumMemberName("unlist")] Unlist
+    [JsonStringEnumMemberName("unlist")] Unlist,
+    [JsonStringEnumMemberName("delete")] Delete
 }
 
 public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarativeActionKind Kind,
@@ -64,6 +67,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapUnlistApproval? Unlist { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapDeleteApproval? Delete { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreProfilePublicationApproval? StoreProfilePublication { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapSchemaPublicationApproval? SchemaPublication { get; init; }
@@ -76,6 +81,11 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
 }
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
+
+public sealed record BootstrapDeleteRequest(ResourceLifecycleTarget Target);
+
+/// <summary>Exact family deletion supported by a specific native impact boundary.</summary>
+public sealed record BootstrapDeleteApproval(ResourceLifecycleTarget Target, string ImpactBasis, BootstrapUnlistImpact ObservedGraph);
 
 public sealed record BootstrapStoreProfilePublicationRequest(ScopedResourceAddress Definition, Guid DefinitionUid, string Version);
 

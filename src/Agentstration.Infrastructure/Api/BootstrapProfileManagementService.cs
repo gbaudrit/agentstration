@@ -61,7 +61,8 @@ public sealed partial class BootstrapProfileManagementService(
     Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null,
     StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
     BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null,
-    SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null) : IBootstrapProfileApiService
+    SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null,
+    ToolCategoryService? planToolCategories = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -119,6 +120,8 @@ public sealed partial class BootstrapProfileManagementService(
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         if (selection.DeclarativePlanOptions is { } planOptions)
         {
+            if (planOptions.Delete is not null)
+                return await PreviewDeleteAsync(selection, planOptions, actorPrincipalId, cancellationToken);
             if (planOptions.MaterializeAepTool is not null)
                 return await PreviewAepToolMaterializationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
             if (planOptions.ActivateStoreTool is not null)

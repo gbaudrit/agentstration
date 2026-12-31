@@ -36,6 +36,9 @@ public sealed partial class BootstrapProfileManagementService
                 throw new DeclarativeBootstrapException("bootstrap_plan_approval_stale");
             if (application.Definition.Status is BootstrapApplicationStatus.Succeeded or BootstrapApplicationStatus.Running)
                 return application;
+            if (execution.ApprovedPlan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete }]
+                && execution.Steps is [{ State: BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain }])
+                throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
             if (execution.CancellationRequested || application.Definition.CancellationRequested
                 || BootstrapPackApplication.RequiresNewUpgradeApproval(application.Definition.Error)
                 || execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.AwaitingApproval
@@ -194,6 +197,8 @@ public sealed partial class BootstrapProfileManagementService
             return await ExecuteReplacementPublicationAsync(application, execution, claim, action, key, actor, cancellationToken);
         if (action.SchemaMigration is not null)
             return await ExecuteSchemaMigrationAsync(application, execution, claim, action, key, actor, cancellationToken);
+        if (action.Kind == BootstrapDeclarativeActionKind.Delete)
+            return await ExecuteDeleteAsync(application, claim, action, key, actor, cancellationToken);
         if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
             return await ExecuteUnlistAsync(application, execution, claim, action, key, actor, cancellationToken);
 
@@ -295,6 +300,11 @@ public sealed partial class BootstrapProfileManagementService
         else if (action.SchemaMigration is not null)
         {
             observed = await ReconcileSchemaMigrationAsync(application, execution, action, step.Key, actor, cancellationToken);
+        }
+        else if (action.Kind == BootstrapDeclarativeActionKind.Delete)
+        {
+            // The native category writer does not persist attribution. Absence or a new UID cannot confirm this action.
+            observed = null;
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {
