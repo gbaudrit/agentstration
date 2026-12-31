@@ -50,11 +50,6 @@ public sealed partial class BootstrapProgressComponentTests
         Assert.AreEqual(1, client.Previews);
         Assert.IsNull(client.LastSelection?.Variant);
         Assert.IsEmpty(client.LastSelection?.Inputs ?? []);
-        var selection = client.LastSelection!;
-        Assert.IsEmpty(selection.Profiles);
-        Assert.AreEqual(StubClient.WorkspaceId, selection.Target?.WorkspaceId);
-        Assert.AreEqual(new BootstrapPinnedProfile("1.0.0", new string('a', 64), "echo"), selection.Composition?.Profiles.Single());
-        Assert.AreEqual(BootstrapDeclarativeSelectionMode.Explicit, selection.DeclarativePlanOptions?.Mode);
         Assert.IsEmpty(provider.Requests);
     }
 

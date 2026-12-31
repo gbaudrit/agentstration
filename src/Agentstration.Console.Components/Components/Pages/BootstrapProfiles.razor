@@ -1051,17 +1051,8 @@ else
     {
         if (UnitMode && unitPreviewSelection is { } unitSelection) return unitSelection with { Inputs = inputSelections };
         if (packSelection is not null) return SelectPackProfile();
-        var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
-        if (sourceSelection is null && selectedProfiles is [var name]
-            && Profile(name) is { Scope: BootstrapProfileScope.Workspace, Valid: true, ResourceCount: > 0 and <= 512,
-                Bindings.Count: 0, Topology.Count: 0, Infrastructure: null, UnitRoots: null or { Count: 0 } } local
-            && SelectedTarget(name)?.Target is { TenantId: not null, WorkspaceId: not null } target)
-            return new([], target, Inputs: inputs)
-            {
-                Composition = new(BootstrapCompositionContract.Format, local.Scope, [new(local.Version, local.Digest, local.Name)], []),
-                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 512)
-            };
         var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
+        var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
         if (sourceSelection is not null || selectedProfiles.Count == 1)
             return new(sourceSelection is null ? selectedProfiles.ToArray() : [], SelectedTarget(selectedProfiles[0])?.Target, Bindings(), sourceSelection,
                 Inputs: inputs) { ExpectedProfiles = expected };

@@ -243,11 +243,7 @@ public partial class BootstrapProfiles
     {
         { Unlist: { } unlist } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist.Target: var target }] && target == unlist.Target,
         { Delete: { } delete } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete, Delete.Target: var target }] && target == delete.Target,
-        { Replace: { } replace } => plan.Actions.Any(action => action is { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { SuccessorActionId: not null } retired }
-            && retired.Target == replace.Predecessor && retired.AepPredecessor == replace.AepPredecessor
-            && (retired.SuccessorPublicationActionId is { } publication
-                ? plan.Actions.Any(candidate => candidate.Id == publication && candidate.SchemaPublication?.Version == replace.SuccessorPublicationVersion)
-                : replace.SuccessorPublicationVersion is null)),
+        { Replace: { } replace } => MatchesReplacementSelection(plan, selection, replace),
         { PackUpgrade: { } pack } => selection.Composition is { Profiles.Count: > 0 } composition
             && plan.PackDeployments is [{ DeploymentUid: var uid, Upgrade.PreviousArchive: var previous } upgrade]
             && uid == pack.DeploymentUid && previous == pack.PreviousArchive && upgrade.Variant == selection.Variant
@@ -257,6 +253,16 @@ public partial class BootstrapProfiles
                 && evidence.ContentDigest == profile.Digest && evidence.Version == profile.Version)),
         _ => true
     };
+
+    private static bool MatchesReplacementSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection,
+        BootstrapReplacementRequest replace) => selection.Composition?.Profiles is [var pin]
+        && plan.Profiles is [var profile] && profile.Profile == pin.LocalProfile
+        && profile.Version == pin.Version && profile.ContentDigest == pin.Digest
+        && plan.Actions.Any(action => action is { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { SuccessorActionId: not null } retired }
+            && retired.Target == replace.Predecessor && retired.AepPredecessor == replace.AepPredecessor
+            && (retired.SuccessorPublicationActionId is { } publication
+                ? plan.Actions.Any(candidate => candidate.Id == publication && candidate.SchemaPublication?.Version == replace.SuccessorPublicationVersion)
+                : replace.SuccessorPublicationVersion is null));
 
     private static string UpgradeProfileLabel(PackAvailableProfile profile) => string.Create(CultureInfo.InvariantCulture,
         $"{profile.Identity.Namespace.Value}/{profile.Identity.Name}@{profile.Identity.Version}/{profile.Identity.Locale} · {profile.Path}");

@@ -74,9 +74,10 @@ public sealed partial class BootstrapProgressComponentTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ReplacementUsesTheSelectedLocalProfileAndPublicationVersion(bool wrongVersion)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task ReplacementUsesTheSelectedLocalProfileAndPublicationVersion(bool wrongVersion, bool wrongProfile)
     {
         using var culture = new TestCultureScope("en-US");
         var predecessor = MaintenanceTarget(SchemaResourceKinds.Schema);
@@ -96,7 +97,11 @@ public sealed partial class BootstrapProgressComponentTests
             DependsOn = [publication.Id],
             Unlist = withdrawal.Unlist! with { SuccessorActionId = creation.Id, SuccessorPublicationActionId = publication.Id }
         };
-        var plan = MaintenancePlan(creation, publication, withdrawal) with { MaximumEffects = 3 };
+        var plan = MaintenancePlan(creation, publication, withdrawal) with
+        {
+            MaximumEffects = 3,
+            Profiles = [new(profile.Name, profile.Version, wrongProfile ? new string('e', 64) : profile.Digest, "composition", null, [])]
+        };
         var client = new StubClient { MixedCatalog = true, WorkspaceProfile = profile, AuthorizedPlan = plan, AcceptExactPlan = true };
         using var http = MaintenanceHttp(_ => MaintenanceResponse(new ResourceLifecycleSnapshot(new(predecessor), "\"listed\"") { CanManage = true }));
         using var context = Context(client, application: false);
@@ -113,9 +118,9 @@ public sealed partial class BootstrapProgressComponentTests
         Assert.AreEqual("2.1.0", client.LastSelection?.DeclarativePlanOptions?.Replace?.SuccessorPublicationVersion);
         Assert.AreEqual(3, client.LastSelection?.DeclarativePlanOptions?.MaximumEffects);
         var approval = page.WaitForElement("[data-testid='bootstrap-maintenance-approval-open']");
-        Assert.AreEqual(wrongVersion, approval.HasAttribute("disabled"));
+        Assert.AreEqual(wrongVersion || wrongProfile, approval.HasAttribute("disabled"));
         Assert.AreEqual(0, client.Submissions);
-        if (!wrongVersion)
+        if (!wrongVersion && !wrongProfile)
         {
             await approval.ClickAsync(new());
             await page.Find("dialog button.button-primary").ClickAsync(new());

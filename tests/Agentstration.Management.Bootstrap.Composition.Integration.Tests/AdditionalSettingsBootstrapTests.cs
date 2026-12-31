@@ -152,21 +152,12 @@ public sealed partial class DeclarativeBootstrapTests
             await scope.ServiceProvider.GetRequiredService<IWorkspaceProvisioner>().ProvisionAsync(workspace, default);
         }
 
-        var catalogue = await client.GetFromJsonAsync<BootstrapManagementView>("/api/bootstrap/profiles");
-        var revision = catalogue!.Catalog.Profiles.Single(item => item.Name == "echo");
-        var profile = new BootstrapProfilePreviewRequest([], new(tenant.Id, workspace.Id))
-        {
-            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace,
-                [new(revision.Version, revision.Digest, revision.Name)], []),
-            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 512)
-        };
+        var profile = new BootstrapProfilePreviewRequest(["echo"], new(tenant.Id, workspace.Id));
         using var review = await client.PostAsJsonAsync("/api/bootstrap/profiles/preview", profile);
         review.EnsureSuccessStatusCode();
         var preview = await review.Content.ReadFromJsonAsync<BootstrapCompositionPreview>();
         Assert.IsNotNull(preview);
         Assert.IsTrue(preview.CanApply);
-        Assert.AreEqual(preview.Digest, preview.DeclarativePlan?.Fingerprint);
-        Assert.AreEqual(revision.Digest, preview.DeclarativePlan?.Profiles.Single().ContentDigest);
         Assert.IsNull(preview.ActiveVariant);
         Assert.IsNull(preview.Profiles.Single().Infrastructure);
         Assert.IsEmpty(preview.Inputs);
@@ -181,16 +172,11 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsNull(await entries.GetEntryAsync(new(workspace.Id), entryId, default));
         }
 
-        var approved = new ApplyBootstrapProfilesRequest(profile.Profiles, preview.Digest, profile.Target, RequestId: Guid.NewGuid())
-        {
-            Composition = profile.Composition,
-            DeclarativePlanOptions = profile.DeclarativePlanOptions
-        };
+        var approved = new ApplyBootstrapProfilesRequest(profile.Profiles, preview.Digest, profile.Target, RequestId: Guid.NewGuid());
         using var accepted = await client.PostAsJsonAsync("/api/bootstrap/applications", approved);
         Assert.AreEqual(HttpStatusCode.Accepted, accepted.StatusCode);
         var started = await accepted.Content.ReadFromJsonAsync<BootstrapApplicationResource>();
         Assert.IsNotNull(started);
-        Assert.AreEqual(preview.Digest, started.Definition.DeclarativeExecution?.ApprovedPlan.Fingerprint);
         var completed = await BootstrapApplicationTestFixture.WaitForApplicationAsync(client, started.Metadata.Name);
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed.Definition.Status, completed.Definition.Error);
         CollectionAssert.AreEqual(new[] { FlowResourceKinds.Flow, EntryResourceKinds.Entry }, completed.Definition.Resources.Select(resource => resource.Kind).ToArray());
