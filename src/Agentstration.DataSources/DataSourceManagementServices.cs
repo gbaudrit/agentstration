@@ -502,7 +502,7 @@ public sealed class DataSourceProfileService(
     };
 }
 
-public sealed class DataSourceManagementService(
+public sealed partial class DataSourceManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IResourceAccessPolicyService accessPolicies,

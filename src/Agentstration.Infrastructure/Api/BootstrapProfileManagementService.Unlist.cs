@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.SystemGraph;
 using Agentstration.SystemGraph.Contracts;
 using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
@@ -43,7 +44,7 @@ public sealed partial class BootstrapProfileManagementService
     {
         var current = await ReadUnlistTargetAsync(target, cancellationToken);
         if (!current.State.IsListed) throw new BootstrapApprovedPreflightException("bootstrap_unlist_already_unlisted");
-        var impact = await ReadUnlistImpactAsync(target, current.Revision, cancellationToken);
+        var impact = await ReadUnlistImpactAsync(target, current, cancellationToken);
         var actionId = target.Version is null ? Agentstration.ResourceGraph.ResourceGraph.Id(target.Address) : impact.Root;
         return new(actionId, BootstrapDeclarativeActionKind.Unlist, target.Address.Address, target.Address.ScopeRef,
             null, current.Revision, current.Governance, [], ["selected"])
@@ -63,7 +64,7 @@ public sealed partial class BootstrapProfileManagementService
         };
         if (target is not { Uid: var uid, Version: var version, Address: { } address } || uid == Guid.Empty || address.ScopeRef != owner
             || string.IsNullOrWhiteSpace(address.Kind) || string.IsNullOrWhiteSpace(address.Name)
-            || (address.Kind == ResourceLifecycleKinds.FlowVersion
+            || (address.Kind is ResourceLifecycleKinds.FlowVersion or SchemaResourceKinds.SchemaVersion
                 ? string.IsNullOrWhiteSpace(version) || version.Length > 128
                 : version is not null))
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
@@ -76,10 +77,13 @@ public sealed partial class BootstrapProfileManagementService
         var approval = action.Unlist ?? throw new BootstrapApprovedPreflightException("bootstrap_unlist_selection_invalid");
         using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
             await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
-        await VerifyUnlistPreflightAsync(action, cancellationToken);
+        var migration = ReplacementSchemaMigration(execution, approval);
+        if (migration is null)
+            await VerifyUnlistPreflightAsync(action, cancellationToken);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
         await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
         await VerifyUnlistTargetAsync(action, cancellationToken);
+        if (migration is not null) await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
         var changed = await resourceLifecycle!.ChangeAsync(new(approval.Target, CatalogueOperation.Unlist), approval.ExpectedLifecycleETag, cancellationToken);
         var result = await ObserveUnlistAsync(action, key, observed: false, cancellationToken);
         if (result?.Unlist?.LifecycleETag != changed.ETag || result is null)
@@ -130,11 +134,17 @@ public sealed partial class BootstrapProfileManagementService
             // A predecessor change must not prevent read-only recovery of a previously attempted creation.
             if (approval.SuccessorActionId is { } successor && execution.Steps.Single(candidate => candidate.Id == successor).State != BootstrapDeclarativeStepState.Committed)
                 return;
+            if (approval.SuccessorPublicationActionId is { } publication && execution.Steps.Single(candidate => candidate.Id == publication).State != BootstrapDeclarativeStepState.Committed)
+                return;
             try
             {
+                var migration = ReplacementSchemaMigration(execution, approval);
+                if (migration is not null && execution.Steps.Single(candidate => candidate.Id == migration.Id).State != BootstrapDeclarativeStepState.Committed)
+                    return;
                 using var actorScope = PushStagedActorScope(approval.Target.Address.ScopeRef, actor,
                     await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken));
-                await VerifyUnlistPreflightAsync(action, cancellationToken);
+                if (migration is null) await VerifyUnlistPreflightAsync(action, cancellationToken);
+                else await VerifyUnlistTargetAsync(action, cancellationToken);
                 await RequireReplacementSuccessorAsync(execution, approval, cancellationToken);
             }
             catch (BootstrapApprovedPreflightException exception) { throw new DeclarativeBootstrapException(exception.Code, exception); }
@@ -145,7 +155,7 @@ public sealed partial class BootstrapProfileManagementService
     {
         var current = await VerifyUnlistTargetAsync(action, cancellationToken);
         var approval = action.Unlist!;
-        var impact = await ReadUnlistImpactAsync(approval.Target, current.Revision, cancellationToken);
+        var impact = await ReadUnlistImpactAsync(approval.Target, current, cancellationToken);
         if (impact.Digest != approval.Impact.Digest)
             throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_changed");
     }
@@ -179,27 +189,57 @@ public sealed partial class BootstrapProfileManagementService
             var state = await lifecycleState.GetAsync(target, cancellationToken);
             if (state?.ETag != visible.ETag || state is not null && state.State.Target != target)
                 throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+            var schema = target.Address.Kind == SchemaResourceKinds.SchemaVersion
+                ? await ReadUnlistSchemaPublicationAsync(target, native.Identity, cancellationToken)
+                : null;
             return new(new(native.Identity.Uid, native.Identity.Generation, native.Identity.ETag, native.Version),
-                native.Governance, state?.State ?? new(target), state?.ETag);
+                native.Governance, state?.State ?? new(target), state?.ETag, schema);
         }
         catch (ResourceLifecycleException exception) { throw new BootstrapApprovedPreflightException(exception.Code, exception); }
     }
 
+    private async Task<UnlistSchemaPublication> ReadUnlistSchemaPublicationAsync(ResourceLifecycleTarget target,
+        ResourceIdentitySnapshot identity, CancellationToken cancellationToken)
+    {
+        var publication = await store.GetExactAsync<SchemaVersionResource>(target.Address, cancellationToken);
+        if (publication is null || publication.Value.Uid != target.Uid || publication.ETag != identity.ETag
+            || publication.Value.Version != target.Version || publication.Value.SchemaNamespace != target.Address.Namespace
+            || target.Address.Name != SchemaManagementService.VersionResourceName(publication.Value.SchemaName, publication.Value.Version))
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+
+        var version = publication.Value;
+        var owner = new ScopedResourceAddress(target.Address.ScopeRef, version.SchemaNamespace, SchemaResourceKinds.Schema, version.SchemaName);
+        var schema = await store.GetExactAsync<SchemaResource>(owner, cancellationToken);
+        if (schema is null || schema.Value.Uid != version.SchemaUid)
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_target_changed");
+        if (schema.Value.Governance.ManagedBy is not null)
+            throw new BootstrapApprovedPreflightException("bootstrap_unlist_authority_required");
+
+        return new(new(version.SchemaUid, owner.ScopeRef, owner.Namespace, owner.Kind, owner.Name), version.SchemaGeneration);
+    }
+
     private async Task<BootstrapUnlistImpact> ReadUnlistImpactAsync(ResourceLifecycleTarget target,
-        BootstrapCompositionDependencyRevision revision, CancellationToken cancellationToken)
+        UnlistTarget current, CancellationToken cancellationToken)
     {
         if (lifecycleImpact is null) throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_unavailable");
         var version = target.Version;
-        var root = version is null ? SystemGraphIds.Definition(target.Uid) : SystemGraphIds.Publication(target.Uid, version);
-        var graphIdentity = new SystemGraphIdentity(target.Uid, target.Address.ScopeRef, target.Address.Namespace,
+        var graphIdentity = current.Schema?.Owner ?? new SystemGraphIdentity(target.Uid, target.Address.ScopeRef, target.Address.Namespace,
             version is null ? target.Address.Kind : FlowResourceKinds.Flow, target.Address.Name);
+        var root = version is null ? SystemGraphIds.Definition(target.Uid) : SystemGraphIds.Publication(graphIdentity.ResourceUid, version);
         try
         {
             var impact = await lifecycleImpact.AnalyzeAsync(new(root), cancellationToken);
-            if (!impact.Nodes.Any(node => node.Id == root && node.Identity == graphIdentity && (version is null
-                || node.State == "publication" && node.Evidence is { } evidence && evidence.Publication == version && evidence.ETag == revision.ETag)))
+            var observed = impact.Nodes.SingleOrDefault(node => node.Id == root && node.Identity == graphIdentity);
+            if (observed is null || version is not null && (observed.State != "publication" || observed.Evidence is not { } evidence
+                || evidence.Publication != version || evidence.ETag != current.Revision.ETag
+                || current.Schema is { } schema && (evidence.PublicationUid != target.Uid || evidence.Generation != schema.Generation)))
                 throw new BootstrapApprovedPreflightException("bootstrap_unlist_impact_unavailable");
-            var digest = Digest(new { Root = root, impact.Nodes, impact.Paths, impact.Truncated, impact.HasCycles, impact.GloballyComplete, impact.Limitations });
+            // Only exact Schema publication approvals use the new native publication ETag in their impact digest.
+            var nodes = current.Schema is not null ? impact.Nodes : impact.Nodes.Select(node =>
+                node is { Identity.Kind: SchemaResourceKinds.Schema, State: "publication", Evidence: { } schemaEvidence }
+                    ? node with { Evidence = schemaEvidence with { ETag = null } }
+                    : node).ToArray();
+            var digest = Digest(new { Root = root, Nodes = nodes, impact.Paths, impact.Truncated, impact.HasCycles, impact.GloballyComplete, impact.Limitations });
             return new(root, digest, impact.Paths.Select(path => new BootstrapUnlistImpactPath(path.Nodes, path.Assessment)).ToArray(),
                 impact.Truncated, impact.HasCycles, impact.GloballyComplete, impact.Limitations);
         }
@@ -210,5 +250,8 @@ public sealed partial class BootstrapProfileManagementService
 
     private static string Digest<T>(T value) => ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web));
 
-    private sealed record UnlistTarget(BootstrapCompositionDependencyRevision Revision, ResourceGovernance Governance, ResourceLifecycleState State, string? ETag);
+    private sealed record UnlistTarget(BootstrapCompositionDependencyRevision Revision, ResourceGovernance Governance,
+        ResourceLifecycleState State, string? ETag, UnlistSchemaPublication? Schema);
+
+    private sealed record UnlistSchemaPublication(SystemGraphIdentity Owner, long Generation);
 }

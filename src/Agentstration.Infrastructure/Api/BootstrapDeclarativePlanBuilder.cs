@@ -1,10 +1,12 @@
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.DataSources.Contracts;
 using Agentstration.DependencyGraph;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Web.Hosting;
 
@@ -35,18 +37,17 @@ internal static class BootstrapDeclarativePlanBuilder
             throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
         if (options.Replace is { } replacement)
         {
-            if (actions is not [{ Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } successor } creation,
-                { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } withdrawal, DependsOn: [var prerequisite] }]
-                || profiles.Count != 1 || withdrawal.Target != replacement.Predecessor || withdrawal.SuccessorActionId != creation.Id
-                || prerequisite != creation.Id || target.ExistingScope != withdrawal.Target.Address.ScopeRef
-                || successor.Target.ScopeRef != target.ExistingScope || successor.Target == withdrawal.Target.Address)
+            if (profiles.Count != 1 || !MatchesReplacement(replacement, target, actions, issues.Any(issue => issue.BlocksApproval)))
                 throw new DeclarativeBootstrapException("bootstrap_replacement_selection_invalid");
         }
         else if (options.Unlist is { } unlist
             ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } approval }] || approval.Target != unlist.Target
-                || approval.SuccessorActionId is not null || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
+                || approval.SuccessorActionId is not null || approval.SuccessorPublicationActionId is not null || approval.SchemaMigration is not null
+                || profiles.Count != 0 || target.ExistingScope != unlist.Target.Address.ScopeRef
             : actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.Unlist || action.Unlist is not null))
             throw new DeclarativeBootstrapException("bootstrap_unlist_selection_invalid");
+        if (options.Replace is null && actions.Any(action => action.SchemaPublication is not null || action.SchemaMigration is not null))
+            throw new DeclarativeBootstrapException("bootstrap_replacement_selection_invalid");
 
         if (options.PublishStoreProfile is { } publish
             ? actions is not [{ Kind: BootstrapDeclarativeActionKind.Create, StoreProfilePublication: { } publication }]
@@ -114,6 +115,70 @@ internal static class BootstrapDeclarativePlanBuilder
             }, Json));
         return new(Format, fingerprint, actor, options.Mode, target, activeVariant, options.MaximumEffects, profilePins, ordered, orderedIssues, nativeEvidenceDigest)
         { PackDeployments = packDeployments };
+    }
+
+    private static bool MatchesReplacement(BootstrapReplacementRequest replacement, BootstrapDeclarativePlanTarget target,
+        IReadOnlyList<BootstrapDeclarativePlanAction> actions, bool blocked)
+    {
+        var migrate = replacement.SchemaMigration is { ApplyRebind: true };
+        var requiresPublication = replacement.SuccessorPublicationVersion is not null;
+        var hasExpectedCount = migrate && requiresPublication ? actions.Count == 4 || blocked && actions.Count == 3
+            : actions.Count == (requiresPublication ? 3 : 2);
+        if (!hasExpectedCount
+            || actions[0] is not { Kind: BootstrapDeclarativeActionKind.Create, Manifest: { } successor, SchemaPublication: null, SchemaMigration: null } creation
+            || actions[^1] is not
+            {
+                Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { } withdrawal,
+                DependsOn: [var prerequisite], SchemaPublication: null, SchemaMigration: null
+            }
+            || withdrawal.Target != replacement.Predecessor || withdrawal.SuccessorActionId != creation.Id
+            || withdrawal.SchemaMigration?.Selection != replacement.SchemaMigration
+            || target.ExistingScope != withdrawal.Target.Address.ScopeRef
+            || successor.Target.ScopeRef != target.ExistingScope || successor.Target == withdrawal.Target.Address)
+            return false;
+
+        if (replacement.SuccessorPublicationVersion is not { } version)
+            return !migrate && withdrawal.SuccessorPublicationActionId is null && prerequisite == creation.Id;
+
+        if (actions[1] is not
+            {
+                Kind: BootstrapDeclarativeActionKind.Create, SchemaPublication: { } publication, SchemaMigration: null,
+                Manifest: null, ExpectedRevision: null, ExpectedPack: null, Unlist: null, Deferred: false,
+                Resource: { Kind: SchemaResourceKinds.SchemaVersion } resource, DependsOn: [var draft]
+            } published
+            || successor.Target.Kind != SchemaResourceKinds.Schema || draft != creation.Id || published.Owner != successor.Target.ScopeRef
+            || publication.Draft != successor.Target || publication.DraftActionId != creation.Id || publication.Version != version
+            || resource.Namespace != successor.Target.Namespace
+            || resource.Name != SchemaManagementService.VersionResourceName(successor.Target.Name, version)
+            || withdrawal.SuccessorPublicationActionId != published.Id)
+            return false;
+
+        if (actions.Count == 3)
+            return prerequisite == published.Id && (!migrate || blocked);
+
+        return actions[2] is
+        {
+            Kind: BootstrapDeclarativeActionKind.Update, SchemaMigration: { } migration, SchemaPublication: null,
+            Manifest: null, ExpectedRevision: { Version: null, Generation: >= 1 and < long.MaxValue } consumerRevision,
+            ExpectedGovernance: { Origin.Kind: ResourceOriginKind.User, IsManaged: false }, ExpectedPack: null, Unlist: null,
+            Resource.Kind: DataSourceResourceKinds.DataSource, DependsOn: [var dependency], Deferred: false,
+            AepToolMaterialization: null, StoreProfilePublication: null, StoreToolActivation: null, ProvisionalCatalogues: null,
+            PackConsumers: null, UnboundPublication: null
+        } update
+            && withdrawal.SchemaMigration is { Status: BootstrapSchemaMigrationStatus.Compatible } verified
+            && migration.Selection == replacement.SchemaMigration && migration.Selection == verified.Selection
+            && migration.PreviousPublication == verified.PreviousRevision && migration.PreviousPublication.Uid == migration.Selection.PreviousPublication.Uid
+            && migration.Selection.PreviousPublication.Address.Kind == SchemaResourceKinds.SchemaVersion
+            && migration.PreviousPublication.Version == migration.Selection.PreviousPublication.Version && migration.PreviousSchemaGeneration >= 1
+            && verified.SuccessorPublication == new ScopedResourceAddress(target.ExistingScope!.Value, resource.Namespace, resource.Kind, resource.Name)
+            && verified.SuccessorVersion == version
+            && migration.DefinitionHash == verified.PreviousDefinitionHash && migration.DefinitionHash == verified.SuccessorDefinitionHash
+            && !string.IsNullOrWhiteSpace(migration.BeforeImpactDigest) && !string.IsNullOrWhiteSpace(migration.ExpectedAfterImpactDigest)
+            && !string.IsNullOrWhiteSpace(migration.BindingDigest) && !string.IsNullOrWhiteSpace(consumerRevision.ETag)
+            && consumerRevision == verified.ConsumerRevision && consumerRevision.Uid == migration.Selection.Consumer.Uid
+            && update.Resource == migration.Selection.Consumer.Address.Address && update.Owner == target.ExistingScope
+            && update.Owner == migration.Selection.Consumer.Address.ScopeRef && update.Owner == migration.Selection.PreviousPublication.Address.ScopeRef
+            && dependency == published.Id && prerequisite == update.Id;
     }
 
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)

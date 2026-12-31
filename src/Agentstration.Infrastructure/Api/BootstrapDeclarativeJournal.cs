@@ -148,7 +148,16 @@ internal static class BootstrapDeclarativeJournal
             && (action.ExpectedRevision is not { Generation: { } generation } approved || receipt.Revision is not { } activated
                 || activated.Uid != approved.Uid || activated.Generation != generation + 1 || activated.ETag == approved.ETag || activated.Version is not null))
             throw Invalid("bootstrap_execution_resource_receipt_mismatch");
+        if (action.SchemaMigration is not null
+            && (action.ExpectedRevision is not { Generation: >= 1 and < long.MaxValue } previous || receipt.Revision is not { } migrated
+                || migrated.Uid != previous.Uid || migrated.Generation != previous.Generation + 1 || migrated.ETag == previous.ETag
+                || migrated.Version is not null || receipt.ProviderReceipt is not null || receipt.AepEnrollment is not null))
+            throw Invalid("bootstrap_execution_resource_receipt_mismatch");
         if (action.StoreProfilePublication is { } publication && receipt.Revision?.Version != publication.Version)
+            throw Invalid("bootstrap_execution_resource_receipt_mismatch");
+        if (action.SchemaPublication is { } schemaPublication
+            && (receipt.Revision is not { Generation: 1 } schemaRevision || schemaRevision.Version != schemaPublication.Version
+                || receipt.ProviderReceipt is not null))
             throw Invalid("bootstrap_execution_resource_receipt_mismatch");
         if (action.ProvisionalCatalogues is { Count: > 0 } catalogues)
         {

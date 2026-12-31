@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.DataSources;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -272,7 +273,8 @@ public sealed partial class BootstrapUnlistTests
         }
 
         public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false,
-            IFlowRepository? flows = null, bool replacement = false, bool loseCreationReceipt = false)
+            IFlowRepository? flows = null, bool replacement = false, bool loseCreationReceipt = false, bool losePublicationReceipt = false,
+            bool loseMigrationReceipt = false)
         {
             var scopes = host.GetRequiredService<CurrentRequestContext>();
             graphScopes = scopes;
@@ -292,13 +294,23 @@ public sealed partial class BootstrapUnlistTests
                     return loseCreationReceipt ? Task.FromException(new ResourceConcurrencyException("Injected loss of acknowledgement after Schema commit."))
                         : Task.CompletedTask;
                 });
+            audit.Setup(value => value.WriteAsync(It.Is<SecurityAuditWrite>(entry => entry.Action == SecurityAuditActions.SchemaVersionPublished),
+                It.IsAny<CancellationToken>())).Returns(() =>
+                {
+                    SchemaPublications++;
+                    return losePublicationReceipt ? Task.FromException(new ResourceConcurrencyException("Injected loss of acknowledgement after Schema publication."))
+                        : Task.CompletedTask;
+                });
             var access = Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict);
             var service = new ResourceLifecycleService(native, lifecycle, operations, access,
                 host.GetRequiredService<IResourceGovernanceContext>(), audit.Object);
-            var (catalog, bootstrap) = replacement ? CreateReplacementBootstrap(host, operations, audit.Object, access) : default;
+            var (catalog, bootstrap, schema) = replacement ? CreateReplacementBootstrap(host, operations, audit.Object, access) : default;
+            var sourceManagement = schema is not null && ApplyDataSourceMigration
+                ? CreateMigrationDataSourceService(host, schema, operations, loseMigrationReceipt) : null;
             return new(catalog!, null!, bootstrap!, identities, platform.Object, scopes, store, audit.Object, Clock, new(),
                 resourceLifecycle: service, lifecycleState: lifecycle, lifecycleIdentities: native,
-                lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes, flows) : graph.Object);
+                lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes, flows) : graph.Object,
+                planGovernance: host.GetRequiredService<IResourceGovernanceContext>(), planSchemas: schema, planDataSources: sourceManagement);
         }
 
         private ISystemGraphImpactService CreateNativeGraph(IResourceStore store, CurrentRequestContext scopes, IFlowRepository? flows)
@@ -312,7 +324,10 @@ public sealed partial class BootstrapUnlistTests
             authorization.Setup(value => value.EvaluateAsync(It.IsAny<SystemGraphIdentity>(), It.IsAny<SystemGraphReadContext>(),
                 It.IsAny<CancellationToken>())).ReturnsAsync(new SystemGraphAccess(CanDiscoverGraphTarget, CanDiscoverGraphTarget));
             ISystemGraphContributor contributor = flows is null ? new SchemaSystemGraphContributor(store) : new FlowSystemGraphContributor(flows);
-            return new SystemGraphQueryService([contributor], authorization.Object, Clock, new SystemGraphReadScope(scopes));
+            ISystemGraphContributor[] contributors = IncludeDataSourceGraph
+                ? [contributor, new DataSourceSystemGraphContributor(store, new ResourceIdentityCatalog(store, []), null!)]
+                : [contributor];
+            return new SystemGraphQueryService(contributors, authorization.Object, Clock, new SystemGraphReadScope(scopes));
         }
 
         private void ObserveGraphScope()

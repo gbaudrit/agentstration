@@ -189,6 +189,124 @@ public sealed partial class BootstrapUnlistTests
         Assert.IsFalse(await resumed.ProcessNextAsync(default));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReplacementConfirmsItsPublishedVersionAfterRestartBeforeUnlist(bool changeDraftAfterReconciliation)
+    {
+        const string version = "2.0.0";
+        using var root = new TestDatabase();
+        string applicationId;
+        string fingerprint;
+        ResourceLifecycleTarget predecessor;
+        StoredResource<SchemaVersionResource> publication;
+        await using (var host = root.Open())
+        {
+            (predecessor, _) = await SeedAsync(host);
+            var worker = root.CreateWorker(host, nativeGraph: true, replacement: true, losePublicationReceipt: true);
+            var selection = await root.ReplacementAsync(predecessor, successorPublicationVersion: version);
+            var preview = await worker.PreviewAsync(selection, root.Actor, default);
+            var plan = preview.DeclarativePlan!;
+            Assert.IsTrue(plan.CanApprove);
+            Assert.HasCount(3, plan.Actions);
+            Assert.AreEqual(version, plan.Actions[1].SchemaPublication?.Version);
+            Assert.AreEqual(plan.Actions[0].Id, plan.Actions[1].SchemaPublication?.DraftActionId);
+            Assert.AreEqual(plan.Actions[1].Id, plan.Actions[2].Unlist?.SuccessorPublicationActionId);
+
+            fingerprint = plan.Fingerprint;
+            applicationId = (await worker.StartAsync(ReplacementRequest(selection, fingerprint), root.Actor, default)).Name;
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            var interrupted = await ReadExecutionAsync(worker, applicationId, root.Actor);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, interrupted.Steps[1].State);
+            Assert.IsNull(interrupted.Steps[1].Receipt);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Pending, interrupted.Steps[2].State);
+            Assert.IsTrue(await IsListedAsync(host, predecessor));
+
+            publication = (await ReadSuccessorVersionAsync(host, version))!;
+            Assert.IsNotNull(publication);
+            Assert.AreEqual(interrupted.ApplicationId, publication.Value.Governance.AppliedBy?.ApplicationId);
+            Assert.AreEqual(interrupted.Steps[0].Receipt?.Revision?.Uid, publication.Value.SchemaUid);
+        }
+
+        await using var reopened = root.Open();
+        var resumed = root.CreateWorker(reopened, nativeGraph: true, replacement: true);
+        Assert.IsNotNull(await resumed.ResumeDeclarativeAsync(applicationId, new(fingerprint), root.Actor, default));
+        Assert.IsTrue(await resumed.ProcessNextAsync(default));
+        var reconciled = await ReadExecutionAsync(resumed, applicationId, root.Actor);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, reconciled.Steps[1].State);
+        Assert.AreEqual(publication.Value.Uid, reconciled.Steps[1].Receipt?.Revision?.Uid);
+        Assert.AreEqual(publication.ETag, reconciled.Steps[1].Receipt?.Revision?.ETag);
+        Assert.AreEqual(version, reconciled.Steps[1].Receipt?.Revision?.Version);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Pending, reconciled.Steps[2].State);
+        Assert.IsTrue(await IsListedAsync(reopened, predecessor));
+
+        if (changeDraftAfterReconciliation)
+            await ChangeSchemaAsync(reopened, Successor);
+        Assert.IsTrue(await resumed.ProcessNextAsync(default));
+        Assert.IsFalse(await resumed.ProcessNextAsync(default));
+        var completed = await ReadExecutionAsync(resumed, applicationId, root.Actor);
+        Assert.AreEqual(changeDraftAfterReconciliation ? BootstrapDeclarativeStepState.AwaitingApproval
+            : BootstrapDeclarativeStepState.Committed, completed.Steps[2].State);
+        Assert.AreEqual(changeDraftAfterReconciliation, await IsListedAsync(reopened, predecessor));
+        Assert.AreEqual(publication.ETag, (await ReadSuccessorVersionAsync(reopened, version))?.ETag);
+        Assert.AreEqual(1, root.SchemaCreates);
+        Assert.AreEqual(1, root.SchemaPublications);
+    }
+
+    [TestMethod]
+    public async Task ReplacementCannotAdoptAPublicationWrittenOutsideTheApprovedApplication()
+    {
+        const string version = "2.0.0";
+        using var root = new TestDatabase();
+        await using var host = root.Open();
+        var (predecessor, _) = await SeedAsync(host);
+        var worker = root.CreateWorker(host, nativeGraph: true, replacement: true);
+        var selection = await root.ReplacementAsync(predecessor, successorPublicationVersion: version);
+        var preview = await worker.PreviewAsync(selection, root.Actor, default);
+        var application = await worker.StartAsync(ReplacementRequest(selection, preview.Digest), root.Actor, default);
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var draft = (await ReadSuccessorAsync(host))!.Value;
+        StoredResource<SchemaVersionResource> foreign;
+        using (host.GetRequiredService<Agentstration.Identity.CurrentRequestContext>().PushSystem())
+        {
+            foreign = await host.GetRequiredService<IResourceStore>().CreateImmutableAsync(new SchemaVersionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = SchemaResourceKinds.SchemaVersion,
+                ScopeRef = Successor.ScopeRef,
+                Metadata = new() { Name = SchemaManagementService.VersionResourceName(draft.Name, version), Namespace = draft.Namespace },
+                Generation = 1,
+                SchemaUid = draft.Uid,
+                SchemaName = draft.Name,
+                SchemaNamespace = draft.Namespace,
+                SchemaGeneration = draft.Generation,
+                Version = version,
+                Format = draft.Definition.Format,
+                Dialect = draft.Definition.Dialect,
+                Content = draft.Definition.Content,
+                DefinitionHash = SchemaManagementService.DefinitionHash(draft),
+                PublishedAt = root.Clock.GetUtcNow()
+            }, default);
+        }
+
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var blocked = await ReadExecutionAsync(worker, application.Name, root.Actor);
+        Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, blocked.Steps[1].State);
+        Assert.AreEqual("bootstrap_replacement_publication_exists", blocked.Steps[1].Code);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Pending, blocked.Steps[2].State);
+        Assert.IsTrue(await IsListedAsync(host, predecessor));
+        Assert.AreEqual(foreign.Value.Uid, (await ReadSuccessorVersionAsync(host, version))?.Value.Uid);
+        Assert.AreEqual(0, root.SchemaPublications);
+    }
+
+    private static async Task<StoredResource<SchemaVersionResource>?> ReadSuccessorVersionAsync(IServiceProvider host, string version)
+    {
+        using var system = host.GetRequiredService<Agentstration.Identity.CurrentRequestContext>().PushSystem();
+        return await host.GetRequiredService<IResourceStore>().GetExactAsync<SchemaVersionResource>(new(Successor.ScopeRef,
+            Successor.Namespace, SchemaResourceKinds.SchemaVersion, SchemaManagementService.VersionResourceName(Successor.Name, version)), default);
+    }
+
     private static ApplyBootstrapProfilesRequest ReplacementRequest(BootstrapProfileSelection selection, string fingerprint) =>
         new([], fingerprint, RequestId: Guid.NewGuid()) { Composition = selection.Composition, DeclarativePlanOptions = selection.DeclarativePlanOptions };
 
@@ -220,10 +338,12 @@ public sealed partial class BootstrapUnlistTests
     {
         private const string SuccessorProfile = "replacement";
         public int SchemaCreates { get; private set; }
+        public int SchemaPublications { get; private set; }
         private string ProfileRoot => Path.Combine(root.FullName, "profiles");
         public string SuccessorPath => Path.Combine(ProfileRoot, SuccessorProfile, "schema.yaml");
 
-        public async Task<BootstrapProfileSelection> ReplacementAsync(ResourceLifecycleTarget predecessor, bool publish = false)
+        public async Task<BootstrapProfileSelection> ReplacementAsync(ResourceLifecycleTarget predecessor, bool publish = false,
+            string? successorPublicationVersion = null, string schemaType = "object")
         {
             var profileDirectory = Directory.CreateDirectory(Path.Combine(ProfileRoot, SuccessorProfile));
             await File.WriteAllTextAsync(Path.Combine(profileDirectory.FullName, "profile.yaml"), """
@@ -236,7 +356,7 @@ public sealed partial class BootstrapUnlistTests
                 apiVersion: agentstration.io/v1
                 kind: Schema
                 metadata: { name: successor }
-                definition: { displayName: Replacement, format: json-schema, content: { type: object }{{(publish ? ", publishVersion: 1.0.0" : "")}} }
+                definition: { displayName: Replacement, format: json-schema, content: { type: {{schemaType}} }{{(publish ? ", publishVersion: 1.0.0" : "")}} }
 
                 """);
             var (catalog, _) = CreateCatalogue();
@@ -245,7 +365,8 @@ public sealed partial class BootstrapUnlistTests
             {
                 Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance,
                     [new(profile.Version, profile.Digest, LocalProfile: profile.Name)], []),
-                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) { Replace = new(predecessor) }
+                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, successorPublicationVersion is null ? 2 : 3)
+                { Replace = new(predecessor) { SuccessorPublicationVersion = successorPublicationVersion } }
             };
         }
 
@@ -258,7 +379,8 @@ public sealed partial class BootstrapUnlistTests
             return (new(configuration, environment.Object), configuration);
         }
 
-        private (BootstrapProfileCatalog Catalog, DeclarativeBootstrapService Bootstrap) CreateReplacementBootstrap(IServiceProvider host,
+        private (BootstrapProfileCatalog Catalog, DeclarativeBootstrapService Bootstrap, SchemaManagementService Schema)
+            CreateReplacementBootstrap(IServiceProvider host,
             IResourceScopeOperations operations, ISecurityAuditWriter audit, IResourceAccessPolicyService access)
         {
             var (catalog, configuration) = CreateCatalogue();
@@ -274,7 +396,7 @@ public sealed partial class BootstrapUnlistTests
             var schema = new SchemaManagementService(store, operations, useAuthority,
                 new SchemaFormatRegistry([new BuiltinJsonSchemaFormatHandler()]), audit, Clock);
             return (catalog, new(configuration, catalog, [new SchemaBootstrapResourceHandler(schema)], NullLogger<DeclarativeBootstrapService>.Instance,
-                governance: host.GetRequiredService<IResourceGovernanceContext>(), compositions: loader));
+                governance: host.GetRequiredService<IResourceGovernanceContext>(), compositions: loader), schema);
         }
     }
 }

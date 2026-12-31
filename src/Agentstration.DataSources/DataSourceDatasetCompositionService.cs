@@ -156,6 +156,9 @@ public sealed class DataSourceDatasetCompositionService(
         };
     }
 
+    internal Task<SchemaBindingSnapshot?> ResolveOutputSchemaAsync(DataSourceResource resource, SchemaBinding binding, CancellationToken token) =>
+        ResolveBindingAsync(binding, "$.dataset.outputSchema", resource, null, null, token);
+
     private async Task<SchemaBindingSnapshot?> ResolveBindingAsync(SchemaBinding? binding, string path,
         DataSourceResource source, SchemaBinding? previousBinding, SchemaBindingSnapshot? previousSnapshot, CancellationToken token)
     {

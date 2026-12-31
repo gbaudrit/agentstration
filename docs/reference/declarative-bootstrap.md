@@ -92,6 +92,60 @@ Approve the fingerprint with the same selection and a request ID via
 Bootstrap has confirmed the exact retained inventory. A failed or interrupted
 attempt remains in the deployment and application histories.
 
+## Replace a Schema with a published successor
+
+Use `declarativePlanOptions.replace.predecessor` to identify the exact Schema
+being withdrawn. Select a pinned local profile that contains one new
+user-owned Schema in the same scope. Set
+`declarativePlanOptions.replace.successorPublicationVersion` to the version the
+approved application should publish. The profile supplies the Schema draft and
+the application supplies the publication version.
+
+The plan budgets three effects. It creates the draft, publishes its exact
+revision, then unlists the predecessor after verifying the publication receipt.
+The receipt identifies the publication by UID, version and ETag. If the
+publication was committed before the receipt could be recorded, recovery
+recognizes the publication attributed to this application. A separately
+published version at the same address cannot satisfy that receipt.
+
+Existing references and admitted runs retain their exact targets. The
+predecessor remains available by exact identity.
+
+To assess one dataset's output Schema reference, include `schemaMigration`
+in the replacement preview. Provide `previousPublication` as the exact
+SchemaVersion UID, address and version of the predecessor. Provide `consumer`
+as the exact DataSource UID and address in the same scope. The requested
+successor publication version is required. The preview checks the persisted
+root reference and its authorized System Graph evidence. It reports
+`compatible` when the canonical JSON Schema hashes agree, `incompatible`
+when they differ, and `unverified` when it cannot establish the exact binding.
+It also reports visible immutable publications pinned directly to the old
+version. The assessment is preview-only by default.
+
+To request the update, set
+`declarativePlanOptions.replace.schemaMigration.applyRebind` to `true` and
+allow four effects in `declarativePlanOptions.maximumEffects`. The DataSource
+must be listed, enabled, user-owned, and use the exact root JSON Schema in the
+same scope. The plan must confirm compatibility, the current DataSource
+revision, and the expected change to the authorized System Graph. An
+incompatible or unverified selection blocks approval before any effects.
+
+Approve the same selection and fingerprint with a request ID via
+`POST /api/bootstrap/applications`. The worker creates the draft, publishes the
+successor, and updates the DataSource binding and snapshot using the approved
+ETag. SQLite and PostgreSQL record the native receipt in the same write as the
+update. The worker confirms the receipt and the expected impact before unlisting
+the predecessor. After interruption it can recover the committed receipt.
+If the DataSource, successor, or observed impact changes, the worker stops before
+unlisting and records its progress. Pinned publications and already admitted
+acquisitions retain their exact Schema snapshots.
+
+To withdraw one published Schema version, use
+`declarativePlanOptions.unlist.target` with the publication UID, the
+`SchemaVersion` address, and the version. Approval pins the publication's
+native ETag and validates its owning Schema. The parent and other versions
+keep their existing catalogue state.
+
 ## Publish a retained Store profile
 
 Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.

@@ -66,6 +66,10 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreProfilePublicationApproval? StoreProfilePublication { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapSchemaPublicationApproval? SchemaPublication { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapSchemaMigrationApproval? SchemaMigration { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapStoreToolActivationApproval? StoreToolActivation { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepToolMaterializationApproval? AepToolMaterialization { get; init; }
@@ -90,7 +94,40 @@ public sealed record BootstrapAepToolMaterializationRequest(BootstrapAepInstalla
 public sealed record BootstrapAepToolMaterializationApproval(BootstrapAepToolMaterializationRequest Request,
     ScopedResourceAddress Registration, ScopedResourceAddress Provider, ScopedResourceAddress Tool, string MappingDigest, string DescriptorDigest);
 
-public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor);
+public sealed record BootstrapReplacementRequest(ResourceLifecycleTarget Predecessor)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SuccessorPublicationVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapSchemaMigrationRequest? SchemaMigration { get; init; }
+}
+
+public sealed record BootstrapSchemaPublicationApproval(string DraftActionId, ScopedResourceAddress Draft, string Version);
+
+public sealed record BootstrapSchemaMigrationRequest(ResourceLifecycleTarget PreviousPublication, ResourceLifecycleTarget Consumer)
+{
+    /// <summary>Requests a separate journaled Data Source update when the proposed output Schema is compatible.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ApplyRebind { get; init; }
+}
+
+public sealed record BootstrapSchemaMigrationApproval(BootstrapSchemaMigrationRequest Selection,
+    BootstrapCompositionDependencyRevision PreviousPublication, long PreviousSchemaGeneration, string DefinitionHash,
+    string BeforeImpactDigest, string ExpectedAfterImpactDigest, string BindingDigest);
+
+[JsonConverter(typeof(JsonStringEnumConverter<BootstrapSchemaMigrationStatus>))]
+public enum BootstrapSchemaMigrationStatus
+{
+    [JsonStringEnumMemberName("unverified")] Unverified,
+    [JsonStringEnumMemberName("compatible")] Compatible,
+    [JsonStringEnumMemberName("incompatible")] Incompatible
+}
+
+/// <summary>Read-only compatibility of one exact Data Source dataset output Schema reference.</summary>
+public sealed record BootstrapSchemaMigrationPreview(BootstrapSchemaMigrationRequest Selection, BootstrapSchemaMigrationStatus Status,
+    ScopedResourceAddress SuccessorPublication, string SuccessorVersion, string SuccessorDefinitionHash,
+    BootstrapCompositionDependencyRevision? PreviousRevision, string? PreviousDefinitionHash, BootstrapCompositionDependencyRevision? ConsumerRevision,
+    IReadOnlyList<BootstrapUnlistImpactPath> PinnedPublications);
 
 public sealed record BootstrapUnlistImpactPath(IReadOnlyList<string> Nodes, string Assessment);
 
@@ -102,6 +139,10 @@ public sealed record BootstrapUnlistApproval(ResourceLifecycleTarget Target, str
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SuccessorActionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SuccessorPublicationActionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapSchemaMigrationPreview? SchemaMigration { get; init; }
 }
 
 public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Identity.Contracts;
@@ -13,6 +14,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Agentstration.Secrets;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
@@ -58,7 +60,8 @@ public sealed partial class BootstrapProfileManagementService(
     IResourceIdentityCatalog? lifecycleIdentities = null,
     Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null,
     StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
-    BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null) : IBootstrapProfileApiService
+    BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null,
+    SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

@@ -190,6 +190,10 @@ public sealed partial class BootstrapProfileManagementService
             return await ExecuteStoreToolActivationAsync(application, execution, claim, action, key, cancellationToken);
         if (action.StoreProfilePublication is not null)
             return await ExecuteStoreProfilePublicationAsync(application, execution, claim, action, key, cancellationToken);
+        if (action.SchemaPublication is not null)
+            return await ExecuteReplacementPublicationAsync(application, execution, claim, action, key, actor, cancellationToken);
+        if (action.SchemaMigration is not null)
+            return await ExecuteSchemaMigrationAsync(application, execution, claim, action, key, actor, cancellationToken);
         if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
             return await ExecuteUnlistAsync(application, execution, claim, action, key, actor, cancellationToken);
 
@@ -283,6 +287,14 @@ public sealed partial class BootstrapProfileManagementService
         {
             using var system = scopes.PushSystem();
             observed = await ObserveStoreProfilePublicationAsync(execution.ApplicationId, action, step.Key, cancellationToken);
+        }
+        else if (action.SchemaPublication is not null)
+        {
+            observed = await ReconcileReplacementPublicationAsync(application, execution, action, step.Key, actor, cancellationToken);
+        }
+        else if (action.SchemaMigration is not null)
+        {
+            observed = await ReconcileSchemaMigrationAsync(application, execution, action, step.Key, actor, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {

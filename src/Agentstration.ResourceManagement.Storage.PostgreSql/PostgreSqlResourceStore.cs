@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
@@ -407,7 +409,8 @@ public sealed partial class PostgreSqlResourceStore(
 
     private async Task<(StoredResource<T> Resource, ResourceCatalogMaterializationReceipt? Receipt)> PutExactCoreAsync<T>(
         ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, ResourceCatalogMaterializationProof? proof,
-        CancellationToken cancellationToken, StoreToolActivationProof? activation = null) where T : Resource
+        CancellationToken cancellationToken, StoreToolActivationProof? activation = null,
+        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null) where T : Resource
     {
         if (resource is IImmutableResource or AgentRevision or SourceResource or SourceVersionResource or SourceChannelSnapshotResource)
             throw new InvalidOperationException($"Resource kind '{resource.Kind}' is immutable and must be created through CreateImmutableAsync.");
@@ -459,8 +462,10 @@ public sealed partial class PostgreSqlResourceStore(
             existing.Namespace = namespaceValue;
             existing.ScopeId = scope.Id;
             existing.Scope = scope;
-            existing.Payload = activation is null ? JsonSerializer.Serialize(versioned, JsonOptions)
-                : StoreToolActivationReceiptDocument.Serialize((ToolResource)(Resource)versioned, activation, JsonOptions);
+            existing.Payload = outputSchemaMigration is not null
+                ? DataSourceOutputSchemaMigrationReceiptDocument.Serialize((DataSourceResource)(Resource)versioned, outputSchemaMigration, JsonOptions)
+                : activation is not null ? StoreToolActivationReceiptDocument.Serialize((ToolResource)(Resource)versioned, activation, JsonOptions)
+                : JsonSerializer.Serialize(versioned, JsonOptions);
             existing.ETag = etag;
             existing.UpdatedAt = now;
         }
