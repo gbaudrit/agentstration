@@ -143,16 +143,27 @@
             if (IsCurrent(key, token)) loadState = PackDeploymentPresentation.LoadFailure(exception);
         }
 
-        if (IsCurrent(key, token) && details?.Deployment.LatestAttempt is { } attempt
+        if (IsCurrent(key, token) && details?.Deployment is { LatestAttempt: { } attempt } deployment
             && Context.Current?.Contexts.Any(option => option.Kind == ConsoleContextKind.Instance) == true)
         {
             // Confirm the exact approved application is available under the ordinary Bootstrap history permission.
             var id = attempt.ApplicationId.ToString("N");
             try
             {
-                var application = await Bootstrap.GetApplicationAsync(id, token);
-                if (IsCurrent(key, token) && application?.Name == id && application.ScopeRef == target)
-                    historyHref = ResourceOwnershipContext.PreserveNavigation($"/settings/bootstrap?applicationId={id}", Services);
+                var observed = await Bootstrap.GetScopedApplicationAsync(attempt.ApplicationId, target, token);
+                if (!IsCurrent(key, token)) return;
+                if (observed?.Id == attempt.ApplicationId && observed.Scope == target)
+                {
+                    var path = PackDeploymentPresentation.DetailsPath(deployment);
+                    historyHref = ResourceOwnershipContext.PreserveNavigation(ScopedBootstrapApplicationDetails.Path(observed.Id, target, path), Services);
+                }
+                else
+                {
+                    var application = await Bootstrap.GetApplicationAsync(id, token);
+                    if (IsCurrent(key, token) && application?.Name == id && application.ScopeRef == target
+                        && application.Definition.DeclarativeExecution is null)
+                        historyHref = ResourceOwnershipContext.PreserveNavigation($"/settings/bootstrap?applicationId={id}", Services);
+                }
             }
             catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException) { }
         }

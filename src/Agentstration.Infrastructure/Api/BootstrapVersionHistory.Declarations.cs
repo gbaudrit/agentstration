@@ -61,17 +61,22 @@ public sealed partial class BootstrapVersionHistory
         if (historyScopes is null) return unavailable;
         try
         {
+            if (historyContext?.AccessMode == ControlPlaneAccessMode.Instance && historyAuthorization is not null
+                && await historyAuthorization.IsPlatformAdministratorAsync(historyContext.Current.PrincipalId, cancellationToken))
+                return await ReadRequestedScopeAsync(cancellationToken);
             return await historyScopes.WriteAsync(BootstrapKinds.BootstrapApplication, scope, AuthorizationPermissions.ResourcesRead,
-                async token =>
-                {
-                    using var system = scopes.PushSystem();
-                    var resolved = await scopeResolver.ResolveAsync(scope, token);
-                    return resolved is null ? unavailable : await read(resolved, token);
-                }, cancellationToken);
+                ReadRequestedScopeAsync, cancellationToken);
         }
         catch (Exception exception) when (exception is ResourceScopeAccessDeniedException or ResourceScopePolicyException or AuthorizationDeniedException)
         {
             return unavailable;
+        }
+
+        async Task<T> ReadRequestedScopeAsync(CancellationToken token)
+        {
+            using var system = scopes.PushSystem();
+            var resolved = await scopeResolver.ResolveAsync(scope, token);
+            return resolved is null ? unavailable : await read(resolved, token);
         }
     }
 

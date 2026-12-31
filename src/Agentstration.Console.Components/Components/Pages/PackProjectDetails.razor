@@ -76,6 +76,11 @@
             <CollectionValue Label="@T("Artifact")"><code>@ShortHash(build.Definition.Artifact.Sha256)</code><br /><small>@FormatBytes(build.Definition.Artifact.Length)</small></CollectionValue>
         </Information>
         <Actions Context="build">
+@if (build.ScopeRef is { Kind: ResourceScopeKind.Workspace } owner && build.Definition.State == PackBuildState.Succeeded)
+{
+    var archive = new PackArchivePin(new(build.Definition.Publisher, build.Definition.PackName), build.Definition.Version, $"sha256:{build.Definition.Artifact.Sha256}");
+    <a class="text-button" href="@ResourceOwnershipContext.PreserveNavigation(PackProfileNavigation.ForBuild(new(owner, ProjectId, build.Uid), archive), Services)">@T("Catalogue.BrowseProfiles")</a>
+}
 <CollectionActions ResourceName="@(build.Definition.Version)"><div class="studio-actions">@if (!build.Definition.PortableProfile) { <button type="button" class="text-button" disabled="@busy" @onclick="() => PreviewAsync(build)">@T("Preview")</button> }<a class="text-button" href="@DownloadPath(build)">@T("Download")</a></div></CollectionActions></Actions>
     </CollectionView>
         }

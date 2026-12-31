@@ -88,5 +88,6 @@ else
     @if (imported is { } saved)
     {
         <p role="status">@T(saved.AlreadyImported ? "Import.Validation.AlreadyImported" : "Import.Completed", saved.Proof.Archive.Version)</p>
+        <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation(PackProfileNavigation.ForRetained(saved.Proof.Archive.Identity, saved.Proof.Archive.Version), Services)">@T("Catalogue.AvailableVersions")</a>
     }
 }

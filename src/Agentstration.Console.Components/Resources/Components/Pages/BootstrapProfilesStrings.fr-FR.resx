@@ -233,4 +233,24 @@
   <data name="PlanSourceVersion"><value>Révision Source exacte</value></data>
   <data name="PlanIssue.Unrecognized"><value>Examinez le diagnostic de planification {0}.</value></data>
   <data name="PlanPreviewUnavailable"><value>L’aperçu exact du plan est indisponible. Demandez un nouvel aperçu.</value></data>
+  <data name="PackCatalogue" xml:space="preserve"><value>Retour aux profils du Pack</value></data>
+  <data name="PackProfileUnavailable" xml:space="preserve"><value>Le profil de Pack sélectionné est indisponible.</value></data>
+  <data name="ApplicationHistoryBack" xml:space="preserve"><value>Retour à l’historique des applications</value></data>
+  <data name="ApplicationHistoryId" xml:space="preserve"><value>Identifiant de l’application</value></data>
+  <data name="ApplicationHistoryOutcome" xml:space="preserve"><value>Résultat</value></data>
+  <data name="ApplicationHistoryFingerprint" xml:space="preserve"><value>Empreinte du plan approuvé</value></data>
+  <data name="ApplicationHistoryActions" xml:space="preserve"><value>Actions approuvées</value></data>
+  <data name="ApplicationHistoryApplication" xml:space="preserve"><value>Application Bootstrap</value></data>
+  <data name="ApplicationHistoryOpenExact" xml:space="preserve"><value>Ouvrir cette application</value></data>
+  <data name="ApplicationHistoryPinnedInputsUnavailable" xml:space="preserve"><value>Les entrées approuvées n’ont pas pu être vérifiées. Ouvrez un nouvel aperçu pour contrôler les entrées épinglées.</value></data>
+  <data name="ApplicationHistoryStep.Pending" xml:space="preserve"><value>En attente</value></data>
+  <data name="ApplicationHistoryStep.Running" xml:space="preserve"><value>En cours</value></data>
+  <data name="ApplicationHistoryStep.Committed" xml:space="preserve"><value>Enregistrée</value></data>
+  <data name="ApplicationHistoryStep.Retained" xml:space="preserve"><value>Conservée</value></data>
+  <data name="ApplicationHistoryStep.Uncertain" xml:space="preserve"><value>Rapprochement nécessaire</value></data>
+  <data name="ApplicationHistoryStep.Failed" xml:space="preserve"><value>En échec</value></data>
+  <data name="ApplicationHistoryStep.Blocked" xml:space="preserve"><value>Bloquée</value></data>
+  <data name="ApplicationHistoryStep.AwaitingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
+  <data name="ApplicationHistoryStep.AwaitingProvider" xml:space="preserve"><value>En attente du fournisseur</value></data>
+  <data name="ApplicationHistoryStep.Cancelled" xml:space="preserve"><value>Annulée</value></data>
 </root>

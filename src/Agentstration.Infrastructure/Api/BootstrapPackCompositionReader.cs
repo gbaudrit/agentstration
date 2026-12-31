@@ -11,14 +11,14 @@ using Agentstration.Resources;
 namespace Agentstration.Web.Hosting;
 
 internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, PackAuthoringService authoring,
-    IResourceScopeOperations scopes, DescendantResourceUseAuthorizer scopeAccess)
+    IResourceScopeOperations scopes, DescendantResourceUseAuthorizer scopeAccess, PackImportService? imports = null)
 {
     internal async Task<LoadedBootstrapProfile> ReadAsync(BootstrapPackProfilePin pin, ResourceScopeRef target,
         long remainingBytes, CancellationToken cancellationToken)
     {
         if (pin.Selection is not { Archive: not null, Identity: not null, Path.Length: > 0 } selection
-            || (selection.Source is null) == (pin.Build is null))
-            throw Invalid("A Pack profile requires one exact PackProject build or verified Source Pack catalogue selection.");
+            || (selection.Source is null ? 0 : 1) + (pin.Build is null ? 0 : 1) + (pin.Imported is null ? 0 : 1) != 1)
+            throw Invalid("A Pack profile requires one exact build, retained import or Source catalogue selection.");
 
         ResolvedPackProfile selected;
         try
@@ -30,6 +30,12 @@ internal sealed class BootstrapPackCompositionReader(PackProfileCatalog packs, P
                 if (!await scopeAccess.IsSameOrDescendantAsync(source.Selection.ScopeRef, target, cancellationToken))
                     throw Invalid("The selected Source Pack must belong to the Bootstrap target or one of its ancestors.");
                 selected = await packs.GetSourceAsync(selection, cancellationToken);
+            }
+            else if (pin.Imported is { } retained)
+            {
+                selected = await (imports ?? throw Invalid("Retained Pack profiles are unavailable."))
+                    .ReadRetainedProfileAsync(retained.CatalogueUid, selection, cancellationToken)
+                    ?? throw Invalid("The exact retained Pack profile is unavailable.");
             }
             else
             {

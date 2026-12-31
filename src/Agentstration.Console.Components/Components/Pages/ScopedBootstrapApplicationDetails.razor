@@ -1,0 +1,134 @@
+@page "/settings/bootstrap/applications/{ApplicationId:guid}"
+@implements IDisposable
+@using Agentstration.Bootstrap.Contracts
+@using Agentstration.Web.Components.Bootstrap
+@inject IBootstrapProfilesApiClient Client
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
+
+<PageTitle>@T("ApplicationHistory") · Agentstration</PageTitle>
+
+<ResourceDetailsTemplate Name="@Title" ResourceType="@T("ApplicationHistory")" IconName="cloud-upload"
+                         ScopeRef="application?.Scope" LoadState="load" OnRetry="LoadAsync"
+                         CollectionHref="@ResourceOwnershipContext.PreserveNavigation(ReturnPath, Services)"
+                         CollectionLabel="@T("ApplicationHistoryBack")" TestId="scoped-bootstrap-application-details">
+    <IdentityDetails>
+        @if (application is { } current)
+        {
+            <dt>@T("ApplicationHistoryId")</dt><dd><CopyableValue Value="@current.Id.ToString("D")" PlainText /></dd>
+            <dt>@T("Target")</dt><dd><ResourceScopeBadge ScopeRef="current.Scope" JoinedName /></dd>
+            <dt>@T("ApplicationHistoryOutcome")</dt>
+            <dd><StatusBadge Text="@T($"ApplicationStatus.{current.Status}")" Status="@AppliedBootstrapProfiles.ApplicationTone(current.Status)" /></dd>
+            @if (current.Declaration is { } declaration)
+            {
+                <dt>@T("ApplicationHistoryFingerprint")</dt><dd><CopyableValue Value="@declaration.Fingerprint" PlainText /></dd>
+            }
+        }
+    </IdentityDetails>
+    <Content>
+        @if (application is { } entry)
+        {
+            <FormSection Title="@T("ApplicationHistoryOutcome")">
+                <time datetime="@entry.StartedAt.ToString("O")">@entry.StartedAt.ToLocalTime().ToString("g")</time>
+                @if (entry.Declaration?.Effects.Any(NeedsNewPreview) == true)
+                {
+                    <p class="validation-message" role="status">@T("ApplicationHistoryPinnedInputsUnavailable")</p>
+                }
+                @if (entry.Resources.Count > 0)
+                {
+                    <BootstrapAppliedResources Rows="entry.Resources" ResourceHref="AppliedBootstrapProfiles.ResourceLink" />
+                }
+                else if (entry.Declaration is null)
+                {
+                    <EmptyState Title="@T("NoResourceOutcome")" />
+                }
+            </FormSection>
+            @if (entry.Declaration is { } history)
+            {
+                <FormSection Title="@T("ApplicationHistoryActions")">
+                    <ul>
+                        @foreach (var effect in history.Effects)
+                        {
+                            <li @key="effect.Action.Id">
+                                <strong>@(effect.Action.Resource?.Name ?? effect.Receipt?.WorkspaceName ?? history.Target.PlannedWorkspace?.Name ?? effect.Action.Id)</strong>
+                                <span>@T($"ApplicationHistoryStep.{effect.State}")</span>
+                                @if (effect.Code is { } reason) { <code>@reason</code> }
+                            </li>
+                        }
+                    </ul>
+                </FormSection>
+            }
+        }
+    </Content>
+</ResourceDetailsTemplate>
+
+@code {
+    [Parameter] public Guid ApplicationId { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private ScopedBootstrapApplication? application;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private int generation;
+
+    internal static string Path(Guid applicationId, ResourceScopeRef scope, string from) =>
+        $"/settings/bootstrap/applications/{applicationId:D}?scopeRef={Uri.EscapeDataString(scope.Value)}&from={Uri.EscapeDataString(from)}";
+
+    private string ReturnPath => From is { Length: > 0 and <= 1024 } from
+        && (from.StartsWith("/packs/deployments/", StringComparison.Ordinal) || from.StartsWith("/settings/bootstrap/applied", StringComparison.Ordinal))
+        && !from.Contains('\\') && !from.Any(char.IsControl) ? from : "/settings/bootstrap/applied";
+
+    private string Title => application?.Versions.FirstOrDefault()?.Composition?.Profile ?? T("ApplicationHistoryApplication");
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var request = ++generation;
+        var id = ApplicationId;
+        application = null;
+        if (id == Guid.Empty || !ResourceScopeRef.TryParse(ScopeRef, out var owner))
+        {
+            load = new(ResourceLoadStatus.NotFound);
+            return;
+        }
+
+        load = new(ResourceLoadStatus.Loading);
+        try
+        {
+            var found = await Client.GetScopedApplicationAsync(id, owner, lifetime.Token);
+            if (request != generation || lifetime.IsCancellationRequested) return;
+            if (found is not { Id: var exact, Scope: var reportedScope } || exact != id || reportedScope != owner)
+            {
+                load = new(ResourceLoadStatus.NotFound);
+                return;
+            }
+
+            application = found;
+            load = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            if (request != generation || lifetime.IsCancellationRequested) return;
+            load = exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized }
+                ? new(ResourceLoadStatus.Forbidden)
+                : new(ResourceLoadStatus.Failed) { Message = T("HistoryLoadFailed") };
+        }
+    }
+
+    private static bool NeedsNewPreview(BootstrapDeclarationEffect effect) =>
+        effect.State == BootstrapDeclarativeStepState.AwaitingApproval
+        && effect.Code is "bootstrap_plan_approval_stale" or "bootstrap_plan_composition_unavailable"
+            or "bootstrap_plan_dependencies_unavailable" or "bootstrap_plan_native_revision_changed"
+            or "bootstrap_plan_borrowed_revision_changed" or "extension_unavailable";
+
+    private string T(string key) => Localizer[key].Value;
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -18,6 +18,8 @@ public interface IBootstrapProfilesApiClient
     Task<ScopedBootstrapApplication?> GetScopedApplicationAsync(Guid id, ResourceScopeRef scope, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
     Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken);
+    Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken);
     Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken);
     Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(BootstrapWorkspaceDestinationRequest request,
@@ -64,6 +66,12 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
         return await ReadAsync<BootstrapProfileSummary>(response, "source Bootstrap Profile", cancellationToken);
     }
 
+    public async Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/bootstrap/pack-profile", selection, cancellationToken);
+        return await ReadAsync<BootstrapProfileSummary>(response, "Pack Bootstrap profile", cancellationToken);
+    }
+
     public async Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken)
     {
         using var response = await httpClient.PostAsJsonAsync("api/bootstrap/binding-targets", request, cancellationToken);
@@ -75,7 +83,7 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/profiles/preview",
             new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source, selection.Applications, selection.Inputs)
-            { Composition = selection.Composition, Variant = selection.Variant, ExpectedProfiles = selection.ExpectedProfiles },
+            { Composition = selection.Composition, Variant = selection.Variant, DeclarativePlanOptions = selection.DeclarativePlanOptions, ExpectedProfiles = selection.ExpectedProfiles },
             cancellationToken);
         return await ReadAsync<BootstrapCompositionPreview>(response, "Bootstrap preview", cancellationToken);
     }
@@ -92,7 +100,7 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/applications",
             new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source, requestId, selection.Applications, selection.Inputs)
-            { Composition = selection.Composition, Variant = selection.Variant, ExpectedProfiles = selection.ExpectedProfiles },
+            { Composition = selection.Composition, Variant = selection.Variant, DeclarativePlanOptions = selection.DeclarativePlanOptions, ExpectedProfiles = selection.ExpectedProfiles },
             cancellationToken);
         return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
     }

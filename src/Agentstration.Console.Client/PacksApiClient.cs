@@ -52,6 +52,10 @@ public interface IPacksClient
         throw new NotSupportedException("This client does not support Pack Project source editing.");
     Task<PackProjectBuildResource> BuildAsync(Guid projectId, CancellationToken cancellationToken);
     Task<IReadOnlyList<PackProjectBuildResource>> GetBuildsAsync(Guid projectId, CancellationToken cancellationToken);
+    Task<PackAvailableVersion> GetBuildProfilesAsync(ResourceScopeRef owner, Guid project, Guid build, PackArchivePin archive,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
+        PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null) => throw new NotSupportedException();
     Task<PackInstallationPreview> PreviewBuildAsync(Guid projectId, Guid buildId, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> InstallBuildAsync(Guid projectId, Guid buildId, bool replaceExisting, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken);
 }
@@ -59,6 +63,26 @@ public interface IPacksClient
 public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public Task<PackAvailableVersion> GetBuildProfilesAsync(ResourceScopeRef owner, Guid project, Guid build, PackArchivePin archive,
+        CancellationToken cancellationToken) => ApiResponse.ReadAsync<PackAvailableVersion>(httpClient,
+            $"{ProjectPath(project)}/builds/{build:D}/profiles?scopeRef={Uri.EscapeDataString(owner.Value)}&publisher={Uri.EscapeDataString(archive.Identity.Publisher)}"
+            + $"&name={Uri.EscapeDataString(archive.Identity.Name)}&version={Uri.EscapeDataString(archive.Version)}&archiveDigest={Uri.EscapeDataString(archive.ArchiveDigest)}",
+            owner, cancellationToken);
+
+    public Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
+        PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null)
+    {
+        var path = "api/pack-imports/catalogue?limit=20";
+        if (identity is { } pack)
+            path += $"&publisher={Uri.EscapeDataString(pack.Publisher)}&name={Uri.EscapeDataString(pack.Name)}";
+        if (version is not null) path += $"&version={Uri.EscapeDataString(version)}";
+        if (cursor is not null)
+            path += FormattableString.Invariant($"&packOffset={cursor.PackOffset}&versionOffset={cursor.VersionOffset}");
+        return workspace is { } owner
+            ? ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, $"{path}&scopeRef={Uri.EscapeDataString(owner.Value)}", owner, cancellationToken)
+            : ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, path, cancellationToken);
+    }
 
     public Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
         PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken)

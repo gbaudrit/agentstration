@@ -1,5 +1,6 @@
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
 using Agentstration.Web.Security;
 
@@ -10,11 +11,33 @@ internal static class PackImportEndpoints
     internal static void Map(IEndpointRouteBuilder endpoints)
     {
         var imports = endpoints.MapGroup("/api/pack-imports").RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        imports.MapGet("/catalogue", ListRetainedVersionsAsync).Produces<PackAvailableVersionPage>();
         imports.MapPost("/preview", PreviewArchiveAsync).Produces<PackImportPreview>();
         imports.MapPost("/", ImportArchiveAsync).Produces<PackImportResult>().Produces<PackImportResult>(201);
         imports.MapPost("/source/preview", PreviewSourceAsync).Produces<PackImportPreview>();
         imports.MapPost("/source", ImportSourceAsync).Produces<PackImportResult>().Produces<PackImportResult>(201);
     }
+
+    private static Task<IResult> ListRetainedVersionsAsync(string? publisher, string? name, string? version, string? scopeRef, int? limit,
+        int? packOffset, int? versionOffset, PackImportService service, PackDeploymentService deployments, CancellationToken token) =>
+        PacksApiHttp.ExecuteAsync(async () =>
+        {
+            if ((publisher is null) != (name is null) || version is not null && publisher is null)
+                throw new PackValidationException("pack_import_identity_invalid", "Choose an exact publisher and Pack name together.");
+            PackIdentity? identity = publisher is null ? null : new(publisher, name!);
+            var result = await service.ListRetainedVersionsAsync(identity, limit ?? 20, new(packOffset ?? 0, versionOffset ?? 0), token, version);
+            if (scopeRef is null) return Results.Ok(result);
+            if (!ResourceScopeRef.TryParse(scopeRef, out var owner) || owner.Kind != ResourceScopeKind.Workspace || owner.Value != scopeRef)
+                throw new PackValidationException("pack_catalogue_scope_invalid", "Choose a canonical Workspace deployment context.");
+
+            var releases = new Dictionary<PackIdentity, PackDeploymentRelease?>();
+            foreach (var pack in result.Items.Select(item => item.Archive.Identity).Distinct())
+                releases.Add(pack, (await deployments.GetAsync(owner, pack, token))?.Value.Definition.Active?.Release);
+            return Results.Ok(result with
+            {
+                Items = result.Items.Select(item => item with { ActiveRelease = releases[item.Archive.Identity] }).ToArray()
+            });
+        });
 
     private static Task<IResult> PreviewArchiveAsync(HttpRequest request, PackImportService service, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () => Results.Ok(await service.PreviewArchiveAsync(request.Body, FileName(request), token)));

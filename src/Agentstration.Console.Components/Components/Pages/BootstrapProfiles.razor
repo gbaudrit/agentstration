@@ -3,11 +3,12 @@
 @using Agentstration.Web.Components.Bootstrap
 @inject IBootstrapProfilesApiClient Client
 @inject NavigationManager Navigation
+@inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
 
 <div class="bootstrap-management-page">
 <PageTitle>@T("PageTitle")</PageTitle>
-@if (screen == BootstrapScreen.Prepare)
+@if (screen == BootstrapScreen.Prepare && PackProfileLink is null)
 {
 <div class="bootstrap-catalog" tabindex="-1" role="region" aria-label="@T("Title")" @ref="catalogRegion">
 <ResourceCollectionTemplate TItem="BootstrapProfileSummary" Title="@T("Title")" Description="@T("Description")"
@@ -34,10 +35,14 @@
 }
 else
 {
-    <PageHeader Title="@(screen == BootstrapScreen.Preview ? T("Preview") : T("ApplicationTitle"))" Description="@T("Description")">
-        <Actions><button type="button" class="button-secondary" disabled="@busy" @onclick="BackToPreparation">@T("BackToSelection")</button></Actions>
+    <PageHeader Title="@(screen == BootstrapScreen.Prepare ? T("SelectProfiles") : screen == BootstrapScreen.Preview ? T("Preview") : T("ApplicationTitle"))" Description="@ProfilePreparationDescription">
+        <Actions>
+            @if (screen != BootstrapScreen.Prepare) { <button type="button" class="button-secondary" disabled="@busy" @onclick="BackToPreparation">@T("BackToSelection")</button> }
+            @if (PackProfileLink is not null) { <a class="button-secondary" href="@PackCatalogueHref">@T("PackCatalogue")</a> }
+        </Actions>
     </PageHeader>
-    @if (error is not null) { <p class="error-panel" role="alert">@error</p> }
+    @if (denied && PackProfileLink is not null) { <p class="error-panel" role="alert">@T("PackProfileUnavailable")</p> }
+    else if (error is not null) { <p class="error-panel" role="alert">@error</p> }
 }
 @if (view is not null && !denied)
 {
@@ -68,7 +73,7 @@ else
                                         @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
                                     </ClearableSelect>
                                 </FormField>
-                                @if (profile.Scope == BootstrapProfileScope.Workspace)
+                                @if (profile.Scope == BootstrapProfileScope.Workspace && packSelection?.Pack?.Build is null)
                                 {
                                     <div class="bootstrap-workspace-destination">
                                         @if (!TargetOptions(name).Any())
@@ -85,7 +90,10 @@ else
                                 <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
                                 <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
                             </span>
-                            <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                            @if (packSelection is null)
+                            {
+                                <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                            }
                         </li>
                     }
                     </ol></div>
@@ -116,6 +124,8 @@ else
         {
             <FormActions><button type="button" class="button-primary" disabled="@(!CanPreview || busy)" @onclick="PreviewAsync">@(previewing ? T("Previewing") : T("PreviewApplication"))</button></FormActions>
         }
+    @if (PackProfileLink is null)
+    {
     <FormSection Title="@T("ApplicationHistory")" Eyebrow="@T("AuditTrail")"><ChildContent>
         @if (view.Applications.Count == 0) { <EmptyState Title="@T("NoManualApplication")" Message="@T("NoManualApplicationMessage")" /> }
         else
@@ -136,6 +146,7 @@ else
     </CollectionView>
         }
     </ChildContent></FormSection>
+    }
 
 
     }
@@ -374,7 +385,8 @@ else
 
     private IReadOnlyList<(string Profile, BootstrapProfileBinding Binding)> SelectedBindings => selectedProfiles
         .SelectMany(name => Profile(name).Bindings.Where(binding => binding.ExtensionTarget is null).Select(binding => (name, binding))).ToArray();
-    private bool CanPreview => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null)
+    private bool CanPreview => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null
+        || packSelection?.Pack?.Imported is not null && workspaceDestinations.ContainsKey(name))
         && SelectedBindings.All(item => !item.Binding.Required || !string.IsNullOrWhiteSpace(bindingTargets[BindingKey(item.Profile, item.Binding.Name)].Name));
     private bool CanApplyLegacyPreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
         && !ExpectsDeclarativePlan && preview is { CanApply: true } && previewSelection is { Composition: null };
@@ -392,7 +404,8 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (view is not null && TrySourceSelection() != sourceSelection) await LoadAsync();
+        if (view is not null && (PackProfileLink != loadedPackLink || PackProfileLink is null && TrySourceSelection() != sourceSelection))
+            await LoadAsync();
         ReadCatalogQuery();
         var previous = screen;
         screen = ApplicationId is not null ? BootstrapScreen.Application : Stage == "preview" && preview is not null ? BootstrapScreen.Preview : BootstrapScreen.Prepare;
@@ -406,7 +419,7 @@ else
     {
         if (!focusCatalog || screen != BootstrapScreen.Prepare) return;
         focusCatalog = false;
-        await catalogRegion.FocusAsync(preventScroll: true);
+        if (PackProfileLink is null) await catalogRegion.FocusAsync(preventScroll: true);
     }
 
     private async Task LoadAsync()
@@ -428,8 +441,10 @@ else
                 selectedApplication ??= lastApplication;
             }
             observation ??= ObserveApplicationsAsync();
-            var selection = TrySourceSelection();
-            if (sourceSelection != selection || selection is not null && sourceProfile is null)
+            if (PackProfileLink is not null || loadedPackLink is not null)
+                await LoadPackSelectionAsync();
+            var selection = PackProfileLink is null ? TrySourceSelection() : null;
+            if (PackProfileLink is null && (sourceSelection != selection || selection is not null && sourceProfile is null))
             {
                 sourceSelection = selection;
                 sourceProfile = null;
@@ -462,10 +477,11 @@ else
     private void Deny()
     {
         denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; preview = null;
+        packProfile = null; packSelection = null; loadedPackLink = null;
         selectedProfiles.Clear(); selectedRevisions.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
     }
 
-    private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
+    private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && PackProfileLink is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         if (args.Value is true && !selectedProfiles.Contains(profile.Name))
@@ -506,6 +522,8 @@ else
         var options = kind == BootstrapProfileScope.Tenant
             ? view.Tenants.Select(tenant => new TargetOption(tenant.Id.ToString(), tenant.DisplayName + " — " + tenant.Name, new(tenant.Id))).ToList()
             : view.Workspaces.Select(workspace => new TargetOption(workspace.WorkspaceId.ToString(), workspace.TenantDisplayName + " / " + workspace.WorkspaceDisplayName + " — " + workspace.TenantName + "/" + workspace.WorkspaceName, new(workspace.TenantId, workspace.WorkspaceId))).ToList();
+        if (packSelection?.Pack?.Build is { } build)
+            return options.Where(option => option.Target?.WorkspaceId == build.Owner.TargetId).ToArray();
         foreach (var name in selectedProfiles.Where(name => Profile(name).Scope < kind))
         {
             var producer = Profile(name);
@@ -554,7 +572,7 @@ else
                 var target = SelectedTarget(item.Profile)?.Target;
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
-                    : new(target, item.TargetKind, sourceSelection is null ? [item.Profile] : [], sourceSelection);
+                    : new(target, item.TargetKind, sourceSelection is null && packSelection is null ? [item.Profile] : [], sourceSelection);
                 var instanceValue = Profile(item.Profile).Scope == BootstrapProfileScope.Instance
                     && item.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
                 if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService || instanceValue)
@@ -715,6 +733,7 @@ else
     }
     private BootstrapProfileSelection Selection()
     {
+        if (packSelection is not null) return SelectPackProfile();
         var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
         var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
         if (sourceSelection is not null || selectedProfiles.Count == 1)

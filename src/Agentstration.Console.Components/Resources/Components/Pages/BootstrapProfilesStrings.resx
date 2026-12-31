@@ -233,4 +233,24 @@
   <data name="PlanSourceVersion"><value>Exact Source revision</value></data>
   <data name="PlanIssue.Unrecognized"><value>Review the planning diagnostic {0}.</value></data>
   <data name="PlanPreviewUnavailable"><value>The exact plan preview is unavailable. Request a new preview.</value></data>
+  <data name="PackCatalogue" xml:space="preserve"><value>Back to Pack profiles</value></data>
+  <data name="PackProfileUnavailable" xml:space="preserve"><value>The selected Pack profile is unavailable.</value></data>
+  <data name="ApplicationHistoryBack" xml:space="preserve"><value>Back to application history</value></data>
+  <data name="ApplicationHistoryId" xml:space="preserve"><value>Application ID</value></data>
+  <data name="ApplicationHistoryOutcome" xml:space="preserve"><value>Outcome</value></data>
+  <data name="ApplicationHistoryFingerprint" xml:space="preserve"><value>Approved plan fingerprint</value></data>
+  <data name="ApplicationHistoryActions" xml:space="preserve"><value>Approved actions</value></data>
+  <data name="ApplicationHistoryApplication" xml:space="preserve"><value>Bootstrap application</value></data>
+  <data name="ApplicationHistoryOpenExact" xml:space="preserve"><value>Open this application</value></data>
+  <data name="ApplicationHistoryPinnedInputsUnavailable" xml:space="preserve"><value>The approved inputs could not be verified. Open a new preview to check the pinned inputs.</value></data>
+  <data name="ApplicationHistoryStep.Pending" xml:space="preserve"><value>Pending</value></data>
+  <data name="ApplicationHistoryStep.Running" xml:space="preserve"><value>Running</value></data>
+  <data name="ApplicationHistoryStep.Committed" xml:space="preserve"><value>Committed</value></data>
+  <data name="ApplicationHistoryStep.Retained" xml:space="preserve"><value>Retained</value></data>
+  <data name="ApplicationHistoryStep.Uncertain" xml:space="preserve"><value>Reconciliation required</value></data>
+  <data name="ApplicationHistoryStep.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="ApplicationHistoryStep.Blocked" xml:space="preserve"><value>Blocked</value></data>
+  <data name="ApplicationHistoryStep.AwaitingApproval" xml:space="preserve"><value>Awaiting approval</value></data>
+  <data name="ApplicationHistoryStep.AwaitingProvider" xml:space="preserve"><value>Awaiting provider</value></data>
+  <data name="ApplicationHistoryStep.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
 </root>

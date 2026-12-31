@@ -130,4 +130,16 @@
 <data name="Composer.pack_portable_definition_target_bound"><value>Replace installation-specific references on {0} with portable bindings.</value></data>
 <data name="Composer.pack_portable_definition_credential"><value>Replace the literal credentials on {0} with a Secret binding.</value></data>
 <data name="Composer.pack_portable_workspace_required"><value>Select a Workspace before composing a portable profile.</value></data>
+  <data name="Catalogue.AvailableVersions" xml:space="preserve"><value>Available Pack versions</value></data>
+  <data name="Catalogue.BrowseProfiles" xml:space="preserve"><value>Browse profiles</value></data>
+  <data name="Catalogue.Profiles" xml:space="preserve"><value>Verified profiles</value></data>
+  <data name="Catalogue.Configure" xml:space="preserve"><value>Configure profile</value></data>
+  <data name="Catalogue.ConfigureProfile" xml:space="preserve"><value>Configure {0}, version {1}, locale {2}</value></data>
+  <data name="Catalogue.Active" xml:space="preserve"><value>Active</value></data>
+  <data name="Catalogue.Available" xml:space="preserve"><value>Available</value></data>
+  <data name="Catalogue.NewerVersion" xml:space="preserve"><value>Newer version available</value></data>
+  <data name="Catalogue.NoProfiles" xml:space="preserve"><value>No verified profiles</value></data>
+  <data name="Catalogue.Empty" xml:space="preserve"><value>No matching Pack versions</value></data>
+  <data name="Catalogue.EmptyHelp" xml:space="preserve"><value>Clear the filters or select another Pack.</value></data>
+  <data name="Catalogue.ReadFailed" xml:space="preserve"><value>The selected Pack version could not be verified.</value></data>
 </root>

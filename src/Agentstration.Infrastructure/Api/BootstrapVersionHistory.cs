@@ -13,7 +13,8 @@ namespace Agentstration.Web.Hosting;
 public sealed partial class BootstrapVersionHistory(IResourceStore store, IRequestContextScopeFactory scopes,
     BootstrapProfileCatalog catalog, IDataProtectionProvider protection, TimeProvider time, BootstrapApplicationLock execution,
     IResourceScopeResolver scopeResolver, IResourceIdentityCatalog identities, IWorkplaceRepository workplace,
-    IResourceScopeOperations? historyScopes = null) : IBootstrapVersionHistory
+    IResourceScopeOperations? historyScopes = null, ICurrentRequestContext? historyContext = null,
+    IPlatformAuthorizationService? historyAuthorization = null) : IBootstrapVersionHistory
 {
     private const string ProfileKind = "BootstrapProfile";
     private const string VersionKind = "BootstrapProfileVersion";
@@ -303,6 +304,8 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
             var variant = Id(archive.Publisher, archive.Name, identity.Namespace.Value, identity.Name, identity.Locale);
             if (pack.Build is { } build)
                 return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), build.BuildUid.ToString("N"), variant);
+            if (pack.Imported is { } retained)
+                return Id("pack-import", retained.CatalogueUid.ToString("N"), pack.Selection.Archive.ArchiveDigest, variant);
             var distribution = pack.Selection.Source!;
             return Id("pack-source", distribution.Selection.ScopeRef.Value, distribution.SourceUid.ToString("N"),
                 distribution.Selection.SnapshotUid.ToString("N"), distribution.Selection.CatalogName, distribution.Selection.EntryName, variant);

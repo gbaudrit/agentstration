@@ -69,6 +69,18 @@ public sealed class BootstrapCompositionLoader
         return LoadWithScopeAsync(composition, tenant, prepareResources: false, prospective: true, variant, cancellationToken);
     }
 
+    internal async Task<BootstrapProfileSummary> ReadPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken)
+    {
+        if (selection is not { Pack: { } pack, LocalProfile: null, Source: null, Aep: null })
+            throw Invalid("Choose one exact Pack profile.");
+        var target = pack.Build?.Owner ?? pack.Selection?.Source?.Selection?.ScopeRef ?? ResourceScopeRef.Instance;
+        var profile = await (loadPack ?? throw Invalid("Pack profile selection is unavailable."))
+            (pack, target, MaximumExpandedBytes, cancellationToken);
+        if (selection.Version != profile.Summary.Version || selection.Digest != profile.Summary.Digest)
+            throw Invalid("The Pack profile differs from its selected immutable version and digest.");
+        return profile.Summary;
+    }
+
     private void ValidateComposition(BootstrapVersionedComposition composition)
     {
         if (composition.Format != BootstrapCompositionContract.Format || !Enum.IsDefined(composition.Scope)

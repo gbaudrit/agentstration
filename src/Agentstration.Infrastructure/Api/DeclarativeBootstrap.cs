@@ -61,6 +61,10 @@ public sealed partial class DeclarativeBootstrapService(
         return versionHistory?.ValidateAsync(profiles, null, token) ?? Task.CompletedTask;
     }
 
+    internal Task<BootstrapProfileSummary> ReadPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken) =>
+        (compositions ?? throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are not configured."))
+            .ReadPackProfileAsync(selection, cancellationToken);
+
     public Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken,
         Guid? actorPrincipalId = null) =>
         PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken, actorPrincipalId: actorPrincipalId);

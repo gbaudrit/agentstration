@@ -83,6 +83,7 @@ public static class BootstrapProfileEndpoints
             })).Produces<BootstrapProfileFiles>().ProducesProblem(400).ProducesProblem(403)
             .WithSummary("Inspect original Bootstrap profile manifests without resolving configuration inputs");
         group.MapPost("/source-profile", GetSourceProfileAsync);
+        group.MapPost("/pack-profile", GetPackProfileAsync).Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403);
         group.MapPost("/binding-targets", GetBindingTargetsAsync);
         group.MapPost("/profiles/preview", PreviewAsync);
         group.MapPost("/workspace-destination/preview", PreviewWorkspaceDestinationAsync)
@@ -129,6 +130,10 @@ public static class BootstrapProfileEndpoints
         ICurrentRequestContext requestContext,
         CancellationToken cancellationToken) =>
         await ExecuteAsync(async () => Results.Ok(await service.GetSourceProfileAsync(request, requestContext.Current.PrincipalId, cancellationToken)));
+
+    private static async Task<IResult> GetPackProfileAsync(BootstrapPinnedProfile selection, IBootstrapProfileApiService service,
+        ICurrentRequestContext requestContext, CancellationToken cancellationToken) => await ExecuteAsync(async () => Results.Ok(
+        await service.GetPackProfileAsync(selection, requestContext.Current.PrincipalId, cancellationToken)));
 
     private static async Task<IResult> GetBindingTargetsAsync(
         BootstrapBindingTargetsRequest request,

@@ -16,6 +16,11 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
     public static string ProfileDigest(PackProfilePin pin) =>
         ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(pin, JsonSerializerOptions.Web))["sha256:".Length..];
 
+    public static PackAvailableVersion AvailableVersion(PackProfileIndex index, Guid? importCatalogueUid = null,
+        PackDeploymentRelease? activeRelease = null) => new(new(index.Identity, index.Version, index.ArchiveDigest),
+            index.Profiles.Select(pin => new PackAvailableProfile(pin.Identity, pin.Descriptor.Path, ProfileDigest(pin), pin.Resources.Count)).ToArray(),
+            importCatalogueUid, activeRelease);
+
     public async Task<PackProfileCatalogView> BrowseAsync(Stream archive, CancellationToken cancellationToken)
     {
         var parsed = await archiveReader.ReadAsync(archive, "local-pack", cancellationToken);

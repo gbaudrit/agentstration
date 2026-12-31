@@ -126,6 +126,13 @@ public sealed partial class BootstrapProfileManagementService(
         return loaded.Profiles.Single().Summary;
     }
 
+    public async Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, Guid actorPrincipalId,
+        CancellationToken cancellationToken)
+    {
+        await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        return await bootstrap.ReadPackProfileAsync(selection, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(
         BootstrapApplicationTarget? target,
         BootstrapBindingTargetKind targetKind,
@@ -145,7 +152,7 @@ public sealed partial class BootstrapProfileManagementService(
         var consumerScope = target?.WorkspaceId is { } workspaceId ? ResourceScopeRef.Workspace(workspaceId)
             : target?.TenantId is { } tenantId ? ResourceScopeRef.Tenant(tenantId) : ResourceScopeRef.Instance;
         await using var loadedSelection = source is null
-            ? new LoadedBootstrapSelection(await catalog.LoadAsync(profiles, cancellationToken))
+            ? new LoadedBootstrapSelection(profiles.Count == 0 ? [] : await catalog.LoadAsync(profiles, cancellationToken))
             : await sourceProfiles.LoadAsync(source, cancellationToken);
         var activeProfiles = BootstrapVariantSelection.Select(loadedSelection.Profiles, variant, out _);
         if (instanceValue && (activeProfiles.Count == 0 || activeProfiles.Any(profile => profile.Summary.Scope != BootstrapProfileScope.Instance)))

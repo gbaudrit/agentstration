@@ -17,6 +17,41 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class PackImportPersistenceTests
 {
     [TestMethod]
+    public async Task CatalogueReadsTheExactRetainedVersionAndItsProfileAfterRestart()
+    {
+        await using var fixture = new Fixture();
+        await fixture.Resources.InitializeAsync(default);
+        foreach (var version in new[] { "1.0.0", "1.1.0" })
+        {
+            using var archive = Archive(version);
+            await fixture.ImportAsync(archive, await fixture.PreviewAsync(archive));
+        }
+        await fixture.ReopenAsync();
+        var reader = fixture.Service();
+        var identity = new PackIdentity("fixture", "example");
+        var latest = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
+        var versionPin = latest.Items.Single();
+        Assert.AreEqual("1.1.0", versionPin.Archive.Version);
+        Assert.IsNotNull(versionPin.ImportCatalogueUid);
+        Assert.IsNotNull(latest.Next);
+        var previous = await reader.ListRetainedVersionsAsync(identity, 1, latest.Next, default);
+        Assert.AreEqual("1.0.0", previous.Items.Single().Archive.Version);
+        Assert.IsNull(previous.Next);
+        var profile = versionPin.Profiles.Single();
+        var selection = new PackProfileSelection(versionPin.Archive, profile.Identity, profile.Path);
+
+        var selected = await reader.ReadRetainedProfileAsync(versionPin.ImportCatalogueUid.Value, selection, default);
+
+        Assert.IsNotNull(selected);
+        Assert.AreEqual("fr-FR", selected.Content.Pin.Identity.Locale);
+        Assert.AreEqual(profile.Digest, PackProfileCatalog.ProfileDigest(selected.Content.Pin));
+        Assert.IsNull(await reader.ReadRetainedProfileAsync(Guid.NewGuid(), selection, default));
+        Assert.IsNull(await reader.ReadRetainedProfileAsync(versionPin.ImportCatalogueUid.Value,
+            selection with { Archive = selection.Archive with { ArchiveDigest = previous.Items.Single().Archive.ArchiveDigest } }, default));
+        Assert.AreEqual(2, fixture.ArtifactCount);
+    }
+
+    [TestMethod]
     public async Task ReviewAndReplayPreserveArtifactsAndActiveVersionsAcrossTwoWorkspacesAndRestart()
     {
         await using var fixture = new Fixture();

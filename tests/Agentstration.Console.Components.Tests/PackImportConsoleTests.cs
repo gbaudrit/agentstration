@@ -1,12 +1,16 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -66,21 +70,148 @@ public sealed class PackImportConsoleTests
         Assert.AreEqual(0, handler.Imports);
     }
 
-    private static BunitContext Context(HttpClient http, bool authorized)
+    [TestMethod]
+    public async Task AvailableVersionOpensTheExactImportedProfileInTheSharedBootstrapPreview()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AvailableHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var context = Context(http, authorized: true, workspace: true);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/packs/available?publisher=fixture&packName=sample");
+        var available = context.Render<PackAvailableVersions>();
+        var row = available.Find("[data-testid=pack-available-version]");
+        Assert.Contains("1.0.0", row.TextContent);
+        Assert.Contains("1.1.0", row.TextContent);
+        Assert.Contains("Newer version available", row.TextContent);
+        Assert.Contains("fr-FR", row.TextContent);
+        navigation.NavigateTo(row.QuerySelector("[data-testid=configure-pack-profile]")!.GetAttribute("href")!);
+
+        var wizard = context.Render<BootstrapProfiles>();
+        wizard.WaitForElement("[data-target-profile='onboarding']");
+        await wizard.InvokeAsync(() => wizard.Find("[data-target-profile='onboarding']")
+            .ChangeAsync(new() { Value = AvailableHandler.Workspace.ToString("D") }));
+        await wizard.InvokeAsync(() => wizard.FindAll("button").Single(button => button.TextContent == "Preview application").ClickAsync(new()));
+
+        var selection = handler.Preview?.Composition?.Profiles.Single();
+        Assert.AreEqual(AvailableHandler.CatalogueUid, selection?.Pack?.Imported?.CatalogueUid);
+        Assert.AreEqual(AvailableHandler.Version.Archive, selection?.Pack?.Selection.Archive);
+        Assert.AreEqual(AvailableHandler.Profile.Identity, selection?.Pack?.Selection.Identity);
+        Assert.AreEqual(AvailableHandler.Profile.Path, selection?.Pack?.Selection.Path);
+        Assert.AreEqual(AvailableHandler.Profile.Digest, selection?.Digest);
+        Assert.AreEqual(AvailableHandler.Workspace, handler.Preview?.Target?.WorkspaceId);
+        Assert.IsNotNull(handler.Preview?.DeclarativePlanOptions);
+        Assert.IsEmpty(wizard.FindAll("button").Where(button => button.TextContent == "Apply preview"));
+    }
+
+    [TestMethod]
+    public void BuildProfilesPreserveTheExactWorkspaceAndBuildCoordinates()
+    {
+        using var handler = new AvailableHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var context = Context(http, authorized: true);
+        var origin = new BootstrapPackBuildOrigin(ResourceScopeRef.Workspace(AvailableHandler.Workspace), Guid.NewGuid(), Guid.NewGuid());
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForBuild(origin, AvailableHandler.Version.Archive));
+        var page = context.Render<PackAvailableVersions>(parameters => parameters.Add(value => value.ProjectId, origin.ProjectUid)
+            .Add(value => value.BuildId, origin.BuildUid));
+
+        var target = new Uri("https://example.test" + page.Find("[data-testid=configure-pack-profile]").GetAttribute("href"));
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(target.Query);
+        var selected = PackProfileNavigation.Read(query["packProfile"].ToString());
+        Assert.AreEqual(origin, selected?.Pack?.Build);
+        Assert.IsNull(selected?.Pack?.Imported);
+        Assert.AreEqual(AvailableHandler.Version.Archive, selected?.Pack?.Selection.Archive);
+        Assert.Contains($"/pack-projects/{origin.ProjectUid:D}/builds/{origin.BuildUid:D}/profiles", handler.LastBuildRequest!);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task AvailableVersionsRespectAccessAndApplyExactIdentityFilters(bool authorized, bool filter)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AvailableHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var context = Context(http, authorized);
+        var page = context.Render<PackAvailableVersions>();
+        if (filter)
+        {
+            var query = new CollectionQuery().WithFilter("publisher", new("fixture")).WithFilter("packName", new("absent"));
+            await page.InvokeAsync(() => page.FindComponent<ResourceCollectionTemplate<PackAvailableVersion>>().Instance.QueryChanged.InvokeAsync(query));
+            Assert.AreEqual("/api/pack-imports/catalogue?limit=20&publisher=fixture&name=absent", handler.LastCatalogueRequest);
+                Assert.AreEqual("No matching results", page.Find(".empty-state h2").TextContent);
+        }
+        else Assert.IsNull(handler.LastCatalogueRequest);
+        Assert.IsEmpty(page.FindAll("[data-testid=configure-pack-profile]"));
+    }
+
+    private static BunitContext Context(HttpClient http, bool authorized, bool workspace = false)
     {
         var context = new BunitContext().WithCollectionPresentation();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IPacksClient>(new PacksApiClient(http));
-        context.Services.AddSingleton<IConsoleContextProvider>(new ContextProvider(authorized));
+        context.Services.AddSingleton<IBootstrapProfilesApiClient>(new BootstrapProfilesApiClient(http));
+        context.Services.AddSingleton<IConsoleContextProvider>(new ContextProvider(authorized, workspace));
         context.Services.AddSingleton<ConsoleContextState>();
         return context;
     }
 
-    private sealed class ContextProvider(bool authorized) : IConsoleContextProvider
+    private sealed class AvailableHandler : HttpMessageHandler
+    {
+        internal static readonly Guid CatalogueUid = Guid.Parse("ec8d5fa7-1295-45eb-997e-7dc5cbeee7e4");
+        internal static readonly Guid Workspace = Guid.Parse("b7da994e-1238-4662-8615-31cb70e8c934");
+        internal static readonly Guid Tenant = Guid.Parse("16026dd6-b305-4c79-9d6f-155f74f48713");
+        internal static readonly PackAvailableProfile Profile = new(new(new("fixture.sample"), "onboarding", "2.0.0", "fr-FR"),
+            "profile.yaml", new string('b', 64), 1);
+        internal static readonly PackAvailableVersion Version = new(ImportHandler.Proof.Archive, [Profile], CatalogueUid, new("1.0.0", new string('c', 64)));
+        private static readonly BootstrapProfileSummary Summary = new("onboarding", "Fixture onboarding", null, BootstrapProfileScope.Workspace,
+            1, 1, Profile.Digest, []) { Version = Profile.Identity.Version };
+        internal string? LastCatalogueRequest { get; private set; }
+        internal string? LastBuildRequest { get; private set; }
+        internal BootstrapProfilePreviewRequest? Preview { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath == "/api/pack-imports/catalogue")
+            {
+                LastCatalogueRequest = uri.PathAndQuery;
+                if (uri.Query.Contains("scopeRef=", StringComparison.Ordinal))
+                    Assert.AreEqual(ResourceScopeRef.Workspace(Workspace).Value, request.Headers.GetValues("X-Agentstration-Context").Single());
+                return Ok(new PackAvailableVersionPage(uri.Query.Contains("name=absent", StringComparison.Ordinal) ? [] : [Version], null));
+            }
+            if (uri.AbsolutePath.StartsWith("/api/pack-projects/", StringComparison.Ordinal))
+            {
+                LastBuildRequest = uri.PathAndQuery;
+                Assert.AreEqual(ResourceScopeRef.Workspace(Workspace).Value, request.Headers.GetValues("X-Agentstration-Context").Single());
+                return Ok(Version with { ImportCatalogueUid = null });
+            }
+            if (uri.AbsolutePath == "/api/bootstrap/profiles")
+                return Ok(new BootstrapManagementView(new(null, false, [], []), [new(Tenant, "tenant", "Tenant")],
+                    [new(Tenant, "tenant", "Tenant", Workspace, "workspace", "Workspace")], []));
+            if (uri.AbsolutePath == "/api/bootstrap/pack-profile")
+            {
+                var selection = await request.Content!.ReadFromJsonAsync<BootstrapPinnedProfile>(cancellationToken);
+                Assert.AreEqual(CatalogueUid, selection?.Pack?.Imported?.CatalogueUid);
+                Assert.AreEqual(Version.Archive, selection?.Pack?.Selection.Archive);
+                return Ok(Summary);
+            }
+            Assert.AreEqual("/api/bootstrap/profiles/preview", uri.AbsolutePath);
+            Preview = await request.Content!.ReadFromJsonAsync<BootstrapProfilePreviewRequest>(cancellationToken);
+            return Ok(new BootstrapCompositionPreview([Summary], BootstrapProfileScope.Workspace, new(Tenant, Workspace), [],
+                new string('a', 64), []));
+        }
+
+        private static HttpResponseMessage Ok<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+    }
+
+    private sealed class ContextProvider(bool authorized, bool workspace) : IConsoleContextProvider
     {
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ConsoleContextSnapshot(
-            Guid.NewGuid(), "Reviewer", "/instance", ConsoleContextKind.Instance, Guid.Empty, "tenant", "Tenant",
-            Guid.Empty, "workspace", "Workspace", new HashSet<string>(), [],
+            Guid.NewGuid(), "Reviewer", workspace ? ResourceScopeRef.Workspace(AvailableHandler.Workspace).Value : "/instance",
+            workspace ? ConsoleContextKind.Workspace : ConsoleContextKind.Instance, workspace ? AvailableHandler.Tenant : Guid.Empty, "tenant", "Tenant",
+            workspace ? AvailableHandler.Workspace : Guid.Empty, "workspace", "Workspace", authorized ? new HashSet<string> { "resources/read" } : new HashSet<string>(), [],
             authorized ? [new(ResourceScopeRef.Instance.Value, ConsoleContextKind.Instance, null, null, null, null, null, "Instance")] : []));
     }
 

@@ -11,6 +11,58 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
 {
     private const string HistoryKind = "PackImportHistory";
 
+    public async Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, int limit,
+        PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? exactVersion = null)
+    {
+        const int maximumPageSize = 100;
+        var (packOffset, versionOffset) = cursor ?? new(0, 0);
+        if (limit is < 1 or > maximumPageSize || packOffset is < 0 or > int.MaxValue - maximumPageSize || versionOffset < 0)
+            throw new PackValidationException("pack_catalogue_page_invalid", "Choose a valid Pack catalogue continuation.");
+        IReadOnlyList<StoredResource<ImportHistory>> histories;
+        using (scopes.PushSystem())
+        {
+            if (identity is not { } exactIdentity)
+                histories = await resources.ListExactAsync<ImportHistory>(ResourceScopeRef.Instance, HistoryKind, packOffset, limit + 1, cancellationToken);
+            else
+            {
+                PackAuthoringService.ValidateCoordinate(exactIdentity.Publisher, exactIdentity.Name, exactVersion ?? "1.0.0");
+                var match = await resources.GetExactAsync<ImportHistory>(Address(exactIdentity), cancellationToken);
+                histories = packOffset == 0 && match is not null ? [match] : [];
+            }
+        }
+        var items = new List<PackAvailableVersion>(limit);
+        for (var index = 0; index < Math.Min(limit, histories.Count); index++)
+        {
+            var history = histories[index].Value;
+            var entries = exactVersion is null ? history.Entries : history.Entries.Where(entry => entry.Index.Version == exactVersion).ToArray();
+            for (var version = index == 0 ? versionOffset : 0; version < entries.Count; version++)
+            {
+                if (items.Count == limit)
+                    return new(items, new(packOffset + index, version));
+                var entry = entries[entries.Count - version - 1];
+                items.Add(PackProfileCatalog.AvailableVersion(entry.Index, history.Uid));
+            }
+        }
+        return new(items, histories.Count > limit ? new(packOffset + limit, 0) : null);
+    }
+
+    public async Task<ResolvedPackProfile?> ReadRetainedProfileAsync(Guid catalogueUid, PackProfileSelection selection,
+        CancellationToken cancellationToken)
+    {
+        if (catalogueUid == Guid.Empty || selection is not { Source: null, Archive: { Identity: { } identity } }) return null;
+        PackAuthoringService.ValidateCoordinate(identity.Publisher, identity.Name, selection.Archive.Version);
+        StoredResource<ImportHistory>? history;
+        using (scopes.PushSystem())
+            history = await resources.GetExactAsync<ImportHistory>(Address(identity), cancellationToken);
+        if (history?.Value is not { ScopeRef: { } owner } retained || owner != ResourceScopeRef.Instance || retained.Uid != catalogueUid
+            || retained.Entries.SingleOrDefault(entry => entry.Proof.Archive == selection.Archive) is not { } exact)
+            return null;
+        if ($"sha256:{exact.Artifact.Sha256}" != selection.Archive.ArchiveDigest) throw InvalidArtifact();
+        await using var archive = await artifacts.OpenReadAsync(exact.Artifact, cancellationToken);
+        if (archive.CanSeek && archive.Length != exact.Artifact.Length) throw InvalidArtifact();
+        return await profiles.GetAsync(archive, selection, cancellationToken);
+    }
+
     public async Task<PackImportPreview> PreviewArchiveAsync(Stream stream, string fileName, CancellationToken cancellationToken) =>
         await PreviewAsync(await archiveReader.ReadAsync(stream, fileName, cancellationToken), null, cancellationToken);
 

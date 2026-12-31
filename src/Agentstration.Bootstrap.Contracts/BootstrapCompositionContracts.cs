@@ -24,7 +24,13 @@ public sealed record BootstrapPinnedProfile(string Version, string Digest,
 
 public sealed record BootstrapPackBuildOrigin(ResourceScopeRef Owner, Guid ProjectUid, Guid BuildUid);
 
-public sealed record BootstrapPackProfilePin(PackProfileSelection Selection, BootstrapPackBuildOrigin? Build = null);
+public sealed record BootstrapPackImportOrigin(Guid CatalogueUid);
+
+public sealed record BootstrapPackProfilePin(PackProfileSelection Selection, BootstrapPackBuildOrigin? Build = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackImportOrigin? Imported { get; init; }
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<BootstrapPackDistributionIntent>))]
 public enum BootstrapPackDistributionIntent

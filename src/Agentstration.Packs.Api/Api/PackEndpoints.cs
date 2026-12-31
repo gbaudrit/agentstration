@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Identity.Contracts;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
@@ -35,6 +36,8 @@ internal sealed class PackEndpoints : IManagementEndpoint
         group.MapPut("/pack-projects/{projectId:guid}/resources", UpdateProjectResourceAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPost("/pack-projects/{projectId:guid}/builds", BuildAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/pack-projects/{projectId:guid}/builds", ListBuildsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/pack-projects/{projectId:guid}/builds/{buildId:guid}/profiles", BrowseBuildProfilesAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/pack-projects/{projectId:guid}/builds/{buildId:guid}/download", DownloadBuildAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/pack-projects/{projectId:guid}/builds/{buildId:guid}/preview", PreviewBuildAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/pack-projects/{projectId:guid}/builds/{buildId:guid}/install", InstallBuildAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -278,6 +281,24 @@ internal sealed class PackEndpoints : IManagementEndpoint
 
     private static Task<IResult> ListBuildsAsync(Guid projectId, PackAuthoringService service, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () => Results.Ok((await service.ListBuildsAsync(projectId, token)).Select(value => value.Value)));
+
+    private static Task<IResult> BrowseBuildProfilesAsync(Guid projectId, Guid buildId, string scopeRef, string publisher, string name,
+        string version, string archiveDigest, PackAuthoringService authoring, PackProfileCatalog catalogue, PackDeploymentService deployments,
+        IResourceScopeOperations scopes, CancellationToken cancellationToken) => PacksApiHttp.ExecuteAsync(async () =>
+    {
+        var target = DeploymentTarget(scopeRef);
+        var pin = new PackArchivePin(new(publisher, name), version, archiveDigest);
+        return await scopes.WriteAsync<IResult>(PackAuthoringKinds.PackProject, target, AuthorizationPermissions.ResourcesRead, async token =>
+        {
+            await using var archive = await authoring.OpenExactBuildAsync(target, projectId, buildId, pin, token);
+            if (archive is null) return Results.NotFound();
+            var index = (await catalogue.BrowseAsync(archive, token)).Index;
+            if (new PackArchivePin(index.Identity, index.Version, index.ArchiveDigest) != pin)
+                throw new PackValidationException("pack_profile_pin_mismatch", "The build differs from the verified Pack release.");
+            var deployment = await deployments.GetAsync(target, pin.Identity, token);
+            return Results.Ok(PackProfileCatalog.AvailableVersion(index, activeRelease: deployment?.Value.Definition.Active?.Release));
+        }, cancellationToken);
+    });
 
     private static Task<IResult> DownloadBuildAsync(Guid projectId, Guid buildId, PackAuthoringService service, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () =>

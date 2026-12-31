@@ -68,15 +68,26 @@ public sealed class PackDeploymentConsoleTests
         var partial = owned with { Name = "tentative-setting", Uid = Guid.NewGuid() };
         var applicationId = row.LatestAttempt!.ApplicationId.ToString("N");
         var inventory = new PackDeploymentInventoryDetails(row, [owned], [borrowed], [new(PackDeploymentEffectKind.Managed, partial)]);
-        using var handler = new Handler(path => path.StartsWith("/api/bootstrap/", StringComparison.Ordinal)
-            ? Read(new BootstrapApplicationResource
+        using var handler = new Handler(path =>
+        {
+            if (path.StartsWith("/api/bootstrap/scoped-applications/", StringComparison.Ordinal))
             {
-                ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = "BootstrapApplication",
-                ScopeRef = matchingHistory ? Workspace : ResourceScopeRef.Tenant(TenantId),
-                Metadata = new() { Name = applicationId }
-            })
-            : Read(inventory));
+                var id = row.LatestAttempt.ApplicationId;
+                return matchingHistory
+                    ? Read(new ScopedBootstrapApplication(id, id, Workspace, BootstrapApplicationSource.Manual,
+                        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, BootstrapApplicationStatus.Failed, [], [], []))
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            if (path.StartsWith("/api/bootstrap/applications/", StringComparison.Ordinal))
+                return Read(new BootstrapApplicationResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = "BootstrapApplication",
+                    ScopeRef = ResourceScopeRef.Tenant(TenantId),
+                    Metadata = new() { Name = applicationId }
+                });
+            return Read(inventory);
+        });
         var provider = new ContextProvider { PlatformAdmin = platformAdmin };
         using var context = Context(handler, provider);
         context.Services.GetRequiredService<NavigationManager>().NavigateTo(
@@ -91,14 +102,15 @@ public sealed class PackDeploymentConsoleTests
         Assert.Contains("shared-model", cut.Markup);
         Assert.Contains("tentative-setting", cut.Markup);
         Assert.Contains("remote", cut.Markup);
-        Assert.HasCount(platformAdmin && matchingHistory ? 1 : 0, cut.FindAll($"a[href='/settings/bootstrap?applicationId={applicationId}']"));
-        Assert.AreEqual(platformAdmin ? 1 : 0, handler.HistoryRequests);
+        var historyPath = $"/settings/bootstrap/applications/{row.LatestAttempt.ApplicationId:D}?scopeRef=";
+        Assert.HasCount(platformAdmin && matchingHistory ? 1 : 0, cut.FindAll($"a[href^='{historyPath}']"));
+        Assert.AreEqual(platformAdmin ? matchingHistory ? 1 : 2 : 0, handler.HistoryRequests);
 
         provider.WorkspaceId = Guid.NewGuid();
         await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(CancellationToken.None));
         cut.WaitForAssertion(() => Assert.DoesNotContain("stable-setting", cut.Markup));
         Assert.DoesNotContain("tentative-setting", cut.Markup);
-        Assert.IsEmpty(cut.FindAll("a[href*='applicationId=']"));
+        Assert.IsEmpty(cut.FindAll($"a[href^='{historyPath}']"));
         Assert.AreEqual(1, handler.DeploymentRequests);
     }
 
