@@ -6,6 +6,7 @@
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapMaintenanceStrings> MaintenanceLabels
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels
 
 <PageTitle>@T("Catalogue.AvailableVersions") · Agentstration</PageTitle>
@@ -28,6 +29,10 @@
         @if (version.ImportCatalogueUid is { } uid && Context.Current?.SelectedScopeRef == ResourceScopeRef.Instance.Value)
         {
             <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Archive.Version)">@LifecycleLabels["Title"]</a>
+        }
+        @if (UpgradeLink(version) is { } upgrade)
+        {
+            <a class="text-button" href="@upgrade" data-testid="pack-catalogue-bootstrap-upgrade">@MaintenanceLabels["ReviewUpgrade"]</a>
         }
     </text>);
 

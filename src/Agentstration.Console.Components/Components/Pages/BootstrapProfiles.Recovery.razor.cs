@@ -20,8 +20,9 @@ public partial class BootstrapProfiles
         selectedApplication?.Definition is
         {
             Status: BootstrapApplicationStatus.Interrupted or BootstrapApplicationStatus.PartiallyApplied or BootstrapApplicationStatus.Failed,
-            CancellationRequested: false, Selection: { Composition: not null } selection, DeclarativeExecution: { } execution
+            CancellationRequested: false, Selection: { } selection, DeclarativeExecution: { } execution
         }
+        && (selection.Composition is not null || IsMaintenanceSelection(selection))
         && SupportsDeclarativeApproval(execution.ApprovedPlan, selection)
         && !SelectedApplicationNeedsReconciliation
         && execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.AwaitingApproval

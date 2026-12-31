@@ -26,7 +26,7 @@ public partial class BootstrapProfiles
             return;
         }
         if (id == aepSelection?.Id) return;
-        if (AepHandoff?.Find(id) is not { } entry || Stage != "preview" || PackProfileLink is not null || sourceSelection is not null)
+        if (AepHandoff?.Find(id) is not { } entry || Stage != "preview" || MaintenanceMode || PackProfileLink is not null || sourceSelection is not null)
         {
             aepSelection = null;
             preview = null;

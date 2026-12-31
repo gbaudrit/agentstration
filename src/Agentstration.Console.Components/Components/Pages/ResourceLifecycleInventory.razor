@@ -13,7 +13,7 @@
     </PageHeader>
     @if (Context.HasPermission(AuthorizationPermissions.ResourcesRead))
     {
-        <ResourceLifecyclePanel @key="(Context.Current?.UserId, Context.Current?.SelectedScopeRef)" Uid="uid" Version="@Version" PermitChanges="CanWrite" />
+        <ResourceLifecyclePanel @key="(Context.Current?.UserId, Context.Current?.SelectedScopeRef)" Uid="uid" Version="@Version" PermitChanges="CanWrite" PermitBootstrapReview="@PackImport.CanReview(Context)" />
     }
     else
     {

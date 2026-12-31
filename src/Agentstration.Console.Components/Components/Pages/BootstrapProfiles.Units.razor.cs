@@ -33,7 +33,7 @@ public partial class BootstrapProfiles
     private static bool SourceVisibleAt(ResourceScopeRef owner, BootstrapTargetWorkspace target) =>
         owner == ResourceScopeRef.Instance || owner == ResourceScopeRef.Tenant(target.TenantId) || owner == ResourceScopeRef.Workspace(target.WorkspaceId);
 
-    private UnitCatalogueRoute? RequestedUnitCatalogues() => !UnitMode ? null
+    private UnitCatalogueRoute? RequestedUnitCatalogues() => !UnitMode || MaintenanceMode ? null
         : new(SourceName is not null || SourceScope is not null || SourceCatalog is not null || SourceSnapshotUid is not null, TryUnitSource());
 
     private SourceCatalogContentSelection? TryUnitSource()

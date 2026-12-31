@@ -12,6 +12,7 @@ public partial class ResourceLifecyclePanel
     [Parameter] public string? Version { get; set; }
     [Parameter] public ScopedResourceAddress? ExpectedAddress { get; set; }
     [Parameter] public bool PermitChanges { get; set; }
+    [Parameter] public bool PermitBootstrapReview { get; set; }
 
     private CancellationTokenSource? lifetime;
     private (Guid Uid, string? Version, ScopedResourceAddress? Address)? identity;

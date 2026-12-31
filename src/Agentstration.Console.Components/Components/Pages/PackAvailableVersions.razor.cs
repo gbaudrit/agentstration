@@ -173,6 +173,12 @@ public partial class PackAvailableVersions
             ? "Catalogue.NewerVersion" : "Catalogue.Available";
     }
 
+    private string? UpgradeLink(PackAvailableVersion version) =>
+        !IsBuild && WorkspaceContext is { } target && PackImport.CanReview(Context) && version.ImportCatalogueUid is not null
+        && AvailabilityKey(version) == "Catalogue.NewerVersion"
+            ? ResourceOwnershipContext.PreserveNavigation(BootstrapMaintenanceNavigation.ForArchive(target, version.Archive), Services)
+            : null;
+
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string ProfileLink(PackAvailableVersion version, PackAvailableProfile profile) =>
         ResourceOwnershipContext.PreserveNavigation(PackProfileNavigation.ForBootstrap(version, profile, BuildOrigin), Services);

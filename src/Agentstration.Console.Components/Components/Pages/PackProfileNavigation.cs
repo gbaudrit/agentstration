@@ -31,13 +31,15 @@ internal static class PackProfileNavigation
             ["returnUrl"] = returnUrl
         });
 
-    internal static string ForBootstrap(PackAvailableVersion version, PackAvailableProfile profile, BootstrapPackBuildOrigin? build)
+    internal static string ForBootstrap(PackAvailableVersion version, PackAvailableProfile profile, BootstrapPackBuildOrigin? build) =>
+        QueryHelpers.AddQueryString("/settings/bootstrap", "packProfile", JsonSerializer.Serialize(ProfilePin(version, profile, build), Json));
+
+    internal static BootstrapPinnedProfile ProfilePin(PackAvailableVersion version, PackAvailableProfile profile, BootstrapPackBuildOrigin? build)
     {
         var archive = new PackProfileSelection(version.Archive, profile.Identity, profile.Path);
         var pack = new BootstrapPackProfilePin(archive, build)
         { Imported = version.ImportCatalogueUid is { } uid ? new(uid) : null };
-        var selection = new BootstrapPinnedProfile(profile.Identity.Version, profile.Digest) { Pack = pack };
-        return QueryHelpers.AddQueryString("/settings/bootstrap", "packProfile", JsonSerializer.Serialize(selection, Json));
+        return new(profile.Identity.Version, profile.Digest) { Pack = pack };
     }
 
     internal static BootstrapPinnedProfile? Read(string? value)

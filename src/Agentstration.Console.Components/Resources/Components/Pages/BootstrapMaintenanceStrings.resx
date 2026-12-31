@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Review a maintenance plan</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>This maintenance target is unavailable or has changed. Open it again from its source page.</value></data>
+  <data name="MissingProfiles" xml:space="preserve"><value>The retained archive does not offer a matching profile for each active deployment.</value></data>
+  <data name="Loading" xml:space="preserve"><value>Resolving the exact maintenance target…</value></data>
+  <data name="ReviewLifecycle" xml:space="preserve"><value>Review withdrawal or replacement</value></data>
+  <data name="PreviewWithdrawal" xml:space="preserve"><value>Preview withdrawal</value></data>
+  <data name="Replacement" xml:space="preserve"><value>Replace this schema</value></data>
+  <data name="SuccessorProfile" xml:space="preserve"><value>Replacement profile</value></data>
+  <data name="SuccessorVersion" xml:space="preserve"><value>Version to publish for the successor (optional)</value></data>
+  <data name="PreviewReplacement" xml:space="preserve"><value>Preview replacement</value></data>
+  <data name="ReviewUpgrade" xml:space="preserve"><value>Review Pack upgrade</value></data>
+  <data name="Upgrade" xml:space="preserve"><value>Upgrade the active Pack deployment</value></data>
+  <data name="PreviousArchive" xml:space="preserve"><value>Active archive</value></data>
+  <data name="RequestedArchive" xml:space="preserve"><value>Requested archive</value></data>
+  <data name="UpgradedProfile" xml:space="preserve"><value>Archive profile for {0}</value></data>
+  <data name="PreviewUpgrade" xml:space="preserve"><value>Preview upgrade</value></data>
+  <data name="PreviewDeletion" xml:space="preserve"><value>Preview deletion</value></data>
+  <data name="ApproveDeletion" xml:space="preserve"><value>Approve deletion</value></data>
+  <data name="ApproveDeletionText" xml:space="preserve"><value>Permanently delete {0} (UID {1}) using the reviewed plan.</value></data>
+  <data name="ApproveMaintenance" xml:space="preserve"><value>Approve maintenance plan</value></data>
+  <data name="ApproveMaintenanceText" xml:space="preserve"><value>Apply the reviewed maintenance plan to {0}.</value></data>
+</root>

@@ -3,6 +3,8 @@
 @using ConsoleLifecycleOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation
 @implements IDisposable
 @inject IResourceLifecycleClient Client
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapMaintenanceStrings> MaintenanceLabels
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> Labels
 
 <FormSection Title="@Labels["Title"]" TestId="resource-lifecycle-panel">
@@ -29,6 +31,11 @@
         @if (CanEdit)
         {
             <FormActions>
+                @if (PermitBootstrapReview && state.IsListed && !Busy && BootstrapMaintenanceNavigation.SupportsLifecycleTarget(state.Target))
+                {
+                    <a class="button-secondary" data-testid="resource-lifecycle-bootstrap-review"
+                       href="@ResourceOwnershipContext.PreserveNavigation(BootstrapMaintenanceNavigation.ForLifecycle(state.Target), Services)">@MaintenanceLabels["ReviewLifecycle"]</a>
+                }
                 <button type="button" class="button-secondary" disabled="@Busy" @onclick="() => ChangeAsync(state.IsListed ? ConsoleLifecycleOperation.Unlist : ConsoleLifecycleOperation.List)">@Labels[state.IsListed ? "Unlist" : "List"]</button>
                 @if (!snapshot.PublisherDeprecated)
                 {

@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.Web.Components.Pages;
@@ -10,10 +11,11 @@ public partial class BootstrapProfiles
     private bool CanApplyDeclarativePreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
         && preview is { CanApply: true } && previewSelection is { } selection
         && AuthoritativePlan is { CanApprove: true } plan && preview.Scope == plan.Target.Scope
-        && SupportsDeclarativeApproval(plan, selection) && MatchesDeclarativeSelection(plan, selection);
+        && SupportsDeclarativeApproval(plan, selection) && MatchesDeclarativeSelection(plan, selection)
+        && MatchesMaintenanceSelection(plan, selection);
 
     private static bool SupportsDeclarativeApproval(BootstrapDeclarativePlan plan, BootstrapProfileSelection? selection) =>
-        plan.Target.Scope == BootstrapProfileScope.Workspace || IsAepSelection(selection);
+        plan.Target.Scope == BootstrapProfileScope.Workspace || IsAepSelection(selection) || IsMaintenanceSelection(selection);
 
     private static bool IsAepSelection(BootstrapProfileSelection? selection) => selection?.Composition is { } composition
         && (composition.Profiles.Any(profile => profile.Aep is not null || profile.ProvisionalAep is not null)
@@ -56,12 +58,19 @@ public partial class BootstrapProfiles
             && !plan.Actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace);
     }
 
-    private string ApprovalButton(BootstrapDeclarativePlan plan) => T(AepEnrollmentStage(plan) is not null ? "ApproveAepEnrollment"
-        : plan.Target.Scope != BootstrapProfileScope.Workspace ? "ApproveAepApplication"
-        : plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspace" : "ApproveNewWorkspace");
+    private static ResourceLifecycleTarget? DeletionTarget(BootstrapDeclarativePlan plan) =>
+        plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete, Delete.Target: var target }] ? target : null;
 
-    private string ApprovalText(BootstrapDeclarativePlan plan) => AepEnrollmentStage(plan) is { } stage
-        ? T("ApproveAepEnrollmentText", stage.ExtensionId, ApprovalTargetLabel(plan.Target))
+    private string ApprovalButton(BootstrapDeclarativePlan plan) => DeletionTarget(plan) is not null ? M("ApproveDeletion")
+        : IsMaintenanceSelection(previewSelection) ? M("ApproveMaintenance")
+        : T(AepEnrollmentStage(plan) is not null ? "ApproveAepEnrollment"
+            : plan.Target.Scope != BootstrapProfileScope.Workspace ? "ApproveAepApplication"
+            : plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspace" : "ApproveNewWorkspace");
+
+    private string ApprovalText(BootstrapDeclarativePlan plan) => DeletionTarget(plan) is { } deleted
+        ? M("ApproveDeletionText", deleted.Address, deleted.Uid.ToString("D"))
+        : IsMaintenanceSelection(previewSelection) ? M("ApproveMaintenanceText", ApprovalTargetLabel(plan.Target))
+        : AepEnrollmentStage(plan) is { } stage ? T("ApproveAepEnrollmentText", stage.ExtensionId, ApprovalTargetLabel(plan.Target))
         : T(plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(plan.Target));
 
     private string ApprovalTargetLabel(BootstrapDeclarativePlanTarget target)

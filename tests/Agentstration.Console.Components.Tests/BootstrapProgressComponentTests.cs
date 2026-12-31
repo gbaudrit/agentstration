@@ -21,7 +21,7 @@ namespace Agentstration.Web.Tests;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class BootstrapProgressComponentTests
+public sealed partial class BootstrapProgressComponentTests
 {
     private const string FoundryChat = "Agentstration:Bootstrap:Parameters:NantesFoundryChatModel";
     private const string FoundryClassification = "Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel";
@@ -856,7 +856,7 @@ public sealed class BootstrapProgressComponentTests
         var plan = new BootstrapDeclarativePlan("agentstration-bootstrap-plan-v1", digest, Guid.NewGuid(),
             BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Tenant, scope, null), null, 10, [], [enrollment], []);
         var preview = new BootstrapCompositionPreview([], BootstrapProfileScope.Tenant, selection.Target, [], digest, []) { DeclarativePlan = plan };
-        var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactAepPlan = true };
+        var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactPlan = true };
         using var context = Context(client, application: false);
         var handoff = new BootstrapAepSelectionHandoff();
         context.Services.AddSingleton(handoff);
@@ -883,8 +883,8 @@ public sealed class BootstrapProgressComponentTests
         {
             await page.Find("dialog button.button-primary").ClickAsync(new());
             Assert.AreEqual(1, client.Submissions);
-            Assert.AreEqual(selection, client.SubmittedAepSelection);
-            Assert.AreEqual(digest, client.SubmittedAepDigest);
+            Assert.AreEqual(selection, client.SubmittedExactSelection);
+            Assert.AreEqual(digest, client.SubmittedExactDigest);
             Assert.IsNull(client.CancelledAepStage);
         }
     }
@@ -1084,10 +1084,12 @@ public sealed class BootstrapProgressComponentTests
             Metadata = application.Metadata with { Name = "newer-application" },
             Definition = application.Definition with { StartedAt = DateTimeOffset.UnixEpoch.AddMinutes(1) }
         };
-        public bool AcceptExactAepPlan { get; init; }
+        public bool AcceptExactPlan { get; init; }
+        public bool StaleApproval { get; init; }
+        public Guid? SubmittedRequestId { get; private set; }
         public BootstrapAepCatalogueCancellation? CancelledAepStage { get; private set; }
-        public BootstrapProfileSelection? SubmittedAepSelection { get; private set; }
-        public string? SubmittedAepDigest { get; private set; }
+        public BootstrapProfileSelection? SubmittedExactSelection { get; private set; }
+        public string? SubmittedExactDigest { get; private set; }
         public int Submissions { get; private set; }
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
@@ -1136,10 +1138,14 @@ public sealed class BootstrapProgressComponentTests
         public Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null)
         {
             Submissions++;
-            if (AcceptExactAepPlan && AuthorizedPlan is { } plan)
+            SubmittedRequestId = requestId;
+            if (StaleApproval)
+                throw new AgentstrationApiException("stale", "fixture", HttpStatusCode.Conflict)
+                { ProblemCode = "bootstrap_plan_approval_stale" };
+            if (AcceptExactPlan && AuthorizedPlan is { } plan)
             {
-                SubmittedAepSelection = selection;
-                SubmittedAepDigest = expectedDigest;
+                SubmittedExactSelection = selection;
+                SubmittedExactDigest = expectedDigest;
                 var id = Guid.NewGuid();
                 submitted = application with
                 {
