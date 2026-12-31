@@ -224,8 +224,7 @@ public sealed class ToolGovernanceAuditReader(
         {
             var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
             var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
-            if (stored is null || stored.Value.SecretInputs.Count != 0
-                || await FlowRunService.HasProtectedPayloadsAsync(flowRuns, stored.Value, cancellationToken))
+            if (stored is null || !await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken))
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         else
@@ -286,8 +285,10 @@ public sealed class ToolGovernanceAuditReader(
         CancellationToken cancellationToken)
     {
         var scope = FlowScope(query.ScopeRef);
-        if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+        var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
+        if (stored is null)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        var discloseArguments = await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken);
         var events = await flowRuns.ListRunEventsExactAsync(
             query.ScopeRef,
             query.RunId,
@@ -295,7 +296,7 @@ public sealed class ToolGovernanceAuditReader(
             cancellationToken);
         return events
             .Where(runEvent => runEvent.Type == FlowRunEventType.ToolCallGovernanceEvaluated && runEvent.Payload is not null)
-            .Select(runEvent => FromFlow(runEvent, query.OwnerKind))
+            .Select(runEvent => FromFlow(runEvent, query.OwnerKind, discloseArguments))
             .ToArray();
     }
 
@@ -320,7 +321,7 @@ public sealed class ToolGovernanceAuditReader(
         };
     }
 
-    private static ToolGovernanceAuditRecord FromFlow(FlowRunEvent runEvent, ToolExecutionOwnerKind ownerKind)
+    private static ToolGovernanceAuditRecord FromFlow(FlowRunEvent runEvent, ToolExecutionOwnerKind ownerKind, bool discloseArguments)
     {
         var payload = runEvent.Payload!.Value;
         return new ToolGovernanceAuditRecord
@@ -337,7 +338,7 @@ public sealed class ToolGovernanceAuditReader(
             ExternalToolId = OptionalString(payload, "ExternalToolId"),
             AgentId = OptionalString(payload, "AgentId"),
             CorrelationId = OptionalString(payload, "CorrelationId"),
-            Arguments = OptionalString(payload, "Arguments"),
+            Arguments = discloseArguments ? OptionalString(payload, "Arguments") : null,
             Evaluations = Property(payload, "Governance") is { ValueKind: JsonValueKind.Array } governance
                 ? governance.Deserialize<ToolExecutionHookEvaluation[]>() ?? []
                 : []

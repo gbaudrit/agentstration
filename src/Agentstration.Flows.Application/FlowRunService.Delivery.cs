@@ -72,6 +72,10 @@ public sealed partial class FlowRunService
         return stored is null || await HasProtectedPayloadsAsync(repository, stored.Value, cancellationToken);
     }
 
+    public static async Task<bool> CanCaptureToolPayloadsAsync(IFlowRepository repository, FlowRun run, CancellationToken cancellationToken) =>
+        !run.TransientPayloads && run.SecretInputs.Count == 0 &&
+        !await HasProtectedPayloadsAsync(repository, run, cancellationToken);
+
     public static async Task<bool> HasProtectedPayloadsAsync(IFlowRepository repository, FlowRun run, CancellationToken cancellationToken)
     {
         for (var depth = 0; depth <= 64; depth++)

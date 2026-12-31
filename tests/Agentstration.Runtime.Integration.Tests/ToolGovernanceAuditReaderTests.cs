@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
@@ -71,18 +72,50 @@ public sealed class ToolGovernanceAuditReaderTests
     }
 
     [TestMethod]
-    public async Task ProtectedFlowAncestorsExcludeHistoricalToolCaptures()
+    [DataRow(false, false, true)]
+    [DataRow(false, true, null)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, null)]
+    public async Task FlowGraphToolCapturesHonorTheParentProtection(bool isProtected, bool routed, bool? optIn)
     {
         await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
         {
             var parent = FlowRun() with
             {
-                ProtectedPayloadOwner = ResourceAddress.Create(ResourceNamespace.Default, "KnowledgeSource", "fixture")
+                ProtectedPayloadOwner = isProtected
+                    ? ResourceAddress.Create(ResourceNamespace.Default, "KnowledgeSource", "fixture") : null
             };
             await flowRuns.CreateRunAsync(parent, default);
-            var child = FlowRun() with { Id = "capture-child", ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id };
+            const string stepName = "lookup";
+            var toolReference = new FlowToolReference("lookup");
+            FlowStepDefinition step = routed
+                ? new ToolRouteFlowStepDefinition { Name = stepName, ToolSet = new("queries", "1.0.0"), Capability = "read" }
+                : new ToolFlowStepDefinition { Name = stepName, Tool = toolReference };
+            var template = FlowRun();
+            var child = template with
+            {
+                Id = "capture-child",
+                ParentFlowRunId = parent.Id,
+                RootFlowRunId = parent.Id,
+                PersistToolArguments = optIn,
+                PersistToolResponses = optIn,
+                DefinitionSnapshot = template.DefinitionSnapshot with { Graph = new() { EntryStep = stepName, Steps = [step] } },
+                Steps = [new() { StepName = stepName, StepType = routed ? "toolRoute" : "tool" }]
+            };
             await flowRuns.CreateRunAsync(child, default);
             var captures = new ToolResponseCaptures(states, flowRuns);
+            var context = CurrentContext();
+            var executor = new GraphToolFixture(toolReference, child.ExecutionScopeRef);
+            using var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, states, flowRuns, executor,
+                executor, null!, null!, TimeProvider.System, context, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            var arguments = JsonSerializer.SerializeToElement(new { text = "fixture arguments" });
+            await gateway.InvokeFlowToolAsync(child.ExecutionScopeRef, child.WorkspaceId, child.Id, stepName, arguments, default);
+            Assert.IsNotNull(executor.Request);
+            Assert.AreEqual(isProtected ? false : optIn, executor.Request.PersistToolArguments);
+            Assert.AreEqual(isProtected ? false : optIn, executor.Request.PersistToolResponses);
+            Assert.IsTrue(JsonElement.DeepEquals(arguments, executor.Request.Arguments));
+
+            // An earlier stored capture and argument remain subject to the same protection on read.
             var tool = new ToolExecutionContext
             {
                 OwnerKind = ToolExecutionOwnerKind.FlowRun,
@@ -97,17 +130,43 @@ public sealed class ToolGovernanceAuditReaderTests
             {
                 Response = new("fixture content", 15)
             }, default);
+            await flowRuns.AppendRunEventAsync(new FlowRunEvent(Workspace, child.Id, 0,
+                FlowRunEventType.ToolCallGovernanceEvaluated, stepName, JsonSerializer.SerializeToElement(new
+                {
+                    tool.ToolCallId, tool.InvocationId, tool.ToolId, tool.ToolName, Arguments = arguments.GetRawText()
+                }), DateTimeOffset.UnixEpoch), default);
             var query = new ToolGovernanceAuditQuery
             {
                 OwnerKind = tool.OwnerKind, ScopeRef = child.ExecutionScopeRef, RunId = child.Id,
                 ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
             };
             Assert.IsNotNull(await captures.ReadAsync(query, default));
-            var context = CurrentContext();
             using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
             var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
-            await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+            if (isProtected)
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+            else
+                Assert.AreEqual("fixture content", (await reader.GetResponseAsync(query))!.Content);
+            Assert.AreEqual(isProtected ? null : arguments.GetRawText(), (await reader.ListAsync(query)).Items.Single().Arguments);
         });
+    }
+
+    private sealed class GraphToolFixture(FlowToolReference tool, ResourceScopeRef scope) : IFlowToolExecutor, IFlowToolSetResolver
+    {
+        public FlowToolExecutionRequest? Request { get; private set; }
+
+        public Task<FlowToolExecutionResult> ExecuteAsync(FlowToolExecutionRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            return Task.FromResult(new FlowToolExecutionResult(request.Arguments, tool.ResourceId, ResourceNamespace.Default,
+                Guid.NewGuid(), 1, "provider", ResourceNamespace.Default, "fixture", tool.ResourceId));
+        }
+
+        public Task<ResolvedFlowToolRoute> ResolveAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef,
+            ResourceNamespace ownerNamespace, ToolRouteFlowStepDefinition step, CancellationToken cancellationToken) =>
+            Task.FromResult(new ResolvedFlowToolRoute(tool, step.ToolSet.ResourceId, ownerNamespace, step.ToolSet.Version,
+                step.Capability, "fixture", scope, Guid.NewGuid(), 1, "provider", ownerNamespace, scope, Guid.NewGuid(), 1,
+                JsonSerializer.SerializeToElement(new { type = "object" }), null, false));
     }
 
     [TestMethod]

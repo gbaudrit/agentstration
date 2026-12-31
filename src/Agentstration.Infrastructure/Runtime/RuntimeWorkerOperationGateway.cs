@@ -681,6 +681,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
                     "The assigned StepDefinition is not a Tool or ToolRoute step.");
         }
 
+        var canCapture = await FlowRunService.CanCaptureToolPayloadsAsync(flowRunRepository, run, cancellationToken);
         FlowToolExecutionResult result;
         try
         {
@@ -699,8 +700,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 SecretInputs = run.SecretInputs,
                 TransientPayloads = run.TransientPayloads,
                 VerifiedOrigin = run.VerifiedOrigin,
-                PersistToolResponses = run.PersistToolResponses,
-                PersistToolArguments = run.PersistToolArguments
+                PersistToolResponses = canCapture ? run.PersistToolResponses : false,
+                PersistToolArguments = canCapture ? run.PersistToolArguments : false
             }, cancellationToken);
             if (step is ToolFlowStepDefinition { FunctionBinding: not null, FunctionOutputSchema: { } expectedOutput } && result.Output is { } functionOutput)
                 Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(expectedOutput, "function-output"), functionOutput, "function-output", run.Id, step.Name);
