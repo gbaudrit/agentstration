@@ -141,23 +141,41 @@ else
     }
     else if (screen == BootstrapScreen.Preview && preview is not null)
     {
-        <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
-            @foreach (var profile in preview.Profiles)
-            {
-                <div><strong>@profile.DisplayName</strong> <small>@T("ProfileVersion") @profile.Version</small><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
-            }
-        </ChildContent></FormSection>
+        @if (preview.Profiles.Count > 0 && (!ExpectsDeclarativePlan || AuthoritativePlan is { } sourcePlan
+            && sourcePlan.Profiles.All(profile => profile.Pack is null && profile.Aep is null)))
+        {
+            <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
+                @foreach (var profile in preview.Profiles)
+                {
+                    <div><strong>@profile.DisplayName</strong> <small>@T("ProfileVersion") @profile.Version</small><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                }
+            </ChildContent></FormSection>
+        }
         @if (preview.Inputs.Count > 0)
         {
             <BootstrapConfigurationInputs Inputs="@preview.Inputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy" />
             <FormActions><button class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("ReviewInputs")</button></FormActions>
         }
+        @if (AuthoritativePlan is { } plan)
+        {
+            <FormSection Title="@T("Preview")"><ChildContent>
+                <BootstrapDeclarativePlanPreview Plan="@plan" />
+            </ChildContent></FormSection>
+        }
+        else if (ExpectsDeclarativePlan)
+        {
+            <FormSection Title="@T("Preview")"><ChildContent>
+                <p class="form-alert form-alert-danger" role="alert">@T("PlanPreviewUnavailable")</p>
+            </ChildContent></FormSection>
+        }
+        else
+        {
         <FormSection Title="@T("PlanTargets")"><ChildContent>
             @if (PreviewTargets.Any(item => item.ValidationDeferred)) { <p class="inline-warning" role="status">@T("ValidationDeferred")</p> }
             <ol class="bootstrap-preview-targets">@foreach (var item in PreviewTargets) { <li><strong>@item.Profile</strong><span class="bootstrap-preview-target-label">@ScopeLabel(item.Scope) · @item.TargetLabel</span>@if (item.ValidationDeferred) { <StatusBadge Text="@T("ValidationDeferredLabel")" Status="UiStatus.Warning" /> }</li> }</ol>
         </ChildContent></FormSection>
         <FormSection Title="@T("Preview")"><ChildContent>
-            <div class="bootstrap-preview-summary"><StatusBadge Text="@(!preview.CanApply ? T("Invalid") : PreviewTargets.Any(item => item.ValidationDeferred) ? T("ValidationDeferredLabel") : T("Ready"))" Status="@(!preview.CanApply ? UiStatus.Danger : PreviewTargets.Any(item => item.ValidationDeferred) ? UiStatus.Warning : UiStatus.Success)" /><span><code>@preview.Digest[..12]</code></span><span>@T("ResourceCount", preview.Resources.Count)</span></div>
+            <div class="bootstrap-preview-summary"><StatusBadge Text="@(!preview.CanApply ? T("Invalid") : PreviewTargets.Any(item => item.ValidationDeferred) ? T("ValidationDeferredLabel") : T("Ready"))" Status="@(!preview.CanApply ? UiStatus.Danger : PreviewTargets.Any(item => item.ValidationDeferred) ? UiStatus.Warning : UiStatus.Success)" /><span><code>@preview.Digest[..Math.Min(12, preview.Digest.Length)]</code></span><span>@T("ResourceCount", preview.Resources.Count)</span></div>
             <CollectionView TItem="BootstrapResourcePreview" Items="@preview.Resources.Skip((previewPage - 1) * 25).Take(25).ToArray()" InformationLabels="@(new string[] { T("Profile"), T("Target"), T("Details") })" IdentityLabel="@T("Resource")" StateLabel="@T("ExpectedAction")">
         <Identity Context="item">
 <strong class="bootstrap-preview-identity">@item.Kind/@item.Name</strong><br /><small>@item.Location</small></Identity>
@@ -170,8 +188,12 @@ else
         </Information>
     </CollectionView>
             <CollectionPager Page="@previewPage" Total="@preview.Resources.Count" PageSize="25" HasMore="@(previewPage * 25 < preview.Resources.Count)" SupportsDirectNavigation="true" PageChanged="value => previewPage = value" />
-            <div class="bootstrap-apply"><p>@T("ApplyDescription")</p><button class="button-primary" disabled="@(!preview.CanApply || busy || inputsChanged)" @onclick="() => confirmApply = true">@T("ApplyPreview")</button></div>
+            @if (previewSelection?.Composition is null)
+            {
+                <div class="bootstrap-apply"><p>@T("ApplyDescription")</p><button class="button-primary" disabled="@(!CanApplyLegacyPreview)" @onclick="() => confirmApply = true">@T("ApplyPreview")</button></div>
+            }
         </ChildContent></FormSection>
+        }
     }
     else if (screen == BootstrapScreen.Application)
     {
@@ -229,7 +251,7 @@ else
             <h2 id="bootstrap-confirm-title">@T("ApplyBootstrapProfiles")</h2>
             <p>@T("ApplyConfirmation")</p>
             <p><strong>@string.Join(" → ", selectedProfiles)</strong><br />@string.Join(" · ", PreviewTargets.Select(item => item.TargetLabel))</p>
-            <FormActions Class="dialog-actions"><button class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button><button class="button-primary" disabled="@applying" @onclick="ApplyAsync">@(applying ? T("Applying") : T("ApplyProfiles"))</button></FormActions>
+            <FormActions Class="dialog-actions"><button class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button><button class="button-primary" disabled="@(!CanApplyLegacyPreview || applying)" @onclick="ApplyAsync">@(applying ? T("Applying") : T("ApplyProfiles"))</button></FormActions>
     </ModalFrame>
 }
 
@@ -354,6 +376,11 @@ else
         .SelectMany(name => Profile(name).Bindings.Where(binding => binding.ExtensionTarget is null).Select(binding => (name, binding))).ToArray();
     private bool CanPreview => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null)
         && SelectedBindings.All(item => !item.Binding.Required || !string.IsNullOrWhiteSpace(bindingTargets[BindingKey(item.Profile, item.Binding.Name)].Name));
+    private bool CanApplyLegacyPreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
+        && !ExpectsDeclarativePlan && preview is { CanApply: true } && previewSelection is { Composition: null };
+    private bool ExpectsDeclarativePlan => previewSelection?.DeclarativePlanOptions is not null || preview?.DeclarativePlan is not null;
+    private BootstrapDeclarativePlan? AuthoritativePlan => preview?.DeclarativePlan is { } plan
+        && !string.IsNullOrWhiteSpace(plan.Fingerprint) && string.Equals(preview.Digest, plan.Fingerprint, StringComparison.Ordinal) ? plan : null;
     private int previewPage = 1;
     private string InitialProfilesLabel => view is null || view.Catalog.InitialProfiles.Count == 0 ? T("None") : string.Join(" → ", view.Catalog.InitialProfiles);
     private IReadOnlyList<BootstrapProfileApplicationPreview> PreviewTargets => preview?.Applications is { Count: > 0 } entries ? entries
@@ -561,11 +588,12 @@ else
     private async Task PreviewAsync()
     {
         if (!CanPreview) return;
-        busy = previewing = true; error = null; lastApplication = null;
+        busy = previewing = true; error = null; lastApplication = null; confirmApply = false;
         try
         {
-            previewSelection = Selection();
-            preview = await Client.PreviewAsync(previewSelection, lifetime.Token); previewPage = 1; requestId = Guid.NewGuid();
+            var selection = Selection();
+            preview = await Client.PreviewAsync(selection, lifetime.Token); previewPage = 1; requestId = Guid.NewGuid();
+            previewSelection = selection;
             inputsChanged = false;
             screen = BootstrapScreen.Preview;
             Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["stage"] = "preview", ["applicationId"] = null }));
@@ -576,11 +604,11 @@ else
 
     private async Task ApplyAsync()
     {
-        if (preview is null || applying) return;
+        if (preview is null || !CanApplyLegacyPreview || applying) return;
         busy = applying = true; error = null;
         try
         {
-            lastApplication = await Client.ApplyAsync(previewSelection ?? Selection(), preview.Digest, lifetime.Token, requestId);
+            lastApplication = await Client.ApplyAsync(previewSelection!, preview.Digest, lifetime.Token, requestId);
             selectedApplication = lastApplication;
             confirmApply = false; preview = null;
             UpdateApplication(lastApplication);

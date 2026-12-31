@@ -302,6 +302,59 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AuthoritativePreviewReplacesLegacyRowsAndNeverSubmitsAnApplication(bool blocksApproval)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var fingerprint = "sha256:" + new string('f', 64);
+        var client = new StubClient
+        {
+            ExposeCatalog = true,
+            AuthorizedPlan = new("agentstration-bootstrap-application-plan-v1", fingerprint, Guid.NewGuid(),
+                BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Instance, ResourceScopeRef.Instance, null),
+                "selected-variant", 3, [], [],
+                blocksApproval ? [new("bootstrap_plan_effect_budget_exceeded")] : [])
+        };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        cut.FindAll("button").Single(button => button.TextContent == "Preview application").Click();
+
+        var plan = cut.Find("[data-testid='bootstrap-declarative-plan']").TextContent;
+        Assert.Contains(fingerprint, plan);
+        Assert.Contains("selected-variant", plan);
+        Assert.AreEqual(blocksApproval, plan.Contains("Blocks approval", StringComparison.Ordinal));
+        Assert.IsEmpty(cut.FindAll(".bootstrap-preview-summary"));
+        Assert.IsEmpty(cut.FindAll("button").Where(button => button.TextContent == "Apply preview"));
+        Assert.AreEqual(1, client.Previews);
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
+    public void MismatchedPlanFingerprintDoesNotFallBackToLegacyPreviewOrApply()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new StubClient
+        {
+            ExposeCatalog = true,
+            PreviewDigest = "sha256:" + new string('b', 64),
+            AuthorizedPlan = new("agentstration-bootstrap-application-plan-v1", "sha256:" + new string('a', 64), Guid.NewGuid(),
+                BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Instance, ResourceScopeRef.Instance, null),
+                null, 3, [], [], [])
+        };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        cut.FindAll("button").Single(button => button.TextContent == "Preview application").Click();
+
+        Assert.Contains("The exact plan preview is unavailable.", cut.Find("[role=alert]").TextContent);
+        Assert.IsEmpty(cut.FindAll(".bootstrap-preview-summary, [data-testid='bootstrap-declarative-plan']"));
+        Assert.IsEmpty(cut.FindAll("button").Where(button => button.TextContent == "Apply preview"));
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
     public void InvalidPreviewIsAPreparationFailureWithoutPretendingResourcesWereApplied()
     {
         using var context = Context(new StubClient());
@@ -630,6 +683,8 @@ public sealed class BootstrapProgressComponentTests
         public bool EmptyWorkspaces { get; init; }
         public bool EmptyTenants { get; init; }
         public bool DestinationConflict { get; set; }
+        public BootstrapDeclarativePlan? AuthorizedPlan { get; init; }
+        public string? PreviewDigest { get; init; }
         public int DestinationChecks { get; private set; }
         public IReadOnlyList<AppliedBootstrapProfile> AppliedProfiles { get; init; } = [];
         public IReadOnlyList<AppliedBootstrapVersion> AppliedVersions { get; init; } = [];
@@ -718,6 +773,10 @@ public sealed class BootstrapProgressComponentTests
         {
             Previews++;
             LastSelection = selection;
+            if (AuthorizedPlan is { } plan)
+                return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], plan.Target.Scope, selection.Target, [], PreviewDigest ?? plan.Fingerprint,
+                    [new("base", "legacy.yaml", "Parameter", "legacy", BootstrapResourceDisposition.Create)])
+                    { ActiveVariant = plan.Variant, DeclarativePlan = plan });
             if (selection.Applications is { Count: > 0 } applications)
                 return Task.FromResult(new BootstrapCompositionPreview(applications.Select(item => MixedProfiles.Single(profile => profile.Name == item.Profile)).ToArray(), BootstrapProfileScope.Instance, null, [], new string('a', 64),
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())

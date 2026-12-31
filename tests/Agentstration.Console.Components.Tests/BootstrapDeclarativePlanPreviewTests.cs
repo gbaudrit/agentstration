@@ -1,0 +1,144 @@
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Web.Components.Bootstrap;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Web.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class BootstrapDeclarativePlanPreviewTests
+{
+    [TestMethod]
+    [DataRow("en-US", "Planned Workspace", "Bounded deferred check", "Blocks approval", "Retain existing resource", "Active variant", "remote extension")]
+    [DataRow("fr-FR", "Espace de travail prévu", "Vérification différée et bornée", "Bloque l’approbation", "Conserver la ressource existante", "Variante active", "extension distante")]
+    public void RendersExactOrderedLocalAndAepEvidenceWithLocalizedDecisions(
+        string culture, string planned, string deferred, string blocked, string retain, string active, string remote)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (plan, longId) = BuildPlan();
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+        var contents = cut.Find("[data-testid=bootstrap-declarative-plan]").TextContent;
+        Assert.Contains(planned, contents);
+        Assert.Contains(deferred, contents);
+        Assert.Contains(blocked, contents);
+        Assert.Contains(active, contents);
+        Assert.Contains(remote, contents);
+        Assert.Contains("nantes-foundry", contents);
+        Assert.Contains(ResourceScopeRef.Tenant(plan.Target.PlannedWorkspace!.TenantId).Value, contents);
+        Assert.Contains(plan.Fingerprint, contents);
+        Assert.Contains(longId, contents);
+        Assert.Contains("local-catalogue", contents);
+        Assert.Contains("stable-foundry", contents);
+        Assert.Contains("provider-with-an-exact-published-origin", contents);
+        Assert.Contains("managed-existing-endpoint", contents);
+        Assert.Contains("etag-retained", contents);
+        Assert.Contains("future-nantes", contents);
+
+        var actions = cut.FindAll("[data-testid=bootstrap-plan-action]");
+        Assert.HasCount(3, actions);
+        Assert.Contains(retain, actions[1].QuerySelector("summary")!.TextContent);
+        Assert.Contains(longId, actions[2].TextContent);
+        Assert.HasCount(3, cut.FindAll(".plan-actions details > summary"));
+        Assert.HasCount(1, cut.FindAll("button[type=button]"));
+        Assert.IsEmpty(cut.FindAll("a[href], form"));
+    }
+
+    [TestMethod]
+    public void DisplaysExistingWorkspaceWithoutInventingASymbolicDestinationOrRemoteOrigin()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var workspace = ResourceScopeRef.Workspace(Guid.Parse("850263f4-4cc9-40ad-a603-3ece1a779930"));
+        var plan = previous with
+        {
+            Target = new(BootstrapProfileScope.Workspace, workspace, null),
+            Variant = null,
+            Profiles = [previous.Profiles[0]],
+            Actions = [previous.Actions[1] with { Owner = workspace }],
+            Issues = []
+        };
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+        var all = cut.Find("[data-testid=bootstrap-declarative-plan]").TextContent;
+        Assert.Contains(workspace.Value, all);
+        Assert.DoesNotContain("Planned Workspace", all);
+        Assert.DoesNotContain("remote extension", all);
+        Assert.IsEmpty(cut.FindAll("[role=alert]"));
+    }
+
+    [TestMethod]
+    public void PreservesThePlanOrderAndUsesTheCurrentFingerprintAcrossCatalogueOrigins()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (plan, _) = BuildPlan();
+        var publication = plan.Actions[2].UnboundPublication!;
+        var local = plan with { Profiles = [plan.Profiles[0]] };
+        var remote = plan with
+        {
+            Fingerprint = "sha256:" + new string('9', 64),
+            Profiles = [plan.Profiles[1]],
+            Actions = [plan.Actions[0], plan.Actions[1], plan.Actions[2] with
+            {
+                UnboundPublication = publication with
+                {
+                    Pin = publication.Pin! with { LocalInstallationUid = null, Aep = plan.Profiles[1].Aep!.Pin.Catalogue }
+                }
+            }]
+        };
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, local));
+        var ordered = cut.FindAll(".plan-actions summary code").Select(node => node.TextContent).ToArray();
+        Assert.Contains(local.Fingerprint, cut.Find(".plan-fingerprint").TextContent);
+        Assert.IsEmpty(cut.FindAll("p[role=status]"));
+
+        cut.Render(parameters => parameters.Add(value => value.Plan, remote));
+        CollectionAssert.AreEqual(ordered, cut.FindAll(".plan-actions summary code").Select(node => node.TextContent).ToArray());
+        Assert.Contains(remote.Fingerprint, cut.Find(".plan-fingerprint").TextContent);
+        Assert.DoesNotContain(local.Fingerprint, cut.Find(".plan-fingerprint").TextContent);
+        Assert.Contains("remote extension", cut.Find("p[role=status]").TextContent);
+    }
+
+    private static (BootstrapDeclarativePlan Plan, string LongId) BuildPlan()
+    {
+        var tenant = Guid.Parse("d24e129f-993f-45ad-8456-ddaa2ddab77d");
+        var revision = new BootstrapAepResourceRevision(Guid.Parse("89aba14d-9610-4524-957c-d9a60ea75f27"), 2, "etag-aep");
+        var registration = new BootstrapAepInstallationPin("provider-with-an-exact-published-origin", "2.0.0",
+            Guid.Parse("4ba82a40-2632-4c22-9f2d-edc41a795d84"), revision, revision with { Generation = 3 });
+        var aep = new BootstrapAepCataloguePin(registration, "stable-foundry", "1.0.0", "sha256:" + new string('b', 64));
+        var catalogue = new ResourceCatalogReference(new("local", "local-catalogue"),
+            new("Parameter", ResourceNamespace.Default, "configuration", "1.0.0"));
+        var pin = new BootstrapCatalogUnitPin(catalogue, "sha256:" + new string('c', 64), "sha256:" + new string('d', 64),
+            "sha256:" + new string('e', 64), LocalInstallationUid: Guid.Parse("048dbff8-75df-49fd-bec9-65fb564224d4"));
+        var address = new ResourceAddress(ResourceNamespace.Default, "Parameter", "configuration");
+        var existing = new ResourceAddress(ResourceNamespace.Default, "ConnectedService", "managed-existing-endpoint");
+        var longId = ResourceScopeRef.Instance.Value + "/default/ConnectedService/" + new string('q', 260);
+        var planned = new BootstrapProspectiveWorkspace(tenant, "future-nantes", "Nantes");
+        var actions = new BootstrapDeclarativePlanAction[]
+        {
+            new("workspace:create", BootstrapDeclarativeActionKind.CreateWorkspace, null, ResourceScopeRef.Tenant(tenant),
+                null, null, ResourceGovernance.User, [], ["target"]),
+            new(longId, BootstrapDeclarativeActionKind.Retain, existing, ResourceScopeRef.Instance, null,
+                new(Guid.Parse("474151da-492a-4115-84c0-04e6ee6dfd77"), 4, "etag-retained", "1.2.3"),
+                ResourceGovernance.Extension("exact-managed-endpoint", "foundry", "2.0.0"), [], ["dependency"]),
+            new("workspace:resource:default:Parameter:configuration", BootstrapDeclarativeActionKind.Create, address,
+                null, null, null, null, ["workspace:create", longId], ["selected", "profile:local-profile", longId], Deferred: true)
+            {
+                UnboundPublication = new(pin.ContentDigest, pin, null, null, ResourceManifestManagementIntent.Editable)
+            }
+        };
+        return (new("agentstration-bootstrap-application-plan-v1", "sha256:" + new string('a', 64),
+            Guid.Parse("f88cd418-e0c6-4797-a7fe-08c168226aea"), BootstrapDeclarativeSelectionMode.Explicit,
+            new(BootstrapProfileScope.Workspace, null, planned), "nantes-foundry", 6,
+            [
+                new("local-profile", "1.0.0", pin.ContentDigest, pin.CanonicalDigest, null, [new(pin)]),
+                new("remote-profile", "2.0.0", aep.Digest, aep.Digest, null, []) { Aep = new(new(aep, "remote-profile", "2.0.0", "neutral", aep.Digest), []) }
+            ], actions, [new("bootstrap_plan_dependency_unresolved", actions[2].Id)]), longId);
+    }
+}

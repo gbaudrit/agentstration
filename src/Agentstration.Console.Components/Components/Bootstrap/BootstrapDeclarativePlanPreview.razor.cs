@@ -1,0 +1,198 @@
+using Agentstration.Bootstrap.Contracts;
+using Agentstration.Resources;
+using Microsoft.AspNetCore.Components;
+
+namespace Agentstration.Web.Components.Bootstrap;
+
+public partial class BootstrapDeclarativePlanPreview
+{
+    private const int PageSize = 25;
+    private int actionPage = 1;
+    private string? fingerprint;
+
+    [Parameter, EditorRequired] public BootstrapDeclarativePlan Plan { get; set; } = default!;
+
+    protected override void OnParametersSet()
+    {
+        if (fingerprint == Plan.Fingerprint) return;
+        fingerprint = Plan.Fingerprint;
+        actionPage = 1;
+    }
+
+    private bool UsesRemoteProvider => Plan.Profiles.Any(profile => profile.Aep is not null)
+        || Plan.Actions.Any(action => action.Kind is BootstrapDeclarativeActionKind.Discover or BootstrapDeclarativeActionKind.Enroll
+            || (action.Manifest?.Catalog ?? action.UnboundPublication?.Pin)?.Aep is not null);
+
+    private IEnumerable<PlanFact> ProfileEvidence(BootstrapProfileRevisionEvidence profile)
+    {
+        if (profile.Aep is { Pin: var aep })
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginAep"), false);
+            foreach (var fact in AepEvidence(aep.Catalogue)) yield return fact;
+            yield return Fact("PlanPath", $"{aep.Name}/{aep.Version}/{aep.Locale}");
+        }
+        else if (profile.Pack is { } pack)
+        {
+            foreach (var fact in PackEvidence(pack)) yield return fact;
+        }
+        else if (profile.Source is { } source)
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginSource"), false);
+            yield return Fact("PlanCatalogue", $"{source.Publisher}/{source.SourceName}@{source.SourceVersion}/{source.CatalogName}");
+            yield return Fact("PlanPublicationScope", source.ScopeRef.Value);
+            yield return Fact("PlanSourceVersion", $"{source.SourceUid:D} · {source.SourceVersionUid:D} · {source.Channel}");
+            yield return Fact("PlanSnapshot", $"{source.SnapshotUid:D} · {source.SnapshotDigest}");
+            yield return Fact("PlanPath", source.Path);
+        }
+        else
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginLocal"), false);
+        }
+        yield return Fact("PlanContentDigest", profile.ContentDigest);
+    }
+
+    private IEnumerable<PlanFact> ActionFacts(BootstrapDeclarativePlanAction action)
+    {
+        yield return Fact("PlanActionId", action.Id);
+        if (action.Owner is { } owner)
+            yield return Fact("Target", owner.Value);
+        else if (Plan.Target.PlannedWorkspace is { } workspace)
+            yield return Fact("Target", T("PlanSymbolicAction", workspace.Name), false);
+
+        var catalog = action.Manifest?.Catalog ?? action.UnboundPublication?.Pin;
+        var source = action.Manifest?.Source ?? action.UnboundPublication?.Source;
+        var pack = action.ExpectedPack ?? action.UnboundPublication?.Pack;
+        var governance = action.ExpectedGovernance;
+        if (pack is not null)
+        {
+            foreach (var fact in PackEvidence(pack)) yield return fact;
+        }
+        else if (catalog?.Aep is { } aep)
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginAep"), false);
+            foreach (var fact in AepEvidence(aep)) yield return fact;
+        }
+        else if (source is not null || catalog?.Source is not null)
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginSource"), false);
+        }
+        else if (catalog?.LocalInstallationUid is { } installation)
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginLocal"), false);
+            yield return Fact("PlanInstallation", installation.ToString("D"));
+        }
+        else if (action.Manifest is not null || action.UnboundPublication is not null)
+        {
+            yield return Fact("PlanOrigin", T("PlanOriginProfileDeclaration"), false);
+        }
+        else if (governance is not null)
+        {
+            yield return Fact("PlanOrigin", T($"PlanNativeOrigin.{governance.Origin.Kind}"), false);
+            if (governance.Origin.Reference is { } reference) yield return Fact("PlanOriginReference", reference);
+            if (governance.Origin.Version is { } version) yield return Fact("ProfileVersion", version);
+        }
+
+        if (catalog is { Reference: var referencePin })
+        {
+            var identity = referencePin.Manifest;
+            yield return Fact("PlanCatalogue", $"{referencePin.Catalog.Provider}/{referencePin.Catalog.Name}");
+            yield return Fact("PlanPublication", $"{identity.Namespace}/{identity.Kind}/{identity.Name}@{identity.Version}/{identity.Locale}");
+            yield return Fact("PlanCatalogueDigest", catalog.IndexDigest);
+        }
+        if (source is not null)
+        {
+            yield return Fact("PlanSourceVersion", $"{source.SourceUid:D} · {source.SourceVersion} · {source.SourceVersionUid:D} · {source.Channel}");
+            yield return Fact("PlanSnapshot", $"{source.SnapshotUid:D} · {source.SnapshotDigest}");
+        }
+        else if (catalog?.Source is { } sourcePin)
+        {
+            yield return Fact("PlanPublicationScope", sourcePin.Selection.ScopeRef.Value);
+            yield return Fact("PlanSourceVersion", $"{sourcePin.SourceUid:D} · {sourcePin.Selection.SourceVersionUid:D} · {sourcePin.Selection.Channel}");
+            yield return Fact("PlanSnapshot", $"{sourcePin.Selection.SnapshotUid:D} · {sourcePin.SnapshotDigest}");
+        }
+        if (action.Manifest?.ManifestPath is { } path) yield return Fact("PlanPath", path);
+        if ((action.Manifest?.ContentDigest ?? action.UnboundPublication?.ContentDigest) is { } digest)
+            yield return Fact("PlanContentDigest", digest);
+
+        if (governance?.ManagedBy is { } managed)
+        {
+            yield return Fact("PlanAuthority", T($"PlanAuthorityKind.{managed.Kind}"), false);
+            yield return Fact("PlanAuthorityReference", managed.Version is { } version ? $"{managed.Reference}@{version}" : managed.Reference);
+        }
+        else if (pack is not null)
+        {
+            yield return Fact("PlanAuthority", T("PlanAuthorityKind.PackInstallation"), false);
+        }
+        else if ((action.Manifest?.ManagementIntent ?? action.UnboundPublication?.ManagementIntent) is { } intent)
+        {
+            yield return Fact("PlanAuthority", T($"PlanManagementIntent.{intent}"), false);
+        }
+        else if (governance is not null)
+        {
+            yield return Fact("PlanAuthority", T("PlanManagementIntent.Editable"), false);
+        }
+        else if (action.Deferred)
+        {
+            yield return Fact("PlanAuthority", T("PlanDeferredCheck"), false);
+        }
+
+        if (action.ExpectedRevision is { } revision)
+        {
+            yield return Fact("PlanRevisionUid", revision.Uid.ToString("D"));
+            if (revision.Generation is { } generation) yield return Fact("PlanGeneration", generation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (revision.Version is { } version) yield return Fact("ProfileVersion", version);
+            if (revision.ETag is { } etag) yield return Fact("PlanETag", etag);
+        }
+    }
+
+    private IEnumerable<PlanFact> PackEvidence(BootstrapPackProfilePin pack)
+    {
+        var selection = pack.Selection;
+        yield return Fact("PlanOrigin", T("PlanOriginPack"), false);
+        yield return Fact("PlanPublication", $"{selection.Archive.Identity}@{selection.Archive.Version}");
+        yield return Fact("PlanPath", selection.Path);
+        yield return Fact("PlanArchiveDigest", selection.Archive.ArchiveDigest);
+        if (pack.Build is { } build)
+        {
+            yield return Fact("PlanPublicationScope", build.Owner.Value);
+            yield return Fact("PlanBuild", $"{build.ProjectUid:D}/{build.BuildUid:D}");
+        }
+        if (selection.Source is { } source)
+        {
+            yield return Fact("PlanPublicationScope", source.Selection.ScopeRef.Value);
+            yield return Fact("PlanSourceVersion", $"{source.SourceUid:D} · {source.Selection.SourceVersionUid:D} · {source.Selection.Channel}");
+            yield return Fact("PlanSnapshot", $"{source.Selection.SnapshotUid:D} · {source.SnapshotDigest}");
+        }
+    }
+
+    private IEnumerable<PlanFact> AepEvidence(BootstrapAepCataloguePin aep)
+    {
+        yield return Fact("PlanInstallation", $"{aep.Installation.ExtensionId}@{aep.Installation.ExtensionVersion} · {aep.Installation.InstanceId:D}");
+        yield return Fact("PlanRegistration", RevisionLabel(aep.Installation.Registration));
+        yield return Fact("PlanEnrollment", RevisionLabel(aep.Installation.Enrollment));
+        yield return Fact("PlanCatalogue", $"{aep.Namespace}@{aep.Version}");
+        yield return Fact("PlanCatalogueDigest", aep.Digest);
+    }
+
+    private static string RevisionLabel(BootstrapAepResourceRevision revision) =>
+        FormattableString.Invariant($"{revision.Uid:D} · {revision.Generation} · {revision.ETag}");
+
+    private string? ReasonLabel(string reason) => reason switch
+    {
+        "selected" => T("PlanReason.Selected"),
+        "dependency" => T("PlanReason.Dependency"),
+        "target" => T("PlanReason.Target"),
+        _ when reason.StartsWith("profile:", StringComparison.Ordinal) => T("PlanReason.Profile", reason["profile:".Length..]),
+        _ => null
+    };
+
+    private string IssueLabel(string code)
+    {
+        var label = Localizer[$"PlanIssue.{code}"];
+        return label.ResourceNotFound ? T("PlanIssue.Unrecognized", code) : label.Value;
+    }
+
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+    private PlanFact Fact(string key, string value, bool isCode = true) => new(T(key), value, isCode);
+    private sealed record PlanFact(string Label, string Value, bool IsCode);
+}
