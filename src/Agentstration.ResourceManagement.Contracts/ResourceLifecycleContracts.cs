@@ -9,9 +9,10 @@ public static class ResourceLifecycleKinds
     public const string StorageTypeVersion = "StorageTypeVersion";
     public const string ConnectedServiceTypeVersion = "ConnectedServiceTypeVersion";
     public const string ConnectedServiceOperationTypeVersion = "ConnectedServiceOperationTypeVersion";
+    public const string PackArchiveVersion = "PackArchiveVersion";
 
     public static IReadOnlyList<string> SharedUidKinds { get; } =
-        Array.AsReadOnly(new[] { FlowVersion, StorageTypeVersion, ConnectedServiceTypeVersion, ConnectedServiceOperationTypeVersion });
+        Array.AsReadOnly(new[] { FlowVersion, StorageTypeVersion, ConnectedServiceTypeVersion, ConnectedServiceOperationTypeVersion, PackArchiveVersion });
 
     public static string? EmbeddedVersionKind(string kind) => kind switch
     {

@@ -18,6 +18,8 @@ A Pack can add one producer binding to an exact Store created by the same applic
 
 An explicit Bootstrap approval can unlist one user-governed native definition in its existing owner scope when the authorized System Graph resolves that definition. The approval records its UID, native revision, lifecycle ETag and authorized impact analysis. The analysis reports its visibility and traversal limits. Bootstrap checks both the exact target and the impact again before using the resource lifecycle writer. The lifecycle ETag guards the lifecycle write. Bootstrap reads the native revision immediately before and after that write. The effect changes discovery while preserving native resources and existing references.
 
+An explicit Flow publication withdrawal selects the parent Flow UID and one exact published version. Its impact root is that publication in the System Graph and must agree with the publication's native ETag. The Flow definition and the other published versions keep their own lifecycle state.
+
 The journal distinguishes a confirmed write from observed convergence after interruption. Recovery compares the unchanged native revision and the full expected lifecycle state, then records the observed lifecycle ETag without repeating the command. An unexpected revision or lifecycle state requires a new decision.
 
 ## Scoped history

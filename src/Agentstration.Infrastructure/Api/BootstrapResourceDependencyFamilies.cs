@@ -5,6 +5,7 @@ using Agentstration.DataSources;
 using Agentstration.Knowledge;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Schemas;
+using Agentstration.Stores;
 using static Agentstration.ResourceGraph.Contracts.ResourceGraphNativeReference;
 
 namespace Agentstration.Web.Hosting;
@@ -116,9 +117,34 @@ internal static class BootstrapResourceDependencyFamilies
         {
             Requirements = [.. description.Requirements,
                 Many("knowledgeBindings", "Knowledge referenced by the agent.", "KnowledgeBinding", "definition.knowledgeRequirements",
-                    Field(definition, "knowledgeRequirements"), "binding")],
+                    Field(definition, "knowledgeRequirements"), "binding"), .. PrivateStoreProfiles(definition)],
             Publications = ["1"]
         };
+    }
+
+    private static IEnumerable<ResourceGraphRequirement> PrivateStoreProfiles(JsonElement definition)
+    {
+        const string field = "definition.privateStoreRequirements";
+        const string description = "Published Store profile used by the agent's private store.";
+        var requirements = Field(definition, "privateStoreRequirements");
+        if (requirements.ValueKind == JsonValueKind.Undefined) yield break;
+        if (requirements.ValueKind != JsonValueKind.Array || requirements.GetArrayLength() > 16)
+        {
+            yield return new(field, description, StoreProfileKinds.Definition, field);
+            yield break;
+        }
+        var index = 0;
+        foreach (var requirement in requirements.EnumerateArray())
+        {
+            var path = field + "[" + index.ToString(CultureInfo.InvariantCulture) + "].profile";
+            index++;
+            var profile = Read(Field(requirement, "profile"));
+            yield return new(path, description, StoreProfileKinds.Definition, path)
+            {
+                References = profile is not null && Text(requirement, "version") is { Length: > 0 } version
+                    ? [profile with { Version = version }] : []
+            };
+        }
     }
 
     private static ResourceGraphDescription Flow(JsonElement definition)

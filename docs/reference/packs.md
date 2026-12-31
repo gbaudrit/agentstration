@@ -80,6 +80,8 @@ The Pack version initially follows Semantic Versioning. It versions the bundle, 
 | Resource generation, ETag, or version | Lifecycle or concurrency value owned by that resource's module. |
 | Product version | Version of Agentstration itself. |
 
+An imported archive is a `PackArchiveVersion` lifecycle target at Instance scope, identified by its import catalogue UID and exact Pack version. Unlisting removes that version from the import catalogue and from new Bootstrap selection. A pinned Bootstrap profile can still read its verified archive by catalogue UID, Pack version, archive digest and profile path. Relisting restores the same archive to discovery.
+
 ## Installed state and provenance
 
 The instance records an `InstalledPack` management record containing at least:

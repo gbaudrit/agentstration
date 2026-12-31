@@ -114,8 +114,8 @@ public partial class NamespacedAgentDetails
             var expected = new PackArchivePin(identity, release.Version, $"sha256:{release.ArchiveSha256}");
             try
             {
-                var catalogue = await PacksClient.ListRetainedVersionsAsync(identity, owner, null, cancellation.Token, expected.Version);
-                if (request == loadVersion && CanReadInventory(owner) && catalogue.Items.Any(version => version.Archive == expected))
+                var retained = await PacksClient.GetRetainedVersionAsync(expected, owner, cancellation.Token);
+                if (request == loadVersion && CanReadInventory(owner) && retained?.Archive == expected)
                     archive = expected;
             }
             catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or OperationCanceledException or NotSupportedException) { }

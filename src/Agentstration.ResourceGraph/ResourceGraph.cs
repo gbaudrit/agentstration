@@ -138,8 +138,12 @@ public sealed partial class ResourceGraph
                         AddIssue("reference-pin-mismatch");
                     else if (reference.Version is { } selected && found.Evidence.Version != selected && !found.Publications.Contains(selected, StringComparer.Ordinal))
                         AddIssue("publication-unavailable");
-                    else result.Add(new(node.Address, requirement.Name, Id(found.Address), ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
-                    { Evidence = closure is null ? null : found.Evidence, TargetAddress = closure is null ? null : found.Address });
+                    else
+                    {
+                        var target = found.PublicationAddress ?? found.Address;
+                        result.Add(new(node.Address, requirement.Name, Id(target), ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
+                        { Evidence = closure is null ? null : found.Evidence, TargetAddress = closure is null ? null : target });
+                    }
                 }
 
                 void AddIssue(string code) => errors.Add(new(node.Address, requirement.Name, requirement.Description,

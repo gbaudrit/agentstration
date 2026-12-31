@@ -105,6 +105,36 @@ public sealed class BootstrapDeclarativePlanPreviewTests
         Assert.Contains("remote extension", cut.Find("p[role=status]").TextContent);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Withdraw from discovery", "Historical publication", "search limit")]
+    [DataRow("fr-FR", "Retirer de la découverte", "Publication historique", "limite de recherche")]
+    public void RendersExactUnlistVersionAndBoundedImpact(string culture, string label, string assessment, string limit)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (previous, _) = BuildPlan();
+        var resource = new ResourceAddress(ResourceNamespace.Default, "Flow", "published-flow");
+        var revision = previous.Actions[1].ExpectedRevision!;
+        var target = new ResourceLifecycleTarget(revision.Uid,
+            new(ResourceScopeRef.Instance, resource.Namespace, resource.Kind, resource.Name), revision.Version);
+        var approval = new BootstrapUnlistApproval(target, "lifecycle-etag", "state-digest",
+            new("exact-publication", "graph-digest", [new(["exact-publication", "pinned-consumer"], "historical-publication")],
+                Truncated: true, HasCycles: false, GloballyComplete: false, Limitations: []));
+        var action = new BootstrapDeclarativePlanAction("unlist", BootstrapDeclarativeActionKind.Unlist, resource,
+            ResourceScopeRef.Instance, null, revision, ResourceGovernance.User, [], ["selected"]) { Unlist = approval };
+        var plan = previous with { Actions = [action], Issues = [], Profiles = [] };
+
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan, plan));
+
+        Assert.Contains(label, cut.Find(".plan-actions summary").TextContent);
+        Assert.Contains("1.2.3", cut.Find(".plan-actions").TextContent);
+        Assert.Contains(limit, cut.Find(".plan-actions").TextContent);
+        var path = cut.Find(".plan-impact-paths li").TextContent;
+        Assert.Contains(assessment, path);
+        Assert.Contains("exact-publication → pinned-consumer", path);
+    }
+
     private static (BootstrapDeclarativePlan Plan, string LongId) BuildPlan()
     {
         var tenant = Guid.Parse("d24e129f-993f-45ad-8456-ddaa2ddab77d");

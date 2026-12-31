@@ -23,14 +23,25 @@ internal static class PackImportEndpoints
             .WithSummary("Import the reviewed Pack archive from an exact Source release");
     }
 
-    private static Task<IResult> ListRetainedVersionsAsync(string? publisher, string? name, string? version, string? scopeRef, int? limit,
+    private static Task<IResult> ListRetainedVersionsAsync(string? publisher, string? name, string? version, string? archiveDigest, string? scopeRef, int? limit,
         int? packOffset, int? versionOffset, PackImportService service, PackDeploymentService deployments, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () =>
         {
             if ((publisher is null) != (name is null) || version is not null && publisher is null)
                 throw new PackValidationException("pack_import_identity_invalid", "Choose an exact publisher and Pack name together.");
             PackIdentity? identity = publisher is null ? null : new(publisher, name!);
-            var result = await service.ListRetainedVersionsAsync(identity, limit ?? 20, new(packOffset ?? 0, versionOffset ?? 0), token, version);
+            PackAvailableVersionPage result;
+            if (archiveDigest is not null)
+            {
+                if (identity is not { } pack || version is null || packOffset is not (null or 0) || versionOffset is not (null or 0))
+                    throw new PackValidationException("pack_import_identity_invalid", "Choose an exact publisher, Pack name, version and archive digest.");
+                var match = await service.ReadRetainedVersionAsync(new(pack, version, archiveDigest), token);
+                result = new(match is null ? [] : [match], null);
+            }
+            else
+            {
+                result = await service.ListRetainedVersionsAsync(identity, limit ?? 20, new(packOffset ?? 0, versionOffset ?? 0), token, version);
+            }
             if (scopeRef is null) return Results.Ok(result);
             if (!ResourceScopeRef.TryParse(scopeRef, out var owner) || owner.Kind != ResourceScopeKind.Workspace || owner.Value != scopeRef)
                 throw new PackValidationException("pack_catalogue_scope_invalid", "Choose a canonical Workspace deployment context.");

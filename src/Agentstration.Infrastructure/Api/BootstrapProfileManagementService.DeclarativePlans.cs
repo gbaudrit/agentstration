@@ -3,6 +3,7 @@ using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Stores;
 using NativeGraph = Agentstration.ResourceGraph.ResourceGraph;
 
 namespace Agentstration.Web.Hosting;
@@ -125,6 +126,12 @@ public sealed partial class BootstrapProfileManagementService
         {
             var flow = await planFlows.GetExactAsync(address.ScopeRef, new(address.Name, address.Namespace), cancellationToken);
             return flow is null ? null : new(new(flow.Value.Uid, null, flow.ETag, flow.Value.Version), flow.Value.Governance);
+        }
+        if (address.Kind == StoreProfileKinds.Version)
+        {
+            var publication = await store.GetExactAsync<StoreProfileVersionResource>(address, cancellationToken);
+            return publication is null ? null : new(new(publication.Value.Uid, publication.Value.Generation,
+                publication.ETag, publication.Value.Version), publication.Value.Governance);
         }
         var native = await store.GetExactAsync<PlanResourceMetadata>(address, cancellationToken);
         return native is null ? null : new(new(native.Value.Uid, native.Value.Generation, native.ETag, null), native.Value.Governance);

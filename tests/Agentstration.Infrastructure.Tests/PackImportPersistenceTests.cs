@@ -4,11 +4,14 @@ using Agentstration.Infrastructure.Packs;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
+using Agentstration.Security.Contracts;
 using Agentstration.Sources.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
 using static Agentstration.TestFixtures.PackArchiveFixtures;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -49,6 +52,52 @@ public sealed class PackImportPersistenceTests
         Assert.IsNull(await reader.ReadRetainedProfileAsync(versionPin.ImportCatalogueUid.Value,
             selection with { Archive = selection.Archive with { ArchiveDigest = previous.Items.Single().Archive.ArchiveDigest } }, default));
         Assert.AreEqual(2, fixture.ArtifactCount);
+    }
+
+    [TestMethod]
+    public async Task UnlistedArchiveKeepsExactProfilesAcrossRestartAndCanBeRelisted()
+    {
+        await using var fixture = new Fixture();
+        await fixture.Resources.InitializeAsync(default);
+        using var owner = fixture.EnterInstance();
+        using var first = Archive("1.0.0");
+        using var latest = Archive("1.1.0");
+        await fixture.ImportAsync(first, await fixture.PreviewAsync(first));
+        await fixture.ImportAsync(latest, await fixture.PreviewAsync(latest));
+
+        var identity = new PackIdentity("fixture", "example");
+        var reader = fixture.Service();
+        var normal = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
+        var version = normal.Items.Single();
+        var catalogueUid = version.ImportCatalogueUid!.Value;
+        var lifecycle = fixture.LifecycleService(reader);
+        var initial = await lifecycle.GetAsync(catalogueUid, "1.1.0", default);
+        var target = initial.State.Target;
+        Assert.AreEqual(ResourceLifecycleKinds.PackArchiveVersion, target.Address.Kind);
+        Assert.AreEqual(ResourceScopeRef.Instance, target.Address.ScopeRef);
+        Assert.AreEqual("1.1.0", target.Version);
+        var withdrawn = await lifecycle.ChangeAsync(new(target, CatalogueOperation.Unlist), initial.ETag, default);
+
+        await fixture.ReopenAsync();
+        reader = fixture.Service();
+        var catalogue = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
+        Assert.AreEqual("1.0.0", catalogue.Items.Single().Archive.Version);
+        Assert.IsNull(catalogue.Next);
+        Assert.IsEmpty((await reader.ListRetainedVersionsAsync(identity, 1, null, default, "1.1.0")).Items);
+        var pinned = await reader.ReadRetainedVersionAsync(version.Archive, default);
+        Assert.AreEqual(version.Archive, pinned?.Archive);
+        Assert.IsNull(await reader.ReadRetainedVersionAsync(version.Archive with { ArchiveDigest = catalogue.Items.Single().Archive.ArchiveDigest }, default));
+
+        var profile = version.Profiles.Single();
+        var selected = await reader.ReadRetainedProfileAsync(catalogueUid, new(version.Archive, profile.Identity, profile.Path), default);
+        Assert.IsNotNull(selected);
+        Assert.AreEqual(profile.Digest, PackProfileCatalog.ProfileDigest(selected.Content.Pin));
+        Assert.AreEqual(2, fixture.ArtifactCount);
+
+        lifecycle = fixture.LifecycleService(reader);
+        await lifecycle.ChangeAsync(new(target, CatalogueOperation.List), withdrawn.ETag, default);
+        var restored = await reader.ListRetainedVersionsAsync(identity, 1, null, default);
+        Assert.AreEqual(version.Archive, restored.Items.Single().Archive);
     }
 
     [TestMethod]
@@ -213,7 +262,26 @@ public sealed class PackImportPersistenceTests
 
         internal PackImportService Service(IPackArtifactStore? artifacts = null) => new(archiveReader,
             new(archiveReader, Mock.Of<ISourceCatalogContentResolver>(), new PackSourceCatalogHandler()),
-            artifacts ?? Artifacts, Resources, context, TimeProvider.System);
+            artifacts ?? Artifacts, Resources, context, TimeProvider.System, provider!.GetRequiredService<IResourceLifecycleStore>());
+
+        internal IDisposable EnterInstance() => context.PushSystem();
+
+        internal ResourceLifecycleService LifecycleService(PackImportService reader)
+        {
+            var scope = new Mock<IResourceScopeOperations>();
+            scope.SetupGet(value => value.IsSystemContext).Returns(true);
+            scope.Setup(value => value.CanWriteAsync(ResourceScopeRef.Instance, "resources/write", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            scope.Setup(value => value.WriteAsync(ResourceLifecycleKinds.PackArchiveVersion, ResourceScopeRef.Instance, "resources/write",
+                It.IsAny<Func<CancellationToken, Task<ResourceLifecycleSnapshot>>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, ResourceScopeRef _, string _, Func<CancellationToken, Task<ResourceLifecycleSnapshot>> operation,
+                    CancellationToken ct) =>
+                {
+                    ResourceScopePolicy.EnsureAllowed(ResourceLifecycleKinds.PackArchiveVersion, ResourceScopeKind.Instance);
+                    return operation(ct);
+                });
+            return new(new ResourceIdentityCatalog(Resources, [reader]), provider!.GetRequiredService<IResourceLifecycleStore>(),
+                scope.Object, Mock.Of<IResourceAccessPolicyService>(), new ResourceGovernanceContext(), Mock.Of<ISecurityAuditWriter>());
+        }
 
         internal async Task<PackImportPreview> PreviewAsync(Stream archive)
         {

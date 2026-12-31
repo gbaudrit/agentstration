@@ -37,7 +37,11 @@ public sealed record ResourceGraphEvidence(Guid Uid, long Generation, string? ET
 
 /// <summary>Metadata already verified by the consumer's existing authorization/resolution boundary.</summary>
 public sealed record ResourceGraphExternalTarget(ScopedResourceAddress Address, ResourceGraphEvidence Evidence,
-    IReadOnlyList<string> Publications);
+    IReadOnlyList<string> Publications)
+{
+    /// <summary>Physical address of the proven revision when lookup uses a separate logical definition address.</summary>
+    public ScopedResourceAddress? PublicationAddress { get; init; }
+}
 
 public sealed record ResourceGraphLookup(ScopedResourceAddress Consumer, string TargetKind,
     ResourceGraphReference Reference, IReadOnlyList<ResourceScopeRef> VisibleScopes);

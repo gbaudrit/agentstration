@@ -6,6 +6,7 @@
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels
 
 <PageTitle>@T("Catalogue.AvailableVersions") · Agentstration</PageTitle>
 
@@ -24,6 +25,10 @@
         <CollectionIdentity DisplayName="@($"{version.Archive.Identity.Publisher}/{version.Archive.Identity.Name}")" IconName="package">
             <Versions><CollectionVersion Label="@T("Version")" Value="@version.Archive.Version" /></Versions>
         </CollectionIdentity>
+        @if (version.ImportCatalogueUid is { } uid)
+        {
+            <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Archive.Version)">@LifecycleLabels["Title"]</a>
+        }
     </text>);
 
     private IReadOnlyList<CollectionColumn<PackAvailableVersion>> Columns =>

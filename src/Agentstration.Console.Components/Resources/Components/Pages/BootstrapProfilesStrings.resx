@@ -203,6 +203,16 @@
   <data name="PlanAction.CreateWorkspace"><value>Create Workspace</value></data>
   <data name="PlanAction.Discover"><value>Discover contributions</value></data>
   <data name="PlanAction.Enroll"><value>Enroll extension</value></data>
+  <data name="PlanAction.Unlist"><value>Withdraw from discovery</value></data>
+  <data name="PlanUnlistEffect"><value>Existing authorized references keep using the exact resource.</value></data>
+  <data name="PlanUnlistImpact"><value>Observed dependency paths</value></data>
+  <data name="PlanUnlistPartialImpact"><value>The dependency graph covers only relationships visible to the current account and supported resource types.</value></data>
+  <data name="PlanUnlistTruncatedImpact"><value>The dependency graph reached its search limit. Additional paths may exist.</value></data>
+  <data name="PlanUnlistCyclicImpact"><value>The dependency graph contains a cycle.</value></data>
+  <data name="PlanImpactAssessment.recorded-dependency-review"><value>Recorded dependency</value></data>
+  <data name="PlanImpactAssessment.historical-publication"><value>Historical publication</value></data>
+  <data name="PlanImpactAssessment.dynamic-selection-review"><value>Dynamic selection to check</value></data>
+  <data name="PlanImpactAssessment.generation-drift"><value>Recorded generation differs</value></data>
   <data name="PlanReason.Selected"><value>Explicitly selected</value></data>
   <data name="PlanReason.Dependency"><value>Required dependency</value></data>
   <data name="PlanReason.Target"><value>Required to create the target Workspace</value></data>

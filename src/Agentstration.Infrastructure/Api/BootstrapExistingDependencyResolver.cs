@@ -10,19 +10,24 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Agentstration.Secrets;
+using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
 internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, IResourceAccessPolicyService access,
     DescendantResourceUseAuthorizer descendantUse, IResourceManifestBindingReferenceResolver bindings,
-    IAgentResourceQueries agentRevisions) : IResourceGraphExternalResolver
+    IAgentResourceQueries agentRevisions, StoreProfileManagementService? storeProfiles = null) : IResourceGraphExternalResolver
 {
     public async Task<ResourceGraphExternalTarget?> ResolveAsync(ResourceGraphLookup lookup, CancellationToken cancellationToken)
     {
         ResourceGraphExternalTarget? resolved = null;
-        foreach (var scope in lookup.VisibleScopes.Where(scope => lookup.Reference.Resource.ScopeRef is null || scope == lookup.Reference.Resource.ScopeRef).Distinct())
+        var owner = lookup.Reference.Resource.ScopeRef
+            ?? (lookup.TargetKind == StoreProfileKinds.Definition ? lookup.Consumer.ScopeRef : (ResourceScopeRef?)null);
+        foreach (var scope in lookup.VisibleScopes.Where(scope => owner is null || scope == owner).Distinct())
         {
             var address = new ScopedResourceAddress(scope, lookup.Reference.Resource.Namespace ?? lookup.Consumer.Namespace,
                 lookup.TargetKind, lookup.Reference.Resource.Name);
@@ -77,6 +82,9 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 return function is { Value.Definition.Enabled: true }
                     ? await AuthorizedAsync(function, lookup, address, function.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken)
                     : null;
+            case StoreProfileKinds.Definition:
+            case StoreProfileKinds.Version:
+                return await ResolveStoreProfileAsync(lookup, address, cancellationToken);
             case SecretResourceKinds.Vault:
                 return await AuthorizedAsync(await store.GetExactAsync<VaultResource>(address, cancellationToken), lookup, address, [], cancellationToken);
             case AgentResourceKinds.Agent:
@@ -98,6 +106,30 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 return await AuthorizedAsync(await store.GetExactAsync<ModelProviderResource>(address, cancellationToken), lookup, address, [], cancellationToken);
             default:
                 return null;
+        }
+    }
+
+    private async Task<ResourceGraphExternalTarget?> ResolveStoreProfileAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
+        CancellationToken cancellationToken)
+    {
+        if (storeProfiles is null || lookup.Reference.Version is not { Length: > 0 } version) return null;
+        var physical = address.Kind == StoreProfileKinds.Version;
+        try
+        {
+            var stored = physical ? await store.GetExactAsync<StoreProfileVersionResource>(address, cancellationToken)
+                : await storeProfiles.GetVersionAsync(address.ScopeRef, address.Namespace, address.Name, version, cancellationToken);
+            if (stored is null || stored.Value.Version != version || stored.Value.ScopeRef != address.ScopeRef
+                || stored.Value.Namespace != address.Namespace || stored.Value.Kind != StoreProfileKinds.Version
+                || stored.Value.Uid == Guid.Empty || stored.Value.Generation < 1 || string.IsNullOrWhiteSpace(stored.ETag)) return null;
+            var publication = StoreProfileManagementService.Reference(stored.Value);
+            if (physical ? publication.Address != address : stored.Value.Definition != address) return null;
+            await storeProfiles.ResolveAsync(publication, new(lookup.Consumer.ScopeRef, lookup.Consumer.Address), cancellationToken);
+            return new(address, new(stored.Value.Uid, stored.Value.Generation, stored.ETag, version), [version])
+            { PublicationAddress = physical ? null : publication.Address };
+        }
+        catch (Exception exception) when (exception is StoreException or StorageException or SchemaValidationException)
+        {
+            return null;
         }
     }
 

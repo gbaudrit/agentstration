@@ -58,7 +58,8 @@ public static class ResourceScopePolicy
 
     public static IReadOnlySet<ResourceScopeKind> AllowedScopes(string kind) => kind switch
     {
-        "Model" or "ModelProvider" or "ModelProviderDiscovery" or "RuntimeProfile" or "ExtensionEnrollmentPolicy" or "ExtensionConfiguration" => InstanceOnly,
+        "Model" or "ModelProvider" or "ModelProviderDiscovery" or "RuntimeProfile" or "ExtensionEnrollmentPolicy" or "ExtensionConfiguration"
+            or ResourceLifecycleKinds.PackArchiveVersion => InstanceOnly,
         "ModelProfile" => InstanceTenantWorkspace,
         "SourceProvider" => InstanceTenantWorkspace,
         "SourceRegistryRegistration" or "SourceRegistryObservedState" or "SourceRegistryRefreshRecord" => InstanceOnly,

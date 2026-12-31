@@ -1,7 +1,12 @@
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.SystemGraph;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -90,6 +95,62 @@ public sealed class BootstrapUnlistTests
             .GetExactAsync<SchemaResource>(target.Address, default))?.ETag);
         Assert.AreEqual(1, root.Writes);
         Assert.AreEqual(graphReads, root.GraphReads);
+    }
+
+    [TestMethod]
+    public async Task LegacyFlowPublicationUnlistRequiresItsOwnImpactAndPreservesNeighborVersions()
+    {
+        using var root = new TestDatabase();
+        await using var host = root.Open();
+        await host.GetRequiredService<IResourceStore>().InitializeAsync(default);
+        await using var flowHost = root.OpenFlows();
+        var flows = flowHost.GetRequiredService<IFlowRepository>();
+        await flows.InitializeAsync(default);
+        var owner = ResourceScopeRef.Instance;
+        var id = new FlowId("unlist-flow", new("test"));
+        var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "fixture"));
+        var metadata = new Dictionary<string, string>();
+        var now = root.Clock.GetUtcNow();
+        var flow = await flows.CreateAsync(new(owner, id, id.Value, null, "2.0.0", true, "2.0.0", definition, metadata, now, now), default);
+        var publication = await flows.CreateVersionAsync(new(owner, id, "1.0.0", null, definition, metadata, now), default);
+        var sibling = await flows.CreateVersionAsync(new(owner, id, "2.0.0", null, definition, metadata, now) { ResourceUid = flow.Value.Uid }, default);
+        Assert.IsNull(publication.Value.ResourceUid);
+
+        var target = new ResourceLifecycleTarget(flow.Value.Uid, new(owner, id.Namespace, ResourceLifecycleKinds.FlowVersion, id.Value), publication.Value.Version);
+        var nativeRoot = SystemGraphIds.Publication(flow.Value.Uid, publication.Value.Version);
+        var definitionTarget = new ResourceLifecycleTarget(flow.Value.Uid, target.Address with { Kind = FlowResourceKinds.Flow });
+        root.SetImpact(definitionTarget, nativeRoot);
+        var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1) { Unlist = new(target) };
+        var selection = new BootstrapProfileSelection([]) { DeclarativePlanOptions = options };
+        var missingRoot = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => root.CreateWorker(host, flows: flows)
+            .PreviewAsync(selection, root.Actor, default));
+        Assert.AreEqual("bootstrap_unlist_impact_unavailable", missingRoot.Message);
+
+        var service = root.CreateWorker(host, nativeGraph: true, flows: flows);
+        var preview = await service.PreviewAsync(selection, root.Actor, default);
+        var action = preview.DeclarativePlan!.Actions.Single();
+        Assert.AreEqual(nativeRoot, action.Unlist?.Impact.Root);
+        Assert.AreEqual(flow.Value.Uid, action.ExpectedRevision?.Uid);
+        Assert.AreEqual(0L, action.ExpectedRevision?.Generation);
+        Assert.AreEqual(publication.ETag, action.ExpectedRevision?.ETag);
+        Assert.AreEqual(publication.Value.Version, action.ExpectedRevision?.Version);
+        var application = await service.StartAsync(new([], preview.Digest, RequestId: Guid.NewGuid()) { DeclarativePlanOptions = options }, root.Actor, default);
+        Assert.IsTrue(await service.ProcessNextAsync(default));
+        var completed = (await service.GetApplicationAsync(application.Name, root.Actor, default))!.Definition;
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed.Status);
+        var receipt = completed.DeclarativeExecution!.Steps.Single().Receipt;
+        Assert.AreEqual(target.Address, receipt?.Address);
+        Assert.AreEqual(action.ExpectedRevision, receipt?.Revision);
+        Assert.AreEqual(false, receipt?.Unlist?.Observed);
+
+        var lifecycle = host.GetRequiredService<IResourceLifecycleStore>();
+        var neighbor = target with { Version = sibling.Value.Version };
+        var unlisted = await lifecycle.FindUnlistedTargetsAsync([definitionTarget, target, neighbor], default);
+        CollectionAssert.AreEquivalent(new[] { target }, unlisted.ToArray());
+        Assert.AreEqual(flow.ETag, (await flows.GetExactAsync(owner, id, default))?.ETag);
+        Assert.AreEqual(publication.ETag, (await flows.GetVersionExactAsync(owner, id, publication.Value.Version, default))?.ETag);
+        Assert.AreEqual(sibling.ETag, (await flows.GetVersionExactAsync(owner, id, sibling.Value.Version, default))?.ETag);
+        Assert.AreEqual(1, root.Writes);
     }
 
     [TestMethod]
@@ -194,12 +255,14 @@ public sealed class BootstrapUnlistTests
         public string ImpactClassification { get; set; } = "observed";
 
         public ServiceProvider Open() => BootstrapDeclarativeRecoveryTests.CreateHost($"Data Source={Path.Combine(root.FullName, "app.db")};Pooling=False", postgres: false, Clock);
+        public ServiceProvider OpenFlows() => new ServiceCollection().AddSingleton<TimeProvider>(Clock)
+            .AddSqliteFlowStorage($"Data Source={Path.Combine(root.FullName, "flow.db")};Pooling=False").BuildServiceProvider();
 
-        public void SetImpact(ResourceLifecycleTarget target)
+        public void SetImpact(ResourceLifecycleTarget target, string? requestedRoot = null)
         {
             var id = SystemGraphIds.Definition(target.Uid);
             var identity = new SystemGraphIdentity(target.Uid, target.Address.ScopeRef, target.Address.Namespace, target.Address.Kind, target.Address.Name);
-            graph.Setup(value => value.AnalyzeAsync(It.Is<SystemGraphImpactQuery>(query => query.Root == id), It.IsAny<CancellationToken>()))
+            graph.Setup(value => value.AnalyzeAsync(It.Is<SystemGraphImpactQuery>(query => query.Root == (requestedRoot ?? id)), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() =>
                 {
                     ObserveGraphScope();
@@ -208,7 +271,7 @@ public sealed class BootstrapUnlistTests
                 });
         }
 
-        public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false)
+        public BootstrapProfileManagementService CreateWorker(IServiceProvider host, bool loseReceipt = false, bool nativeGraph = false, IFlowRepository? flows = null)
         {
             var scopes = host.GetRequiredService<CurrentRequestContext>();
             graphScopes = scopes;
@@ -219,16 +282,16 @@ public sealed class BootstrapUnlistTests
             var operations = new ResourceScopeOperationService(scopes, scopes, Mock.Of<IAuthorizationService>(), platform.Object,
                 identities, host.GetRequiredService<IResourceScopeResolver>());
             var lifecycle = new CountingStore(host.GetRequiredService<IResourceLifecycleStore>(), loseReceipt, () => Writes++);
-            var native = new ResourceIdentityCatalog(store, []);
+            var native = new ResourceIdentityCatalog(store, flows is null ? [] : [new FlowResourceIdentityContributor(flows)]);
             var audit = Mock.Of<ISecurityAuditWriter>();
             var service = new ResourceLifecycleService(native, lifecycle, operations, Mock.Of<IResourceAccessPolicyService>(MockBehavior.Strict),
                 host.GetRequiredService<IResourceGovernanceContext>(), audit);
             return new(null!, null!, null!, identities, platform.Object, scopes, store, audit, Clock, new(),
                 resourceLifecycle: service, lifecycleState: lifecycle, lifecycleIdentities: native,
-                lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes) : graph.Object);
+                lifecycleImpact: nativeGraph ? CreateNativeGraph(store, scopes, flows) : graph.Object);
         }
 
-        private ISystemGraphImpactService CreateNativeGraph(IResourceStore store, CurrentRequestContext scopes)
+        private ISystemGraphImpactService CreateNativeGraph(IResourceStore store, CurrentRequestContext scopes, IFlowRepository? flows)
         {
             var authorization = new Mock<ISystemGraphAuthorization>(MockBehavior.Strict);
             authorization.Setup(value => value.GetContextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() =>
@@ -238,7 +301,8 @@ public sealed class BootstrapUnlistTests
             });
             authorization.Setup(value => value.EvaluateAsync(It.IsAny<SystemGraphIdentity>(), It.IsAny<SystemGraphReadContext>(),
                 It.IsAny<CancellationToken>())).ReturnsAsync(new SystemGraphAccess(CanDiscoverGraphTarget, CanDiscoverGraphTarget));
-            return new SystemGraphQueryService([new SchemaSystemGraphContributor(store)], authorization.Object, Clock, new SystemGraphReadScope(scopes));
+            ISystemGraphContributor contributor = flows is null ? new SchemaSystemGraphContributor(store) : new FlowSystemGraphContributor(flows);
+            return new SystemGraphQueryService([contributor], authorization.Object, Clock, new SystemGraphReadScope(scopes));
         }
 
         private void ObserveGraphScope()

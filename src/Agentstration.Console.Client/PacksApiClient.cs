@@ -56,6 +56,8 @@ public interface IPacksClient
         CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
         PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null) => throw new NotSupportedException();
+    async Task<PackAvailableVersion?> GetRetainedVersionAsync(PackArchivePin archive, ResourceScopeRef? workspace, CancellationToken cancellationToken) =>
+        (await ListRetainedVersionsAsync(archive.Identity, workspace, null, cancellationToken, archive.Version)).Items.SingleOrDefault(item => item.Archive == archive);
     Task<PackInstallationPreview> PreviewBuildAsync(Guid projectId, Guid buildId, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> InstallBuildAsync(Guid projectId, Guid buildId, bool replaceExisting, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken);
 }
@@ -79,10 +81,20 @@ public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
         if (version is not null) path += $"&version={Uri.EscapeDataString(version)}";
         if (cursor is not null)
             path += FormattableString.Invariant($"&packOffset={cursor.PackOffset}&versionOffset={cursor.VersionOffset}");
-        return workspace is { } owner
+        return ReadRetainedVersionsAsync(path, workspace, cancellationToken);
+    }
+
+    public async Task<PackAvailableVersion?> GetRetainedVersionAsync(PackArchivePin archive, ResourceScopeRef? workspace, CancellationToken cancellationToken)
+    {
+        var path = $"api/pack-imports/catalogue?publisher={Uri.EscapeDataString(archive.Identity.Publisher)}&name={Uri.EscapeDataString(archive.Identity.Name)}"
+            + $"&version={Uri.EscapeDataString(archive.Version)}&archiveDigest={Uri.EscapeDataString(archive.ArchiveDigest)}";
+        return (await ReadRetainedVersionsAsync(path, workspace, cancellationToken)).Items.SingleOrDefault(item => item.Archive == archive);
+    }
+
+    private Task<PackAvailableVersionPage> ReadRetainedVersionsAsync(string path, ResourceScopeRef? workspace, CancellationToken cancellationToken) =>
+        workspace is { } owner
             ? ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, $"{path}&scopeRef={Uri.EscapeDataString(owner.Value)}", owner, cancellationToken)
             : ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, path, cancellationToken);
-    }
 
     public Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
         PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken)

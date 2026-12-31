@@ -1,6 +1,7 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Resources;
+using Agentstration.Stores;
 using NativeGraph = Agentstration.ResourceGraph.ResourceGraph;
 
 namespace Agentstration.Web.Hosting;
@@ -123,7 +124,8 @@ public sealed partial class BootstrapProfileManagementService
                         issues.Add(new("bootstrap_plan_dependency_unresolved", id));
                         continue;
                     }
-                    var borrowedId = NativeGraph.Id(borrowed.Address);
+                    var borrowedAddress = borrowed.PublicationAddress ?? borrowed.Address;
+                    var borrowedId = NativeGraph.Id(borrowedAddress);
                     var revision = new BootstrapCompositionDependencyRevision(borrowed.Evidence.Uid, borrowed.Evidence.Generation,
                         borrowed.Evidence.ETag, borrowed.Evidence.Version);
                     var reason = id + "/" + requirement.Name;
@@ -138,8 +140,8 @@ public sealed partial class BootstrapProfileManagementService
                         };
                     }
                     else
-                        actions.Add(borrowedId, new(borrowedId, BootstrapDeclarativeActionKind.Retain, borrowed.Address.Address,
-                            borrowed.Address.ScopeRef, null, revision, null, [CreateWorkspaceAction], [reason], Deferred: true)
+                        actions.Add(borrowedId, new(borrowedId, BootstrapDeclarativeActionKind.Retain, borrowedAddress.Address,
+                            borrowedAddress.ScopeRef, null, revision, null, [CreateWorkspaceAction], [reason], Deferred: true)
                         { PackConsumers = consumer is null ? null : [consumer] });
                     if (requirement.OrdersApplication) prerequisites.Add(borrowedId);
                 }
@@ -173,10 +175,23 @@ public sealed partial class BootstrapProfileManagementService
     private async Task VerifyProspectiveConfigurationAsync(BootstrapProfileSelection? selection, BootstrapDeclarativePlan plan,
         Guid tenantId, CancellationToken cancellationToken)
     {
+        var tenant = ResourceScopeRef.Tenant(tenantId);
+        foreach (var action in plan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Retain
+            && action.Resource?.Kind == StoreProfileKinds.Version))
+        {
+            var publication = action.Resource!.Value;
+            if (action.Owner is not { } owner || action.ExpectedRevision is not { Version: { } version } pinned)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
+            var observed = await ReadProspectiveDependencyAsync(tenant, publication,
+                new(new(publication.Name, owner, publication.Namespace), version), publication.Kind, cancellationToken);
+            if (observed is null || observed.Address != new ScopedResourceAddress(owner, publication.Namespace, publication.Kind, publication.Name)
+                || new BootstrapCompositionDependencyRevision(observed.Evidence.Uid, observed.Evidence.Generation,
+                    observed.Evidence.ETag, observed.Evidence.Version) != pinned)
+                throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
+        }
         var configured = plan.Actions.Where(action => action.UnboundPublication?.ConfigurationDigest is not null).ToArray();
         if (configured.Length == 0) return;
         var composition = selection?.Composition ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
-        var tenant = ResourceScopeRef.Tenant(tenantId);
         await using var loaded = await bootstrap.InspectProspectiveWorkspaceAsync(composition, tenant, selection!.Variant, cancellationToken);
         foreach (var action in configured)
         {
@@ -194,6 +209,7 @@ public sealed partial class BootstrapProfileManagementService
         ResourceGraphReference reference, string targetKind, CancellationToken cancellationToken)
     {
         if (planDependencyReader is null || reference.Output is not null
+            || targetKind == StoreProfileKinds.Definition && reference.Resource.ScopeRef is null
             || reference.Resource.ScopeRef is { } exact && exact != tenant && exact != ResourceScopeRef.Instance)
             return null;
         ResourceGraphExternalTarget? target;

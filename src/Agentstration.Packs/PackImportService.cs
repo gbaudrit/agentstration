@@ -1,13 +1,15 @@
 using System.Security.Cryptography;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.Packs;
 
 /// <summary>Retains reviewed distributions in the Instance catalogue independently from installation.</summary>
 public sealed class PackImportService(IPackArchiveReader archiveReader, PackProfileCatalog profiles, IPackArtifactStore artifacts,
-    IResourceStore resources, IRequestContextScopeFactory scopes, TimeProvider time)
+    IResourceStore resources, IRequestContextScopeFactory scopes, TimeProvider time, IResourceLifecycleStore? lifecycle = null)
+    : IResourceIdentityContributor
 {
     private const string HistoryKind = "PackImportHistory";
 
@@ -35,32 +37,72 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
         {
             var history = histories[index].Value;
             var entries = exactVersion is null ? history.Entries : history.Entries.Where(entry => entry.Index.Version == exactVersion).ToArray();
+            var unlisted = lifecycle is null ? null : await lifecycle.FindUnlistedTargetsAsync(
+                entries.Select(entry => PublicationTarget(history, entry.Index.Version)).ToArray(), cancellationToken);
             for (var version = index == 0 ? versionOffset : 0; version < entries.Count; version++)
             {
+                var entry = entries[entries.Count - version - 1];
+                if (unlisted?.Contains(PublicationTarget(history, entry.Index.Version)) == true) continue;
                 if (items.Count == limit)
                     return new(items, new(packOffset + index, version));
-                var entry = entries[entries.Count - version - 1];
                 items.Add(PackProfileCatalog.AvailableVersion(entry.Index, history.Uid));
             }
         }
         return new(items, histories.Count > limit ? new(packOffset + limit, 0) : null);
     }
 
+    async Task<ResourceLifecycleIdentity?> IResourceIdentityContributor.GetLifecycleIdentityAsync(Guid uid, string? version,
+        CancellationToken cancellationToken)
+    {
+        if (version is null || await resources.GetIdentityByUidAsync(uid, cancellationToken) is not
+            { ScopeRef: var owner, Kind: HistoryKind } identity || owner != ResourceScopeRef.Instance)
+            return null;
+
+        var stored = await resources.GetExactAsync<ImportHistory>(new(owner, identity.Namespace, HistoryKind, identity.Name), cancellationToken);
+        if (stored is null || stored.Value.Uid != uid || !stored.Value.Entries.Any(entry => entry.Index.Version == version)) return null;
+
+        var target = PublicationTarget(stored.Value, version);
+        return new(identity with
+        {
+            Kind = target.Address.Kind,
+            Version = version,
+            ETag = stored.ETag,
+            AccessPolicySource = identity.AccessPolicySource ?? new(uid, owner, identity.Namespace, HistoryKind)
+        }, stored.Value.Governance, version);
+    }
+
+    // The native store supplies the history identity and inventory entry.
+    Task<ResourceIdentitySnapshot?> IResourceIdentityContributor.GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) =>
+        Task.FromResult<ResourceIdentitySnapshot?>(null);
+
+    Task<IReadOnlyList<ResourceInventoryEntry>> IResourceIdentityContributor.ListExactInventoryAsync(ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ResourceInventoryEntry>>([]);
+
+    public async Task<PackAvailableVersion?> ReadRetainedVersionAsync(PackArchivePin pin, CancellationToken cancellationToken)
+    {
+        var (history, entry) = await FindRetainedArchiveAsync(pin, cancellationToken);
+        return history is null || entry is null ? null : PackProfileCatalog.AvailableVersion(entry.Index, history.Uid);
+    }
+
     public async Task<ResolvedPackProfile?> ReadRetainedProfileAsync(Guid catalogueUid, PackProfileSelection selection,
         CancellationToken cancellationToken)
     {
-        if (catalogueUid == Guid.Empty || selection is not { Source: null, Archive: { Identity: { } identity } }) return null;
-        PackAuthoringService.ValidateCoordinate(identity.Publisher, identity.Name, selection.Archive.Version);
-        StoredResource<ImportHistory>? history;
-        using (scopes.PushSystem())
-            history = await resources.GetExactAsync<ImportHistory>(Address(identity), cancellationToken);
-        if (history?.Value is not { ScopeRef: { } owner } retained || owner != ResourceScopeRef.Instance || retained.Uid != catalogueUid
-            || retained.Entries.SingleOrDefault(entry => entry.Proof.Archive == selection.Archive) is not { } exact)
-            return null;
+        if (catalogueUid == Guid.Empty || selection is not { Source: null, Archive: not null }) return null;
+        var (history, exact) = await FindRetainedArchiveAsync(selection.Archive, cancellationToken);
+        if (history?.Uid != catalogueUid || exact is null) return null;
         if ($"sha256:{exact.Artifact.Sha256}" != selection.Archive.ArchiveDigest) throw InvalidArtifact();
         await using var archive = await artifacts.OpenReadAsync(exact.Artifact, cancellationToken);
         if (archive.CanSeek && archive.Length != exact.Artifact.Length) throw InvalidArtifact();
         return await profiles.GetAsync(archive, selection, cancellationToken);
+    }
+
+    private async Task<(ImportHistory? History, ImportEntry? Entry)> FindRetainedArchiveAsync(PackArchivePin pin, CancellationToken cancellationToken)
+    {
+        PackAuthoringService.ValidateCoordinate(pin.Identity.Publisher, pin.Identity.Name, pin.Version);
+        using var scope = scopes.PushSystem();
+        var retained = (await resources.GetExactAsync<ImportHistory>(Address(pin.Identity), cancellationToken))?.Value;
+        if (retained is null || retained.ScopeRef != ResourceScopeRef.Instance) return (null, null);
+        return (retained, retained.Entries.SingleOrDefault(entry => entry.Proof.Archive == pin));
     }
 
     public async Task<PackImportPreview> PreviewArchiveAsync(Stream stream, string fileName, CancellationToken cancellationToken) =>
@@ -191,6 +233,9 @@ public sealed class PackImportService(IPackArchiveReader archiveReader, PackProf
 
     private static ScopedResourceAddress Address(PackIdentity identity) =>
         new(ResourceScopeRef.Instance, ResourceNamespace.Default, HistoryKind, identity.ResourceName);
+
+    private static ResourceLifecycleTarget PublicationTarget(ImportHistory history, string version) =>
+        new(history.Uid, new(ResourceScopeRef.Instance, history.Namespace, ResourceLifecycleKinds.PackArchiveVersion, history.Name), version);
 
     private static PackValidationException StalePreview() => new("pack_import_preview_changed", "Review the exact Pack distribution again before importing it.");
 

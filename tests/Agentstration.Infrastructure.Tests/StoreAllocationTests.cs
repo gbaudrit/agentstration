@@ -1,13 +1,18 @@
 using System.Text.Json;
+using Agentstration.Agents;
 using Agentstration.Asc.Abstractions;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Web.Hosting;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -146,6 +151,51 @@ public sealed class StoreAllocationTests
         Assert.ThrowsExactly<StoreException>(() => Validate([.. Operations, request], denied));
     }
 
+    [TestMethod]
+    public async Task BootstrapRequiresTheExactAuthorizedPrivateStorePublicationBeforeAnyWrite()
+    {
+        var fixture = new Fixture();
+        var workspace = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var consumerNamespace = ResourceNamespace.Parse("agent-planning");
+        fixture.ConfigureAgentPrerequisites(workspace, consumerNamespace);
+        var token = TestContext.CancellationToken;
+        var initialWrites = fixture.Writes;
+        const string field = "definition.privateStoreRequirements[0].profile";
+        var unavailable = await fixture.PreviewAgentStoreAsync(workspace, consumerNamespace, "hindsight-memory", "1.0.0", token);
+        Assert.IsFalse(unavailable.IsComplete);
+        Assert.IsTrue(unavailable.Issues.Any(issue => issue.SourceField == field && issue.Code == "reference-unavailable"));
+        Assert.AreEqual(initialWrites, fixture.Writes);
+
+        // The real Store publication operation supplies the independent positive case.
+        var version = await fixture.PublishAsync("1.0.0", "{}");
+        fixture.SetProfileUse(workspace, allowed: true);
+        var native = await fixture.ReadProfileVersionAsync(version);
+        var writesBeforePreview = fixture.Writes;
+        var wrongVersion = await fixture.PreviewAgentStoreAsync(workspace, consumerNamespace, version.Definition.Name, "2.0.0", token);
+        Assert.IsFalse(wrongVersion.IsComplete);
+        Assert.IsTrue(wrongVersion.Issues.Any(issue => issue.SourceField == field && issue.Code == "reference-unavailable"));
+        var exact = await fixture.PreviewAgentStoreAsync(workspace, consumerNamespace, version.Definition.Name, version.Version, token);
+        Assert.IsTrue(exact.IsComplete, string.Join(',', exact.Issues.Select(issue => $"{issue.SourceField}={issue.Code}")));
+        var edge = exact.Edges.Single(item => item.Requirement == field);
+        var nativeAddress = StoreProfileManagementService.Reference(version).Address;
+        Assert.AreEqual(nativeAddress, edge.TargetAddress);
+        Assert.AreEqual("Persisted", edge.State);
+        Assert.AreEqual(new BootstrapCompositionDependencyRevision(native.Value.Uid, native.Value.Generation, native.ETag, version.Version), edge.Revision);
+        var reopened = await fixture.DependencyReader().ResolveAsync(new(edge.Consumer, nativeAddress.Kind,
+            new(new(nativeAddress.Name, nativeAddress.ScopeRef, nativeAddress.Namespace), version.Version), [Scope]), token);
+        Assert.IsNotNull(reopened);
+        Assert.AreEqual(nativeAddress, reopened.Address);
+        Assert.AreEqual(edge.Revision!.ETag, reopened.Evidence.ETag);
+
+        fixture.SetProfileUse(workspace, allowed: false);
+        var denied = await fixture.PreviewAgentStoreAsync(workspace, consumerNamespace, version.Definition.Name, version.Version, token);
+        Assert.IsFalse(denied.IsComplete);
+        Assert.IsTrue(denied.Issues.Any(issue => issue.SourceField == field && issue.Code == "reference-unavailable"));
+        Assert.AreEqual(writesBeforePreview, fixture.Writes);
+    }
+
+    public TestContext TestContext { get; set; } = null!;
+
     private sealed class Fixture
     {
         private readonly MemoryResourceStore resources = new(new CurrentRequestContext());
@@ -169,12 +219,76 @@ public sealed class StoreAllocationTests
             var resolver = new Mock<IStorageResolver>();
             var implementation = new Mock<IStoreProfileImplementationResolver>();
             implementation.Setup(value => value.ValidateAsync(It.IsAny<ProtectedStorageContext>(), It.IsAny<StoreTypeVersionReference>(),
-                It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<StoreOperationRequirement>>(), default))
+                It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<StoreOperationRequirement>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new StoreProfileImplementation(null!, null, "sha256:schema", Operations));
             profiles = new(resources, scopes.Object, access.Object, resolver.Object, null!, implementation.Object, TimeProvider.System);
             Stores = new(resources, scopes.Object, null!, resolver.Object, access.Object, null!, [], TimeProvider.System, profiles: profiles);
             Allocation.Setup(value => value.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
                 It.IsAny<StoreProfileSnapshot>(), default)).ReturnsAsync(StoreAllocationObservation.Ready);
+        }
+
+        private readonly Mock<IResourceScopeResolver> dependencyScopes = new(MockBehavior.Strict);
+
+        public BootstrapExistingDependencyResolver DependencyReader() => new(resources, access.Object, new(dependencyScopes.Object),
+            Mock.Of<IResourceManifestBindingReferenceResolver>(), Mock.Of<IAgentResourceQueries>(), profiles);
+
+        public void SetProfileUse(ResourceScopeRef owner, bool allowed) =>
+            access.Setup(policy => policy.EvaluateAsync(It.Is<ResourceAccessIdentity>(identity => identity.Kind == StoreProfileKinds.Definition),
+                owner, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceAccessDecision(allowed, allowed ? "allowed" : "denied"));
+
+        public Task<StoredResource<StoreProfileVersionResource>> ReadProfileVersionAsync(StoreProfileVersionResource version) =>
+            profiles.GetVersionAsync(Scope, Namespace, version.Definition.Name, version.Version, default);
+
+        public void ConfigureAgentPrerequisites(ResourceScopeRef owner, ResourceNamespace ns)
+        {
+            dependencyScopes.Setup(value => value.ResolveAsync(owner, It.IsAny<CancellationToken>())).ReturnsAsync(new ResolvedResourceScope(
+                new(2, owner, ResourceScopeKind.Workspace, owner.Value, null), [new(1, Scope, ResourceScopeKind.Instance, "Instance", null)]));
+            access.Setup(policy => policy.EvaluateReadOnlyAsync(It.IsAny<ResourceAccessIdentity>(), owner,
+                ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceAccessDecision(true, "allowed"));
+            resources.Add(new ModelProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ModelResourceKinds.ModelProfile,
+                Metadata = new() { Name = "model", Namespace = ns },
+                ScopeRef = owner,
+                Generation = 1,
+                Uid = Guid.NewGuid()
+            });
+            resources.Add(new RuntimeProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = RuntimeProfileResourceKinds.RuntimeProfile,
+                Metadata = new() { Name = "runtime", Namespace = ns },
+                ScopeRef = owner,
+                Generation = 1,
+                Uid = Guid.NewGuid()
+            });
+        }
+
+        public Task<BootstrapCompositionDependencyEvidence> PreviewAgentStoreAsync(ResourceScopeRef owner, ResourceNamespace ns,
+            string name, string version, CancellationToken token)
+        {
+            var document = new BootstrapResourceDocument
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = AgentResourceKinds.Agent,
+                Metadata = new() { Name = "nantes-agent", Namespace = ns },
+                Definition = JsonSerializer.SerializeToElement(new
+                {
+                    modelProfile = new { name = "model" },
+                    runtimeProfile = new { name = "runtime" },
+                    privateStoreRequirements = new[] { new { key = "memory", profile = new { name, scopeRef = Scope, @namespace = Namespace }, version } }
+                })
+            };
+            var profile = new LoadedBootstrapProfile(new("agent", "Agent", null, BootstrapProfileScope.Workspace, 0, 1, "fixture", []),
+                string.Empty, [new(document, "agent.yaml")]);
+            var catalog = new BootstrapPinnedDependencyCatalog(owner, [],
+                new Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>>(),
+                new HashSet<ScopedResourceAddress> { new(owner, ns, document.Kind, document.Metadata.Name) },
+                (_, _, _) => throw new AssertFailedException("The focused plan has no catalogue declarations."),
+                new(new ResourceManifestCatalogReader([])), _ => { });
+            return new BootstrapCompositionDependencyPlanner(dependencyScopes.Object, DependencyReader()).ResolveAsync(owner, [profile], catalog, token);
         }
 
         public StoreBindingService Bindings() =>

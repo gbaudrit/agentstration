@@ -33,6 +33,8 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class StandaloneRegistrationContractTests
 {
+    private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService"];
+
     [TestMethod]
     [DataRow("Sqlite", "Deterministic", false)]
     [DataRow("Sqlite", "Deterministic", true)]
@@ -94,7 +96,7 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
-            CollectionAssert.AreEquivalent(new[] { "Parameter", "Flow", "ConnectedService" },
+            CollectionAssert.AreEquivalent(ManifestKinds,
                 provider.GetServices<IResourceManifestDefinitionValidator>().Select(validator => validator.Kind).ToArray());
             const string snapshotRelay = "datasource.queries.execute-snapshot";
             var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()

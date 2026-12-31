@@ -1,5 +1,6 @@
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Packs;
+using Agentstration.ResourceManagement;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Infrastructure;
@@ -35,6 +36,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
         services.AddSingleton<PackProfileCatalog>();
         services.AddSingleton<PackImportService>();
+        services.AddSingleton<IResourceIdentityContributor>(provider => provider.GetRequiredService<PackImportService>());
         services.AddScoped<Agentstration.Web.Hosting.BootstrapPackCompositionReader>();
         services.AddScoped(provider => new Agentstration.Web.Hosting.BootstrapPackResourceAuthority(
             provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapPackCompositionReader>(),

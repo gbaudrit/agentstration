@@ -77,6 +77,23 @@
                             @if (action.Deferred) { <StatusBadge Text="@T("PlanDeferredCheck")" Status="UiStatus.Warning" /> }
                         </summary>
                         @Facts(ActionFacts(action))
+                        @if (action.Unlist is { } unlist)
+                        {
+                            <h4>@T("PlanUnlistImpact")</h4>
+                            <p>@T("PlanUnlistEffect")</p>
+                            @if (!unlist.Impact.GloballyComplete) { <p>@T("PlanUnlistPartialImpact")</p> }
+                            @if (unlist.Impact.Truncated) { <p>@T("PlanUnlistTruncatedImpact")</p> }
+                            @if (unlist.Impact.HasCycles) { <p>@T("PlanUnlistCyclicImpact")</p> }
+                            @if (unlist.Impact.Paths.Count > 0)
+                            {
+                                <ul class="plan-impact-paths">
+                                    @foreach (var path in unlist.Impact.Paths)
+                                    {
+                                        <li><span>@ImpactAssessment(path.Assessment)</span> <code>@string.Join(" → ", path.Nodes)</code></li>
+                                    }
+                                </ul>
+                            }
+                        }
                         @if (action.Deferred) { <p>@T("PlanDeferredExplanation")</p> }
                         @if (action.DependsOn.Count > 0)
                         {

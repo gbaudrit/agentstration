@@ -154,10 +154,13 @@ public partial class PackAvailableVersions
             return new([], null);
         PackIdentity? filter = publisher.Length == 0 ? null : new(publisher, name);
         var exactVersion = publisher == Publisher && name == PackName ? Version : null;
-        var available = await Client.ListRetainedVersionsAsync(filter, WorkspaceContext, cursors.GetValueOrDefault(query.Page), token, exactVersion);
-        if (exactVersion is null || ArchiveDigest is null || filter is not { } identity) return available;
-        var exact = new PackArchivePin(identity, exactVersion, ArchiveDigest);
-        return new(available.Items.Where(item => item.Archive == exact).ToArray(), null);
+        if (exactVersion is not null && ArchiveDigest is not null && filter is { } identity)
+        {
+            var exact = new PackArchivePin(identity, exactVersion, ArchiveDigest);
+            var retained = await Client.GetRetainedVersionAsync(exact, WorkspaceContext, token);
+            return new(retained?.Archive == exact ? [retained] : [], null);
+        }
+        return await Client.ListRetainedVersionsAsync(filter, WorkspaceContext, cursors.GetValueOrDefault(query.Page), token, exactVersion);
     }
 
     private static string AvailabilityKey(PackAvailableVersion version)

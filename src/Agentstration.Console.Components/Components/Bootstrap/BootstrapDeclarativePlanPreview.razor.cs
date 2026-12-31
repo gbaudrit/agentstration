@@ -217,6 +217,12 @@ public partial class BootstrapDeclarativePlanPreview
         return label.ResourceNotFound ? T("PlanIssue.Unrecognized", code) : label.Value;
     }
 
+    private string ImpactAssessment(string assessment)
+    {
+        var label = Localizer[$"PlanImpactAssessment.{assessment}"];
+        return label.ResourceNotFound ? assessment : label.Value;
+    }
+
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private PlanFact Fact(string key, string value, bool isCode = true) => new(T(key), value, isCode);
     private sealed record PlanFact(string Label, string Value, bool IsCode);
