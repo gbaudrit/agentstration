@@ -227,7 +227,7 @@ jobs:
           - lane: Integration-A
             solution: CoverageA
             minimum-tests: 563
-            parallel-modules: 2
+            parallel-modules: 3
           - lane: Integration-B
             solution: CoverageB
             minimum-tests: 904

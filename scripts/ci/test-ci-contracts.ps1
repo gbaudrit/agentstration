@@ -74,7 +74,7 @@ $ci = Get-Content (Join-Path $root '.github/workflows/ci.yml') -Raw
 $functional = ($ci -split '(?m)^  functional-tests:')[1] -split '(?m)^  [a-z][a-z-]*:' | Select-Object -First 1
 $rows = [regex]::Matches($functional, '(?m)^          - lane: (\S+)\s+solution: (\S+)\s+minimum-tests: (\d+)\s+parallel-modules: (\d+)')
 Require ($rows.Count -eq 3 -and [regex]::Matches($functional, '(?m)^\s*- lane:').Count -eq 3) 'Expected Fast and two Integration jobs.'
-$expected = @{ Fast = 'Fast 4144 4'; 'Integration-A' = 'CoverageA 563 2'; 'Integration-B' = 'CoverageB 904 3' }
+$expected = @{ Fast = 'Fast 4144 4'; 'Integration-A' = 'CoverageA 563 3'; 'Integration-B' = 'CoverageB 904 3' }
 foreach ($row in $rows) {
     $lane = $row.Groups[1].Value
     $settings = ($row.Groups[2..4].Value -join ' ')
