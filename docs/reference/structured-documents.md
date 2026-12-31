@@ -504,6 +504,15 @@ generation, readiness/issues, and per-Tool route, description, contracts,
 contribution/profile selection and comparison state. It does not publish or read
 content. Existing namespace/scope/context conventions apply.
 
+For localized diagnostics, use the proposal's `issueDetails` array and each
+affected Tool's `issueDetail`. Each entry carries a stable `code`. For a
+resolved Data Source, an acquisition problem includes the exact `dataSource`
+reference (scope, namespace and name) and `dataSourceUid`. For example,
+`knowledge_projection_acquisition_missing` means that no successful acquisition
+with artifacts is available. A stale dependency does not identify a replacement
+resource. The existing `issues` and `issue` fields retain their original
+diagnostics. The additional fields do not participate in digest calculation.
+
 Send that digest as `proposalDigest` with the version and approval setting to
 `POST /api/projections/{name}/tool-exposure`. A changed reviewed proposal
 returns `409` with `knowledge_tool_proposal_stale`; refresh and review before

@@ -515,6 +515,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
         var publishingResult = nextState == RuntimeAssignmentState.Pending;
+        var rescheduling = nextState == RuntimeAssignmentState.WaitingForTool && work.ExecutionId is null;
+        var expectedExecution = expected.Value.DeferredBatch?.Next?.ExecutionId;
         var batchId = expected.Value.DeferredBatch?.Id;
         // A sibling decision can update the document while this attempt is executing.
         // On publication the batch and the current call fence the saved result.
@@ -524,10 +526,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
             var assignment = Deserialize(document).Value;
             var now = timeProvider?.GetUtcNow() is { } currentTime && currentTime > observedAt ? currentTime : observedAt;
-            if ((!publishingResult && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
+            if ((!publishingResult && !rescheduling && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
                 || assignment.DeferredBatch is not { Next: { } current } batch || batch.Id != batchId || current.Id != work.Id
                 || !current.CanUpdate(work, nextState, publishingResult ? now : observedAt)
-                || (!publishingResult && !current.IsEligibleForAttempt(now))
+                || (rescheduling && (expectedExecution is null || current.ExecutionId != expectedExecution
+                    || current.LeaseExpiresAt <= now || assignment.GetRunDeadline(now) <= work.AvailableAt))
+                || (!publishingResult && !rescheduling && !current.IsEligibleForAttempt(now))
                 || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
             Apply(document, assignment.WithDeferredToolProgress(batch.Replace(work), now), null, null);
@@ -546,7 +550,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
             catch (DbUpdateException exception) when (publishingResult && SqliteRuntimeRunStore.IsEventCollision(exception))
             { continue; }
-            catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
+            catch (RuntimeRunConcurrencyException) when (publishingResult || rescheduling) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }
             return true;
         }
@@ -675,6 +679,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         if (existing.State is RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment already has a different terminal outcome.");
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, completedAt);
+        if (command.ValidatedExecution is { } fence && fence != RuntimeAssignmentExecutionFence.From(assignment))
+            throw new RuntimeRunConcurrencyException("Assignment execution changed during completion validation.");
         var run = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
             ? await RequiredRunAsync(context, assignment, cancellationToken)
             : null;

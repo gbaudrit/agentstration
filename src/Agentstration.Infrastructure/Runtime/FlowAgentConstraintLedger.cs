@@ -35,6 +35,13 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             .SelectMany(message => message.Contents).Count(content => content is RuntimeGovernedModelToolResult);
         var round = state.Corrections.Values.Sum();
         var key = FormattableString.Invariant($"{step}/model/{round}/{position}");
+        // A required-Tool correction may add a user message before output review starts.
+        // Keep the normal coordinate for sessions that never need that correction.
+        if (request.SuppressToolsDuringOutputCorrection)
+        {
+            var toolRound = request.Messages.Count(message => message.Role == RuntimeMessageRole.User) - round - 1;
+            if (toolRound > 0) key += FormattableString.Invariant($"/required/{toolRound}");
+        }
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { request.Messages, request.Tools, request.PreparedContext }, Json)));
 

@@ -347,7 +347,9 @@ internal sealed class AgentBootstrapResourceHandler(
             throw new InvalidOperationException($"Referenced runtime profile '{runtime}' does not exist and was not planned earlier.");
         if (resolved is not null)
         {
-            if (modelExists && runtimeExists && toolSetsExist)
+            var hasPlannedTools = resolved.Definition.Tools.Any(tool => WorkspaceBootstrapResource.IsAvailable(
+                planning, ToolResourceKinds.Tool, tool.Name, tool.Namespace ?? resolved.Namespace));
+            if (modelExists && runtimeExists && toolSetsExist && !hasPlannedTools)
                 await service.ValidateForCreateAsync(resolved, cancellationToken);
             else if (AgentBootstrapInformationBindings.HasRequirements(resource))
                 await information.ValidateResolvedAsync(resolved, cancellationToken);
@@ -427,6 +429,8 @@ public sealed class FlowBootstrapResourceHandler(
         CancellationToken cancellationToken)
     {
         var value = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(resource);
+        var descriptive = FlowMetadataPatch.FromEnvelope(JsonSerializer.SerializeToElement(value.Metadata, JsonSerializerOptions.Web));
+        _ = descriptive.Apply(new ResourceMetadata());
         var scopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         if (await service.GetExactAsync(scopeRef, new(value.Metadata.Name, value.Metadata.Namespace), cancellationToken) is not null)
             return new(BootstrapResourceDisposition.Skip);
@@ -471,6 +475,8 @@ public sealed class FlowBootstrapResourceHandler(
         CancellationToken cancellationToken)
     {
         var value = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(resource);
+        var descriptive = FlowMetadataPatch.FromEnvelope(JsonSerializer.SerializeToElement(value.Metadata, JsonSerializerOptions.Web));
+        _ = descriptive.Apply(new ResourceMetadata());
         var scopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var flowId = new FlowId(value.Metadata.Name, value.Metadata.Namespace);
         if (await service.GetExactAsync(scopeRef, flowId, cancellationToken) is not null)
@@ -492,7 +498,8 @@ public sealed class FlowBootstrapResourceHandler(
             definition.Spec,
             definition.Metadata,
             definition.Graph,
-            definition.DisplayName), value.Metadata.Namespace, cancellationToken);
+            definition.DisplayName)
+        { DescriptiveMetadata = descriptive }, value.Metadata.Namespace, cancellationToken);
         if (definition.Publish)
             _ = await service.PublishVersionExactAsync(scopeRef, flowId, definition.Version, definition.Activate, cancellationToken);
         return BootstrapResourceApplyResult.Created;

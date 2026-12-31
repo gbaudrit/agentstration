@@ -255,6 +255,7 @@ public sealed class RuntimeRunStateManager
             State = state,
             Attempt = Math.Max(1, current?.Attempt ?? 0),
             StartedAt = current?.StartedAt ?? completedAt - duration,
+            AgentTurnAttemptId = context.AgentTurnAttemptId,
             CompletedAt = completedAt,
             DurationMilliseconds = duration.TotalMilliseconds,
             ProviderId = context.ToolProviderId,

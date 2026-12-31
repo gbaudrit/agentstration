@@ -1,6 +1,7 @@
 using Agentstration.Agents;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
@@ -8,6 +9,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -29,6 +31,57 @@ public sealed class ControlPlaneStoreHardeningTests
         var target = ScopedResourceAddress.Create(ResourceScopeRef.Workspace(Guid.NewGuid()), ResourceNamespace.Default, "MemoryProvider", "preview-homonym");
         Assert.IsNull(await fixture.Store.GetExactAsync<ExtensionResource>(target, default));
         Assert.AreEqual(known.Value.Uid, (await fixture.Store.GetExactAsync<ExtensionResource>(target with { ScopeRef = ResourceScopeRef.Instance }, default))!.Value.Uid);
+    }
+
+    [TestMethod]
+    public async Task UnpinnedProfileResolutionReadsOnlyOneAddressPerVisibleScopeRegardlessOfCatalogSize()
+    {
+        await using var fixture = await StoreFixture.CreateAsync(new SystemOperationRequestContext());
+        var tenantId = Guid.NewGuid();
+        var workspaceId = Guid.NewGuid();
+        await fixture.EnsureWorkspaceAsync(tenantId, workspaceId);
+        var owner = ResourceScopeRef.Tenant(tenantId);
+        var consumer = ResourceScopeRef.Workspace(workspaceId);
+        var ns = new ResourceNamespace("shared.models");
+        var profile = new ModelProfileResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ModelResourceKinds.ModelProfile,
+            ScopeRef = owner,
+            Metadata = new() { Name = "chosen", Namespace = ns },
+            Definition = new() { DisplayName = "Chosen", Provider = new("provider", ResourceScopeRef.Instance), Model = new() { Name = "fixture" } }
+        };
+        var stored = await fixture.Store.PutExactAsync(owner, profile, null, true, default);
+        var reads = new Mock<IResourceStore>(MockBehavior.Strict);
+        reads.Setup(store => store.GetExactAsync<ModelProfileResource>(
+                It.Is<ScopedResourceAddress>(address => address.Name == profile.Name && address.Namespace == ns && address.Kind == profile.Kind),
+                It.IsAny<CancellationToken>()))
+            .Returns((ScopedResourceAddress address, CancellationToken token) =>
+                fixture.Store.GetExactAsync<ModelProfileResource>(address, token));
+        var resolver = new ResourceReferenceResolver(reads.Object, fixture.ScopeResolver);
+        var reference = new ResourceReference(profile.Name, @namespace: ns);
+
+        async Task AssertBoundedAsync()
+        {
+            reads.Invocations.Clear();
+            var resolved = await resolver.ResolveAsync<ModelProfileResource>(reference, ResourceNamespace.Default,
+                profile.Kind, consumer, default);
+            Assert.AreEqual(stored.Value.Uid, resolved!.Value.Uid);
+            CollectionAssert.AreEquivalent(new[] { consumer, owner, ResourceScopeRef.Instance },
+                reads.Invocations.Select(call => ((ScopedResourceAddress)call.Arguments[0]).ScopeRef).ToArray());
+        }
+
+        await AssertBoundedAsync();
+        for (var index = 0; index < 25; index++)
+            await fixture.Store.PutExactAsync(owner, profile with
+            {
+                Metadata = profile.Metadata with { Name = $"unrelated-{index}" }
+            }, null, true, default);
+        await AssertBoundedAsync();
+
+        await fixture.Store.PutExactAsync(consumer, profile with { ScopeRef = consumer }, null, true, default);
+        await Assert.ThrowsExactlyAsync<ResourceReferenceAmbiguousException>(() =>
+            resolver.ResolveAsync<ModelProfileResource>(reference, ResourceNamespace.Default, profile.Kind, consumer, default));
     }
 
     [TestMethod]

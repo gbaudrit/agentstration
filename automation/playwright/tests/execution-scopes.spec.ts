@@ -17,6 +17,7 @@ test('definition ownership and invocation scope remain distinct at mobile width 
   const fixture = await pages.executionScopes.ensureFixture(product.consoleUrl);
   const evidence = await pages.executionScopes.executeFromWorkspaceConsole(product.consoleUrl, fixture);
   await pages.executionScopes.openRuntimeRun(product.consoleUrl, evidence);
+  await pages.executionScopes.expectLastAgentEventAboveMobileNavigation();
   await pages.executionScopes.openFlowRun(product.consoleUrl, evidence);
 });
 

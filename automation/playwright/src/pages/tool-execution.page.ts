@@ -83,14 +83,30 @@ export class ToolExecutionPage {
     await expect(raw).not.toHaveValue(/dryRun/);
     await raw.fill('{"title":"Raw preview","message":"Raw input","dryRun":false}');
     await expect(raw).not.toHaveValue(/dryRun/);
+    await this.assertMultilineClearance(raw);
     await this.page.getByTestId(TestIds.common.schemaFormMode).click();
     await expect(this.field('dryRun').locator('input')).toBeChecked();
   }
 
   public async fillNotification(title: string, message: string): Promise<void> {
     await this.fillField('title', title);
+    const input = this.field('message').locator('textarea');
+    const padding = await input.evaluate(node => getComputedStyle(node).paddingRight);
     await this.fillField('message', message);
+    await this.assertMultilineClearance(input);
+    await expect(input).toHaveCSS('padding-right', padding);
     await expect(this.page.getByTestId(TestIds.toolExecution.submit)).toBeEnabled();
+  }
+
+  private async assertMultilineClearance(input: Locator): Promise<void> {
+    const clear = input.locator('+ .field-clear');
+    await expect(clear).toBeVisible();
+    const textRight = await input.evaluate(node => {
+      const style = getComputedStyle(node);
+      return node.getBoundingClientRect().right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    });
+    const buttonLeft = await clear.evaluate(node => node.getBoundingClientRect().left);
+    expect(textRight, 'Multiline text must end before the clear button').toBeLessThanOrEqual(buttonLeft);
   }
 
   public async run(): Promise<ToolRunOutput> {

@@ -7,6 +7,26 @@ namespace Agentstration.Runtime.Core;
 
 public sealed partial class RuntimeWorkerExecutionService
 {
+    private async Task RecordSettledGraphToolOperationAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentAuthorization authorization,
+        RuntimeAssignmentExecutionEvent completion, CancellationToken token)
+    {
+        if (authorization.Assignment.DeferredBatch?.Calls is not [var work] || work.GraphToolStep is null
+            || work.ProtectedArguments is not { } arguments || work.ProtectedResult is not { } result
+            || completion.StepExecutionId is not { } id || work.StepExecutionId != id)
+            return;
+
+        var step = AuthorizedFlowStep(authorization, id, "Graph Tool completion");
+        if (step.FlowRunId != completion.RunId)
+            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
+                "The Graph Tool completion does not reference its assigned Flow Run.");
+        var purpose = work.CheckpointId + "/" + work.Id.ToString("N");
+        var input = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId, purpose + "/arguments", arguments);
+        var settled = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId, purpose + "/result", result);
+        var output = work.OutcomeCode is null ? settled.GetProperty("result") : settled;
+        // The batch can be replaced at the next suspension. Retain the receipt derived from the settled outcome.
+        await RecordOperationAsync(proof, step, "tool", null, input, output, work.OutcomeCode, token);
+    }
+
     private static bool MatchesGraphCheckpoint(JsonElement payload, RuntimeRootFlowExecutionMaterial flow, string step, string? revisionId)
     {
         return payload.ValueKind == JsonValueKind.Object

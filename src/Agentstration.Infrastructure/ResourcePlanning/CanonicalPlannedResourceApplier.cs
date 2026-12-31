@@ -3,6 +3,7 @@ using Agentstration.Agents;
 using Agentstration.Application.Work;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.ResourcePlanning;
 using Agentstration.ResourcePlanning.Contracts;
 using Agentstration.Resources;
@@ -60,7 +61,14 @@ public sealed class CanonicalPlannedResourceApplier(
             if (!resume && change.Operation == ResourceChangeOperation.Create)
                 await flows.CreateAsync(workspaceId, new(resource.Metadata.Name, description, version, enabled, spec, null, null, displayName), resource.Metadata.Namespace, cancellationToken);
             else if (!resume)
-                await flows.UpdateAsync(workspaceId, id, new(description, version, enabled, spec, null, null, displayName), change.Current?.ETag ?? throw new InvalidOperationException("Flow ETag is required."), cancellationToken);
+            {
+                // A materialized workflow does not author graph snapshots or functional Flow keys.
+                var current = await flows.GetExactAsync(resource.ScopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
+                if (current.Value.Graph is not null)
+                    throw new FlowValidationException("flow_graph_not_representable", "A workflow plan cannot replace an authored graph.");
+                await flows.UpdateAsync(workspaceId, id, new(description, version, enabled, spec, current.Value.Metadata, null, displayName),
+                    change.Current?.ETag ?? throw new InvalidOperationException("Flow ETag is required."), cancellationToken);
+            }
             if (definition.GetProperty("publish").GetBoolean())
             {
                 var activate = definition.GetProperty("activate").GetBoolean();

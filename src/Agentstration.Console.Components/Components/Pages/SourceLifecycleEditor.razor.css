@@ -1,0 +1,10 @@
+.source-freshness { container-type: inline-size; min-width: 0; }
+.source-freshness ::deep .form-grid { align-items: start; }
+.source-freshness ::deep .panel-header { margin: 0; }
+.source-freshness ::deep .panel-heading-copy { min-width: 0; }
+.history-fields { display: grid; min-width: 0; gap: var(--space-2); }
+.source-freshness .history-fields ::deep .resource-enabled-toggle { display: inline-flex; align-items: center; gap: var(--space-2); }
+@container (max-width: 42rem) {
+    .source-freshness ::deep .panel-header .resource-enabled-toggle span { display: none; }
+    .source-freshness ::deep .form-grid { grid-template-columns: minmax(0, 1fr); }
+}

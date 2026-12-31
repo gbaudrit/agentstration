@@ -31,7 +31,25 @@ public sealed record ComparedExecution(
 }
 
 public sealed record ComparedDependency(ExecutionComparisonReference Parent, ExecutionComparisonReference Child,
-    string Kind, ExecutionComparisonTokens Direct);
+    string Kind, ExecutionComparisonTokens Direct)
+{
+    public string? ParentStep { get; init; }
+}
+
+public sealed record ExecutionLinkQuery(
+    [property: Required] ExecutionComparisonReference Run,
+    [property: Range(1, 256), JsonNumberHandling(JsonNumberHandling.Strict)] int Page = 1,
+    [property: Range(1, 50), JsonNumberHandling(JsonNumberHandling.Strict)] int PageSize = 20,
+    [property: StringLength(64)] string? Identifier = null,
+    [property: StringLength(256)] string? ParentStep = null,
+    [property: RegularExpression("ChildFlow|ToolFlow|KnowledgePreparation")] string? Kind = null);
+
+public sealed record ExecutionLinkPage(string ApiVersion, int Page, int PageSize, bool HasMore, bool Incomplete,
+    int ObservedCount, int ObservedFilteredCount, IReadOnlyList<string> ParentSteps, IReadOnlyList<ComparedDependency> Items)
+{
+    public int? Total => Incomplete ? null : ObservedCount;
+    public int? FilteredTotal => Incomplete ? null : ObservedFilteredCount;
+}
 
 public sealed record ExecutionComparisonTokens(ComparedTokenMetric Input, ComparedTokenMetric Output, ComparedTokenMetric ProviderTotal,
     int ObservedModelCalls, string ModelCallCoverage)

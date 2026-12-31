@@ -268,7 +268,7 @@ export class SchemaContractsPage {
   private async updateDraft(consoleUrl: string, name: string, draft: { value: Record<string, unknown>; eTag: string }, definition: object): Promise<void> {
     await expectApi(await this.page.request.put(`${consoleUrl}/api/flows/${encodeURIComponent(name)}/draft`, {
       headers: { 'If-Match': draft.eTag },
-      data: { displayName: draft.value.displayName, description: draft.value.description, tags: draft.value.tags, definition },
+      data: { displayName: draft.value.displayName, description: draft.value.description, configuration: draft.value.configuration, definition },
     }), 200, 'update Flow draft');
   }
 

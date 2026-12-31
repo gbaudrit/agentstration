@@ -8,7 +8,7 @@
 <section class="source-editor">
     <header>
         <h2>@Localizer["YamlDefinition"]</h2>
-        <button class="button-primary" disabled="@(IsReadOnly || isApplying)" aria-busy="@(isApplying ? "true" : "false")" @onclick="Apply">
+        <button class="button-primary" disabled="@(IsReadOnly || ApplyDisabled || isApplying)" aria-busy="@(isApplying ? "true" : "false")" @onclick="Apply">
             @if (isApplying) { <span class="source-apply-spinner" aria-hidden="true"></span> }
             @Localizer[isApplying ? "ApplyingYaml" : "ApplyAndSaveYaml"]
         </button>
@@ -26,6 +26,7 @@
     [Parameter] public string Value { get; set; } = string.Empty;
     [Parameter] public string? Error { get; set; }
     [Parameter] public bool IsReadOnly { get; set; }
+    [Parameter] public bool ApplyDisabled { get; set; }
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
     [Parameter] public EventCallback<string> ApplyRequested { get; set; }
 
@@ -75,7 +76,7 @@
 
     private async Task Apply()
     {
-        if (IsReadOnly || isApplying) return;
+        if (IsReadOnly || ApplyDisabled || isApplying) return;
         isApplying = true;
         StateHasChanged();
         try

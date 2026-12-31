@@ -30,16 +30,25 @@ public sealed partial class KnowledgeSourceToolExposureService
             var pin = source.Composition?.DataSources.SingleOrDefault(b => b.BindingName == binding.Name);
             var selection = new KnowledgeContributionSelection(binding.Name, pin?.DataSourceUid ?? Guid.Empty);
             var business = metadata is null ? binding.Description : (await metadata.DescriptionAsync(source, selection, binding.Description, ct)).Description;
+            var state = pin is null ? null : readiness.DataSources?.SingleOrDefault(b => b.Name == binding.Name);
+            var detail = state?.Issue is null ? null : state.IssueDetail ?? new("knowledge_source_dependency_stale");
             await AddAccessAsync(selection, binding.Name, business,
-                pin is null ? "knowledge_contribution_unresolved" : readiness.DataSources?.SingleOrDefault(b => b.Name == binding.Name)?.Issue);
+                pin is null ? "knowledge_contribution_unresolved" : state?.Issue, detail);
         }
         // A post-aggregation transformation may create a new ensemble rather than preserving input identities.
         if (source.Definition.Transformations.Count > 0 || source.Definition.ProjectionFlow is { Name: not "knowledge-projection-builtin" })
             await AddAccessAsync(new("derived", source.Uid), source.Definition.DisplayName, source.Definition.Description, null);
         var issues = readiness.Issues.ToList();
+        var issueDetails = readiness.IssueDetails.ToList();
+        void AddConflict(string code)
+        {
+            issues.Add(code);
+            issueDetails.Add(new(code));
+        }
+
         var existingSet = await toolSets.GetExactAsync(scope, source.Namespace, source.Name + ".access", ct);
         if (existingSet is not null && !IsOwnedBy(existingSet.Value.Metadata, source.Uid))
-            issues.Add("knowledge_source_tool_set_conflict");
+            AddConflict("knowledge_source_tool_set_conflict");
         for (var index = 0; index < tools.Count; index++)
         {
             var candidate = tools[index];
@@ -47,8 +56,9 @@ public sealed partial class KnowledgeSourceToolExposureService
                 Agentstration.Tools.ToolResourceKinds.ToolDefinition, candidate.DefinitionName), ct);
             if (definition is not null && !IsOwnedBy(definition.Value.Metadata, source.Uid))
             {
-                tools[index] = candidate with { Issue = "knowledge_source_tool_definition_conflict" };
-                issues.Add("knowledge_source_tool_definition_conflict");
+                const string conflict = "knowledge_source_tool_definition_conflict";
+                tools[index] = candidate with { Issue = conflict, IssueDetail = new(conflict) };
+                AddConflict(conflict);
             }
         }
         var current = previous?.Operations.ToDictionary(o => o.Route, StringComparer.Ordinal)
@@ -59,7 +69,7 @@ public sealed partial class KnowledgeSourceToolExposureService
                 : old.Proposal?.ContractDigest == t.ContractDigest ? "unchanged" : "modified"
         }).ToList();
         foreach (var old in current.Values.Where(o => tools.All(t => t.Route != o.Route)))
-            tools.Add(old.Proposal is { } proposal ? proposal with { Change = "removed" }
+            tools.Add(old.Proposal is { } proposal ? proposal with { Change = "removed", IssueDetail = null }
                 : new()
                 {
                     Route = old.Route,
@@ -90,10 +100,12 @@ public sealed partial class KnowledgeSourceToolExposureService
             PublishedVersion = previous?.ToolSetVersion,
             Ready = readiness.Ready && issues.Count == 0,
             Issues = issues,
+            IssueDetails = issueDetails,
             Tools = tools
         };
 
-        async Task AddAccessAsync(KnowledgeContributionSelection selection, string name, string? businessDescription, string? issue)
+        async Task AddAccessAsync(KnowledgeContributionSelection selection, string name, string? businessDescription,
+            string? issue, KnowledgeProposalIssue? detail = null)
         {
             StorageDocumentDescription? description = null;
             string? capabilityIssue = null;
@@ -102,7 +114,7 @@ public sealed partial class KnowledgeSourceToolExposureService
                 try { description = await structured.DescribeModelAsync(model.Space, model.Set, new(scope, source.Address), ct); }
                 catch (StoreException error) { capabilityIssue = error.Code; }
             }
-            Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue, description);
+            Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue, description, detail);
             var members = currentSnapshot?.Artifacts.Where(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) == selection).ToArray();
             if (currentSnapshot?.Artifacts.Any(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) is null) == true)
                 issue ??= "knowledge_contribution_evidence_unavailable";
@@ -115,15 +127,16 @@ public sealed partial class KnowledgeSourceToolExposureService
                 ?? (source.Definition.Output?.Rule.Read == false ? "knowledge_read_unsupported" : null);
             if (canProduceSnapshot)
             {
-                Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
-                Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
+                Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue, detail: detail);
+                Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue, detail: detail);
             }
             if (description is not null || capabilityIssue is not null)
                 Add(KnowledgeSourceOperation.StructuredQuery, selection, name, businessDescription,
                     issue ?? capabilityIssue ?? (description is not { Policy.Query: true, Capabilities.ImmutablePublications: true }
-                        || description.QueryProfiles.Count == 0 ? "knowledge_contribution_query_unsupported" : null), description);
+                        || description.QueryProfiles.Count == 0 ? "knowledge_contribution_query_unsupported" : null), description, detail);
         }
-        void Add(KnowledgeSourceOperation operation, KnowledgeContributionSelection? selection, string name, string? businessDescription, string? issue, StorageDocumentDescription? description = null)
+        void Add(KnowledgeSourceOperation operation, KnowledgeContributionSelection? selection, string name, string? businessDescription,
+            string? issue, StorageDocumentDescription? description = null, KnowledgeProposalIssue? detail = null)
         {
             var route = selection is null ? KnowledgeAccessSchemas.Route(operation)
                 : ContributionRoute(selection) + "." + KnowledgeAccessSchemas.Route(operation);
@@ -166,7 +179,12 @@ public sealed partial class KnowledgeSourceToolExposureService
             var execution = ExecutionFor(operation);
             // Default policies keep the previous contract identity of existing metadata Tools.
             var contractDigest = execution == ImmediateExecution ? Digest(contract) : Digest(new { Contract = contract, Execution = execution });
-            tools.Add(proposal with { ContractDigest = contractDigest });
+            // Diagnostics do not participate in the published Tool contract identity.
+            tools.Add(proposal with
+            {
+                ContractDigest = contractDigest,
+                IssueDetail = issue is null ? null : detail ?? new(issue)
+            });
         }
     }
 

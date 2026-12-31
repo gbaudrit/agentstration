@@ -27,6 +27,10 @@
             FinishLabel="@T(preview?.Borrows == true ? "Store.Binding.Use" : "Store.Binding.Apply")" FinishTestId="store-binding-apply" />
     </ResourceDefinitionForm>
 }
+else if (!loading && failure is null)
+{
+    <p role="status">@T("Store.Binding.ReadOnly")</p>
+}
 
 @code {
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }

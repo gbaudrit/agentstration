@@ -1,4 +1,4 @@
-# ADR-0363 — Graph Flows resume at the suspended step
+# ADR-0365 — Graph Flows resume at the suspended step
 
 ## Status
 

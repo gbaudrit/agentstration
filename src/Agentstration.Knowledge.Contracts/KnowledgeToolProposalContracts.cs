@@ -7,6 +7,8 @@ namespace Agentstration.Knowledge.Contracts;
 
 public sealed record KnowledgeContributionSelection(string BindingName, Guid DataSourceUid);
 
+public sealed record KnowledgeProposalIssue(string Code, ResourceReference? DataSource = null, Guid? DataSourceUid = null);
+
 public sealed record KnowledgeToolProposal
 {
     public required string Route { get; init; }
@@ -23,6 +25,8 @@ public sealed record KnowledgeToolProposal
     public string ContentEvidence { get; init; } = "not_checked";
     public StorageQueryProfilePin? Profile { get; init; }
     public string? Issue { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeProposalIssue? IssueDetail { get; init; }
     public string Change { get; init; } = "added";
     public required string ContractDigest { get; init; }
 }
@@ -36,6 +40,7 @@ public sealed record KnowledgeSourceToolProposal
     public string? PublishedVersion { get; init; }
     public bool Ready { get; init; }
     public IReadOnlyList<string> Issues { get; init; } = [];
+    public IReadOnlyList<KnowledgeProposalIssue> IssueDetails { get; init; } = [];
     public IReadOnlyList<KnowledgeToolProposal> Tools { get; init; } = [];
 }
 

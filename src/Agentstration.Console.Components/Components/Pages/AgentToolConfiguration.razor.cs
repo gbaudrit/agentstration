@@ -56,8 +56,8 @@ internal sealed record AgentToolProviderGroup(
 internal sealed record AgentToolCategoryGroup(
     string Name,
     string DisplayName,
-    IReadOnlyList<ToolResource> Tools,
-    IReadOnlyList<ToolResource> AssignableTools)
+    Guid Uid,
+    IReadOnlyList<ToolResource> Tools)
 {
     public static IReadOnlyList<AgentToolCategoryGroup> Create(
         IReadOnlyList<ToolCategoryResource> categories,
@@ -69,14 +69,14 @@ internal sealed record AgentToolCategoryGroup(
                 .Select(reference => Resolve(reference, category, tools))
                 .Where(tool => tool is not null)
                 .Cast<ToolResource>()
-                .DistinctBy(tool => tool.Name, StringComparer.Ordinal)
+                .DistinctBy(AgentToolAccess.Identity)
                 .OrderBy(tool => tool.Definition.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ToArray();
             return new AgentToolCategoryGroup(
                 category.Name,
                 category.Definition.DisplayName,
-                members,
-                members.Where(tool => tool.Definition.Enabled && tool.Definition.Discovery?.Available == true).ToArray());
+                category.Uid,
+                members);
         }).Where(category => category.Tools.Count > 0)
           .OrderBy(category => category.DisplayName, StringComparer.CurrentCultureIgnoreCase)
           .ToArray();

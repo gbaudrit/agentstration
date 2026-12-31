@@ -122,6 +122,30 @@ public sealed partial class ModelDetailsTests
     }
 
     [TestMethod]
+    public async Task ClearingAModalityOverrideRestoresInheritanceAndPreservesTheLimitDraft()
+    {
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var providers = new FakeProvidersClient(includeEffectiveModel: true, includeOverride: false);
+        context.Services.AddSingleton<IModelsClient>(new FakeModelsClient(ModelObservationState.Available));
+        context.Services.AddSingleton<IModelProvidersClient>(providers);
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"/models/{FakeModelsClient.ResourceName}?namespace=shared.models");
+        ConfigureNavigation(context);
+        var rendered = context.Render<ModelDetails>(parameters => parameters.Add(component => component.Name, FakeModelsClient.ResourceName));
+
+        await rendered.Find("[data-testid='edit-model-override']").ClickAsync(new());
+        rendered.Find("[data-testid='model-override-context-tokens']").Change("64000");
+        const string operation = ".model-override-columns .model-operation-field select";
+        rendered.Find(operation).Change(nameof(ModelOverrideOperation.Add));
+        await rendered.Find(operation).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+
+        rendered.WaitForAssertion(() => Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), rendered.Find(operation).GetAttribute("value")));
+        await rendered.Find("#model-provider-override-form").SubmitAsync();
+        Assert.AreEqual(64_000, providers.UpdatedRequest!.Properties.SpecificationOverrides["gpt-5"].Limits.ContextTokens);
+    }
+
+    [TestMethod]
     public async Task AvailableDetailAutomaticallyEnablesUnknownParentSupport()
     {
         using var culture = new TestCultureScope("en-US");

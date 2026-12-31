@@ -9,7 +9,8 @@
     }
     @if (!string.IsNullOrWhiteSpace(Value))
     {
-        <button type="button" class="icon-button copy-value @(Label is null ? null : "copy-value-visible")" aria-label="@ButtonLabel" title="@ButtonLabel" @onclick="CopyAsync"><UiIcon Name="copy" /></button>
+        var buttonClass = ShowLabel ? "button-secondary" : Label is null ? "icon-button copy-value" : "icon-button copy-value copy-value-visible";
+        <button type="button" class="@buttonClass" aria-label="@ButtonLabel" title="@ButtonLabel" @onclick="CopyAsync"><UiIcon Name="copy" />@(ShowLabel ? Label : null)</button>
     }
     @if (feedback is not null && feedbackValue == Value) { <span class="copy-feedback" role="status">@feedback</span> }
 </span>
@@ -18,6 +19,7 @@
     [Parameter] public bool PlainText { get; set; }
     [Parameter] public bool HideValue { get; set; }
     [Parameter] public string? Label { get; set; }
+    [Parameter] public bool ShowLabel { get; set; }
     private string ButtonLabel => Label ?? Shared["CopyValue", Value ?? string.Empty];
     private string? feedbackValue;
     private IJSObjectReference? module;

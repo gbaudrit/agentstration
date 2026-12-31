@@ -12,6 +12,7 @@ using Agentstration.Web.Security;
 using Agentstration.Work;
 using Agentstration.Work.Contracts;
 using Agentstration.Work.Storage.Abstractions;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Agentstration.Web;
 
@@ -35,7 +36,18 @@ public static partial class WorkplaceEndpoints
 
     private static Task<IResult> GetArtifactContentAsync(string workspaceName, Guid taskId, Guid artifactId, WorkplaceService service, IArtifactStore store, CancellationToken token) => ExecuteAsync(async () => { var workspaceId = WorkspaceId(workspaceName); var value = await service.GetArtifactAsync(workspaceId, new(taskId), new(artifactId), token); var stream = await store.OpenReadAsync(workspaceId, new ArtifactReference(value.StorageKey, value.ContentType, value.Length), token); return Results.File(stream, value.ContentType, value.Name, enableRangeProcessing: true); });
 
-    private static Task<IResult> GetNotificationsAsync(string workspaceName, bool? unreadOnly, WorkplaceService service, CancellationToken token) => ExecuteAsync(async () => Results.Ok(new WorkNotificationPageResponse(await service.ListNotificationsAsync(WorkspaceId(workspaceName), unreadOnly, token))));
+    private static Task<IResult> GetNotificationsAsync(
+        string workspaceName,
+        bool? unreadOnly,
+        WorkplaceService service,
+        IAuthorizationService authorization,
+        HttpContext context,
+        CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var canMarkRead = await authorization.AuthorizeAsync(context.User, context, AgentstrationPolicies.CanExecuteRuns);
+        var notifications = await service.ListNotificationsAsync(WorkspaceId(workspaceName), unreadOnly, token);
+        return Results.Ok(new WorkNotificationPageResponse(notifications) { CanMarkRead = canMarkRead.Succeeded });
+    });
 
     private static Task<IResult> GetUnreadCountAsync(string workspaceName, WorkplaceService service, CancellationToken token) => ExecuteAsync(async () => Results.Ok(new UnreadNotificationCountResponse(await service.UnreadCountAsync(WorkspaceId(workspaceName), token))));
 

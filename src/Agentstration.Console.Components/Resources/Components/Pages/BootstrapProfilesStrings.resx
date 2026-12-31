@@ -49,7 +49,10 @@
   <data name="CatalogConfiguration" xml:space="preserve"><value>Catalog configuration</value></data>
   <data name="CloseConfiguration" xml:space="preserve"><value>Close</value></data>
   <data name="BackToSelection" xml:space="preserve"><value>Back to preparation</value></data>
-  <data name="PlanOrderHelp" xml:space="preserve"><value>Each profile has its own target. Instance profiles run first, then Tenant profiles, then Workspace profiles. You can reorder profiles within the same level.</value></data>
+  <data name="ApplicationOrder" xml:space="preserve"><value>Application order</value></data>
+  <data name="MoveProfileUp" xml:space="preserve"><value>Move profile {0} up</value></data>
+  <data name="MoveProfileDown" xml:space="preserve"><value>Move profile {0} down</value></data>
+  <data name="PlanOrderHelp" xml:space="preserve"><value>Profiles run in Instance, Tenant, then Workspace order. You can reorder profiles within each level.</value></data>
   <data name="PlanTargets" xml:space="preserve"><value>Profiles and targets</value></data>
   <data name="ValidationDeferred" xml:space="preserve"><value>Validation of this profile will complete after the preceding resources and target are available. Execution stops at the first failure; resources already created are retained.</value></data>
   <data name="PlanTargetInvalid" xml:space="preserve"><value>Choose a valid target for every selected profile. Planned targets must be created by an earlier profile.</value></data>

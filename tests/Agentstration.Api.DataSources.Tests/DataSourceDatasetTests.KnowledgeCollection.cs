@@ -452,7 +452,7 @@ public sealed partial class DataSourceDatasetTests
         var loaded = await designer.LoadAsync(target, ct);
         var draft = loaded.Resource;
         var saved = await designer.SaveDraftAsync(target,
-            new(draft.DisplayName, draft.Description, draft.Tags, draft.Definition), loaded.ETag!, ct);
+            new(draft.DisplayName, draft.Description, draft.Configuration, draft.Definition), loaded.ETag!, ct);
         var reopened = await designer.LoadAsync(target, ct);
         Assert.AreEqual(saved.ETag, reopened.ETag);
         var validation = await designer.ValidateAsync(target, ct);

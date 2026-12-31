@@ -5,7 +5,10 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Schemas;
+using Agentstration.Tools;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -168,6 +171,88 @@ public sealed class FlowAgentConstraintLedgerTests
         var accepted = await Review(replacement, "unit-1", Guid.NewGuid(), valid);
         Assert.IsTrue(accepted.Accepted);
         Assert.AreEqual(valid, accepted.Candidate);
+    }
+
+    [TestMethod]
+    public async Task TechnicalRetriesRunInsideOneConstraintAdmission()
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var tool = new RuntimeExecutionToolMaterial("fixture", ResourceNamespace.Default, "fixture", null,
+            EmptySession, null, false, null, null, null)
+        {
+            Execution = new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20))
+            { TechnicalRetry = new() { MaximumRetries = 1 } }
+        };
+        var request = new RuntimeGovernedToolRequest(null!, tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", EmptySession, false)
+        { ExecutionScopeRef = Scope };
+        var gate = new RetryTestGate(authority);
+        var context = new ToolExecutionContext
+        {
+            ToolId = tool.Id,
+            ToolName = tool.Name,
+            ToolCallId = "call",
+            InvocationId = "invocation",
+            Arguments = EmptySession,
+            DispatchGate = gate
+        };
+        var attempts = new List<string>();
+        var events = new List<ToolExecutionLifecycleEvent>();
+        var sink = new Mock<IToolExecutionEventSink>();
+        sink.Setup(s => s.PublishAsync(It.IsAny<ToolExecutionLifecycleEvent>(), It.IsAny<CancellationToken>()))
+            .Callback((ToolExecutionLifecycleEvent value, CancellationToken _) => events.Add(value))
+            .Returns(ValueTask.CompletedTask);
+        var hook = new Mock<IToolExecutionHook>();
+        hook.SetupGet(h => h.Id).Returns("test");
+        hook.SetupGet(h => h.Identity).Returns(new ToolExecutionHookIdentity("test", 0));
+        var checks = 0;
+        var denied = false;
+        hook.Setup(h => h.BeforeInvokeAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                checks++;
+                return ValueTask.FromResult(denied ? ToolExecutionHookDecision.Deny("no_access", "Denied") : ToolExecutionHookDecision.Allowed);
+            });
+        var invoker = new Mock<IToolInvoker>();
+        var pipeline = new ToolExecutionPipeline(invoker.Object, [hook.Object], [sink.Object], TimeProvider.System);
+        invoker.Setup(p => p.InvokeDetailedAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<CancellationToken>()))
+            .Returns((ToolExecutionContext attempt, CancellationToken _) =>
+            {
+                attempts.Add(attempt.InvocationId);
+                if (attempts.Count == 1) throw new ToolDefinitionInvocationException("provider_unavailable", "Transient.");
+                return ValueTask.FromResult(new ToolInvocationResult(JsonSerializer.SerializeToElement(4), null));
+            });
+        var verifier = new Mock<IDeferredToolReplayVerifier>();
+        verifier.Setup(v => v.CanReplayAsync(tool, It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ValueTask.FromResult(true));
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, store, null!, null!, null!,
+            null!, null!, TimeProvider.System, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance,
+            replayVerifiers: [verifier.Object]);
+
+        denied = true;
+        await Assert.ThrowsExactlyAsync<ToolExecutionDeniedException>(async () =>
+            await gateway.ExecuteAgentToolWithRetriesAsync(request, context, default));
+        Assert.AreEqual(1, checks);
+        Assert.AreEqual(1, events.OfType<ToolExecutionStarted>().Count());
+        Assert.AreEqual("no_access", events.OfType<ToolExecutionFailed>().Single().ErrorCode);
+        Assert.IsEmpty(attempts);
+        events.Clear();
+        denied = false;
+        Assert.AreEqual(4, (await gateway.ExecuteAgentToolWithRetriesAsync(request, context, default))?.GetInt32());
+        Assert.AreEqual(3, checks);
+        Assert.AreEqual("invocation", events.OfType<ToolExecutionFailed>().Single().Context.InvocationId);
+        Assert.AreEqual("invocation:retry:1", events.OfType<ToolExecutionCompleted>().Single().Context.InvocationId);
+        Assert.AreEqual(4, (await gateway.ExecuteAgentToolWithRetriesAsync(request, context, default))?.GetInt32());
+        Assert.AreEqual(4, checks);
+        CollectionAssert.AreEqual(new[] { "invocation", "invocation:retry:1" }, attempts);
+    }
+
+    private sealed class RetryTestGate(FlowAgentConstraintLedger authority) : IToolDispatchGate
+    {
+        public async ValueTask<ToolInvocationResult> DispatchAsync(Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch, CancellationToken ct) =>
+            await authority.DispatchAsync(Scope, "run", "classify", [Rule(FlowToolCallOperator.AtMost, FlowToolCallCountMode.Successful, 1)],
+                "fixture", "call", "arguments", dispatch, ct);
     }
 
     private static FlowToolCallsConstraint Rule(FlowToolCallOperator op, FlowToolCallCountMode mode, int count) =>

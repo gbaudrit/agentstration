@@ -94,7 +94,17 @@ internal sealed class AwpFlowChatClientResolver(
         {
             var turn = await coordinator.OpenTurnAsync(agent.ParticipantId, cancellationToken);
             using var client = new AwpModelChatClient(session, agent, turn);
-            var response = await client.GetResponseAsync(messages, options, cancellationToken);
+            var history = agent.HasRequiredTools ? messages.ToList() : null;
+            var response = await client.GetResponseAsync(history ?? messages, options, cancellationToken);
+            if (history is not null)
+            {
+                while (await ReviewAsync(response, turn, cancellationToken) is { } correction)
+                {
+                    history.AddRange(response.Messages);
+                    history.Add(new(ChatRole.User, correction));
+                    response = await client.GetResponseAsync(history, options, cancellationToken);
+                }
+            }
             coordinator.CaptureCalls(agent.ParticipantId, turn, response);
             var content = response.Text;
             if (!string.IsNullOrEmpty(content))
@@ -116,7 +126,9 @@ internal sealed class AwpFlowChatClientResolver(
             var turn = await coordinator.OpenTurnAsync(agent.ParticipantId, cancellationToken);
             using var client = new AwpModelChatClient(session, agent, turn);
             var updates = new List<ChatResponseUpdate>();
-            await foreach (var update in client.GetStreamingResponseAsync(messages, options, cancellationToken))
+            var stream = agent.HasRequiredTools ? StreamReviewedAsync(client, turn, messages, options, cancellationToken)
+                : client.GetStreamingResponseAsync(messages, options, cancellationToken);
+            await foreach (var update in stream)
             {
                 updates.Add(update);
                 if (!string.IsNullOrEmpty(update.Text))
@@ -137,6 +149,32 @@ internal sealed class AwpFlowChatClientResolver(
                 JsonSerializer.SerializeToElement(new { participantId = agent.ParticipantId }), null,
                 cancellationToken);
         }
+
+        private async IAsyncEnumerable<ChatResponseUpdate> StreamReviewedAsync(AwpModelChatClient client,
+            AwpAgentTurnLocation turn, IEnumerable<ChatMessage> messages, ChatOptions? options,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            var history = messages.ToList();
+            while (true)
+            {
+                var updates = new List<ChatResponseUpdate>();
+                await foreach (var update in client.GetStreamingResponseAsync(history, options, ct))
+                    updates.Add(update);
+                var response = updates.ToChatResponse();
+                if (await ReviewAsync(response, turn, ct) is not { } correction)
+                {
+                    foreach (var update in updates) yield return update;
+                    yield break;
+                }
+                history.AddRange(response.Messages);
+                history.Add(new(ChatRole.User, correction));
+            }
+        }
+
+        private Task<string?> ReviewAsync(ChatResponse response, AwpAgentTurnLocation turn, CancellationToken ct) =>
+            response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Any()
+                ? Task.FromResult<string?>(null)
+                : session.ReviewRequiredToolsAsync(agent.ParticipantId, turn, ct);
 
         public object? GetService(Type serviceType, object? serviceKey = null) =>
             serviceType.IsInstanceOfType(this) ? this : null;

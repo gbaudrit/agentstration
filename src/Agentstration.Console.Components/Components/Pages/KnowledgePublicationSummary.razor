@@ -1,0 +1,87 @@
+@using Agentstration.Knowledge.Contracts
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<FormSection Title="@Localizer["Definitions.UnitsAndTargets"]" Class="knowledge-mappings">
+    <Actions><a class="resource-name-link" href="#definition/configuration">@T("ConfigureBindings")</a></Actions>
+    <ChildContent>
+    @foreach (var unit in Publication.Units)
+    {
+        var mapped = Binding.Definition.Units.SingleOrDefault(value => value.UnitUid == unit.Uid);
+        var target = mapped?.DataSource?.Address ?? mapped?.ExistingStore?.Address ?? mapped?.StoreProfile?.Address;
+        <div class="knowledge-pair knowledge-summary-pair" @key="unit.Uid">
+            <div class="knowledge-card">
+                <div class="knowledge-line">
+                    <strong title="@unit.Definition.Description">@unit.Definition.Key</strong>
+                    <StatusBadge Text="@Localizer[unit.Definition.Required ? "Definitions.Required" : "Definitions.Optional"]" Status="@(unit.Definition.Required ? UiStatus.Info : UiStatus.Neutral)" />
+                    <div class="knowledge-actions">
+                        @foreach (var operation in unit.Definition.Requirements.Operations)
+                        {
+                            <code class="@(mapped?.Operations.Contains(operation) == true ? "knowledge-active-operation" : null)">@KnowledgeDefinitionDetails.FormatOperation(operation)</code>
+                        }
+                    </div>
+                </div>
+            </div>
+            <span class="knowledge-connector" aria-hidden="true"><UiIcon Name="link" /></span>
+            <div class="knowledge-card">
+                @if (target is { } address && mapped is not null)
+                {
+                    <small class="knowledge-target-type">@T(mapped.DataSource is not null ? "DataSource" : mapped.ExistingStore is not null ? "Store" : "RetainedProfile") · @address.ScopeRef · @address.Namespace</small>
+                    @if (mapped.StoreProfile is null)
+                    {
+                        var url = ResourceOwnershipContext.Resource(Services, mapped.DataSource is not null ? "/data-sources" : "/stores", address.Name, address.Namespace, address.ScopeRef);
+                        <a class="resource-name-link" href="@url">@address.Name</a>
+                    }
+                    else { <strong>@address.Name</strong> }
+                    @if (!mapped.Operations.ToHashSet().SetEquals(unit.Definition.Requirements.Operations))
+                    {
+                        <small>@T("Active") · @(mapped.Operations.Count > 0 ? string.Join(", ", mapped.Operations.Select(KnowledgeDefinitionDetails.FormatOperation)) : T("NoneActive"))</small>
+                    }
+                }
+                else { <span>@T("Unbound")</span> }
+            </div>
+        </div>
+    }
+    </ChildContent>
+</FormSection>
+<FormSection Title="@T("ToolOffer")" TestId="knowledge-published-offer">
+    <Actions>
+        @if (Published(Binding) is { } current)
+        {
+            <span title="@current.PublishedAt.ToLocalTime().ToString("g")"><StatusBadge Text="@T("Published")" Status="UiStatus.Success" /></span>
+        }
+        <a class="resource-name-link knowledge-offer-link" href="#definition/tool-offer">@T("OpenOffer")</a>
+    </Actions>
+    <ChildContent>
+        @if (Published(Binding) is { } offer)
+        {
+            @if (offer.Operations.Count == 0) { <p>@T("EmptyOffer")</p> }
+            else
+            {
+                <div class="knowledge-published-grid">
+                    @foreach (var op in offer.Operations)
+                    {
+                        <div class="knowledge-card knowledge-published-tool">
+                            <UiIcon Name="circle-check" />
+                            <div>
+                                <strong>@KnowledgeToolNames.Qualify(op.UnitKey, op.Name)</strong>
+                                <small>@op.UnitKey · @KnowledgeDefinitionDetails.FormatOperation(op.Operation)</small>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        }
+        else { <p role="status">@T(Binding.ActiveToolOffer is not null || Binding.ToolOfferPublications.Count > 0 ? "OutdatedOffer" : "UnpublishedOffer")</p> }
+    </ChildContent>
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeBindingResource Binding { get; set; } = null!;
+    [Parameter, EditorRequired] public KnowledgeVersionResource Publication { get; set; } = null!;
+    private string T(string key) => Localizer["Bindings." + key].Value;
+
+    internal static KnowledgeToolOfferPublication? Published(KnowledgeBindingResource binding) =>
+        binding.ToolOfferPublications.SingleOrDefault(item => item.Digest == binding.ActiveToolOffer &&
+            item.BindingGeneration == binding.Generation && item.Version == binding.Definition.Version);
+}

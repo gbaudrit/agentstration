@@ -56,6 +56,22 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "You need write permission to provision or bind a Store.")]
+    [DataRow("fr-FR", "Vous devez disposer des droits d’écriture pour provisionner ou lier un Store.")]
+    public void BindingWizardExplainsReadOnlyAccessWithoutRequestingStoresOrProfiles(string culture, string explanation)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi();
+        using var context = Console(api, canWrite: false);
+        var page = context.Render<StoreBindingPage>();
+
+        Assert.IsEmpty(page.FindAll("#store-provision-form"));
+        Assert.AreEqual("/stores", page.Find("a[href='/stores']").GetAttribute("href"));
+        Assert.AreEqual(0, api.RequestCount);
+        Assert.AreEqual(explanation, page.Find("[role=status]").TextContent.Trim());
+    }
+
+    [TestMethod]
     public void BindingPreviewDoesNotApplyAndKeepsTheReviewedSelection()
     {
         using var culture = new TestCultureScope("en-US");
@@ -149,16 +165,65 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
+    public async Task CheckingProducerFreshnessShowsProgressUntilTheInventoryArrives()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var api = new StoreApi { Provisioned = true, ProducerReadGate = gate.Task };
+        using var context = Console(api);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/existing?context=%2Finstance#producers");
+        SetupSections(context, navigation.Uri);
+        var screen = context.Render<StoreDetails>(p => p.Add(c => c.Name, "existing"));
+
+        var pending = screen.WaitForElement("[data-testid=producer-observe]").ClickAsync(new());
+        try
+        {
+            screen.WaitForAssertion(() =>
+            {
+                Assert.AreEqual(1, api.ProducerReads);
+                Assert.Contains("Vérification de la fraîcheur", screen.Find("[data-testid=store-producers] .state-panel").TextContent);
+                Assert.IsTrue(screen.Find("[data-testid=producer-observe]").HasAttribute("disabled"));
+                Assert.IsTrue(screen.Find("[data-testid=producer-add]").HasAttribute("disabled"));
+            });
+        }
+        finally { gate.SetResult(); }
+        await pending;
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-producers] .spinner"));
+        Assert.IsFalse(screen.Find("[data-testid=producer-observe]").HasAttribute("disabled"));
+        Assert.IsFalse(screen.Find("[data-testid=producer-add]").HasAttribute("disabled"));
+        Assert.AreEqual("2", screen.Find("[data-testid=store-producers] h2 .producer-count").TextContent);
+        Assert.HasCount(2, screen.FindAll("[data-testid=store-producer-row]"));
+        Assert.AreEqual(0, api.RefreshCalls);
+    }
+
+    [TestMethod]
+    public async Task StoreWithoutProducersCompletesTheCheckAndAllowsAnotherObservation()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var api = new StoreApi { EmptyInventory = true };
+        using var context = Console(api);
+        var panel = RenderProducers(context, api);
+        await panel.Find("[data-testid=producer-observe]").ClickAsync(new());
+        Assert.IsEmpty(panel.FindAll(".spinner, [data-testid=store-producer-row]"));
+        Assert.Contains("Aucun producteur lié", panel.Find(".producer-status").TextContent);
+        Assert.IsFalse(panel.Find("[data-testid=producer-observe]").HasAttribute("disabled"));
+        await panel.Find("[data-testid=producer-observe]").ClickAsync(new());
+        Assert.AreEqual(2, api.ProducerReads);
+        Assert.AreEqual(0, api.RefreshCalls);
+    }
+
+    [TestMethod]
     public void ProducerRefreshUpdatesOnlyTheSelectedFeedEvidence()
     {
         using var culture = new TestCultureScope("en-US");
         using var api = new StoreApi();
         using var context = Console(api);
         var panel = RenderProducers(context, api);
-        panel.FindAll("button").Single(button => button.TextContent.Trim() == "Check producer freshness").Click();
+        panel.Find("[data-testid=producer-observe]").Click();
         Assert.Contains("Stale", panel.Markup);
         Assert.Contains("Refresh failed", panel.Markup);
-        panel.FindAll("section.configuration-summary").First().QuerySelector("button")!.Click();
+        panel.Find("[data-testid=producer-refresh]").Click();
         Assert.AreEqual(api.ProducerUid, api.RefreshedProducer);
         Assert.Contains("Up to date", panel.Markup);
         Assert.Contains("Refresh failed", panel.Markup);
@@ -175,17 +240,90 @@ public sealed class StoreDetailsTests
         using var context = Console(api);
         var panel = RenderProducers(context, api);
         await panel.Find("button").ClickAsync(new());
-        await panel.Find("section.configuration-summary button").ClickAsync(new());
+        await panel.Find("[data-testid=producer-refresh]").ClickAsync(new());
         StringAssert.Contains(panel.Find("[role=alert]").TextContent, diagnostic);
         Assert.AreEqual(2, api.ProducerReads);
-        Assert.IsEmpty(panel.FindAll("section.configuration-summary button"));
+        Assert.IsEmpty(panel.FindAll("[data-testid=producer-refresh]"));
         Assert.IsFalse(panel.Find("button").HasAttribute("disabled"));
 
         await panel.Find("button").ClickAsync(new());
-        StringAssert.Contains(panel.Find("section.configuration-summary").TextContent, fresh);
+        StringAssert.Contains(panel.Find("[data-testid=store-producer-row]").TextContent, fresh);
         Assert.IsEmpty(panel.FindAll("[role=alert]"));
         Assert.AreEqual(1, api.RefreshCalls);
         Assert.AreEqual(3, api.ProducerReads);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Freshness not checked", "No date set")]
+    [DataRow("fr-FR", "Fraîcheur non vérifiée", "Aucune date définie")]
+    public void ProvisionedStoreSeparatesLifecycleAndProducerChecks(string locale, string uncheckedLabel, string noDate)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var api = new StoreApi { Provisioned = true };
+        using var context = Console(api, canWrite: false);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/existing?context=%2Finstance#lifecycle");
+        SetupSections(context, navigation.Uri);
+        var screen = context.Render<StoreDetails>(p => p.Add(c => c.Name, "existing"));
+
+        screen.WaitForElement("[data-testid=store-inspect]");
+        Assert.AreEqual(0, api.RetirementChecks);
+        Assert.AreEqual(0, api.ProducerReads);
+        Assert.Contains(uncheckedLabel, screen.Find("[data-testid=store-producers-summary]").TextContent);
+        Assert.IsNotNull(screen.Find(".resource-overview a[href$='#lifecycle']"));
+        Assert.IsNotNull(screen.Find(".resource-overview a[href$='#producers']"));
+        screen.Find("[data-testid=store-inspect]").Click();
+        Assert.AreEqual(1, api.RetirementChecks);
+        Assert.Contains(noDate, screen.Find("[data-testid=store-retirement] table").TextContent);
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-retirement] .button-danger"));
+
+        DataSourceScreenTestSupport.Select(screen, "producers");
+        Assert.Contains("database-import", screen.Find("[data-resource-section=producers] use").GetAttribute("href")!);
+        Assert.IsEmpty(screen.FindAll("[data-testid=producer-add]"));
+        screen.Find("[data-testid=producer-observe]").Click();
+        Assert.HasCount(2, screen.FindAll("[data-testid=store-producer-row]"));
+        Assert.IsEmpty(screen.FindAll("[data-testid=producer-edit], [data-testid=producer-refresh]"));
+        DataSourceScreenTestSupport.Select(screen, "overview");
+        Assert.DoesNotContain(uncheckedLabel, screen.Find("[data-testid=store-producers-summary]").TextContent);
+        Assert.AreEqual(1, api.ProducerReads);
+    }
+
+    [TestMethod]
+    public void BindingDrawerDiscardsNewDraftPreservesConflictAndSavesTheSelectedBinding()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var api = new StoreApi { Provisioned = true, Conflict = true };
+        using var context = Console(api);
+        context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js");
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/existing?context=%2Finstance#producers");
+        SetupSections(context, navigation.Uri);
+        var screen = context.Render<StoreDetails>(p => p.Add(c => c.Name, "existing"));
+
+        screen.WaitForElement("[data-testid=producer-add]").Click();
+        Assert.AreEqual("60", screen.Find("dialog [data-testid=producer-age]").GetAttribute("value"));
+        screen.Find("[data-testid=producer-age]").Change("30");
+        screen.Find("[data-testid=producer-cancel]").Click();
+        Assert.IsEmpty(screen.FindAll("dialog"));
+        Assert.AreEqual(0, api.BindingWrites);
+        screen.Find("[data-testid=producer-observe]").Click();
+        screen.FindAll("[data-testid=producer-edit]").First().Click();
+        Assert.AreEqual("10", screen.Find("dialog [data-testid=producer-age]").GetAttribute("value"));
+        Assert.HasCount(2, screen.FindAll("[data-testid=store-producer-row]"));
+        screen.Find("[data-testid=producer-fallback]").Change("5");
+        Assert.IsTrue(screen.Find("[data-testid=producer-save]").HasAttribute("disabled"));
+        screen.Find("[data-testid=producer-fallback]").Change("20");
+        screen.Find("[data-testid=producer-save]").Click();
+        Assert.AreEqual(1, api.BindingWrites);
+        Assert.IsNotNull(screen.Find("dialog [role=alert]"));
+        Assert.AreEqual("20", screen.Find("[data-testid=producer-fallback]").GetAttribute("value"));
+        api.Conflict = false;
+        screen.Find("[data-testid=producer-save]").Click();
+        Assert.AreEqual(2, api.BindingWrites);
+        Assert.AreEqual(api.ProducerUid, api.EditedBinding);
+        Assert.AreEqual(TimeSpan.FromMinutes(20), api.LastPolicy?.MaximumFallbackAge);
+        Assert.IsEmpty(screen.FindAll("dialog"));
+        Assert.AreEqual(2, api.ProducerReads);
     }
 
     private static IRenderedComponent<StoreProducersPanel> RenderProducers(BunitContext context, StoreApi api)
@@ -256,6 +394,13 @@ public sealed class StoreDetailsTests
         screen.WaitForAssertion(() =>
         {
             Assert.AreEqual("Existing Store", screen.Find("h1").TextContent.Trim());
+            Assert.AreEqual("#definition/model", new Uri(navigation.Uri).Fragment);
+            Assert.IsEmpty(screen.FindAll(".resource-readonly-notice"));
+            Assert.IsNotNull(screen.Find(".panel-header [data-testid=store-open-adoption]"));
+            Assert.Contains("Fixture.Article", screen.Find(".store-model-set .panel-header").TextContent);
+            Assert.AreEqual("Id", screen.Find(".store-property-name").TextContent);
+            Assert.AreEqual("page", screen.Find("[data-resource-section='definition/model']").GetAttribute("aria-current"));
+            Assert.IsEmpty(screen.FindAll("[data-resource-section='model']"));
             Assert.Contains("publishedAt", screen.Markup);
             Assert.AreEqual(0, api.CatalogReads);
             Assert.IsEmpty(screen.FindAll("form#store-adoption-form, .required-fields-note"));
@@ -267,6 +412,36 @@ public sealed class StoreDetailsTests
             Assert.Contains("publishedAt", screen.Markup);
             Assert.IsEmpty(screen.FindAll(".spinner"));
         });
+    }
+
+    [TestMethod]
+    public void LongPropertyTypesRemainAvailableForInspectionAndCopy()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var api = new StoreApi();
+        using var context = Console(api);
+        const string type = "Fixture.ClassifiedRecord_Complex_6AC3135CBF674D57BAA441128414A8D9";
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {
+              "$Version": "4.01", "$EntityContainer": "Fixture.Container",
+              "Fixture": {
+                "ClassifiedRecord_Complex_6AC3135CBF674D57BAA441128414A8D9": {
+                  "$Kind": "ComplexType", "description": { "$Type": "Edm.String" }
+                },
+                "Record": { "$Kind": "EntityType", "$Key": ["Id"],
+                  "Id": { "$Type": "Edm.Guid" },
+                  "classification": { "$Type": "Fixture.ClassifiedRecord_Complex_6AC3135CBF674D57BAA441128414A8D9" }
+                },
+                "Container": { "$Kind": "EntityContainer", "Records": { "$Collection": true, "$Type": "Fixture.Record" } }
+              }
+            }
+            """);
+        var screen = context.Render<StoreModelSchema>(p => p.Add(c => c.Content, schema).Add(c => c.Dialect, "4.01"));
+
+        Assert.AreEqual(type, screen.Find(".store-complex-type .disclosure-trigger").GetAttribute("title"));
+        Assert.Contains(type, screen.Find(".store-complex-type .copy-value").GetAttribute("aria-label")!);
+        Assert.IsNotNull(screen.Find(".store-property-key"));
+        Assert.IsEmpty(screen.FindAll(".collection-view-switch"));
     }
 
     [TestMethod]
@@ -286,18 +461,20 @@ public sealed class StoreDetailsTests
             Assert.Contains("2.0.0", screen.Markup);
             Assert.Contains("default/articles", screen.Markup);
             Assert.Contains("Articles", screen.Markup);
-            Assert.IsNotNull(screen.Find(".button-secondary[href$='#model']"));
+            Assert.IsNotNull(screen.Find(".button-secondary[href$='#definition/model']"));
             Assert.IsEmpty(screen.FindAll("form#store-adoption-form, .required-fields-note"));
         });
         Assert.AreEqual(0, api.CatalogReads);
     }
 
     [TestMethod]
-    public void HistoricalSchemaCanBeInspectedWithReadOnlyPermissions()
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public void HistoricalSchemaCanBeInspectedWithReadOnlyPermissions(bool canWrite, bool managed)
     {
         using var culture = new TestCultureScope("en-US");
-        using var api = new StoreApi();
-        using var context = Console(api, canWrite: false);
+        using var api = new StoreApi { Managed = managed };
+        using var context = Console(api, canWrite);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/stores/existing?context=%2Finstance#model");
         SetupSections(context, navigation.Uri);
@@ -309,6 +486,7 @@ public sealed class StoreDetailsTests
             Assert.Contains("Edm.String", screen.Markup);
             Assert.DoesNotContain("publishedAt", screen.Markup);
             Assert.Contains("$EntityContainer", screen.Find("pre").TextContent);
+            Assert.IsNotNull(screen.Find(".resource-readonly-notice"));
             Assert.IsEmpty(screen.FindAll("[data-testid='store-open-adoption']"));
         });
         Assert.AreEqual(0, api.CatalogReads);
@@ -373,12 +551,14 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "The provider refused this model.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
-    [DataRow("fr-FR", "Le fournisseur a refusé ce modèle.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
-    public void RefusedPreviewBlocksAdoptionAndRetryShowsTheLocalizedImpact(string culture, string refusal, string change, string unavailable)
+    [DataRow("en-US", false, "The provider refused this model.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
+    [DataRow("fr-FR", false, "Le fournisseur a refusé ce modèle.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
+    [DataRow("en-US", true, "This Store profile does not support model compatibility checks.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
+    [DataRow("fr-FR", true, "Le profil de ce Store ne permet pas de vérifier la compatibilité des modèles.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
+    public void RefusedPreviewBlocksAdoptionAndRetryShowsTheLocalizedImpact(string culture, bool unavailableOperation, string refusal, string change, string unavailable)
     {
         using var locale = new TestCultureScope(culture);
-        using var api = new StoreApi { RefusePreview = true, DenyProducerInventory = true };
+        using var api = new StoreApi { RefusePreview = true, UnavailableOperation = unavailableOperation, DenyProducerInventory = true };
         using var context = Console(api);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/stores/existing?context=%2Finstance#model");
@@ -390,7 +570,12 @@ public sealed class StoreDetailsTests
         screen.Find("[data-testid=store-adoption-schema-version]").Change("2026.1");
         screen.Find("[data-testid=store-adoption-model-version]").Change("3.0.0");
         screen.Find("[data-testid=store-adoption-preview]").Click();
-        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("[role=alert]").TextContent, refusal));
+        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find(".store-model-adoption [role=alert]").TextContent, refusal));
+        var retry = screen.Find("[data-testid=store-adoption-preview]");
+        Assert.AreEqual("true", retry.GetAttribute("data-preserve-preview-focus"));
+        Assert.IsFalse(retry.HasAttribute("disabled"));
+        Assert.AreEqual("3.0.0", screen.Find("[data-testid=store-adoption-model-version]").GetAttribute("value"));
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-adoption-impact]"));
         Assert.IsTrue(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
         screen.Find("form#store-adoption-form").Submit();
         Assert.IsNull(api.Adopted);
@@ -463,6 +648,7 @@ public sealed class StoreDetailsTests
 
     private static void SetupSections(BunitContext context, string uri)
     {
+        uri = uri.Replace("#model", "#definition/model", StringComparison.Ordinal);
         var navigation = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         navigation.Setup<string>("currentLocation", _ => true).SetResult(uri);
         navigation.Setup<string>("navigate", _ => true).SetResult(uri.Contains('#') ? uri : uri + "#overview");
@@ -495,11 +681,13 @@ public sealed class StoreDetailsTests
     {
         private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
         public bool RejectCatalog { get; init; }
+        public int RequestCount { get; private set; }
         public int ReadCount { get; private set; }
         public int CatalogReads { get; private set; }
         public AdoptStoreModelRequest? Previewed { get; private set; }
         public string? PreviewETag { get; private set; }
         public bool RefusePreview { get; set; }
+        public bool UnavailableOperation { get; init; }
         public bool DenyProducerInventory { get; init; }
         public bool DenyQueries { get; init; }
         public bool DenyTools { get; init; }
@@ -569,6 +757,15 @@ public sealed class StoreDetailsTests
         public bool TimeoutObservation { get; init; }
         public int RefreshCalls { get; private set; }
         public int ProducerReads { get; private set; }
+        public Task? ProducerReadGate { get; init; }
+        public bool EmptyInventory { get; init; }
+        public bool Managed { get; init; }
+        public bool Provisioned { get; init; }
+        public bool Conflict { get; set; }
+        public int BindingWrites { get; private set; }
+        public int RetirementChecks { get; private set; }
+        public Guid? EditedBinding { get; private set; }
+        public StoreProducerFreshnessPolicy? LastPolicy { get; private set; }
         public HttpStatusCode? OtherStorageFailure { get; init; }
         public StorageResource Storage { get; } = new()
         {
@@ -583,12 +780,20 @@ public sealed class StoreDetailsTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            RequestCount++;
             if (request.RequestUri!.AbsolutePath.EndsWith("/refresh", StringComparison.Ordinal))
             {
                 RefreshCalls++;
                 RefreshedProducer = Guid.Parse(request.RequestUri.Segments[^2].TrimEnd('/'));
                 if (TimeoutRefresh) throw new TaskCanceledException("Request timed out.", new TimeoutException());
                 return Reply(ProducerState().Producers.Single(item => item.Binding.Uid == RefreshedProducer));
+            }
+            if (request.Method == HttpMethod.Put && request.RequestUri.AbsolutePath.StartsWith("/api/stores/existing/producers/", StringComparison.Ordinal))
+            {
+                BindingWrites++;
+                EditedBinding = Guid.Parse(request.RequestUri.Segments[^1]);
+                LastPolicy = (await request.Content!.ReadFromJsonAsync<StoreProducerBindingInput>(cancellationToken))!.Freshness;
+                return Conflict ? new(HttpStatusCode.Conflict) { Content = JsonContent.Create(new { code = "store_producer_overlap" }) } : Reply(Existing());
             }
             switch (request.RequestUri!.AbsolutePath)
             {
@@ -652,11 +857,16 @@ public sealed class StoreDetailsTests
                     return Reply(Resource(Created!));
                 case "/api/stores/existing":
                     return Reply(Existing());
+                case "/api/stores/existing/retirement":
+                    Assert.AreEqual(HttpMethod.Get, request.Method);
+                    RetirementChecks++;
+                    return Reply(new StoreRetirementPreview("blocked", StoreDeletionGuarantee.None, 2, null, false, "referenced"));
                 case "/api/stores/existing/producers":
                     ProducerReads++;
+                    if (ProducerReadGate is { } gate) await gate.WaitAsync(cancellationToken);
                     if (TimeoutObservation && ProducerReads == 2)
                         return new(HttpStatusCode.GatewayTimeout) { Content = JsonContent.Create(new { title = "Timeout" }) };
-                    return Reply(ProducerState());
+                    return Reply(EmptyInventory ? new StoreProducerInventory(StoreProducerFreshness.Unknown, []) : ProducerState());
                 case "/api/stores/existing/producer-candidates":
                     if (DenyProducerInventory)
                         return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = "store_access_denied" }) };
@@ -693,6 +903,8 @@ public sealed class StoreDetailsTests
                 case "/api/stores/existing/adopt/preview":
                     PreviewETag = request.Headers.IfMatch.Single().Tag;
                     Previewed = await request.Content!.ReadFromJsonAsync<AdoptStoreModelRequest>(cancellationToken);
+                    if (RefusePreview && UnavailableOperation)
+                        return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = "store_operation_unavailable" }) };
                     if (RefusePreview)
                         return new(HttpStatusCode.UnprocessableEntity) { Content = JsonContent.Create(new { code = "store_provider_model_incompatible" }) };
                     return Reply(new StoreModelAdoptionPreview("2.0.0", Previewed!.Version, Previewed.ExpectedSchemaHash!,
@@ -709,7 +921,7 @@ public sealed class StoreDetailsTests
         private StoreProducerInventory ProducerState()
         {
             var reference = new StoreProducerReference(new(ResourceScopeRef.Instance, ResourceNamespace.Default, "DataSource", "feed"),
-                Guid.NewGuid(), 1);
+                ProducerUid, 1);
             var binding = new StoreProducerBindingInput(reference, new(), new(TimeSpan.FromMinutes(10), true));
             return new(StoreProducerFreshness.Failed,
             [
@@ -728,6 +940,8 @@ public sealed class StoreDetailsTests
 
         public StoreResource Existing() => Resource(new("existing", "Existing Store", ResourceScopeRef.Instance)) with
         {
+            Governance = Managed ? ResourceGovernance.Core("fixture") : ResourceGovernance.User,
+            Provisioning = Provisioned ? new("fixture", true) : null,
             ModelRevisions = [FirstRevision, LatestRevision],
             Producers = [new(Guid.NewGuid(), new(BoundProducer, new(LatestRevision.EntitySets.Single().Uid),
                 new(TimeSpan.FromMinutes(10), false), PinnedMapping))]

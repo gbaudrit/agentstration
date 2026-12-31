@@ -102,6 +102,7 @@
     }
 
     .reader-actions a:only-child { grid-column: 1 / -1; }
+    .reader-footer { reading-flow: flex-visual; }
     .reader-navigation { order: 1; }
 }
 

@@ -1,47 +1,92 @@
 @using Agentstration.Api.Contracts
 @using System.Text.Json
-@using Agentstration.Knowledge.Contracts
 @implements IDisposable
 @inject KnowledgeDefinitionsApiClient Client
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
-<FormSection Title="@T("Versions")">
-    @if (error || VersionsError) { <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" @onclick="LoadAsync">@T("RefreshVersions")</button></ErrorState> }
-    <div class="knowledge-versions">
-    <CollectionView TItem="KnowledgeVersionResource" Items="Versions" Compact ShowViewSwitch="false"
-        IdentityLabel="@T("Version")" InformationLabels="@(new[] { T("PublishedAt"), T("Units") })"
-        IsExpanded="item => item.Uid == selectedVersion" ShowItems="@(Versions.Count > 0)" RowTestId="knowledge-version-row">
-        <ContentState>
-            @if (busy || VersionsLoading) { <LoadingState /> }
-            else if (!error && !VersionsError) { <EmptyState Title="@T("NoVersions")" Message="" /> }
-        </ContentState>
-        <Identity Context="item"><CollectionVersion Label="@T("Version")" Value="@item.Version" /></Identity>
-        <Information Context="item">
-            <CollectionValue Label="@T("PublishedAt")">@item.PublishedAt.ToLocalTime().ToString("g")</CollectionValue>
-            <CollectionValue Label="@T("Units")">@item.Units.Count</CollectionValue>
-        </Information>
-        <Actions Context="item">
-            <CollectionActions ResourceName="@item.Version">
-                <Primary>
-                    <button type="button" class="button-secondary" aria-expanded="@(item.Uid == selectedVersion ? "true" : "false")"
-                        @onclick="() => ToggleVersionAsync(item)">@T(item.Uid == selectedVersion ? "CloseDetails" : "ReadVersion")</button>
-                </Primary>
-            </CollectionActions>
-        </Actions>
-        <Details Context="item">
-            <dl class="resource-details">
-                <dt>@T("Units")</dt><dd>@string.Join(" · ", item.Units.Select(unit => unit.Definition.Key))</dd>
-                <dt>@T("Digest")</dt><dd><code>@item.Digest</code></dd>
-            </dl>
+
+<div class="knowledge-versions">
+    @if (error || VersionsError)
+    {
+        <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" disabled="@CannotReload" @onclick="LoadAsync">@T("RefreshVersions")</button></ErrorState>
+    }
+    @if (VersionsLoading || busy && !Current.Loaded) { <LoadingState /> }
+    else if (!error && !VersionsError && Versions.Count == 0) { <EmptyState Title="@T("NoVersions")" Message="" /> }
+    @if (Versions.FirstOrDefault(value => value.Uid == selectedVersion) is { } item)
+    {
+        var local = BindingsFor(item);
+        var binding = local.FirstOrDefault(value => value.Uid == selectedBinding);
+        @if (IsVersions || binding is null)
+        {
+            <FormSection Title="@(IsVersions ? T("Versions") : Localizer["Bindings.Title"].Value)">
+                <Actions>
+                    @if (IsVersions)
+                    {
+                        <div class="knowledge-actions">
+                            @if (binding is not null)
+                            {
+                                <button type="button" class="button-secondary" data-testid="knowledge-binding-edit" aria-expanded="@(Current.Editing ? "true" : "false")"
+                                    disabled="@Changing" @onclick="() => RequestSelection(selectedVersion, binding.Uid, edit: !Current.Editing)">@T(Current.Editing ? "CloseDetails" : "ReadBinding")</button>
+                            }
+                            @if (CanEditBindings)
+                            {
+                                <button type="button" class="button-secondary" disabled="@Changing" @onclick="() => RequestSelection(selectedVersion, create: !creating)">
+                                    @T(creating ? "CloseDetails" : "AddBinding")
+                                </button>
+                            }
+                        </div>
+                    }
+                    else { <a href="#versions" class="resource-name-link">@Localizer["Bindings.ManageBindings"]</a> }
+                </Actions>
+                <ChildContent>
+                    <div class="knowledge-settings">
+                        <FormGrid Class="knowledge-policy">
+                            @if (IsVersions)
+                            {
+                                <FormField Label="@T("PublishedVersion")">
+                                    <ClearableSelect TValue="Guid?" AllowClear="false" Value="selectedVersion" ValueChanged="id => RequestSelection(id)" Disabled="@Changing" data-testid="knowledge-version-select">
+                                        @foreach (var entry in Versions) { <option value="@entry.Uid">@entry.Version</option> }
+                                    </ClearableSelect>
+                                </FormField>
+                            }
+                            @if (local.Count > 0) { @BindingPicker(local) }
+                            else if (Current.Loaded && !error) { <span>@T("NoBindings")</span> }
+                        </FormGrid>
+                        @if (IsVersions)
+                        {
+                            <div class="knowledge-line knowledge-publication-facts">
+                                <span>@T("PublishedAt") · <strong>@item.PublishedAt.ToLocalTime().ToString("g")</strong></span>
+                                @if (binding is not null)
+                                {
+                                    <StatusBadge Status="UiStatus.Neutral" Text="@Localizer["Bindings." + binding.Definition.Policy.Isolation]" />
+                                    <StatusBadge Status="UiStatus.Neutral" Text="@Localizer["Bindings." + (binding.Definition.Policy.ContextScope?.ToString() ?? "Durable")]" />
+                                }
+                                <details class="knowledge-disclosure">
+                                    <summary><UiIcon Name="chevron-right" />@T("ViewDigest")</summary>
+                                    <code>@item.Digest</code>
+                                </details>
+                            </div>
+                        }
+                    </div>
+                </ChildContent>
+            </FormSection>
+        }
+        @if (IsVersions)
+        {
+            @if (binding is not null)
+            {
+                <KnowledgePublicationSummary Publication="item" Binding="binding" />
+            }
             @if (item.Manifest is { } manifest)
             {
                 var major = Version.Parse(item.Version).Major;
                 var state = Definition.Value.MajorStates?.GetValueOrDefault(major) ?? KnowledgeMajorState.Active;
-                <FormSection Title="@T("MajorState")">
+                <FormSection Title="@T("MajorState")" Collapsible InitiallyCollapsed>
                     <p data-testid="knowledge-major-state"><code>@(major).x</code> · @T(state.ToString())</p>
-                    <details>
-                        <summary>@T("ReleaseManifest")</summary>
+                    <details class="knowledge-disclosure">
+                        <summary><UiIcon Name="chevron-right" />@T("ReleaseManifest")</summary>
                         <pre><code>@JsonSerializer.Serialize(manifest, ManifestJson)</code></pre>
                     </details>
                     @if (CanPublish && state != KnowledgeMajorState.Retired)
@@ -51,87 +96,103 @@
                         {
                             <p role="status">@T(selected.ToString())</p>
                             <FormActions>
-                                <button type="button" class="button-secondary" disabled="@busy" @onclick="() => pendingState = null">@T("CancelState")</button>
-                                <button type="button" class="button-primary" disabled="@busy" data-testid="knowledge-major-confirm"
+                                <button type="button" class="button-secondary" disabled="@Changing" @onclick="() => pendingState = null">@T("CancelState")</button>
+                                <button type="button" class="button-primary" disabled="@Changing" data-testid="knowledge-major-confirm"
                                     @onclick="() => SetStateAsync(major, selected)">@T("ConfirmState")</button>
                             </FormActions>
                         }
                         else
                         {
                             <FormActions>
-                                <button type="button" disabled="@busy" class="button-secondary" data-testid="knowledge-major-toggle"
+                                <button type="button" disabled="@Changing" class="button-secondary" data-testid="knowledge-major-toggle"
                                     @onclick="() => pendingState = next">@T("Set" + next)</button>
-                                <button type="button" disabled="@busy" class="button-secondary" data-testid="knowledge-major-retire"
+                                <button type="button" disabled="@Changing" class="button-secondary" data-testid="knowledge-major-retire"
                                     @onclick="() => pendingState = KnowledgeMajorState.Retired">@T("SetRetired")</button>
                             </FormActions>
                         }
                     }
                 </FormSection>
             }
-            @{ var local = BindingsFor(item); }
-            <FormSection Title="@Localizer["Bindings.Title"]">
-                <CollectionView TItem="KnowledgeBindingResource" Items="local" Compact ShowViewSwitch="false"
-                    IsExpanded="binding => binding.Uid == selectedBinding" ShowItems="@(local.Count > 0)" RowTestId="knowledge-binding-row"
-                    IdentityLabel="@Localizer["Bindings.Name"]" InformationLabels="@(new[] { T("Units") })">
-                    <ContentState><EmptyState Title="@T("NoBindings")" Message="" /></ContentState>
-                    <Identity Context="binding"><CollectionIdentity DisplayName="@binding.Name" Name="@binding.Name" Namespace="@binding.Namespace.Value" IconName="link" /></Identity>
-                    <Information Context="binding"><CollectionValue Label="@T("Units")">@binding.Definition.Units.Count</CollectionValue></Information>
-                    <Actions Context="binding">
-                        <CollectionActions ResourceName="@binding.Name">
-                            <Primary>
-                                <button type="button" class="button-secondary" aria-expanded="@(binding.Uid == selectedBinding ? "true" : "false")"
-                                    @onclick="() => ToggleBinding(binding.Uid)">@T(binding.Uid == selectedBinding ? "CloseDetails" : "ReadBinding")</button>
-                            </Primary>
-                        </CollectionActions>
-                    </Actions>
-                    <Details Context="binding">
-                        <KnowledgeLocalBindings @key="binding.Uid" Existing="binding" Publication="item" Owner="binding.ScopeRef!.Value"
-                            CanEdit="@(CanEditBindings && binding.ScopeRef == BindingOwner && ResourceOwnershipContext.CanManage(binding.ScopeRef, Services))"
-                            Saved="RefreshBindingsAsync" />
-                    </Details>
-                </CollectionView>
-                @if (CanEditBindings)
-                {
-                    <FormActions><button type="button" class="button-secondary" @onclick="() => creating = !creating">
-                        @T(creating ? "CloseDetails" : "AddBinding")
-                    </button></FormActions>
-                    @if (creating)
-                    {
-                        <KnowledgeLocalBindings @key="item.Uid" Publication="item" Owner="BindingOwner" CanEdit Saved="BindingCreatedAsync" />
-                    }
-                }
-            </FormSection>
-        </Details>
-    </CollectionView>
-    </div>
-    @if (CanPublish)
+
+        }
+        @if (creating && !IsVersions)
+        {
+            <p role="status">@T("PendingBinding")</p>
+            @if (Configuration is not null) { @Configuration(null) }
+        }
+        else if (creating || binding is not null && (!IsVersions || Current.Editing))
+        {
+            <KnowledgeLocalBindings @key="editor" Existing="binding" Publication="item" Owner="@(binding?.ScopeRef ?? BindingOwner)"
+                CanEdit="@(binding is null ? CanEditBindings : CanChange(binding))" Editor="editor" PanelBusy="@(busy || pendingSelection is not null)"
+                StateChanged="EditorChangedAsync" Saved="BindingSavedAsync" Configuration="Configuration" OfferMode="OfferMode"
+                BindingPicker="@(IsVersions ? null : BindingPicker(local))" />
+        }
+        else if (Configuration is not null) { @Configuration(null) }
+    }
+    else
     {
+        @if (Versions.Count > 0 && !VersionsLoading) { <p role="alert">@T("UnavailableVersion")</p> }
+        @if (Configuration is not null) { @Configuration(null) }
+    }
+    @if (IsVersions && CanPublish)
+    {
+        <FormSection Title="@T("Publish")" Collapsible InitiallyCollapsed>
         <FormGrid><FormField Label="@T("Version")">
             <ClearableText @bind-Value="version" Disabled="@busy" data-testid="knowledge-publication-version" />
         </FormField></FormGrid>
         <FormActions>
-            <button type="button" class="button-primary" disabled="@(busy || string.IsNullOrWhiteSpace(version))" @onclick="PublishAsync">@T("Publish")</button>
+            <button type="button" class="button-primary" disabled="@(CannotReload || string.IsNullOrWhiteSpace(version))" @onclick="PublishAsync">@T("Publish")</button>
         </FormActions>
+
+        </FormSection>
     }
-</FormSection>
+</div>
+<ConfirmationDialog IsOpen="@(pendingSelection is not null)" TestId="knowledge-binding-discard"
+    Title="@Shared["LeaveTitle"]" Message="@Shared["LeaveMessage"]" ConfirmLabel="@Shared["Discard"]"
+    OnCancel="() => pendingSelection = null" OnConfirm="DiscardBindingAsync" />
 
 @code {
     [Parameter, EditorRequired] public ResourceSnapshot<KnowledgeResource> Definition { get; set; } = null!;
     [Parameter, EditorRequired] public ResourceScopeRef BindingOwner { get; set; }
-    [Parameter] public EventCallback<ResourceSnapshot<KnowledgeResource>> DefinitionChanged { get; set; }
+    [Parameter] public EventCallback<(int Major, KnowledgeMajorState State)> MajorStateRequested { get; set; }
     [Parameter] public bool CanPublish { get; set; }
     [Parameter] public bool CanEditBindings { get; set; }
     [Parameter, EditorRequired] public IReadOnlyList<KnowledgeVersionResource> Versions { get; set; } = [];
     [Parameter] public bool VersionsLoading { get; set; }
     [Parameter] public bool VersionsError { get; set; }
     [Parameter] public Guid? SelectedVersion { get; set; }
-    [Parameter] public EventCallback<string> SelectVersion { get; set; }
+    [Parameter] public EventCallback<string> VersionSelected { get; set; }
     [Parameter] public EventCallback ReloadVersions { get; set; }
+    [Parameter] public EventCallback<(bool HasDraft, bool Writing)> EditorStateChanged { get; set; }
+
+    [Parameter] public RenderFragment<KnowledgeLocalBindings?>? Configuration { get; set; }
+    [Parameter] public bool OfferMode { get; set; }
+    [Parameter, EditorRequired] public Selection Current { get; set; } = null!;
+
+    // Retain the exact selected publication, binding and draft across local navigation.
+    public sealed class Selection
+    {
+        internal KnowledgeLocalBindings.EditorState Editor { get; set; } = new();
+        internal Guid? Version { get; set; }
+        internal Guid? Binding { get; set; }
+        internal bool Creating { get; set; }
+        internal bool Editing { get; set; }
+        internal bool Loaded { get; set; }
+        internal IReadOnlyList<KnowledgeBindingResource> Bindings { get; set; } = [];
+    }
+    private bool IsVersions => Configuration is null && !OfferMode;
+    private KnowledgeLocalBindings.EditorState editor => Current.Editor;
+    private Guid? selectedVersion => Current.Version;
+    private Guid? selectedBinding => Current.Binding;
+    private bool creating => Current.Creating;
+    private (Guid? Version, Guid? Binding, bool Creating, bool Editing)? pendingSelection;
+    private bool Changing => busy || editor.Writing;
+    private bool CannotReload => Changing || editor.HasDraft || VersionsLoading;
+    private bool CanChange(KnowledgeBindingResource binding) => CanEditBindings && !binding.Governance.IsManaged
+        && binding.ScopeRef == BindingOwner && ResourceOwnershipContext.CanManage(binding.ScopeRef, Services);
 
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<KnowledgeBindingResource> bindings = [];
-    private Guid? selectedVersion, lastSelectedVersion, selectedBinding;
-    private bool creating, busy, error;
+    private bool busy, error;
     private string version = "1.0.0";
     private KnowledgeMajorState? pendingState;
     private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -139,77 +200,116 @@
         Definition.Value.Kind, Definition.Value.Name);
     private string T(string key) => Localizer["Definitions." + key].Value;
 
-    protected override Task OnInitializedAsync() => ExecuteAsync(LoadBindingsAsync);
+    private RenderFragment BindingPicker(IReadOnlyList<KnowledgeBindingResource> local) => @<FormField Label="@Localizer["Bindings.Local"]" Class="knowledge-binding-picker">
+        <ClearableSelect TValue="Guid?" AllowClear="false" Value="selectedBinding" ValueChanged="id => RequestSelection(selectedVersion, id)" Disabled="@Changing" data-testid="knowledge-binding-select">
+            @if (creating) { <option value="">@T("AddBinding")</option> }
+            @foreach (var entry in local) { <option value="@entry.Uid">@entry.Name · @entry.ScopeRef · @entry.Namespace</option> }
+        </ClearableSelect>
+    </FormField>;
 
-    protected override void OnParametersSet()
+    protected override Task OnInitializedAsync() => Current.Loaded && editor.HasDraft ? Task.CompletedTask : ExecuteAsync(LoadBindingsAsync);
+
+    protected override async Task OnParametersSetAsync()
     {
-        if (lastSelectedVersion == SelectedVersion) return;
-        SetExpandedVersion(lastSelectedVersion = SelectedVersion);
+        if (!CanEditBindings && (creating || editor.HasDraft))
+        {
+            Select((selectedVersion, null, false, false));
+            await EditorChangedAsync();
+        }
+        if (selectedVersion == SelectedVersion) return;
+        var hadEditorState = editor.HasDraft || editor.Writing;
+        Select((SelectedVersion, null, false, false));
+        if (hadEditorState) await EditorChangedAsync();
     }
 
     private Task LoadAsync() => ExecuteAsync(async ct =>
     {
+        if (editor.HasDraft || editor.Writing) return;
         await ReloadVersions.InvokeAsync();
         await LoadBindingsAsync(ct);
     });
 
-    private async Task LoadBindingsAsync(CancellationToken ct) =>
-        bindings = await ReadAllAsync(Client.ListBindingsAsync, ct);
-
-    private Task SetStateAsync(int major, KnowledgeMajorState state) => ExecuteAsync(async ct =>
+    private async Task LoadBindingsAsync(CancellationToken ct)
     {
-        if (!CanPublish || pendingState != state) return;
-        var updated = await Client.SetMajorStateAsync(Address, major, state, Definition.ETag, ct);
-        if (updated.Value.Uid != Definition.Value.Uid || updated.Value.MajorStates?.GetValueOrDefault(major) != state)
-            throw new InvalidOperationException("The update did not match the selected Knowledge major.");
+        var available = await ReadAllAsync(Client.ListBindingsAsync, ct);
+        ct.ThrowIfCancellationRequested();
+        Current.Bindings = available;
+        Current.Loaded = true;
+        if (!creating && !editor.HasDraft) Select((SelectedVersion, selectedBinding, false, Current.Editing));
+    }
+
+    private async Task SetStateAsync(int major, KnowledgeMajorState state)
+    {
+        if (!CanPublish || Changing || pendingState != state) return;
         pendingState = null;
-        await DefinitionChanged.InvokeAsync(updated);
-    });
+        await MajorStateRequested.InvokeAsync((major, state));
+    }
 
     private Task PublishAsync() => ExecuteAsync(async ct =>
     {
-        if (!CanPublish) return;
+        if (!CanPublish || editor.HasDraft || editor.Writing) return;
         var publication = await Client.PublishAsync(Address, version.Trim(), Definition.ETag, ct);
         if (publication.Value.Knowledge != Address || publication.Value.KnowledgeUid != Definition.Value.Uid)
             throw new InvalidOperationException("The response did not match the requested Knowledge definition.");
         await ReloadVersions.InvokeAsync();
-        await SelectVersion.InvokeAsync(publication.Value.Version);
-        SetExpandedVersion(publication.Value.Uid);
+        // An input event may already have been in flight when publication locked the controls.
+        if (!editor.HasDraft)
+        {
+            Select((publication.Value.Uid, null, false, false));
+            await VersionSelected.InvokeAsync(publication.Value.Version);
+        }
         version = "";
     });
 
     private IReadOnlyList<KnowledgeBindingResource> BindingsFor(KnowledgeVersionResource item) =>
-        bindings.Where(binding => binding.Definition.Version == new KnowledgeVersionReference(
+        Current.Bindings.Where(binding => binding.Definition.Version == new KnowledgeVersionReference(
             new(item.ScopeRef!.Value, item.Namespace, item.Kind, item.Name), item.Uid, item.Digest)).ToArray();
 
-    private async Task ToggleVersionAsync(KnowledgeVersionResource item)
+    private async Task RequestSelection(Guid? versionUid, Guid? bindingUid = null, bool create = false, bool edit = false)
     {
-        var expand = selectedVersion != item.Uid;
-        SetExpandedVersion(expand ? item.Uid : null);
-        if (expand) await SelectVersion.InvokeAsync(item.Version);
+        if (Changing || pendingSelection is not null) return;
+        if (editor.HasDraft) pendingSelection = (versionUid, bindingUid, create, edit);
+        else await ApplySelectionAsync((versionUid, bindingUid, create, edit));
     }
 
-    private void SetExpandedVersion(Guid? uid)
+    private async Task ApplySelectionAsync((Guid? Version, Guid? Binding, bool Creating, bool Editing) selection)
     {
-        pendingState = null;
-        selectedVersion = uid;
-        selectedBinding = null;
-        creating = false;
+        var next = selection.Version != selectedVersion ? Versions.FirstOrDefault(item => item.Uid == selection.Version) : null;
+        var hadDraft = editor.HasDraft;
+        Select(selection);
+        if (hadDraft) await EditorChangedAsync();
+        if (next is not null) await VersionSelected.InvokeAsync(next.Version);
     }
 
-    private void ToggleBinding(Guid uid)
+    private void Select((Guid? Version, Guid? Binding, bool Creating, bool Editing) selection)
     {
-        selectedBinding = selectedBinding == uid ? null : uid;
-        creating = false;
+        if (selectedVersion != selection.Version) pendingState = null;
+        pendingSelection = null;
+        Current.Editor = new();
+        (Current.Version, Current.Binding, Current.Creating, Current.Editing) = selection;
+        if (!creating && Versions.FirstOrDefault(item => item.Uid == selectedVersion) is { } versionItem)
+        {
+            var local = BindingsFor(versionItem);
+            if (!local.Any(item => item.Uid == selectedBinding))
+                Current.Binding = (local.FirstOrDefault(item => item.ScopeRef == BindingOwner) ?? local.FirstOrDefault())?.Uid;
+        }
     }
 
-    private Task RefreshBindingsAsync(KnowledgeBindingResource _) => ExecuteAsync(LoadBindingsAsync);
-
-    private Task BindingCreatedAsync(KnowledgeBindingResource binding) => ExecuteAsync(async ct =>
+    private Task DiscardBindingAsync()
     {
-        await LoadBindingsAsync(ct);
-        ToggleBinding(binding.Uid);
-    });
+        if (Changing || pendingSelection is not { } target) return Task.CompletedTask;
+        return ApplySelectionAsync(target);
+    }
+
+    private Task EditorChangedAsync() => cancellation.IsCancellationRequested
+        ? Task.CompletedTask : EditorStateChanged.InvokeAsync((editor.HasDraft, editor.Writing));
+
+    private Task BindingSavedAsync(KnowledgeBindingResource binding)
+    {
+        Current.Bindings = [.. Current.Bindings.Where(item => item.Uid != binding.Uid), binding];
+        if (creating) Select((selectedVersion, binding.Uid, false, true));
+        return Task.CompletedTask;
+    }
 
     private static async Task<IReadOnlyList<T>> ReadAllAsync<T>(
         Func<int, int, CancellationToken, Task<PagedResponse<T>>> list, CancellationToken ct)
@@ -230,7 +330,7 @@
         error = false;
         try { await action(cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or InvalidOperationException)
+        catch (Exception exception) when (KnowledgeRequestErrors.IsRequestFailure(exception))
         { error = true; }
         finally { busy = false; }
     }

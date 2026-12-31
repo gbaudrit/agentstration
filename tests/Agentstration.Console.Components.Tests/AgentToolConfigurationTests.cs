@@ -1,6 +1,8 @@
+using Agentstration.Agents;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Web.Components.Pages;
+using Agentstration.Web.Console;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -37,7 +39,7 @@ public sealed class AgentToolConfigurationTests
     }
 
     [TestMethod]
-    public void ToolsAreGroupedByMcpWithCatalogAndProviderNavigation()
+    public void UncategorizedToolsKeepCatalogAndProviderNavigation()
     {
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -52,11 +54,11 @@ public sealed class AgentToolConfigurationTests
             ]));
 
         Assert.AreEqual("/tools", rendered.Find("[data-testid='manage-mcp-tools']").GetAttribute("href"));
-        Assert.AreEqual(2, rendered.FindAll(".agent-tool-group").Count);
-        Assert.AreEqual(2, rendered.Find("[data-provider='notifications']").QuerySelectorAll(".agent-tool-option").Length);
+        Assert.AreEqual(1, rendered.FindAll(".agent-tool-group").Count);
+        Assert.AreEqual(2, rendered.FindAll("[data-provider='notifications']").Count);
         Assert.AreEqual(
             "/tools/providers/notifications",
-            rendered.Find("[data-provider='notifications'] a").GetAttribute("href"));
+            rendered.Find("[data-provider='notifications'] .provider a").GetAttribute("href"));
         StringAssert.Contains(rendered.Find("[data-provider='workspace']").TextContent, "Workspace MCP");
         Assert.AreEqual(
             "Creates an in-product notification for a workspace member.",
@@ -71,7 +73,7 @@ public sealed class AgentToolConfigurationTests
     {
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        IReadOnlyList<string>? selected = null;
+        IReadOnlyList<ResourceReference>? selected = null;
 
         var rendered = context.Render<AgentToolConfiguration>(parameters => parameters
             .Add(component => component.Providers, [Provider("notifications", "Notifications MCP")])
@@ -80,14 +82,14 @@ public sealed class AgentToolConfigurationTests
                 Tool("notifications.send", "Send notification", "notifications"),
                 Tool("notifications.history", "Notification history", "notifications")
             ])
-            .Add(component => component.SelectedToolIds, ["notifications.send"])
-            .Add(component => component.SelectedToolIdsChanged, values => selected = values));
+            .Add(component => component.Direct, [new ResourceReference("notifications.send")])
+            .Add(component => component.DirectChanged, values => selected = values));
 
         await rendered.FindAll("input[type='checkbox']").Single(input => !input.HasAttribute("checked")).ChangeAsync(true);
 
         CollectionAssert.AreEqual(
             new[] { "notifications.send", "notifications.history" },
-            selected?.ToArray());
+            selected?.Select(r => r.Name).ToArray());
     }
 
     [TestMethod]
@@ -95,7 +97,7 @@ public sealed class AgentToolConfigurationTests
     {
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        IReadOnlyList<string>? selected = null;
+        IReadOnlyList<ResourceReference>? selected = null;
         var tools = new[]
         {
             Tool("notifications.send", "Send notification", "notifications"),
@@ -107,20 +109,20 @@ public sealed class AgentToolConfigurationTests
             .Add(component => component.Providers, [Provider("notifications", "Notifications MCP"), Provider("workspace", "Workspace MCP")])
             .Add(component => component.Tools, tools)
             .Add(component => component.Categories, [category])
-            .Add(component => component.SelectedToolIds, ["notifications.send"])
-            .Add(component => component.SelectedToolIdsChanged, values => selected = values));
+            .Add(component => component.Direct, [new ResourceReference("notifications.send")])
+            .Add(component => component.DirectChanged, values => selected = values));
 
         var selector = rendered.Find("[data-category='base-tools']");
         Assert.AreEqual("mixed", selector.GetAttribute("aria-checked"));
         await selector.ClickAsync(new());
-        CollectionAssert.AreEquivalent(new[] { "notifications.send", "workspace.list" }, selected?.ToArray());
+        CollectionAssert.AreEquivalent(new[] { "notifications.send", "workspace.list" }, selected?.Select(r => r.Name).ToArray());
 
         var selectedRendered = context.Render<AgentToolConfiguration>(parameters => parameters
             .Add(component => component.Providers, [Provider("notifications", "Notifications MCP"), Provider("workspace", "Workspace MCP")])
             .Add(component => component.Tools, tools)
             .Add(component => component.Categories, [category])
-            .Add(component => component.SelectedToolIds, selected!)
-            .Add(component => component.SelectedToolIdsChanged, values => selected = values));
+            .Add(component => component.Direct, selected!)
+            .Add(component => component.DirectChanged, values => selected = values));
         await selectedRendered.Find("[data-category='base-tools']").ClickAsync(new());
         Assert.HasCount(0, selected!);
     }
@@ -135,19 +137,17 @@ public sealed class AgentToolConfigurationTests
             .Add(component => component.Providers, [Provider("documentation", "Documentation")])
             .Add(component => component.Tools,
             [
-                Tool("documentation.search", "Documentation search", "documentation"),
+                Tool("documentation.search", "Documentation search", "documentation", scopeRef: ResourceScopeRef.Instance),
                 Tool("documentation.read", "Documentation read", "documentation")
             ])
-            .Add(component => component.SelectedToolIds, ["documentation.read"])
-            .Add(component => component.ToolSetGrantedTools, new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
-            {
-                ["documentation.search"] = ["agentstration-documentation@1.0.0"]
-            }));
+            .Add(component => component.Direct, [new ResourceReference("documentation.read")])
+            .Add(component => component.Versions, [AgentToolSetConfigurationTests.Version("agentstration-documentation", "1.0.0")])
+            .Add(component => component.Selected, [SearchSelection()]));
 
         var inherited = rendered.Find("input[aria-label='Documentation search']");
         Assert.IsTrue(inherited.HasAttribute("checked"));
         Assert.IsTrue(inherited.HasAttribute("disabled"));
-        StringAssert.Contains(rendered.Find(".tool-status.inherited").TextContent, "agentstration-documentation@1.0.0");
+        StringAssert.Contains(rendered.FindAll(".origins").Single(item => item.QuerySelector(".inherited") is not null).TextContent, "agentstration-documentation · 1.0.0");
         StringAssert.Contains(rendered.Find("[data-testid='agent-tool-access-summary']").TextContent, "2");
     }
 
@@ -156,10 +156,10 @@ public sealed class AgentToolConfigurationTests
     {
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        IReadOnlyList<string>? selected = null;
+        IReadOnlyList<ResourceReference>? selected = null;
         var tools = new[]
         {
-            Tool("documentation.search", "Documentation search", "documentation"),
+            Tool("documentation.search", "Documentation search", "documentation", scopeRef: ResourceScopeRef.Instance),
             Tool("documentation.read", "Documentation read", "documentation")
         };
 
@@ -167,17 +167,88 @@ public sealed class AgentToolConfigurationTests
             .Add(component => component.Providers, [Provider("documentation", "Documentation")])
             .Add(component => component.Tools, tools)
             .Add(component => component.Categories, [Category("knowledge", "Knowledge", tools.Select(tool => tool.Name).ToArray())])
-            .Add(component => component.ToolSetGrantedTools, new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
-            {
-                ["documentation.search"] = ["agentstration-documentation@1.0.0"]
-            })
-            .Add(component => component.SelectedToolIdsChanged, values => selected = values));
+            .Add(component => component.Versions, [AgentToolSetConfigurationTests.Version("agentstration-documentation", "1.0.0")])
+            .Add(component => component.Selected, [SearchSelection()])
+            .Add(component => component.DirectChanged, values => selected = values));
 
         Assert.AreEqual("mixed", rendered.Find("[data-category='knowledge']").GetAttribute("aria-checked"));
         await rendered.Find("[data-category='knowledge']").ClickAsync(new());
 
-        CollectionAssert.AreEqual(new[] { "documentation.read" }, selected?.ToArray());
+        CollectionAssert.AreEqual(new[] { "documentation.read" }, selected?.Select(r => r.Name).ToArray());
     }
+
+    [TestMethod]
+    [DataRow("en-US", "Accessible tools")]
+    [DataRow("fr-FR", "Outils accessibles")]
+    public async Task TabsShareDraftAndRemovingASetRetainsTheDirectGrant(string cultureName, string title)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = new BunitContext().WithCollectionPresentation();
+        using var http = new HttpClient();
+        context.Services.AddSingleton(new KnowledgeDefinitionsApiClient(http));
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var version = AgentToolSetConfigurationTests.Version("agentstration-documentation", "1.0.0");
+        var tools = version.Members.Select(m => Tool(m.ToolName, m.Capability, "documentation", scopeRef: m.ToolScopeRef)
+            with
+        { Uid = m.ToolUid }).ToArray();
+        var model = new AgentEditorModel { Tools = [new ResourceReference(tools[0].Name, ResourceScopeRef.Instance)] };
+        var cut = context.Render<AgentBoundTools>(p => p.Add(c => c.Model, model).Add(c => c.Scope, ResourceScopeRef.Instance)
+            .Add(c => c.Tools, tools).Add(c => c.Versions, [version])
+            .Add(c => c.ToolSetsChanged, values => model.ToolSets = values));
+        StringAssert.Contains(cut.Find("[role=tab][aria-selected=true]").TextContent, title);
+        Assert.HasCount(1, cut.FindAll(".access-name"));
+        await cut.Find("#agent-tools-sets").ClickAsync(new());
+        await cut.Find("[role=switch]").ChangeAsync(true);
+        cut.Render();
+        await cut.Find("#agent-tools-access").ClickAsync(new());
+        Assert.HasCount(2, cut.FindAll(".access-name"));
+        Assert.HasCount(2, cut.FindAll(".origins .inherited"));
+        Assert.HasCount(1, cut.FindAll(".origins .direct"));
+        await cut.Find("#agent-tools-individual").ClickAsync(new());
+        Assert.HasCount(2, cut.FindAll("input[checked][disabled]"));
+        await cut.Find(".origins button").ClickAsync(new());
+        await cut.Find("[role=switch]").ChangeAsync(false);
+        cut.Render();
+        await cut.Find("#agent-tools-individual").ClickAsync(new());
+        Assert.IsFalse(cut.Find("input[checked]").HasAttribute("disabled"));
+        Assert.AreEqual(tools[0].Name, model.Tools.Single().Name);
+        Assert.IsEmpty(model.ToolSets);
+    }
+
+    [TestMethod]
+    public async Task FilteredCategoryOnlyChangesVisibleAssignableToolsAndKeepsTheirScope()
+    {
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        IReadOnlyList<ResourceReference>? selected = null;
+        var scope = ResourceScopeRef.Instance;
+        var tools = new[] { Tool("first", "First tool", "local", scopeRef: scope), Tool("second", "Second tool", "local", scopeRef: scope) };
+        var cut = context.Render<AgentToolConfiguration>(p => p.Add(c => c.Tools, tools)
+            .Add(c => c.Categories, [Category("local", "Local", ["first", "second"], scope)])
+            .Add(c => c.DirectChanged, values => selected = values));
+        await cut.Find("input[type=search]").InputAsync(new() { Value = "first" });
+        await cut.Find("[data-category=local]").ClickAsync(new());
+        Assert.AreEqual(new ResourceReference("first", scope, ResourceNamespace.Default), selected!.Single());
+    }
+
+    [TestMethod]
+    public void ReadOnlyCatalogLocksCategoryAndIndividualSelection()
+    {
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var cut = context.Render<AgentToolConfiguration>(p => p.Add(c => c.ReadOnly, true)
+            .Add(c => c.Tools, [Tool("read", "Read", "local")])
+            .Add(c => c.Categories, [Category("local", "Local", ["read"])]));
+        Assert.IsTrue(cut.Find("[data-category=local]").HasAttribute("disabled"));
+        Assert.IsTrue(cut.Find("input[type=checkbox]").HasAttribute("disabled"));
+    }
+
+    private static AgentToolSetSelection SearchSelection() => new()
+    {
+        ToolSet = new ResourceReference("agentstration-documentation"),
+        Version = "1.0.0",
+        Members = ["documentation.search"]
+    };
 
     private static ToolProviderResource Provider(string name, string displayName, ResourceScopeRef? scopeRef = null) => new()
     {

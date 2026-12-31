@@ -48,60 +48,69 @@
     private RenderFragment Configuration => @<FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" TestId="tool-definition-configuration">
         <ToolConfigurationSummary Resource="tool!" />
     </FormSection>;
-    private RenderFragment Execution => @<div>@if (tool is not null) {
+    private RenderFragment Execution => @<div class="tool-execution">@if (tool is not null) {
             <section class="panel tool-runner" aria-labelledby="tool-runner-heading" data-testid="tool-runner">
-                <div class="panel-header"><div><h2 id="tool-runner-heading">@T("RunTool")</h2><p class="muted">@T("RunToolHelp")</p></div></div>
-                <div class="tool-run-mode" role="group" aria-label="@T("RunMode")">
-                    <button type="button" class="tool-run-mode-option @(runMode == ToolRunMode.Simulate ? "selected" : null)" aria-pressed="@(runMode == ToolRunMode.Simulate)" disabled="@(!CanSimulate)" data-testid="tool-run-simulate-mode" @onclick="() => SelectMode(ToolRunMode.Simulate)">
-                        <span><strong>@T("Simulation")</strong><small>@T("SimulationOptionHelp")</small></span><span class="tool-run-mode-mark" aria-hidden="true">✓</span>
-                    </button>
-                    <button type="button" class="tool-run-mode-option execution @(runMode == ToolRunMode.Execute ? "selected" : null)" aria-pressed="@(runMode == ToolRunMode.Execute)" data-testid="tool-run-execute-mode" @onclick="() => SelectMode(ToolRunMode.Execute)">
-                        <span><strong>@T("RealExecution")</strong><small>@T("ExecutionOptionHelp")</small></span><span class="tool-run-mode-mark" aria-hidden="true">✓</span>
-                    </button>
+                <div class="panel-header">
+                    <h2 id="tool-runner-heading">@T("RunTool")</h2>
+                    <button type="button" class="button-secondary" disabled="@(submitting || toggling || refreshing)"
+                            data-testid="tool-run-reset" @onclick="ResetRunInput">@T("ResetRunInput")</button>
                 </div>
-                @if (runMode == ToolRunMode.Execute)
-                {
-                    <p class="tool-run-mode-help execution">@T("RealExecutionHelp")</p>
-                }
-                else
-                {
-                    <p class="tool-run-mode-help">@T("SimulationHelp")</p>
-                }
-                @if (!CanSimulate)
-                {
-                    <p class="tool-run-mode-unavailable" role="status">@T("SimulationUnavailableHelp")</p>
-                }
-                @if (!tool.Definition.Enabled || tool.Definition.Discovery?.Available != true)
-                {
-                    <p class="inline-warning" role="status">@T(!tool.Definition.Enabled ? "ToolDisabledHelp" : "ToolUnavailableHelp")</p>
-                }
-                @if (runMode == ToolRunMode.Execute && tool.Definition.RequiresApproval)
-                {
-                    <p class="inline-warning" role="status">@T("ApprovalRequiredHelp")</p>
-                }
-                <div class="tool-run-input">
-                    <div class="tool-run-input-heading">
-                        <h3>@T("RunInput")</h3>
-                        @if (runMode == ToolRunMode.Simulate)
+                <div class="tool-run-layout">
+                    <div class="tool-run-settings">
+                        <h3>@T("RunMode")</h3>
+                        <div class="tool-run-mode" role="group" aria-label="@T("RunMode")">
+                            <button type="button" class="tool-run-mode-option @(runMode == ToolRunMode.Simulate ? "selected" : null)" aria-pressed="@(runMode == ToolRunMode.Simulate ? "true" : "false")" disabled="@(!CanSimulate || submitting)" data-testid="tool-run-simulate-mode" @onclick="() => SelectMode(ToolRunMode.Simulate)">
+                                <UiIcon Name="flask" /><span><strong>@T("Simulation")</strong><small>@T("SimulationOptionHelp")</small></span><span class="tool-run-mode-mark" aria-hidden="true"><UiIcon Name="check" /></span>
+                            </button>
+                            <button type="button" class="tool-run-mode-option execution @(runMode == ToolRunMode.Execute ? "selected" : null)" aria-pressed="@(runMode == ToolRunMode.Execute ? "true" : "false")" disabled="@submitting" data-testid="tool-run-execute-mode" @onclick="() => SelectMode(ToolRunMode.Execute)">
+                                <UiIcon Name="player-play" /><span><strong>@T("RealExecution")</strong><small>@T("ExecutionOptionHelp")</small></span><span class="tool-run-mode-mark" aria-hidden="true"><UiIcon Name="check" /></span>
+                            </button>
+                        </div>
+                        @if (runMode == ToolRunMode.Execute)
                         {
-                            <span class="tool-run-managed-input" data-testid="tool-run-dry-run-managed">✓ @T("DryRunManaged")</span>
+                            <p class="tool-run-mode-help execution"><UiIcon Name="alert-triangle" />@T("RealExecutionHelp")</p>
+                        }
+                        else
+                        {
+                            <p class="tool-run-mode-help"><UiIcon Name="info-circle" />@T("SimulationHelp")</p>
+                        }
+                        @if (!CanSimulate)
+                        {
+                            <p class="tool-run-mode-unavailable" role="status">@T("SimulationUnavailableHelp")</p>
+                        }
+                        @if (!tool.Definition.Enabled || tool.Definition.Discovery?.Available != true)
+                        {
+                            <p class="inline-warning" role="status">@T(!tool.Definition.Enabled ? "ToolDisabledHelp" : "ToolUnavailableHelp")</p>
+                        }
+                        @if (runMode == ToolRunMode.Execute && tool.Definition.RequiresApproval)
+                        {
+                            <p class="inline-warning" role="status">@T("ApprovalRequiredHelp")</p>
                         }
                     </div>
-                    <JsonSchemaInputEditor @key="inputResetIdentity" Schema="ExecutionSchema?.Input" PresentInput="PresentExecutionInput" Value="runInput" ValueChanged="ChangeRunInput" ValidationChanged="UpdateRunValidation" LockedValues="ManagedRunValues" Disabled="submitting" />
-                </div>
-                @if (runError is not null)
-                {
-                    @if (runDiagnosticCode is not null)
-                    {
-                        <ContractFailurePanel ErrorCode="@runDiagnosticCode" Message="@runError" Compact="true" Collapsible="true" />
-                    }
-                    else
-                    {
-                        <p class="error-panel" role="alert">@runError</p>
-                    }
-                }
-                <div class="tool-run-actions">
-                    <button class="button-primary" disabled="@(!CanSubmit)" data-testid="tool-run-submit" @onclick="SubmitRunAsync">@(submitting ? T("Running") : T(runMode == ToolRunMode.Simulate ? "Simulate" : "ExecuteNow"))</button>
+                    <div class="tool-run-input">
+                        <div class="tool-run-input-heading">
+                            <h3>@T("RunInput")</h3>
+                            @if (runMode == ToolRunMode.Simulate)
+                            {
+                                <span class="tool-run-managed-input" data-testid="tool-run-dry-run-managed"><UiIcon Name="lock" />@T("DryRunManaged")</span>
+                            }
+                        </div>
+                        <JsonSchemaInputEditor @key="inputResetIdentity" Schema="ExecutionSchema?.Input" PresentInput="PresentExecutionInput" Value="runInput" ValueChanged="ChangeRunInput" ValidationChanged="UpdateRunValidation" LockedValues="ManagedRunValues" Disabled="submitting" />
+                        @if (runError is not null)
+                        {
+                            @if (runDiagnosticCode is not null)
+                            {
+                                <ContractFailurePanel ErrorCode="@runDiagnosticCode" Message="@runError" Compact="true" Collapsible="true" />
+                            }
+                            else
+                            {
+                                <p class="error-panel" role="alert">@runError</p>
+                            }
+                        }
+                        <div class="tool-run-actions">
+                            <button type="button" class="button-primary" disabled="@(!CanSubmit)" data-testid="tool-run-submit" @onclick="SubmitRunAsync"><UiIcon Name="@(runMode == ToolRunMode.Simulate ? "flask" : "player-play")" />@(submitting ? T("Running") : T(runMode == ToolRunMode.Simulate ? "Simulate" : "ExecuteNow"))</button>
+                        </div>
+                    </div>
                 </div>
             </section>
             @if (runResult is not null)
@@ -137,7 +146,7 @@
                         <span><small>@T("Provider")</small><code>@runResult.ProviderName</code></span>
                     </div>
                     <details class="tool-run-diagnostics">
-                        <summary>@T("VerificationDetails")</summary>
+                        <summary><UiIcon Name="chevron-right" />@T("VerificationDetails")</summary>
                         <ul class="tool-run-checks">@foreach (var check in runResult.Checks) { <li class="@check.Status"><strong>@RunCheckTitle(check)</strong><span>@RunCheckMessage(check)</span></li> }</ul>
                     </details>
                 </section>
@@ -196,7 +205,6 @@
     {
         ["definition/identity"] = new() { ReadOnly = true, ReadOnlyMessage = T("InspectionOnly"), Fields = [nameof(model.Name), nameof(model.Namespace), nameof(model.DisplayName), nameof(model.Description), nameof(model.Tags), nameof(model.ScopeRef)] },
         ["definition/configuration"] = new() { ReadOnly = true, ReadOnlyMessage = T("InspectionOnly") },
-        ["execution"] = new() { Actions = ResetInputsAction },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("InspectionOnly") }
     };
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
@@ -212,7 +220,6 @@
         runInput = CanSimulate ? ToolDryRunContract.Enable(JsonSerializer.SerializeToElement(new { })) : JsonSerializer.SerializeToElement(new { });
         runInputValid = true; runError = runDiagnosticCode = null; runResult = null;
     }
-    private RenderFragment ResetInputsAction => @<button type="button" class="button-secondary" disabled="@(submitting || toggling || refreshing)" @onclick="ResetRunInput">@T("ResetRunInput")</button>;
     private ToolResource? tool;
     private (string? Source, string? ToolSet) knowledgeLinks;
     private ToolProviderResource? provider;

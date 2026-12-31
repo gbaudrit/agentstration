@@ -19,6 +19,33 @@ export class SchemaAdministrationPage {
   public lastFixture?: SchemaAdministrationFixture;
   public constructor(private readonly page: Page) {}
 
+  private async verifyKeyboardClearing(): Promise<void> {
+    const format = this.page.getByRole('combobox', { name: 'Format', exact: true });
+    const dialectSelect = this.page.getByRole('combobox', { name: 'Dialect', exact: true });
+    const visual = this.page.getByRole('tab', { name: 'Visual', exact: true });
+    await expect(visual).toHaveAttribute('aria-selected', 'true');
+    const originalFormat = await format.inputValue();
+    expect(originalFormat).not.toBe('');
+    await expect(dialectSelect).toHaveValue(dialect);
+    for (const select of [dialectSelect, format]) {
+      const blank = select.locator('option[value=""]:enabled');
+      await expect(blank).toHaveCount(1);
+      await expect(select.locator('..').locator('.field-clear')).toHaveAttribute('tabindex', '-1');
+      await select.press('Home');
+      await expect(select).toHaveValue('');
+      await expect(select).toBeFocused();
+      await expect(select.locator('..').locator('.field-clear')).toHaveCount(0);
+      await expect(blank).toHaveCount(1);
+    }
+    await format.selectOption(originalFormat);
+    await expect(dialectSelect).toHaveValue('');
+    await dialectSelect.selectOption(dialect);
+    await expect(dialectSelect).toHaveValue(dialect);
+    // An empty format switches the editor to Source until the user returns to Visual.
+    await visual.click();
+    await expect(visual).toHaveAttribute('aria-selected', 'true');
+  }
+
   public async exercise(consoleUrl: string): Promise<SchemaAdministrationFixture> {
     const suffix = Date.now();
     const displayName = `Browser contract ${suffix}`;
@@ -36,6 +63,7 @@ export class SchemaAdministrationPage {
     const scopeRef = await scope.inputValue();
     expect(scopeRef).toMatch(/^\/workspaces\//);
     await this.page.locator("[data-wizard-step=configuration]").click();
+    await this.verifyKeyboardClearing();
 
     await this.page.getByTestId(TestIds.schemaAdministration.addProperty).click();
     await this.renameSelectedProperty('profile');

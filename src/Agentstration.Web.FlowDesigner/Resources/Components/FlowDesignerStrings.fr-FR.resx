@@ -155,6 +155,7 @@
   <data name="CompositionPoint" xml:space="preserve"><value>Nom du point</value></data>
   <data name="CompositionAllowEmpty" xml:space="preserve"><value>Autoriser une séquence vide (identité)</value></data>
   <data name="CompositionHelp" xml:space="preserve"><value>La ressource utilisatrice choisit ici une séquence ordonnée de Flows publiés. Chaque Flow reçoit value et ses paramètres enregistrés.</value></data>
+  <data name="InspectorDraftInvalid" xml:space="preserve"><value>Corrigez les champs signalés dans la configuration des étapes avant d’enregistrer ou de publier.</value></data>
   <data name="InvalidJson" xml:space="preserve"><value>Saisissez un JSON valide.</value></data>
   <data name="Step.foreachArtifacts" xml:space="preserve"><value>Pour chaque artefact</value></data>
   <data name="ArtifactProcessingHelp" xml:space="preserve"><value>Reliez process aux étapes de votre traitement, puis leur résultat à cette étape. completed poursuit avec le manifeste des artefacts produits ; error gère un échec du traitement.</value></data>
@@ -264,6 +265,14 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>Le texte ne respecte pas les contraintes d’entrée déclarées.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>Un objet JSON entrant est sérialisé en texte JSON. Sélectionnez explicitement une propriété texte pour transmettre seulement son contenu.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Entrée</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions pour l’Agent précédent</value></data>
+  <data name="InheritedUpstreamAgentInstructions" xml:space="preserve"><value>Héritées du Tool</value></data>
+  <data name="CustomUpstreamAgentInstructions" xml:space="preserve"><value>Instructions pour cette étape</value></data>
+  <data name="NoUpstreamAgentInstructions" xml:space="preserve"><value>Aucune instruction configurée.</value></data>
+  <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Personnaliser les instructions</value></data>
+  <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Rétablir les instructions du Tool</value></data>
+  <data name="ContractSource.RoutedAgent" xml:space="preserve"><value>Dépend de l’Agent sélectionné par le Router</value></data>
+  <data name="ContractSource.NextTool" xml:space="preserve"><value>Hérité de l’entrée de {0}</value></data>
   <data name="TransitionTargetInput" xml:space="preserve"><value>Entrée cible</value></data>
   <data name="ConnectionChoosePort" xml:space="preserve"><value>Choisir un port de connexion</value></data>
   <data name="ConnectionActivationInput" xml:space="preserve"><value>Activation (input)</value></data>
@@ -318,8 +327,16 @@
   <data name="Validation.CollectionArray" xml:space="preserve"><value>Choisissez un tableau déclaré par la source de collection.</value></data>
   <data name="Validation.CollectionArguments" xml:space="preserve"><value>Vérifiez les arguments de la collection pour l’opération sélectionnée.</value></data>
   <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choisissez une source de collection avec des limites et retirez le mapping des éléments et la partition.</value></data>
+  <data name="Validation.AgentToolContract" xml:space="preserve"><value>Le contrat de sortie de l’étape Agent « {0} » est incompatible avec l’entrée du Tool en aval.</value></data>
+  <data name="Validation.UpstreamInstructions" xml:space="preserve"><value>Les instructions de l’Agent en amont de l’étape Tool « {0} » ne peuvent pas dépasser {1} caractères.</value></data>
   <data name="Validation.TargetInput" xml:space="preserve"><value>Sélectionnez une entrée disponible sur l’étape cible.</value></data>
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Utilisez result pour revenir du traitement et input pour démarrer l’étape.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Lancez la vérification et corrigez les erreurs du brouillon avant de publier.</value></data>
   <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Relier une source de collection pour {0}</value></data>
+  <data name="TopologyAutoFit" xml:space="preserve"><value>Auto</value></data>
+  <data name="TopologyActualSize" xml:space="preserve"><value>Afficher en taille réelle</value></data>
+  <data name="AgentToolCallPolicies" xml:space="preserve"><value>Appels de Tools obligatoires</value></data>
+  <data name="ToolCallRequiredByAgent" xml:space="preserve"><value>Obligatoire selon l’Agent</value></data>
+  <data name="ToolCallOptionalByAgent" xml:space="preserve"><value>Facultatif selon l’Agent</value></data>
+  <data name="RequireToolCall" xml:space="preserve"><value>Exiger un appel réussi à {0}</value></data>
 </root>

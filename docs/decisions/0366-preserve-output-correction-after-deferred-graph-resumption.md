@@ -1,4 +1,4 @@
-# ADR-0364 — Preserve output correction after deferred Graph resumption
+# ADR-0366 — Preserve output correction after deferred Graph resumption
 
 ## Status
 
@@ -6,7 +6,7 @@ Proposed for [#3047](https://github.com/gbaudrit/agentstration/issues/3047).
 
 ## Context
 
-ADR-0363 resumes a suspended Agent at its original Graph step. ADR-0328 can
+ADR-0365 resumes a suspended Agent at its original Graph step. ADR-0328 can
 correct an invalid final response using the existing Agent session. The two
 paths currently exclude each other. Simply admitting both would allow the
 deferred path to return without reviewing the candidate.

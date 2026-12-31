@@ -25,7 +25,6 @@
 .query-parameter-heading h3 { font-size: .95rem; }
 .query-parameter-actions { margin-block-start: 1.4rem; align-self: start; }
 .query-filter-value { min-width: 0; }
-.query-parameters ::deep .clearable-field > select { padding-inline-end: 2rem; }
 .query-parameters ::deep .query-filter-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
 .query-parameters ::deep .query-sort-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
 

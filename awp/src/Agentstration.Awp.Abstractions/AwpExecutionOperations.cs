@@ -40,6 +40,7 @@ public sealed record AwpExecutionAgentMaterial(
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? OutputContract { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool HasRequiredTools { get; init; }
     public string AgentNamespace { get; init; } = "default";
     public string? ModelProfileScopeRef { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
@@ -115,6 +116,7 @@ public sealed record AwpRootFlowExecutionMaterial(
     public DateTimeOffset? RunDeadline { get; init; }
     public JsonElement? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<string>? StepsWithRequiredTools { get; init; }
 }
 
 public sealed record AwpFlowResumeMaterial(
@@ -385,6 +387,13 @@ public sealed record AwpProcessUnit(string Key, int Ordinal, string? Descriptor 
 public sealed record AwpReadCollectionPageRequest(
     AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId, int PageIndex, JsonElement Arguments);
 public sealed record AwpReadCollectionPageResponse(int FirstOrdinal, IReadOnlyList<JsonElement> Items, bool IsLast);
+
+public sealed record AwpReviewRequiredToolsRequest(AwpAssignmentCommandContext Context, string ParticipantId,
+    AwpTurnId TurnId, AwpTurnAttemptId TurnAttemptId);
+public sealed record AwpReviewRequiredToolsResponse(string? Correction)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? AvailableAt { get; init; }
+}
 
 public sealed record AwpReviewAgentConstraintsRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId,
     string? Candidate, JsonElement? Session);

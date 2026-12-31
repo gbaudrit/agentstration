@@ -23,17 +23,19 @@ public static partial class FlowEndpoints
     {
         var workspaceId = CurrentWorkspace(requestContext);
         var ownerScope = RequestedOwnerScope(body.ScopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.CreateExactAsync(workspaceId, ownerScope, new CreateFlowDraftCommand(body.Name, body.DisplayName, body.Description, body.Tags, body.Template) { Transformation = body.Transformation }, operationToken), token);
+        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.CreateExactAsync(workspaceId, ownerScope, new CreateFlowDraftCommand(body.Name, body.DisplayName, body.Description, body.Configuration, body.Template) { Transformation = body.Transformation, Namespace = body.Namespace, DescriptiveMetadata = CreationMetadata(body.Metadata, body.Name, body.Namespace) }, operationToken), token);
         response.Headers.ETag = stored.ETag;
-        response.Headers.Location = $"/api/flows/{stored.Value.FlowId.Value}/draft";
-        return Results.Json(new FlowDraftResponse(stored.Value, stored.ETag), statusCode: StatusCodes.Status201Created);
+        response.Headers.Location = stored.Value.FlowId.Namespace.IsDefault
+            ? $"/api/flows/{stored.Value.FlowId.Value}/draft"
+            : $"/api/namespaces/{stored.Value.FlowId.Namespace.Value}/flows/{stored.Value.FlowId.Value}/draft";
+        return Results.Json(await DraftResponseAsync(stored, service, token), statusCode: StatusCodes.Status201Created);
     });
 
     private static Task<IResult> GetDraftAsync(string id, string? scopeRef, HttpResponse response, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var stored = await service.GetExactAsync(CurrentWorkspace(requestContext), RequestedOwnerScope(scopeRef, requestContext), new FlowId(id), token) ?? throw new FlowNotFoundException(new FlowId(id));
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> SaveDraftAsync(string id, string? scopeRef, UpdateFlowDraftRequest body, HttpRequest request, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -41,9 +43,9 @@ public static partial class FlowEndpoints
         var etag = RequiredIfMatch(request);
         var workspaceId = CurrentWorkspace(requestContext);
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, new FlowId(id), new UpdateFlowDraftCommand(body.DisplayName, body.Description, body.Tags, body.Definition, body.UpdatedBy), etag, operationToken), token);
+        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, new FlowId(id), new UpdateFlowDraftCommand(body.DisplayName, body.Description, body.Configuration, body.Definition, body.UpdatedBy) { ExpectedMetadataETag = body.ExpectedMetadataETag }, etag, operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> ValidateDraftAsync(string id, string? scopeRef, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -67,9 +69,9 @@ public static partial class FlowEndpoints
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
         var current = await service.GetExactAsync(workspaceId, ownerScope, new FlowId(id), token) ?? throw new FlowNotFoundException(new FlowId(id));
         var definition = service.ParseSource(body.Source, body.Format);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, new FlowId(id), new UpdateFlowDraftCommand(current.Value.DisplayName, current.Value.Description, current.Value.Tags, definition, body.UpdatedBy), RequiredIfMatch(request), operationToken), token);
+        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, new FlowId(id), new UpdateFlowDraftCommand(current.Value.DisplayName, current.Value.Description, current.Value.Configuration, definition, body.UpdatedBy), RequiredIfMatch(request), operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> PublishDraftAsync(string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -79,7 +81,7 @@ public static partial class FlowEndpoints
         var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishExactAsync(workspaceId, ownerScope, new FlowId(id), body.Version, body.ReleaseNotes, body.Activate, operationToken), token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/flows/{id}/versions/{body.Version}";
-        return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
+        return Results.Json(ToVersion(stored.Value, (await service.GetOwnerExactAsync(ownerScope, stored.Value.FlowId, token)).Value), statusCode: StatusCodes.Status201Created);
     });
 
     private static Task<IResult> CreateDraftRunAsync(string id, string? scopeRef, CreateFlowRunRequest body, HttpContext context, HttpResponse response, FlowDraftService drafts, FlowRunService runs, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -102,7 +104,7 @@ public static partial class FlowEndpoints
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
         var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.CreateFromVersionExactAsync(workspaceId, ownerScope, new FlowId(id), version, "local-user", operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> GetNamespacedDraftAsync(string @namespace, string id, string? scopeRef, HttpResponse response, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -110,16 +112,16 @@ public static partial class FlowEndpoints
         var flowId = NamespacedFlowId(@namespace, id);
         var stored = await service.GetExactAsync(CurrentWorkspace(requestContext), RequestedOwnerScope(scopeRef, requestContext), flowId, token) ?? throw new FlowNotFoundException(flowId);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> SaveNamespacedDraftAsync(string @namespace, string id, string? scopeRef, UpdateFlowDraftRequest body, HttpRequest request, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var workspaceId = CurrentWorkspace(requestContext);
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, NamespacedFlowId(@namespace, id), new UpdateFlowDraftCommand(body.DisplayName, body.Description, body.Tags, body.Definition, body.UpdatedBy), RequiredIfMatch(request), operationToken), token);
+        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, NamespacedFlowId(@namespace, id), new UpdateFlowDraftCommand(body.DisplayName, body.Description, body.Configuration, body.Definition, body.UpdatedBy) { ExpectedMetadataETag = body.ExpectedMetadataETag }, RequiredIfMatch(request), operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> ValidateNamespacedDraftAsync(string @namespace, string id, string? scopeRef, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -145,9 +147,9 @@ public static partial class FlowEndpoints
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
         var current = await service.GetExactAsync(workspaceId, ownerScope, flowId, token) ?? throw new FlowNotFoundException(flowId);
         var definition = service.ParseSource(body.Source, body.Format);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, flowId, new UpdateFlowDraftCommand(current.Value.DisplayName, current.Value.Description, current.Value.Tags, definition, body.UpdatedBy), RequiredIfMatch(request), operationToken), token);
+        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.SaveExactAsync(workspaceId, ownerScope, flowId, new UpdateFlowDraftCommand(current.Value.DisplayName, current.Value.Description, current.Value.Configuration, definition, body.UpdatedBy), RequiredIfMatch(request), operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static Task<IResult> PublishNamespacedDraftAsync(string @namespace, string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -158,7 +160,7 @@ public static partial class FlowEndpoints
         var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishExactAsync(workspaceId, ownerScope, flowId, body.Version, body.ReleaseNotes, body.Activate, operationToken), token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/namespaces/{flowId.Namespace.Value}/flows/{id}/versions/{body.Version}";
-        return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
+        return Results.Json(ToVersion(stored.Value, (await service.GetOwnerExactAsync(ownerScope, stored.Value.FlowId, token)).Value), statusCode: StatusCodes.Status201Created);
     });
 
     private static Task<IResult> CreateNamespacedDraftRunAsync(string @namespace, string id, string? scopeRef, CreateFlowRunRequest body, HttpContext context, HttpResponse response, FlowDraftService drafts, FlowRunService runs, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -182,7 +184,7 @@ public static partial class FlowEndpoints
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
         var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.CreateFromVersionExactAsync(workspaceId, ownerScope, NamespacedFlowId(@namespace, id), version, "local-user", operationToken), token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
+        return Results.Ok(await DraftResponseAsync(stored, service, token));
     });
 
     private static FlowId NamespacedFlowId(string @namespace, string id) => new(id, ResourceNamespace.Parse(@namespace));

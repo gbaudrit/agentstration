@@ -6,6 +6,7 @@
 
 <ResourceSummary TestId="tool-set-summary">
     @if (QuickActions is not null) { <ResourceQuickActions Title="@Shared["QuickActions"]">@QuickActions</ResourceQuickActions> }
+    @AdditionalContent
     @if (ShowIdentity)
     {
     @if (Identity is not null) { @Identity }
@@ -29,6 +30,7 @@
     [Parameter, EditorRequired] public ToolSetResource Resource { get; set; } = null!;
     [Parameter] public bool ShowIdentity { get; set; } = true;
     [Parameter] public RenderFragment? Identity { get; set; }
+    [Parameter] public RenderFragment? AdditionalContent { get; set; }
     [Parameter] public RenderFragment? QuickActions { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;

@@ -1,0 +1,111 @@
+@using Agentstration.Knowledge.Contracts
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<FormSection Title="@T("ToolOffer")" Description="@T("OfferHelp")" Class="knowledge-offer" TestId="knowledge-offer">
+    <Actions>
+        <span title="@T(Editor.OfferDirty || Published is null ? "OfferDraft" : "OfferPublished")">
+            <StatusBadge Text="@T(Editor.OfferDirty || Published is null ? "Draft" : "Published")" Status="@(Editor.OfferDirty || Published is null ? UiStatus.Warning : UiStatus.Success)" />
+        </span>
+        <div class="knowledge-actions">
+            @if (Editor.OfferDirty)
+            {
+                <button type="button" class="button-secondary" disabled="@Busy" data-testid="knowledge-offer-discard" @onclick="Discard">@Shared["Discard"]</button>
+            }
+            @if (Editable)
+            {
+                <button type="button" class="button-primary" disabled="@(Busy || !Valid)" data-testid="knowledge-offer-publish" @onclick="Publish">@T("PublishTools")</button>
+            }
+        </div>
+    </Actions>
+    <ChildContent>
+        <div class="knowledge-offer-selection">
+            @BindingPicker
+            <strong>@Localizer["Bindings.SelectedTools", Editor.Offer.Count(entry => entry.Selected)]</strong>
+            <a class="resource-name-link" href="#versions">@T("ViewPublished")</a>
+        </div>
+        @if (!Valid) { <p role="alert">@T("InvalidNames")</p> }
+        @if (Editor.Proposal is { } proposal)
+        {
+            @foreach (var unavailable in proposal.Unavailable) { <p>@unavailable · @T("OperationUnavailable")</p> }
+        }
+        @if (Editor.Offer.Count == 0) { <p>@T("EmptyOffer")</p> }
+        else
+        {
+            <div class="knowledge-pair knowledge-labels" aria-hidden="true">
+                <strong>@T("UnitOperation")</strong><span></span><strong>@T("QualifiedName")</strong>
+            </div>
+            @foreach (var entry in Editor.Offer)
+            {
+                var op = entry.Operation;
+                <div @key="entry" class="knowledge-pair" data-selected="@(entry == selected ? "true" : "false")">
+                    <div class="knowledge-card">
+                        <div class="knowledge-line">
+                            <strong>@op.UnitKey</strong>
+                            <code>@KnowledgeDefinitionDetails.FormatOperation(op.Operation)</code>
+                        </div>
+                        <span class="knowledge-description" title="@op.Contract.Source.Address.ScopeRef · @op.Contract.Source.Address.Namespace/@op.Contract.Source.Address.Name">@op.Contract.Label</span>
+                    </div>
+                    <span class="knowledge-connector" aria-hidden="true"><UiIcon Name="link" /></span>
+                    <div class="knowledge-card">
+                        <div class="knowledge-line">
+                            <strong>@KnowledgeToolNames.Qualify(op.UnitKey, entry.Name)</strong>
+                            <div class="knowledge-actions">
+                                <ResourceActivationToggle AccessibleLabel="@($"{T("IncludeTool")} · {KnowledgeToolNames.Qualify(op.UnitKey, entry.Name)}")"
+                                    ShowLabel="false" TestId="@(entry == selected ? "knowledge-include-tool" : null)" @bind-Enabled="entry.Selected"
+                                    @bind-Enabled:after="NotifyAsync" Disabled="@(Busy || !Editable)" />
+                                <button type="button" class="icon-button" aria-label="@Localizer[Editable ? "Bindings.EditEntry" : "Bindings.ViewEntry", op.UnitKey, op.Name]"
+                                    @onclick="() => selected = entry" data-testid="knowledge-edit-offer"><UiIcon Name="@(Editable ? "pencil" : "eye")" /></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        }
+    </ChildContent>
+</FormSection>
+@if (selected is { } draft && Editor.Offer.Contains(draft))
+{
+    <FormSection @key="draft" Class="knowledge-editor" Title="@(T(Editable ? "EditOffer" : "ToolOffer") + " · " + draft.Operation.UnitKey)">
+        <Actions>
+            <button type="button" class="icon-button" aria-label="@Localizer["Definitions.CloseDetails"]" @onclick="() => selected = null" data-testid="knowledge-close-offer"><UiIcon Name="x" /></button>
+        </Actions>
+        <ChildContent>
+            <FormGrid Class="knowledge-offer-fields">
+                <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" @bind-Value:after="NotifyAsync" Disabled="@(Busy || !Editable)" data-testid="knowledge-tool-name" /></FormField>
+                <FormField Label="@T("QualifiedName")">
+                    <ClearableText ReadOnly Value="@KnowledgeToolNames.Qualify(draft.Operation.UnitKey, draft.Name)" data-testid="knowledge-qualified-tool-name" />
+                </FormField>
+            </FormGrid>
+            <FormField Label="@T("ToolDescription")">
+                <ClearableText Multiline rows="5" @bind-Value="draft.Description" @bind-Value:after="NotifyAsync" Disabled="@(Busy || !Editable)" data-testid="knowledge-tool-description" />
+            </FormField>
+            @if (draft.Operation.Contract.Snapshot is { } snapshot)
+            {
+                <KnowledgeSnapshotOffer Offer="snapshot" Alias="@draft.Name" />
+            }
+            <p>@T(draft.Operation.Contract.RequiresApproval ? "RequiresApproval" : "NoApproval")</p>
+            <details class="knowledge-disclosure">
+                <summary><UiIcon Name="chevron-right" />@T("CallerSchema")</summary>
+                <code>@draft.Operation.Contract.Source.Address.ScopeRef · @draft.Operation.Contract.Source.Address.Namespace/@draft.Operation.Contract.Source.Address.Name</code>
+                <pre><code>@draft.Operation.Contract.CallerSchema.GetRawText()</code></pre>
+            </details>
+        </ChildContent>
+    </FormSection>
+}
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeLocalBindings.EditorState Editor { get; set; } = null!;
+    [Parameter] public bool Editable { get; set; }
+    [Parameter] public RenderFragment? BindingPicker { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public EventCallback Publish { get; set; }
+    [Parameter] public EventCallback Discard { get; set; }
+
+    private KnowledgeLocalBindings.ToolDraft? selected;
+    private KnowledgeToolOfferPublication? Published => Editor.Saved is { } saved ? KnowledgePublicationSummary.Published(saved.Value) : null;
+    private string T(string key) => Localizer["Bindings." + key].Value;
+    private bool Valid => Editor.ValidSelection;
+    private Task NotifyAsync() => Changed.InvokeAsync();
+}

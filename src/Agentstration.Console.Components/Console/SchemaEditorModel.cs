@@ -15,6 +15,7 @@ public sealed class SchemaEditorModel
     [StringLength(2000)] public string? Description { get; set; }
     [Required] public string Format { get; set; } = SchemaFormatIds.JsonSchema;
     public string Dialect { get; set; } = "https://json-schema.org/draft/2020-12/schema";
+    internal string? NormalizedDialect => string.IsNullOrWhiteSpace(Dialect) ? null : Dialect.Trim();
     public JsonElement Content { get; set; } = JsonSerializer.SerializeToElement(new { type = "object", properties = new { } });
     public bool NamespaceValid { get { try { _ = ResourceNamespace.Parse(Namespace); return true; } catch (ArgumentException) { return false; } } }
     public bool IdentityComplete => !string.IsNullOrWhiteSpace(Name) && !string.IsNullOrWhiteSpace(DisplayName) && Scope is not null && NamespaceValid;
@@ -31,7 +32,7 @@ public sealed class SchemaEditorModel
         DisplayName = DisplayName.Trim(),
         Description = string.IsNullOrWhiteSpace(Description) ? null : Description.Trim(),
         Format = saved?.Definition.Format ?? Format.Trim(),
-        Dialect = saved is null ? (string.IsNullOrWhiteSpace(Dialect) ? null : Dialect.Trim()) : saved.Definition.Dialect,
+        Dialect = saved is null ? NormalizedDialect : saved.Definition.Dialect,
         Content = Content.Clone()
     };
     public static string NextVersion(IReadOnlyList<SchemaVersionResource> values)

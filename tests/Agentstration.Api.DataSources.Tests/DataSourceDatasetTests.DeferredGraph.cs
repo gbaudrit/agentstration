@@ -227,7 +227,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static FlowGraphDefinition DeliveryGraph(ResourceReference destination, string? author,
-        FlowOutputContractConstraint? outputConstraint = null)
+        FlowOutputContractConstraint? outputConstraint = null, string? requiredTool = null)
     {
         List<FlowStepDefinition> steps = [new InputFlowStepDefinition { Name = "input" }];
         List<FlowTransitionDefinition> edges = [];
@@ -237,7 +237,8 @@ public sealed partial class DataSourceDatasetTests
             {
                 Name = "compose",
                 Agent = new(author, ScopeRef: Owner),
-                Constraints = outputConstraint is null ? null : [outputConstraint]
+                Constraints = outputConstraint is null ? null : [outputConstraint],
+                RequiredToolCalls = requiredTool is null ? null : [requiredTool]
             });
             edges.Add(new("start", "input", "completed", "compose"));
             edges.Add(new("send", "compose", "success", "deliver"));

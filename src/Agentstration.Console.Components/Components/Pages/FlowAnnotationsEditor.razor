@@ -1,0 +1,62 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<FlowDetailsStrings> Localizer
+
+<FormSection Title="@Localizer["Annotations"]" Description="@Localizer["AnnotationsHelp"]" TestId="flow-annotations">
+    <div class="flow-annotation-fields">
+        @foreach (var row in Model.Annotations)
+        {
+            <FormGrid @key="row">
+                <FormField Label="@Localizer["AnnotationKey"]" Required>
+                    <ClearableText Value="@row.Key" ValueChanged="value => Change(row, true, value)" ReadOnly="ReadOnly" data-testid="flow-annotation-key" />
+                </FormField>
+                <FormField Label="@Localizer["AnnotationValue"]">
+                    <ClearableText Value="@row.Value" ValueChanged="value => Change(row, false, value)" Multiline rows="2" ReadOnly="ReadOnly" data-testid="flow-annotation-value" />
+                </FormField>
+                @if (!ReadOnly)
+                {
+                    <button type="button" class="icon-button annotation-remove" title="@Localizer["RemoveAnnotation", row.Key]" @onclick="() => Remove(row)" aria-label="@Localizer["RemoveAnnotation", row.Key]">
+                        <UiIcon Name="trash" />
+                    </button>
+                }
+            </FormGrid>
+        }
+    </div>
+    <ValidationMessage For="() => Model.Annotations" />
+    @if (!ReadOnly)
+    {
+        <button type="button" class="button-secondary" @onclick="Add" data-testid="flow-annotation-add"><UiIcon Name="plus" />@Localizer["AddAnnotation"]</button>
+    }
+    else if (Model.Annotations.Count == 0)
+    {
+        <p>@Localizer["NoAnnotations"]</p>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public FlowMetadataEditorModel Model { get; set; } = default!;
+    [Parameter] public bool ReadOnly { get; set; }
+    [CascadingParameter] private EditContext Context { get; set; } = default!;
+
+    private void Add()
+    {
+        if (ReadOnly) return;
+        Model.Annotations.Add(new());
+        Changed();
+    }
+
+    private void Remove(FlowAnnotation row)
+    {
+        if (ReadOnly) return;
+        Model.Annotations.Remove(row);
+        Changed();
+    }
+
+    private void Change(FlowAnnotation row, bool key, string? value)
+    {
+        if (ReadOnly) return;
+        if (key) row.Key = value ?? string.Empty;
+        else row.Value = value ?? string.Empty;
+        Changed();
+    }
+
+    private void Changed() => Context.NotifyFieldChanged(Context.Field(nameof(Model.Annotations)));
+}

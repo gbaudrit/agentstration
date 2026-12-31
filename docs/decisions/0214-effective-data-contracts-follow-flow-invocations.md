@@ -72,6 +72,28 @@ Workspace authorization and execution-owned capability limits continue to apply.
 A provider-specific structured-output API is optional: system instructions and
 platform validation remain the portable baseline.
 
+A Flow can personalize the upstream Agent instructions published by a Tool.
+Publishing the Flow snapshots the Tool default and any step override. A unique
+unconditional Agent success transition to the Tool makes the effective text part
+of that Agent invocation. An unchanged handoff can also infer the Tool's input
+contract as the Agent's response contract. For a single unmapped parameter,
+inference resolves local references against the full Tool schema before
+extracting the parameter. For simple pass-through objects, an inferred
+`outputContract` property is optional and an explicit value must match the
+platform binding. Inference preserves the complete argument object when
+composition or an object enumeration can constrain `outputContract`.
+
+The Designer identifies the source on the Agent and its success port. Drafts
+retain pinned Agent revisions while previewing the current Tool input.
+Draft validation and publication check assignability when both declared
+contracts are supported, including the values permitted by Agent enumerations.
+A Router provides a design-time Agent contract
+only when all candidates and any fallback point to the same Agent revision.
+Otherwise the selected Agent determines the contract at execution time.
+A routed Agent keeps its participant identity. Each
+invocation uses the executing graph step to infer its response contract and
+select the downstream Tool guidance.
+
 Reusable browser coverage is tracked separately by native child
 [#1147](https://github.com/gbaudrit/agentstration/issues/1147), pending maintainer
 UX validation and merge. Existing regression and component checks remain required.

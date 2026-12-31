@@ -26,6 +26,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("valid", 1, 0, true)]
     [DataRow("knowledge", 1, 1, true)]
     [DataRow("repair", 1, 1, true)]
+    [DataRow("required-then-repair", 1, 1, true)]
     [DataRow("restart-before-review", 1, 1, true)]
     [DataRow("restart", 1, 1, true)]
     [DataRow("restart-accepted", 1, 1, true)]
@@ -42,8 +43,14 @@ public sealed partial class DataSourceDatasetTests
         const string deliveryFlow = "corrected-delivery";
         using var probe = new DeferredKnowledgeProbe();
         using var model = new GraphCorrectionModel(behavior);
+        var required = behavior == "required-then-repair";
         await using var factory = DeferredFlowFactory(probe, model: model).WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions()))));
+            builder.ConfigureServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions()));
+                if (required)
+                    services.Replace(ServiceDescriptor.Singleton(new ToolRetryDefaults { ModelCorrection = new() { MaximumRetries = 1 } }));
+            }));
         var restart = behavior.StartsWith("restart", StringComparison.Ordinal);
         var cancel = behavior == "cancel";
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,7 +82,7 @@ public sealed partial class DataSourceDatasetTests
         var rule = new FlowOutputContractConstraint { Id = "format", Retries = retries, Correction = GraphCorrectionModel.Prompt };
         var flow = await flows.CreateExactAsync(Owner, new("correction-graph", null, "1.0.0", true,
             new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
-            Graph: DeliveryGraph(delivery, agent.Name, rule)), ResourceNamespace.Default, ct);
+            Graph: DeliveryGraph(delivery, agent.Name, rule, required ? lookup.Name : null)), ResourceNamespace.Default, ct);
         var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
         using var response = await client.PostAsJsonAsync($"/api/flows/{flow.Value.Id.Value}/runs",
             new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { message = "prepare a summary" }), published.Value.Version), ct);
@@ -111,6 +118,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(knowledge ? 1 : 2, model.ToolRequests);
         Assert.AreEqual(1, model.FirstCandidates);
         Assert.AreEqual(expectedCorrections, model.Corrections);
+        Assert.AreEqual(required, model.ReceivedRequiredToolCorrection);
         if (!knowledge)
         {
             var lookups = (await runs.ListAsync(new FlowId(lookupFlow), null, 0, 10, run.Scope, ct)).Items;
@@ -181,6 +189,7 @@ public sealed partial class DataSourceDatasetTests
         public int ToolRequests { get; private set; }
         public int FirstCandidates { get; private set; }
         public int Corrections { get; private set; }
+        public bool ReceivedRequiredToolCorrection { get; private set; }
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -204,6 +213,14 @@ public sealed partial class DataSourceDatasetTests
                     "invalid" => Final("""{"message":42}"""),
                     _ => Valid()
                 };
+            }
+
+            if (behavior == "required-then-repair" && !ReceivedRequiredToolCorrection)
+            {
+                if (!history.Any(message => message.Role == ChatRole.User
+                    && message.Text.Contains("required_tool_not_called", StringComparison.Ordinal)))
+                    return Final("initial draft");
+                ReceivedRequiredToolCorrection = true;
             }
 
             var tool = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().Single();

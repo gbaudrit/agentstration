@@ -34,6 +34,8 @@ public interface IWorkplaceApiClient
     Task<IReadOnlyList<WorkTaskResult>> ListResultsAsync(string workspaceName, Guid taskId, CancellationToken token);
     Task<IReadOnlyList<WorkTaskArtifact>> ListArtifactsAsync(string workspaceName, Guid taskId, CancellationToken token);
     Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(string workspaceName, bool unreadOnly, CancellationToken token);
+    async Task<WorkNotificationPageResponse> GetNotificationsAsync(string workspaceName, bool unreadOnly, CancellationToken token) =>
+        new(await ListNotificationsAsync(workspaceName, unreadOnly, token));
     Task<int> GetUnreadCountAsync(string workspaceName, CancellationToken token);
     Task MarkNotificationReadAsync(string workspaceName, Guid notificationId, CancellationToken token);
     Task MarkAllNotificationsReadAsync(string workspaceName, CancellationToken token);
@@ -72,7 +74,10 @@ public sealed class WorkplaceApiClient(HttpClient httpClient) : IWorkplaceApiCli
     public async Task<IReadOnlyList<WorkTaskActivity>> ListActivitiesAsync(string workspaceName, Guid taskId, CancellationToken token) => await httpClient.GetFromJsonAsync<WorkTaskActivity[]>($"api/workspaces/{E(workspaceName)}/tasks/{taskId}/activities", token) ?? [];
     public async Task<IReadOnlyList<WorkTaskResult>> ListResultsAsync(string workspaceName, Guid taskId, CancellationToken token) => await httpClient.GetFromJsonAsync<WorkTaskResult[]>($"api/workspaces/{E(workspaceName)}/tasks/{taskId}/results", token) ?? [];
     public async Task<IReadOnlyList<WorkTaskArtifact>> ListArtifactsAsync(string workspaceName, Guid taskId, CancellationToken token) => await httpClient.GetFromJsonAsync<WorkTaskArtifact[]>($"api/workspaces/{E(workspaceName)}/tasks/{taskId}/artifacts", token) ?? [];
-    public async Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(string workspaceName, bool unreadOnly, CancellationToken token) => (await GetAsync<WorkNotificationPageResponse>($"api/workspaces/{E(workspaceName)}/notifications?unreadOnly={unreadOnly}", token)).Value;
+    public async Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(string workspaceName, bool unreadOnly, CancellationToken token) =>
+        (await GetNotificationsAsync(workspaceName, unreadOnly, token)).Value;
+    public Task<WorkNotificationPageResponse> GetNotificationsAsync(string workspaceName, bool unreadOnly, CancellationToken token) =>
+        GetAsync<WorkNotificationPageResponse>($"api/workspaces/{E(workspaceName)}/notifications?unreadOnly={unreadOnly}", token);
     public async Task<int> GetUnreadCountAsync(string workspaceName, CancellationToken token) => (await GetAsync<UnreadNotificationCountResponse>($"api/workspaces/{E(workspaceName)}/notifications/unread-count", token)).Count;
     public async Task MarkNotificationReadAsync(string workspaceName, Guid notificationId, CancellationToken token) { using var response = await httpClient.PostAsync($"api/workspaces/{E(workspaceName)}/notifications/{notificationId}/read", null, token); response.EnsureSuccessStatusCode(); }
     public async Task MarkAllNotificationsReadAsync(string workspaceName, CancellationToken token) { using var response = await httpClient.PostAsync($"api/workspaces/{E(workspaceName)}/notifications/read-all", null, token); response.EnsureSuccessStatusCode(); }

@@ -6,17 +6,35 @@ The integration branch is `ux/unification-formulaires`; delivery is tracked by [
 
 `FormSection` and `FormGrid` compose existing panel/grid styles. `FormField` associates a localized label and optional help with one control through a stable generated ID. Its cascading presentation is consumed by `ClearableText`, `ClearableNumber<TValue>` and `ClearableSelect<TValue>`. Required/optional markers and aria-required share the field contract. Put field ValidationMessage content in the Validation slot so its message ID is associated with the input. Validation remains owned by the existing Blazor EditContext and domain model; use the original ValueExpression, normally supplied by `@bind-Value`, and the existing ValidationMessage.
 
+A native `ClearableSelect` keeps the browser arrow. Reserve extra space for the clear button only while it is displayed. The closed field uses an ellipsis for labels that still exceed the available width. Keep the complete localized label in the option. Collection filters, page sizes, query parameters and JSON Schema fields use this same spacing rule (#2822).
+
+Multiline JSON Schema fields and the raw JSON editor keep the same right padding when empty and populated. Let the shared `ClearableText` styles reserve space for the clear button at the top right. Typing and clearing must leave the line width unchanged (#2884).
+
 `FieldClearButton` supplies a fixed-size SVG action shared by the input wrappers and the Model Profile summary. The clear action is inside the control wrapper, uses `type="button"`, retains focus and updates the same bound value as typing. It does not submit, delete a resource or choose a default. Nullable numeric/select values clear to absence. In an EditForm, clearing a required number or enum creates an invalid input and retains the last valid typed value until correction; it never selects zero or the first enum option. FormDraftMonitor protects this unparsed draft as well as actual model changes. Outside an EditForm, use an absence-capable value and explicit domain validation. Read-only and disabled controls cannot be cleared. Secret replacement inputs retain their existing no-replacement semantics; clearing must never become secret deletion.
 
-`FormActions` provides presentation and busy semantics; the caller still owns domain operations. Do not treat it as a draft/saving state machine. The Agent editor deduplicates reloads for the same resource and normalized ownership/context coordinates. Resource editors retain visited form panels while hidden so parser state and automatic/manual naming survive tab changes. UnsavedNavigationGuard permits only declared view-query changes (tab on Model Profile); ownership/context changes still require confirmation. Editors supply a live HasUnsavedChanges evaluator so a completed save can navigate before the next parent render without a stale confirmation. Specialized JSON Schema and typed binding editors remain specialized components.
+For a single-choice `ClearableSelect` bound to a string or nullable value, set `IncludeEmptyOption="true"` when the field can be cleared and the caller has no empty choice of its own. This adds the localized `SelectValue` option at the start of the list. Selecting it uses the native change path and keeps focus on the select. Keep an existing domain choice such as “All statuses” or “No secret” instead of adding a second empty option. Non-nullable fields in an edit context already receive a validation placeholder. Keep the inline clear button outside sequential Tab order (#1272). Disabled and locked selectors retain their existing restrictions.
+
+A cleared Schema format remains selectable, with an inline required-field error. Reselecting the same format restores the chosen dialect. Changing the format or dialect revalidates the applied document, even when its content is unchanged. A cleared optional dialect uses the same default during validation and save. Pending source edits stay in the draft. Schemas with non-text enum values remain editable in Source to preserve their JSON types. A saved unavailable format remains locked and inspectable. Clearing a Model override removes the override and restores inheritance. A change made by clearing an override alone receives the same draft protection on direct entry to `#overrides` as it does through Edit. Clearing a Dashboard role keeps its row in the previous group, shows a required-field error and blocks saving and publishing until the user chooses a role or removes the row.
+
+`FormActions` provides presentation and busy semantics; the caller still owns domain operations. Do not treat it as a draft/saving state machine. The Agent editor deduplicates reloads for the same resource and normalized ownership/context coordinates. Resource editors retain visited form panels while hidden so parser state and automatic/manual naming survive tab changes. Model Profile now uses section fragments, including `#usages`. Ownership and context changes with pending edits still require confirmation. Editors supply a live HasUnsavedChanges evaluator so a completed save can navigate before the next parent render without a stale confirmation. Specialized JSON Schema and typed binding editors remain specialized components.
 
 ## Collections
+
+Workplace task cards keep the identifier, copy action and manual copy guidance together. Align the status and update time opposite the actions menu. Both Tasks and Conversations in Workplace Activity use the same solid light theme surface at every width. Only dark mode uses the mobile gradient at 620 px and below. Keep conversation titles, identifiers and timestamps readable at a contrast ratio of at least 4.5 to 1. Keep the identifier and copy feedback at a contrast ratio of at least 4.5 to 1, including when the identifier has focus.
 
 `CollectionPager` uses one-based page numbers. The caller supplies HasMore and may supply an authorized exact Total. Omit Total when only continuation or a bounded window is known; do not substitute the number of loaded rows. Disable paging while an authoritative request is pending. For a loaded collection with an exact total, refresh clamps the current page to the remaining range; continuation-only consumers retain a usable previous/reset route. Query changes reset the page; the caller cancels or ignores obsolete responses. A pager does not make an unbounded endpoint bounded.
 
 Reuse ResourceToolbar/SearchBox/FilterBar and DataGrid or the existing mobile card presentation. Family adapters own eligibility, scope, authorization and query transport; the shared UI never invents a generic resource query service.
 
+In Workplace conversations, inline tasks fit the thread width. Wrap the title, complete identifier and copy feedback. Keep the task kind, update time and actions visible. A wide task must not push messages outside the thread or require horizontal scrolling.
+
+Static account actions use native `details` and `summary`. The PAT revocation form keeps its antiforgery-protected POST and remains reachable without JavaScript. The actions module adds popover positioning and keyboard navigation when the browser supports them.
+
+Workplace notification identifiers use a single line with an ellipsis when space is limited. Keyboard focus or a tap reveals the full, selectable identifier. Copy uses the complete value. Keep the read action within the row and preserve read state during disclosure and copying.
+
 ## Light and dark themes
+
+Workplace keeps the selected theme at the 620 px mobile breakpoint. The Home entry, conversation header, inline task, activity labels and task details must retain at least 4.5:1 contrast for normal text against their actual backgrounds. Test both sides of the breakpoint. The fixed mobile navigation keeps its own treatment.
 
 Light and Dark are the first two shipped themes. The existing Light/Dark/System preference chooses one; System resolves the operating-system preference and is not a third palette. The shell exposes the resolved theme through `data-theme="light|dark"` and its existing theme class. Future brand themes can define corresponding palettes without changing component behavior or adding a parallel preference store.
 
@@ -45,11 +63,19 @@ For example, an application-owned stylesheet can override these values without c
 
 This is an override example, not a shipped theme selector or a new persisted preference. Named-theme authoring, distribution and selection remain future work. Validate contrast, keyboard focus, both appearances and mobile layout for each real theme; changing a primary color alone is not sufficient evidence.
 
+## Console notification panel
+
+Opening the panel from the bell focuses Close once, without waiting for categories. Tab moves to the category filter when available or to the next available control. Refreshing the list must not redirect focus. Dismissing the panel restores focus to the bell. Following a notification link leaves focus management to the destination.
+
 ## Return to the owning collection
 
 `CollectionHref` and a localized `CollectionLabel` are optional on `ConsoleResourceDetailsTemplate`, `ResourceDetailsTemplate`, `ResourceHeader` and creation `PageHeader`. Families declare a real destination; the header places one icon-only `ResourceCollectionLink` last, after other actions and overflow. Remove duplicate Back/All links to that same collection, while keeping distinct parent/source links and commands that cancel or discard a draft.
 
 The shared link supplies its accessible name/tooltip, compact desktop size and 44 px touch target. It preserves explicit destination context, execution scope, query and fragment, and uses the existing optional `IConsoleNavigationContext` to add logical context only when missing. It has no inferred route, API calls or mutable global page state. Standard anchors retain router and unsaved-navigation guards. A known collection destination remains usable when resource content is loading or unavailable. Embedded editors rely on their owning header; specialized workshops can reuse the same link directly.
+
+## Notification reader footer
+
+Tab and Shift+Tab follow the visible groups. At widths up to 640 px the available links precede Previous and Next. Above 640 px navigation comes first. Within each group, keep the markup order. An absent link creates no tab stop. Resize must preserve focus and the next keystroke must use the new order. The modal wraps from its last visible control to Copy and back. Only opt in with `data-modal-flex-footer` on a trailing flex container whose direct children group the controls.
 
 ## Bounded model collections
 
@@ -58,6 +84,8 @@ The Console client uses `GET /api/modelprofiles/queries/lookup` for inline profi
 Models owns IModelProfileLookupQueries; Agents owns IAgentProfileUsageQueries. Existing SQLite/PostgreSQL adapters implement these narrow read ports without new project dependencies. Search filters run before storage paging. SQLite uses ordinal case-insensitive matching, including accented names; PostgreSQL uses its ILIKE semantics. Existing reference resolution verifies candidate consumers against the exact profile UID, so homonyms do not become usages. Authorization is reapplied on every request.
 
 Each lookup materializes at most 20 candidates; usage requests inspect at most eight authorized scopes with 20 candidates each and return at most one result page. Empty scopes are skipped within that bound. Unknown totals stay unknown. These bounds limit materialization, resolution and payload, not the cost of a database search scan; no new search-index or latency guarantee is claimed. New providers can retain the bounded enumeration fallback until they implement the family ports.
+
+An unpinned reference performs at most one exact address lookup per owner in the consumer hierarchy (Workspace, Tenant, Instance). The store applies discovery rules to each address. Multiple visible matches are ambiguous and cannot establish usage. Explicitly scoped references retain their single exact lookup. The namespace for a provider link comes from its reference or, when omitted, from the owning Model Profile.
 
 The inline Model Profile picker presents one summary with its actions and opens a filtered collection below it. A current choice is identified and disabled as a redundant action. Each choice button describes its exact profile identity. Opening focuses search, choosing returns focus to the disclosure, and a single-page result omits inactive pagination. The [correction report](corrections-champs-selection/README.md) includes visual evidence and validation.
 
@@ -76,6 +104,24 @@ The Agent Definition section has independent Identity and Configuration destinat
 The existing `ResourceAccessPanel` puts permissions ahead of collapsible identity/governance details. It searches the authorized target inventory, renders at most 50 matching options with an honest count, and keeps exact scope coordinates. This bounds the selector rendering, not the existing inventory API. Discover/use/propagation remain independent rights with existing domain validation. Cancel restores the last loaded/saved policy without calling the API; saves preserve the ETag contract and read-only permissions.
 
 A selected target is a pending grant and enables Save without a separate add step. Saving includes the validated pending grant together with listed changes. “Add to list” optionally prepares a batch; “Cancel addition” clears the pending target and rights without discarding listed changes. Invalid pending targets block the entire save. See the [access save correction](acces-enregistrement/README.md).
+
+## Agent responses and operation previews
+
+The Run response tab uses `MarkdownViewer` with the original response as its value. Markdown and plain text share the same source, including in the expanded dialog. Copy uses the original string. Raw HTML is inert, images render as descriptions, and only absolute HTTP(S) links without embedded credentials are clickable. Responses longer than 262,144 UTF-16 code units use plain text. Stored responses and technical exports remain unchanged.
+
+The Tool execution form keeps parameter reset in its header and execution in the footer. Bootstrap preview groups each target with its ordered profile and read-only YAML viewer. Configuration checks belong to the inputs panel. The configuration list shows the resource, key and status without resolving protected values for display.
+
+Connected Service discovery keeps the operation title as the resource link. Show the recorded response status and full media type separately, removing only the exact corresponding suffix from the displayed title. Keep external identifiers accessible on demand and preserve operation identities and revisions.
+
+## Flow topology and automatic layout
+
+The Flow and run previews calculate display positions without updating the saved Designer coordinates. Process result transitions remain visible but do not advance the rank of their owner. In sequential workflows each linear process occupies its own lane, with the shared failure output between adjacent lanes. Branching and nested workflows use the general layered layout.
+
+The Designer uses the same placement rules when the author requests horizontal or vertical layout. Spacing accounts for the larger editable cards and their ports. The return link runs outside the process steps. Opening a draft preserves authored positions. Rearranging updates only the layout metadata and supports undo and redo.
+
+For a connected foreach step, the Designer and the preview show the collection unit and its source resource. Keep the full source address available in the accessible description and tooltip. The source caption stays clear of the output labels and omits query arguments.
+
+Fit adjusts the diagram to the viewport. The zoom indicator shows Auto at the fitted scale. Zoom controls then scale relative to that fit. Select the indicator to return to the diagram's intrinsic size and use the viewport to scroll.
 
 ## Incomplete label drafts and YAML
 
@@ -183,3 +229,11 @@ CreationWizard.OnStepReady optionally notifies its caller after an accepted step
 
 
 ConsoleResourceDetailsTemplate.DefinitionContextScope optionally supplies a family's already authenticated physical operational scope for inherited-definition presentation. Trigger uses the physical Workspace from ConsoleContextState, independently of its logical Instance/Tenant Flow authorization context (ADR-0186). It never changes the saved header owner or grants command/policy permissions; family commands still validate the owner and permissions. Omitted values retain the existing ownership rule. Optional AccessContent replaces only the Access region for families whose existing access contract describes a target resource; Trigger sets AllowAccess=false and supplies its independently authorized Flow-access information rather than inventing a Trigger policy. The caller owns that fragment's permissions and any draft guard. Protected Agent retains the default adapter behavior and is checked on desktop/mobile.
+
+## Console notification reader
+
+Left and Right follow the active filter. Keep focus on the current control when it survives a change of notification. If a focused link disappears and the browser drops focus to the page, focus the new notification’s labelled, scrollable content at the top. Do not move focus if another control has received it. Escape returns focus to the title that opened the reader.
+
+## Agent and Flow execution timelines
+
+When keyboard focus enters a scrolling activity, handoff or raw event list on mobile, keep its lower edge above the fixed navigation. One press of End reveals the last rendered event without moving focus out of the list. Use the shell navigation height and safe area as scroll clearance. Keep the list height and native keyboard scrolling unchanged.

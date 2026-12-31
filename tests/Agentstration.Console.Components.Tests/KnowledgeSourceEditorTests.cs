@@ -413,9 +413,9 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() =>
         {
             var tabs = rendered.FindAll(".resource-navigation-rail [data-resource-section]");
-            Assert.HasCount(10, tabs);
+            Assert.HasCount(11, tabs);
             CollectionAssert.AreEqual(
-                new[] { "Overview", "Identity", "Configuration", "Storage", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
+                new[] { "Overview", "Identity", "Configuration", "Storage", "Freshness and history", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
                 tabs.Select(tab => tab.TextContent).ToArray());
             Assert.AreEqual("page", rendered.Find(".resource-navigation-rail [data-resource-section='overview']").GetAttribute("aria-current"));
             Assert.HasCount(4, rendered.FindAll(".resource-overview-metrics .metric-card"));
@@ -659,7 +659,7 @@ public sealed partial class KnowledgeSourceEditorTests
             .Add(component => component.Name, "agentstration-documentation"));
 
 
-        rendered.WaitForAssertion(() => Assert.HasCount(10, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
+        rendered.WaitForAssertion(() => Assert.HasCount(11, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         rendered.WaitForAssertion(() =>
@@ -952,6 +952,7 @@ public sealed partial class KnowledgeSourceEditorTests
         public bool RejectNativeDataset { get; set; }
         public bool DependenciesStale { get; set; }
         public int ReadinessCalls { get; private set; }
+        public KnowledgeSourceReadiness? ReadinessOverride { get; init; }
         public CreateProjectionRequest? CreatedRequest { get; private set; }
         public PutKnowledgeSourceRequest? UpdatedRequest { get; private set; }
         public ResourceSnapshot<ProjectionResource>? ReadOverride { get; set; }
@@ -1022,6 +1023,7 @@ public sealed partial class KnowledgeSourceEditorTests
         public Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default)
         {
             ReadinessCalls++;
+            if (ReadinessOverride is { } readiness) return Task.FromResult(readiness);
             if (DependenciesStale) return Task.FromResult(new KnowledgeSourceReadiness(false, false, null, ["Pinned Data Source dependency for binding 'documentation' is stale."]));
             if (source is { Definition.Enabled: false, Composition: not null })
                 return Task.FromResult(new KnowledgeSourceReadiness(false, false, null, ["KnowledgeSource is disabled."], source.Composition.ProjectionFlow));

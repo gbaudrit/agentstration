@@ -30,7 +30,7 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
-    public void EditablePaletteUsesOneGenericFlowCardAndShowsTheSelectedContract()
+    public async Task EditablePaletteUsesOneGenericFlowCardAndShowsTheSelectedContract()
     {
         using var culture = new CultureScope("en-US");
         using var context = CreateContext();
@@ -87,11 +87,15 @@ public sealed partial class FlowDesignerReadOnlyTests
             .Single(transition => transition.FromStep == call.Name && transition.ToStep == "error");
         Assert.AreEqual("rejected", errorTransition.Event);
 
-        rendered.Find("[data-testid='flow-pass-transition-output']").Change(false);
-        call = Assert.IsInstanceOfType<FlowCallStepDefinition>(context.Services.GetRequiredService<FlowEditorStore>()
-            .State.Resource!.Definition.Steps.Single(step => step.Type() == "flow"));
-        Assert.AreEqual(JsonValueKind.Object, call.InputMapping?.ValueKind);
-        rendered.WaitForAssertion(() => StringAssert.Contains(rendered.Markup, "article"));
+        await rendered.Find("[data-testid='flow-pass-transition-output']").ChangeAsync(new() { Value = false });
+        rendered.WaitForAssertion(() =>
+        {
+            var updated = Assert.IsInstanceOfType<FlowCallStepDefinition>(context.Services.GetRequiredService<FlowEditorStore>()
+                .State.Resource!.Definition.Steps.Single(step => step.Name == call.Name));
+            Assert.AreEqual(JsonValueKind.Object, updated.InputMapping?.ValueKind);
+            Assert.IsFalse(rendered.Find("[data-testid='flow-pass-transition-output']").HasAttribute("checked"));
+            StringAssert.Contains(rendered.Markup, "article");
+        });
     }
 
     [TestMethod]

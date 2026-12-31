@@ -522,7 +522,12 @@
   <data name="Queries.Snapshot.Both" xml:space="preserve"><value>Snapshot courant ou exact</value></data>
   <data name="Queries.Snapshot.Fixed" xml:space="preserve"><value>Snapshot fixe</value></data>
   <data name="Queries.Snapshot.Discovery" xml:space="preserve"><value>Lister les Snapshots autorisés</value></data>
-  <data name="Queries.Snapshot.Invalid" xml:space="preserve"><value>Vérifiez les noms, les UID, la version majeure, les contributions et les modes de sélection.</value></data>
+  <data name="Queries.Snapshot.IdentifierRequired" xml:space="preserve"><value>Saisissez un nom de 1 à 200 caractères, sans caractère de contrôle.</value></data>
+  <data name="Queries.Snapshot.UidRequired" xml:space="preserve"><value>Saisissez un UID valide et différent de zéro.</value></data>
+  <data name="Queries.Snapshot.PositiveMajor" xml:space="preserve"><value>Saisissez une version majeure supérieure à zéro.</value></data>
+  <data name="Queries.Snapshot.DistinctMembers" xml:space="preserve"><value>Saisissez entre 1 et 64 contributions distinctes, avec des noms de 200 caractères au maximum.</value></data>
+  <data name="Queries.Snapshot.SelectionModeRequired" xml:space="preserve"><value>Sélectionnez Courant ou Exact. La liste des Snapshots nécessite le mode Exact.</value></data>
+  <data name="Queries.Snapshot.Modes" xml:space="preserve"><value>Modes de sélection des Snapshots</value></data>
   <data name="Queries.Snapshot.Tool" xml:space="preserve"><value>Publier un Tool de Snapshot</value></data>
   <data name="Queries.Snapshot.Approval" xml:space="preserve"><value>Choisissez un Tool déclaré dans la version sélectionnée. La liste des Snapshots et la lecture du contenu exigent des autorisations distinctes.</value></data>
   <data name="Queries.Snapshot.ToolName" xml:space="preserve"><value>Nom du Tool déclaré</value></data>

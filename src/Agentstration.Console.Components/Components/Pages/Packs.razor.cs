@@ -281,7 +281,7 @@ public partial class Packs
 
     private async Task InstallAsync()
     {
-        if (archive is null || !CanInstall) return;
+        if (!installOpen || installing || archive is null || !CanInstall) return;
         installing = true;
         installError = null;
         try
