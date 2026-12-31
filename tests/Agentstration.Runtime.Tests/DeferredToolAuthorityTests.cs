@@ -292,7 +292,7 @@ public sealed class DeferredToolAuthorityTests
         Assert.IsNull(fixture.Assignment.DeferredBatch);
         await Suspend(step.Id);
         await Suspend(step.Id);
-        Assert.IsFalse(fixture.Assignment.CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
+        Assert.IsFalse(fixture.Assignment.CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
         await fixture.Executor.DrainAsync(default);
         await fixture.Executor.DrainAsync(default);
 
@@ -307,10 +307,10 @@ public sealed class DeferredToolAuthorityTests
         Assert.AreEqual(lost ? "deferred_tool_outcome_uncertain" : null, settled.OutcomeCode);
         Assert.AreEqual(lost ? RuntimeAssignmentState.Failed : RuntimeAssignmentState.Pending, fixture.Assignment.State);
         Assert.AreEqual(settled.OutcomeCode, fixture.Assignment.TerminationErrorCode);
-        Assert.AreEqual(!lost, fixture.Assignment.CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
+        Assert.AreEqual(!lost, fixture.Assignment.CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
         Assert.IsFalse((fixture.Assignment with { CancellationRequestedAt = fixture.Clock.GetUtcNow() })
-            .CanRecoverGraphTool(fixture.Clock.GetUtcNow()));
-        Assert.IsFalse(fixture.Assignment.CanRecoverGraphTool(fixture.Assignment.RunDeadline!.Value));
+            .CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
+        Assert.IsFalse(fixture.Assignment.CanRecoverGraphContinuation(fixture.Assignment.RunDeadline!.Value));
 
         var inFlight = settled with { ProtectedResult = null, OutcomeCode = null, LeaseExpiresAt = fixture.Assignment.RunDeadline };
         var expired = (fixture.Assignment with
@@ -322,6 +322,25 @@ public sealed class DeferredToolAuthorityTests
         Assert.AreEqual("deferred_tool_outcome_uncertain", expired.TerminationErrorCode);
         Assert.AreEqual(owner.AttemptId, expired.DeferredBatch!.Calls.Single().ExecutionId);
         Assert.IsNull(expired.DeferredBatch.Calls.Single().ProtectedArguments);
+    }
+
+    [TestMethod]
+    public void GraphOutputCorrectionRecoversOnlyThePinnedActiveStepWithinItsRunBudget()
+    {
+        using var fixture = new Fixture();
+        var step = fixture.ConfigureGraph(deferred: true) with { StepType = "agent" };
+        var current = fixture.Assignment with
+        {
+            ExecutionMaterialVersion = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection,
+            StepExecutions = [step],
+            GraphAdmission = fixture.Assignment.GraphAdmission! with { OutputCorrectionSteps = [step.StepDefinitionId] }
+        };
+        var now = fixture.Clock.GetUtcNow();
+        Assert.IsTrue(current.CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { StepExecutions = [step with { FlowRunId = "child" }] }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { StepExecutions = [step with { StepDefinitionId = "another-step" }] }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { CancellationRequestedAt = now }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse(current.CanRecoverGraphContinuation(current.RunDeadline!.Value));
     }
 
     private sealed class Fixture : IDisposable

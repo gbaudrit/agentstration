@@ -509,3 +509,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)
 
 363. [ADR-0363 — Graph Flows resume at the suspended step](0363-graph-flows-resume-at-the-suspended-step.md)
+
+364. [ADR-0364 — Preserve output correction after Deferred Graph resumption](0364-preserve-output-correction-after-deferred-graph-resumption.md)

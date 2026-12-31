@@ -226,13 +226,19 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(expected, run.Output?.GetProperty("message").GetString());
     }
 
-    private static FlowGraphDefinition DeliveryGraph(ResourceReference destination, string? author)
+    private static FlowGraphDefinition DeliveryGraph(ResourceReference destination, string? author,
+        FlowOutputContractConstraint? outputConstraint = null)
     {
         List<FlowStepDefinition> steps = [new InputFlowStepDefinition { Name = "input" }];
         List<FlowTransitionDefinition> edges = [];
         if (author is not null)
         {
-            steps.Add(new AgentFlowStepDefinition { Name = "compose", Agent = new(author, ScopeRef: Owner) });
+            steps.Add(new AgentFlowStepDefinition
+            {
+                Name = "compose",
+                Agent = new(author, ScopeRef: Owner),
+                Constraints = outputConstraint is null ? null : [outputConstraint]
+            });
             edges.Add(new("start", "input", "completed", "compose"));
             edges.Add(new("send", "compose", "success", "deliver"));
             edges.Add(new("agent-failed", "compose", "error", "failure"));
@@ -250,7 +256,11 @@ public sealed partial class DataSourceDatasetTests
         {
             Name = "deliver",
             Tool = new(destination.Name, ScopeRef: Owner),
-            ArgumentsMapping = JsonSerializer.SerializeToElement(new { message = author is null ? "${input.message}" : "${steps.compose.output}" })
+            ArgumentsMapping = JsonSerializer.SerializeToElement(new
+            {
+                message = outputConstraint is not null ? "${steps.compose.output.message}"
+                    : author is null ? "${input.message}" : "${steps.compose.output}"
+            })
         });
         steps.Add(new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success });
         steps.Add(new OutputFlowStepDefinition { Name = "failure", Outcome = FlowOutputOutcome.Error });

@@ -73,8 +73,8 @@ public sealed partial class FlowDetailsDesignerTests
     [TestMethod]
     [DataRow("en-US", "route", "Dynamic tool routing", "selects a tool at run time", "explicit tool steps")]
     [DataRow("fr-FR", "route", "routage dynamique", "choisit l’outil en cours d’exécution", "désignent chacune un outil")]
-    [DataRow("en-US", "agent", "Agent constraints", "constraints on tool calls or output", "only immediate tools")]
-    [DataRow("fr-FR", "agent", "contraintes de l’agent", "contraintes sur les appels d’outils ou la sortie", "outils à exécution immédiate")]
+    [DataRow("en-US", "agent", "Agent constraints", "tool call count constraints", "only immediate tools")]
+    [DataRow("fr-FR", "agent", "contraintes de l’agent", "contraintes de comptage des appels d’outils", "outils à exécution immédiate")]
     [DataRow("en-US", "flow", "nested Flow call", "cannot resume through a nested Flow call", "run the child Flow separately")]
     [DataRow("fr-FR", "flow", "appel de Flow imbriqué", "via un appel de Flow imbriqué", "exécutez le Flow enfant séparément")]
     public void DeferredFlowRunExplainsTheUnsupportedNodeBeforeAnyStepExecutes(
@@ -89,7 +89,14 @@ public sealed partial class FlowDetailsDesignerTests
             {
                 Name = "verify-output",
                 Agent = new("reviewer"),
-                Constraints = [new FlowOutputContractConstraint { Id = "format", Correction = "private-correction" }]
+                Constraints =
+                [
+                    new FlowToolCallsConstraint
+                    {
+                        Id = "required-call", Tool = "lookup", Operator = FlowToolCallOperator.Exactly,
+                        CountMode = FlowToolCallCountMode.Successful, Count = 1, Correction = "private-correction"
+                    }
+                ]
             },
             "flow" => new FlowCallStepDefinition
             {

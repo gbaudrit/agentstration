@@ -268,13 +268,14 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
-        var deferredGraph = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+        var deferredGraph = RuntimeExecutionMaterialVersions.IsDeferredGraph(assignment.ExecutionMaterialVersion);
         if (deferredGraph && assignment.GraphAdmission?.UnsupportedStep is not null)
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
                 "The graph contains a step that cannot resume a deferred invocation.");
         if (run.DefinitionSnapshot.Graph.HasAgentConstraints()
             && (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(assignment.ExecutionMaterialVersion)
-                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint() && assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.OutputContractConstraints
+                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint()
+                    && !RuntimeExecutionMaterialVersions.SupportsOutputCorrection(assignment.ExecutionMaterialVersion)
                 || run.TransientPayloads || run.SecretInputs.Count > 0))
             throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
                 "Agent constraints require compatible Worker material and durable invocation state.");

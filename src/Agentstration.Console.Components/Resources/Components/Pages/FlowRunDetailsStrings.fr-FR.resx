@@ -425,6 +425,6 @@
   <data name="Deferred.NestedFlow.Cause" xml:space="preserve"><value>Ce graphe exige une exécution différée, mais le worker ne peut pas reprendre via un appel de Flow imbriqué.</value></data>
   <data name="Deferred.NestedFlow.Action" xml:space="preserve"><value>Remplacez l’appel imbriqué par des étapes compatibles dans ce graphe ou exécutez le Flow enfant séparément.</value></data>
   <data name="Deferred.AgentConstraints.Title" xml:space="preserve"><value>Les contraintes de l’agent empêchent la reprise</value></data>
-  <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>Ce graphe exige une exécution différée. Le worker ne peut pas reprendre une étape d’agent avec des contraintes sur les appels d’outils ou la sortie.</value></data>
+  <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>Ce graphe exige une exécution différée. Le worker ne peut pas reprendre une étape d’agent avec des contraintes de comptage des appels d’outils.</value></data>
   <data name="Deferred.AgentConstraints.Action" xml:space="preserve"><value>Conservez les contraintes requises dans un Flow distinct qui utilise uniquement des outils à exécution immédiate.</value></data>
 </root>

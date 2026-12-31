@@ -91,17 +91,22 @@ public sealed class AwpFlowRunQueue(
 
         var admission = run.Value.DefinitionSnapshot.Graph is null ? null
             : await graphMaterials.Value.PlanDeferredGraphAsync(run.Value, cancellationToken);
-        var materialVersion = admission is not null ? RuntimeExecutionMaterialVersions.DeferredGraph
-            : await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
-            ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
-                ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
-                : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
-                    ? RuntimeExecutionMaterialVersions.DurableGraph
-                    : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
-                        || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
-                        ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1);
+        var materialVersion = admission switch
+        {
+            { UnsupportedStep: null, OutputCorrectionSteps.Count: > 0 } => RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection,
+            not null => RuntimeExecutionMaterialVersions.DeferredGraph,
+            _ => await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
+                ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                    ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+                    : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+                        ? RuntimeExecutionMaterialVersions.DurableGraph
+                        : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
+                            || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
+                            ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1)
+        };
         var deadline = run.Value.ToolExecutionDeadline;
-        if (materialVersion is RuntimeExecutionMaterialVersions.DeferredSequentialFlow or RuntimeExecutionMaterialVersions.DeferredGraph)
+        if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+            || RuntimeExecutionMaterialVersions.IsDeferredGraph(materialVersion))
         {
             var orchestrationDeadline = run.Value.CreatedAt + executionOptions.Value.OrchestrationTimeout;
             if (deadline is null || orchestrationDeadline < deadline) deadline = orchestrationDeadline;

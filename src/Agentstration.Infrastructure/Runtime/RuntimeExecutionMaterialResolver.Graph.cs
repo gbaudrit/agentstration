@@ -86,14 +86,25 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 unsupported ??= participant;
             publications.Add(participant, offers);
         }
-        return new(revisions, pins, unsupported) { AgentTools = agentTools, AgentPublications = publications };
+        return new(revisions, pins, unsupported)
+        {
+            AgentTools = agentTools,
+            AgentPublications = publications,
+            OutputCorrectionSteps = GraphOutputCorrectionSteps(graph)
+        };
     }
+
+    private static string[] GraphOutputCorrectionSteps(FlowGraphDefinition graph) => graph.Steps
+        .OfType<AgentFlowStepDefinition>()
+        .Where(step => step.Constraints is [FlowOutputContractConstraint])
+        .Select(step => step.Name)
+        .ToArray();
 
     internal static string? UnsupportedGraphStep(FlowGraphDefinition graph) =>
         graph.Steps.FirstOrDefault(step => step.ArtifactOutput is not null
             || step is not (InputFlowStepDefinition or OutputFlowStepDefinition or TransformFlowStepDefinition
                 or ConditionFlowStepDefinition or AgentFlowStepDefinition or ToolFlowStepDefinition)
-            || step is AgentFlowStepDefinition agent && (agent.Constraints is { Count: > 0 }
+            || step is AgentFlowStepDefinition agent && (agent.Constraints is { Count: > 0 } and not [FlowOutputContractConstraint]
                 || agent.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
             || step is ToolFlowStepDefinition tool && tool.Tool.ResourceId.StartsWith("${", StringComparison.Ordinal))?.Name;
 
@@ -124,6 +135,10 @@ public sealed partial class RuntimeExecutionMaterialResolver
             || run.TransientPayloads || run.SecretInputs.Count != 0 || deferredPayloads is null)
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
                 "The graph cannot suspend for a Tool at the selected step.");
+        var outputSteps = GraphOutputCorrectionSteps(graph);
+        if (!outputSteps.SequenceEqual(plan.OutputCorrectionSteps, StringComparer.Ordinal)
+            || (outputSteps.Length != 0) != RuntimeExecutionMaterialVersions.SupportsOutputCorrection(assignment.ExecutionMaterialVersion))
+            throw InvalidSelection();
         if (participants.Count != plan.AgentRevisions.Count || participants.Any(agent =>
             !plan.AgentRevisions.TryGetValue(agent.ParticipantId, out var revision) || revision != agent.RevisionUid))
             throw InvalidSelection();

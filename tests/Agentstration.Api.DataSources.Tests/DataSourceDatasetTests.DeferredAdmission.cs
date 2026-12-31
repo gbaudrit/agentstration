@@ -28,8 +28,10 @@ public sealed partial class DataSourceDatasetTests
         var caller = new RequestContext(bootstrap.PrincipalId, workspace.TenantId, workspace.Id);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(caller);
         var flows = factory.Services.GetRequiredService<FlowService>();
-        var tool = await PublishWorkflowEchoAsync(flows, factory.Services.GetRequiredService<ToolDefinitionService>(), ct);
-        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-shape-agent", [tool], ct);
+        var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
+        var tool = await PublishWorkflowEchoAsync(flows, definitions, ct);
+        var immediate = await PublishWorkflowEchoAsync(flows, definitions, ct, "immediate-check", ToolExecutionMode.Immediate);
+        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-shape-agent", [tool, immediate], ct);
         var helper = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-shape-helper", [], ct);
         var target = new FlowTargetReference(FlowTargetKind.Agent, agent.Name,
             agent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), ScopeRef: Owner);
@@ -81,14 +83,30 @@ public sealed partial class DataSourceDatasetTests
         var substituted = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(changed, ct));
         Assert.AreEqual("deferred_tool_not_authorized", substituted.Code);
 
-        var publication = resumable.GraphAdmission.AgentPublications["agent"].Single();
+        var countRule = new FlowToolCallsConstraint
+        {
+            Id = "uses-check", Tool = immediate.Name, Operator = FlowToolCallOperator.Exactly,
+            CountMode = FlowToolCallCountMode.Successful, Count = 1
+        };
+        var counted = graph with
+        {
+            Steps = graph.Steps.Select(step => step is AgentFlowStepDefinition invoke
+                ? invoke with { Constraints = [countRule] } : step).ToArray()
+        };
+        var (_, countedAssignment) = await SubmitAsync("tool-count", workflow, counted);
+        Assert.AreEqual("agent", countedAssignment.GraphAdmission?.UnsupportedStep);
+        var countRefusal = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(countedAssignment, ct));
+        Assert.AreEqual("deferred_flow_execution_unsupported", countRefusal.Code);
+
+        var publication = resumable.GraphAdmission.AgentPublications["agent"].First();
         var changedProvider = resumable with
         {
             GraphAdmission = resumable.GraphAdmission with
             {
                 AgentPublications = new Dictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>>
                 {
-                    ["agent"] = [publication with { ProviderGeneration = publication.ProviderGeneration + 1 }]
+                    ["agent"] = resumable.GraphAdmission.AgentPublications["agent"].Select(pin => pin == publication
+                        ? pin with { ProviderGeneration = pin.ProviderGeneration + 1 } : pin).ToArray()
                 }
             }
         };

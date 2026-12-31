@@ -194,15 +194,22 @@ public sealed class AgentFrameworkRuntimeFactory(
             ValidateCompatibility(model, effective);
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
             var runOptions = new ChatClientAgentRunOptions(chatOptions);
-            if (deferred is not null)
+            var constraint = request.ConstraintSession;
+            if (deferred is not null && constraint?.State is not ({ Accepted: true } or { ErrorCode: not null } or { Correction: not null }))
             {
-                var (deferredResponse, suspension) = await RunDeferredTurnAsync(agent, history!, deferred,
+                var (deferredResponse, suspension, session) = await RunDeferredTurnAsync(agent, history!, deferred,
                     request.Input, runOptions, effective.Streaming, cancellationToken);
-                return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
-                    effective, tokenUsage.Snapshot())
-                { Suspension = suspension };
+                if (suspension is not null || constraint is null)
+                    return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
+                        effective, tokenUsage.Snapshot())
+                    { Suspension = suspension };
+
+                var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);
+                var verdict = await constraint.Review(deferredResponse.Text, checkpoint, cancellationToken);
+                constraint = constraint with { State = verdict };
             }
-            var text = request.ConstraintSession is { } constraintSession
+
+            var text = constraint is { } constraintSession
                 ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, cancellationToken)
                 : (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text;
             return new AgentExecutionResult(text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
@@ -236,7 +243,7 @@ public sealed class AgentFrameworkRuntimeFactory(
         private static RuntimeGovernedOperationException Unsatisfied(string code) =>
             new(code, "The Agent step did not satisfy its Tool call constraint.") { IsPublicDiagnostic = true };
 
-        private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension)> RunDeferredTurnAsync(
+        private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension, AgentSession Session)> RunDeferredTurnAsync(
             AIAgent agent, InMemoryChatHistoryProvider history, AgentDeferredToolSession deferred,
             string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming, CancellationToken cancellationToken)
         {
@@ -262,7 +269,7 @@ public sealed class AgentFrameworkRuntimeFactory(
                 ? await agent.RunStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken: cancellationToken)
                 : await agent.RunAsync(messages, session, options, cancellationToken);
             var calls = UnansweredCalls(history.GetMessages(session));
-            if (calls.Count == 0) return (response, null);
+            if (calls.Count == 0) return (response, null, session);
             if (calls.Count > RuntimeDeferredToolProtocol.MaximumCalls)
                 throw new InvalidOperationException("The deferred Tool batch exceeds the supported number of calls.");
 
@@ -279,7 +286,7 @@ public sealed class AgentFrameworkRuntimeFactory(
                 throw new InvalidOperationException("The pending batch contains no deferred Tool call.");
 
             var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);
-            return (response, new AgentDeferredToolSuspension(batch, checkpoint));
+            return (response, new AgentDeferredToolSuspension(batch, checkpoint), session);
         }
 
         private static List<FunctionCallContent> UnansweredCalls(IEnumerable<ChatMessage> messages)

@@ -35,7 +35,7 @@
         {
             ToolRouteFlowStepDefinition => "Route",
             FlowCallStepDefinition => "NestedFlow",
-            AgentFlowStepDefinition { Constraints.Count: > 0 } => "AgentConstraints",
+            AgentFlowStepDefinition agent when agent.Constraints?.Any(rule => rule is FlowToolCallsConstraint) == true => "AgentConstraints",
             _ => "Graph"
         }
     };

@@ -558,7 +558,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null, JsonElement? outputSchema = null)
     {
         var scope = owner ?? Owner;
         var agents = services.GetRequiredService<AgentManagementService>();
@@ -574,7 +574,8 @@ public sealed partial class DataSourceDatasetTests
                 Instructions = "Use the assigned structured Knowledge tool and report its result.",
                 ModelProfile = new(useOllama ? "deferred-ollama" : "reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
-                Tools = queryTools
+                Tools = queryTools,
+                OutputSchema = outputSchema
             }
         }, null, true, ct);
         await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, scope, agent.Value.Generation, ct);

@@ -42,7 +42,7 @@ public sealed partial class RuntimeWorkerExecutionService
         var assigned = authorization.Assignment;
         if (assigned.GraphAdmission is not { UnsupportedStep: null } graph || assigned.TransientPayloads
             || assigned.DeferredBatch?.Next is not null || assigned.ExecutionMaterialDigest != compatibilityKey
-            || assigned.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.DeferredGraph
+            || !RuntimeExecutionMaterialVersions.IsDeferredGraph(assigned.ExecutionMaterialVersion)
             || assigned.StepExecutions.LastOrDefault() is not { } step || step.Id != stepId
             || step.FlowRunId != assigned.TargetRunId || step.StepType != "tool"
             || assigned.DeferredBatch?.Calls.Any(work => work.GraphToolStep == step.StepDefinitionId) == true

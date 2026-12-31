@@ -49,9 +49,9 @@ public sealed partial class RuntimeWorkerExecutionService
     {
         var ownership = await assignments.AuthorizeAsync(proof, cancellationToken);
         var assigned = ownership.Assignment;
+        var graph = RuntimeExecutionMaterialVersions.IsDeferredGraph(assigned.ExecutionMaterialVersion);
         var workflow = assigned.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-            && assigned.ExecutionMaterialVersion is RuntimeExecutionMaterialVersions.DeferredSequentialFlow or RuntimeExecutionMaterialVersions.DeferredGraph;
-        var graph = assigned.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+            && (graph || assigned.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow);
         var direct = assigned.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
             && assigned.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion;
         var expectedSchema = graph ? RuntimeDeferredToolProtocol.GraphCheckpointSchema
@@ -80,6 +80,13 @@ public sealed partial class RuntimeWorkerExecutionService
                     : tool.Execution?.Deferred == true))))
             || calls.Select(call => call.CallId).Distinct(StringComparer.Ordinal).Count() != calls.Count)
             throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "The Tool batch or Turn is not authorized for this suspension.");
+
+        if (graph && assigned.GraphAdmission?.OutputCorrectionSteps.Contains(agent.ParticipantId, StringComparer.Ordinal) == true
+            && await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, turn.RunId, agent.ParticipantId,
+                Guid.Empty, null, null, cancellationToken) is { } review
+            && (review.Correction is not null || review.Accepted || review.ErrorCode is not null))
+            throw new RuntimeExecutionMaterialException("agent_constraint_output_correction_tool_call",
+                "Output correction uses the Tool results already available for this Agent step.");
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);

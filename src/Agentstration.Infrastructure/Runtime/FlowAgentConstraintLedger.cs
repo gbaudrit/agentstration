@@ -19,12 +19,15 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal async Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request,
-        string run, string step, Func<Task<RuntimeGovernedModelResponse>> invoke, CancellationToken ct)
+        string run, string step, Func<RuntimeGovernedModelRequest, Task<RuntimeGovernedModelResponse>> invoke, CancellationToken ct)
     {
         var scope = request.ExecutionScopeRef;
         var (_, state) = await LoadAsync(scope, run, step, ct);
         if (state.Review is { Accepted: true } || state.Review?.ErrorCode is not null)
             throw Error("agent_constraint_occurrence_closed");
+
+        var correctingOutput = request.SuppressToolsDuringOutputCorrection && state.Review?.ContractFailure is not null;
+        if (correctingOutput) request = request with { Agent = request.Agent with { Tools = [] }, Tools = [] };
 
         // A constrained MAF turn begins with a user message. Each subsequent model request
         // contains the full Tool results received since that message, including parallel batches.
@@ -38,7 +41,9 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
         var previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
         if (previous is null)
         {
-            var response = await invoke();
+            var response = await invoke(request);
+            if (correctingOutput && response.Contents.Any(content => content is RuntimeGovernedModelToolCall))
+                throw Error("agent_constraint_output_correction_tool_call");
             var payload = JsonSerializer.SerializeToElement(new ModelResponse(digest, response), Json);
             DemandBounded(payload.GetRawText());
             if (await states.TryCreateAsync(new(scope, run, RuntimeType, key, payload, clock.GetUtcNow(), step), ct))
