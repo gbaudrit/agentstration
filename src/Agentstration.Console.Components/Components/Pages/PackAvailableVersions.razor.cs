@@ -5,6 +5,7 @@ using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
 using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Agentstration.Web.Components.Pages;
 
@@ -17,6 +18,7 @@ public partial class PackAvailableVersions
     [SupplyParameterFromQuery(Name = "packName")] public string? PackName { get; set; }
     [SupplyParameterFromQuery(Name = "version")] public string? Version { get; set; }
     [SupplyParameterFromQuery(Name = "archiveDigest")] public string? ArchiveDigest { get; set; }
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<int, PackAvailableVersionCursor> cursors = [];
@@ -33,7 +35,20 @@ public partial class PackAvailableVersions
         ? new(owner, project, build) : null;
     private ResourceScopeRef? WorkspaceContext => BuildOrigin?.Owner ?? PackDeploymentPresentation.Workspace(Context);
     private string RequestKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}|{ProjectId:D}|{BuildId:D}|{BuildScope}|{Publisher}|{PackName}|{Version}|{ArchiveDigest}";
-    private string BackLink => ResourceOwnershipContext.PreserveNavigation(BuildOrigin is { } build
+    private string? AgentReturn
+    {
+        get
+        {
+            if (IsBuild || !PackImport.CanReview(Context) || WorkspaceContext is not { } target || ConsoleResourceUrls.LocalReturnUrl(ReturnUrl) is not { } route)
+                return null;
+            var parts = route.Split(['?', '#'], 3);
+            if (parts.Length < 2 || parts[0].Split('/') is not ["", "namespaces", { Length: > 0 }, "agents", { Length: > 0 }])
+                return null;
+            var query = QueryHelpers.ParseQuery(parts[1]);
+            return query.TryGetValue("scopeRef", out var owner) && owner.Count == 1 && owner[0] == target.Value ? route : null;
+        }
+    }
+    private string BackLink => AgentReturn ?? ResourceOwnershipContext.PreserveNavigation(BuildOrigin is { } build
         ? $"/pack-projects/{build.ProjectUid:D}?scopeRef={Uri.EscapeDataString(build.Owner.Value)}#builds" : "/packs", Services);
     private IReadOnlyList<PackAvailableVersion> Items => result?.Items ?? [];
     private CollectionPagination? Pagination => IsBuild || result is null ? null : new(query.Page, 20, result.Next is not null);
@@ -68,7 +83,12 @@ public partial class PackAvailableVersions
             var publisher = query.Filter("publisher").Value.Trim();
             var name = query.Filter("packName").Value.Trim();
             Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
-            { ["publisher"] = publisher.Length > 0 ? publisher : null, ["packName"] = name.Length > 0 ? name : null, ["version"] = null }), replace: true);
+            {
+                ["publisher"] = publisher.Length > 0 ? publisher : null,
+                ["packName"] = name.Length > 0 ? name : null,
+                ["version"] = null,
+                ["archiveDigest"] = null
+            }), replace: true);
             return ResetAndLoadAsync();
         }
         if (next.Page < 1 || next.Page > 1 && !cursors.ContainsKey(next.Page)) return Task.CompletedTask;
@@ -126,15 +146,18 @@ public partial class PackAvailableVersions
         return new(matches.Length > 0 ? [version with { Profiles = matches }] : [], null);
     }
 
-    private Task<PackAvailableVersionPage> ReadRetainedAsync(CancellationToken token)
+    private async Task<PackAvailableVersionPage> ReadRetainedAsync(CancellationToken token)
     {
         var publisher = query.Filter("publisher").Value.Trim();
         var name = query.Filter("packName").Value.Trim();
         if ((publisher.Length == 0) != (name.Length == 0))
-            return Task.FromResult(new PackAvailableVersionPage([], null));
+            return new([], null);
         PackIdentity? filter = publisher.Length == 0 ? null : new(publisher, name);
         var exactVersion = publisher == Publisher && name == PackName ? Version : null;
-        return Client.ListRetainedVersionsAsync(filter, WorkspaceContext, cursors.GetValueOrDefault(query.Page), token, exactVersion);
+        var available = await Client.ListRetainedVersionsAsync(filter, WorkspaceContext, cursors.GetValueOrDefault(query.Page), token, exactVersion);
+        if (exactVersion is null || ArchiveDigest is null || filter is not { } identity) return available;
+        var exact = new PackArchivePin(identity, exactVersion, ArchiveDigest);
+        return new(available.Items.Where(item => item.Archive == exact).ToArray(), null);
     }
 
     private static string AvailabilityKey(PackAvailableVersion version)

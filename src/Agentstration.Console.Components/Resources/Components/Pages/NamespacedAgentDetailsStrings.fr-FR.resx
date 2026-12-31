@@ -21,6 +21,10 @@
   <data name="Deployment"><value>Révision d’exécution</value></data>
   <data name="DeploymentHelp"><value>La révision immuable fournie aux Workers Runtime externes pour cette génération précise de l’agent.</value></data>
   <data name="NamespacedProvenance"><value>Cet agent est géré par sa source namespacée. Dupliquez ou reconditionnez son Pack pour modifier sa définition.</value></data>
+  <data name="PackProvenance"><value>Provenance du Pack</value></data>
+  <data name="ManagedDefinitionReadOnly"><value>Le Pack gère la définition de cet agent.</value></data>
+  <data name="PackProfile"><value>Profil Bootstrap</value></data>
+  <data name="PackDeployment"><value>Déploiement du profil</value></data>
   <data name="Namespace"><value>Espace de noms</value></data>
   <data name="ResourceName"><value>Nom de la ressource</value></data>
   <data name="Handler"><value>Gestionnaire</value></data>

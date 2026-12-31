@@ -21,8 +21,15 @@ internal static class PackProfileNavigation
             ["archiveDigest"] = archive.ArchiveDigest
         });
 
-    internal static string ForRetained(PackIdentity pack, string? version = null) => QueryHelpers.AddQueryString(RetainedPath,
-        new Dictionary<string, string?> { ["publisher"] = pack.Publisher, ["packName"] = pack.Name, ["version"] = version });
+    internal static string ForRetained(PackIdentity pack, string? version = null, string? archiveDigest = null, string? returnUrl = null) =>
+        QueryHelpers.AddQueryString(RetainedPath, new Dictionary<string, string?>
+        {
+            ["publisher"] = pack.Publisher,
+            ["packName"] = pack.Name,
+            ["version"] = version,
+            ["archiveDigest"] = archiveDigest,
+            ["returnUrl"] = returnUrl
+        });
 
     internal static string ForBootstrap(PackAvailableVersion version, PackAvailableProfile profile, BootstrapPackBuildOrigin? build)
     {

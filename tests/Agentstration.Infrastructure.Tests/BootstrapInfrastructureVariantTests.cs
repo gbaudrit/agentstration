@@ -29,6 +29,15 @@ public sealed class BootstrapInfrastructureVariantTests
 
         Assert.AreEqual(variant, active);
         Assert.AreEqual(BootstrapProfileScope.Workspace, selected.Summary.Scope);
+        var inputs = profiles.Single().Summary.InfrastructureModelInputs!.Where(input => input.Variant == variant).ToArray();
+        Assert.HasCount(2, inputs);
+        Assert.IsTrue(inputs.All(input => input.Provider == new ResourceReference(provider, ResourceScopeRef.Instance, ResourceNamespace.Default)));
+        Assert.AreEqual(variant == "ollama" ? "Agentstration:Bootstrap:Parameters:NantesOllamaModel" : "Agentstration:Bootstrap:Parameters:NantesFoundryChatModel",
+            inputs.Single(input => input.Role == BootstrapModelRole.ToolChat).Configuration);
+        var classification = inputs.Single(input => input.Role == BootstrapModelRole.JsonClassification);
+        Assert.AreEqual(variant == "ollama" ? "Agentstration:Bootstrap:Parameters:NantesOllamaModel" : "Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel",
+            classification.Configuration);
+        Assert.AreEqual("JsonObject", classification.OutputFormat);
         CollectionAssert.AreEqual(new[] { "nantes-tool-chat", "nantes-json-classifier" }, selected.Resources.Select(item => item.Resource.Metadata.Name).ToArray());
         CollectionAssert.AreEquivalent(new[] { BootstrapModelRole.ToolChat, BootstrapModelRole.JsonClassification },
             selected.SelectedVariant!.ModelRoles.Select(role => role.Role).ToArray());
@@ -49,6 +58,7 @@ public sealed class BootstrapInfrastructureVariantTests
         Assert.AreSame(profiles, BootstrapVariantSelection.Select(profiles, null, out var active));
         Assert.IsNull(active);
         var profile = profiles.Single();
+        Assert.IsNull(profile.Summary.InfrastructureModelInputs);
         Assert.AreEqual("2.0.0", profile.Summary.Version);
         Assert.AreEqual(BootstrapProfileScope.Instance, profile.Summary.Scope);
         Assert.AreEqual("Agentstration.Extensions.Foundry", profile.Resources.Single().Resource.Definition.GetProperty("extension").GetProperty("id").GetString());

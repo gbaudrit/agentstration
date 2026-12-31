@@ -126,6 +126,7 @@ internal sealed partial class BootstrapPackCompositionReader(PackProfileCatalog 
         {
             FileCount = content.Resources.Count,
             ResourceCount = documents.Count,
+            InfrastructureModelInputs = BootstrapInfrastructureInputs.Read(summary.Infrastructure, documents),
             Topology = documents.Where(item => item.Resource.Kind is "Tenant" or "Workspace")
                 .Select(item => new BootstrapTopologyResource(item.Resource.Kind, item.Resource.Metadata.Name,
                     item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.ValueKind == JsonValueKind.Object

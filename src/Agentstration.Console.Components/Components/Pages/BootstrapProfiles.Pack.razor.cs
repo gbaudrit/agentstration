@@ -22,6 +22,7 @@ public partial class BootstrapProfiles
     {
         if (loadedPackLink == PackProfileLink && packProfile is not null) return;
         var link = loadedPackLink = PackProfileLink;
+        ResetInfrastructure();
         packSelection = null;
         packProfile = null;
         sourceSelection = null;

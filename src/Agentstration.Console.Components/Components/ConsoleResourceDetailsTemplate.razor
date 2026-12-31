@@ -18,7 +18,7 @@
                          CollectionHref="@CollectionHref" CollectionLabel="@CollectionLabel" ShowRefreshAction="ShowRefreshAction"
                          Enabled="Enabled" EnabledChanged="EnabledChanged" EnabledDisabled="EnabledDisabled" EnabledTestId="@EnabledTestId" AllowActivationWhenDefinitionReadOnly="AllowActivationWhenDefinitionReadOnly"
                          Feedback="@Feedback" State="@State" LoadState="EffectiveLoadState" OnRetry="OnRetry" OnRefresh="OnRefresh" HasDraft="HasDraft" DraftActions="@DraftActions" Busy="Busy"
-                         DefinitionReadOnlyReason="EffectiveReadOnlyReason" ReadOnlyContextActions="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? OwnerContextAction : null)"
+                         DefinitionReadOnlyReason="EffectiveReadOnlyReason" ReadOnlyContextActions="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited && ShowOwnerContextAction ? OwnerContextAction : null)"
                          ReadOnlyTestId="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? "inherited-resource-notice" : null)"
                          ResourceIdentity="@EffectiveIdentity" SectionState="SectionState" SelectionChanged="SelectionChanged" SectionPresentations="SectionPresentations"
                          DefinitionSections="DefinitionSections" AdditionalSections="ComposedSections" AdditionalContent="@ComposedContent"
@@ -84,6 +84,7 @@
     [Parameter] public RenderFragment? OverviewContent { get; set; }
     [Parameter, EditorRequired] public RenderFragment<string>? DefinitionContent { get; set; }
     [Parameter] public ResourceScopeRef? DefinitionContextScope { get; set; }
+    [Parameter] public bool ShowOwnerContextAction { get; set; } = true;
     [Parameter] public ResourceScopeRef? PresentationScopeRef { get; set; }
     [Parameter] public RenderFragment? AccessContent { get; set; }
     [Parameter] public bool AllowAccess { get; set; } = true;

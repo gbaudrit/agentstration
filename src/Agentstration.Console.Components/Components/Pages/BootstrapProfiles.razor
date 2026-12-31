@@ -51,78 +51,18 @@ else
     {
         @if (selectedProfiles.Count > 0)
         {
-            <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
-                <p>@T("PlanOrderHelp")</p>
-                @if (sourceSelection is not null) { <p>@T("SourceSelection", sourceSelection.Publisher, sourceSelection.SourceName, sourceSelection.Locale) <code>@sourceSelection.Path</code></p> }
-                @foreach (var group in selectedProfiles.GroupBy(name => Profile(name).Scope))
-                {
-                    <div class="bootstrap-scope-group"><h3>@ScopeLabel(group.Key)</h3>
-                    <ol class="bootstrap-order">
-                    @foreach (var name in group)
-                    {
-                        var profile = Profile(name);
-                        var index = selectedProfiles.IndexOf(name);
-                        <li @key="name" data-bootstrap-profile="@name">
-                            <div><strong>@profile.DisplayName</strong><small><code>@name</code> · @T("ProfileVersion") @profile.Version</small></div>
-                            @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
-                            else
-                            {
-                                <FormField Label="@T("TargetForProfile", profile.DisplayName)" Class="bootstrap-target">
-                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@busy" data-target-profile="@name">
-                                        <option value="">@(profile.Scope == BootstrapProfileScope.Tenant ? T("SelectTenant") : T("SelectWorkspace"))</option>
-                                        @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
-                                    </ClearableSelect>
-                                </FormField>
-                                @if (profile.Scope == BootstrapProfileScope.Workspace && packSelection?.Pack?.Build is null)
-                                {
-                                    <div class="bootstrap-workspace-destination">
-                                        @if (!TargetOptions(name).Any())
-                                        {
-                                            <p class="muted">@T("WorkspaceDestinationNoExisting")</p>
-                                        }
-                                        <BootstrapWorkspaceDestinationPicker Tenants="@view.Tenants"
-                                            Destination="@workspaceDestinations.GetValueOrDefault(name)"
-                                            DestinationChanged="destination => SetWorkspaceDestination(name, destination)" Disabled="@busy" />
-                                    </div>
-                                }
-                            }
-                            <span class="bootstrap-order-actions">
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
-                            </span>
-                            @if (packSelection is null)
-                            {
-                                <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
-                            }
-                        </li>
-                    }
-                    </ol></div>
-                }
-            </div></ChildContent></FormSection>
-        }
-        @if (SelectedBindings.Count > 0)
-        {
-            <FormSection Title="@T("ResolveBindings")"><ChildContent><div class="bootstrap-binding-grid">
-            @foreach (var item in SelectedBindings)
+            @if (UsesProfileWizard)
             {
-                var key = BindingKey(item.Profile, item.Binding.Name);
-                var input = bindingTargets[key];
-                var options = BindingOptions(item.Profile, item.Binding.TargetKind);
-                <fieldset class="bootstrap-binding" data-target-kind="@item.Binding.TargetKind">
-                    <legend>@item.Binding.DisplayName</legend>
-                    <p><code>@item.Profile/@item.Binding.Name</code> · @BindingTargetKindLabel(item.Binding.TargetKind)</p>
-                    @if (item.Binding.Description is not null) { <p class="muted">@item.Binding.Description</p> }
-                    <FormField Label="@T("Resource")"><ClearableSelect TValue="string" Value="@BindingTargetValue(input)" disabled="@busy" ValueChanged="value => UpdateBindingTarget(key, new ChangeEventArgs { Value = value })">
-                        <option value="">@T("SelectCompatibleResource")</option>
-                        @foreach (var option in options) { <option value="@BindingTargetValue(option)">@option.DisplayName — @(option.ScopeRef?.Value ?? T("InheritedScope"))/@option.Namespace/@option.Name@(option.TargetProfile is { } producer ? $" [{producer}]" : null)@(option.Planned ? $" ({T("Planned")})" : null)</option> }
-                    </ClearableSelect></FormField>
-                </fieldset>
+                <CreationWizard Steps="@PreparationSteps" OnStepChanging="PreparationStepChanging" OnStepReady="InfrastructureStepReadyAsync"
+                    OnFinish="FinishPreparationAsync" Busy="@(busy || loadingInfrastructureModels)" CanFinish="@CanPreview" ShowTopNavigation="@false"
+                    FinishLabel="@T("PreviewApplication")" FinishTestId="bootstrap-profile-preview" TestId="bootstrap-profile-wizard" />
             }
-            </div></ChildContent></FormSection>
-        }
-        @if (selectedProfiles.Count > 0)
-        {
-            <FormActions><button type="button" class="button-primary" disabled="@(!CanPreview || busy)" @onclick="PreviewAsync">@(previewing ? T("Previewing") : T("PreviewApplication"))</button></FormActions>
+            else
+            {
+                @PreparationTargets
+                @if (SelectedBindings.Count > 0) { @PreparationBindings }
+                <FormActions><button type="button" class="button-primary" disabled="@(!CanPreview || busy)" @onclick="PreviewAsync">@(previewing ? T("Previewing") : T("PreviewApplication"))</button></FormActions>
+            }
         }
     @if (PackProfileLink is null)
     {
@@ -162,15 +102,20 @@ else
                 }
             </ChildContent></FormSection>
         }
-        @if (preview.Inputs.Count > 0)
+        @if (OtherConfigurationInputs is { Count: > 0 } otherInputs)
         {
-            <BootstrapConfigurationInputs Inputs="@preview.Inputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy" />
+            <BootstrapConfigurationInputs Inputs="@otherInputs" Selections="@inputSelections" SelectionChanged="InputChanged" Disabled="@busy" />
             <FormActions><button class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("ReviewInputs")</button></FormActions>
         }
         @if (AuthoritativePlan is { } plan)
         {
             <FormSection Title="@T("Preview")"><ChildContent>
                 <BootstrapDeclarativePlanPreview Plan="@plan" />
+                @if (plan.Target.Scope == BootstrapProfileScope.Workspace)
+                {
+                    <FormActions><button type="button" class="button-primary" disabled="@(!CanApplyWorkspacePreview)"
+                        data-testid="bootstrap-workspace-approval-open" @onclick="() => confirmApply = true">@WorkspaceApprovalButton(plan)</button></FormActions>
+                }
             </ChildContent></FormSection>
         }
         else if (ExpectsDeclarativePlan)
@@ -212,13 +157,27 @@ else
     {
         <FormSection Title="@T("LatestResult")" Class="bootstrap-application-detail" id="bootstrap-application-detail" data-application-id="@selectedApplication.Metadata.Name" TestId="bootstrap-application-progress">
             <Actions>
-                @if (selectedApplication.Definition.Status == BootstrapApplicationStatus.Running)
+                @if (observationInterrupted)
                 {
-                    <button class="button-secondary" disabled="@(busy || selectedApplication.Definition.CancellationRequested)" @onclick="CancelApplicationAsync">@(selectedApplication.Definition.CancellationRequested ? T("CancellationRequested") : T("CancelApplication"))</button>
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="ReconnectApplicationAsync">@T("ReconnectApplication")</button>
+                }
+                @if (CanResumeSelectedApplication)
+                {
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="ResumeSelectedApplicationAsync">@T(SelectedApplicationNeedsReconciliation ? "ReconcileApplication" : "ResumeApprovedApplication")</button>
+                }
+                @if (CanReapproveSelectedApplication)
+                {
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="ReviewReplacementAsync">@T("ReviewChangedPlan")</button>
+                }
+                @if (CanCancelSelectedApplication || selectedApplication.Definition.CancellationRequested && selectedApplication.Definition.Status == BootstrapApplicationStatus.Running)
+                {
+                    <button type="button" class="button-secondary" disabled="@(busy || selectedApplication.Definition.CancellationRequested)" @onclick="CancelApplicationAsync">@(selectedApplication.Definition.CancellationRequested ? T("CancellationRequested") : T("CancelApplication"))</button>
                 }
             </Actions>
             <ChildContent>
                 @if (observationInterrupted) { <p class="inline-warning" role="status">@T("ObservationInterrupted")</p> }
+                @if (SelectedApplicationNeedsReconciliation) { <p class="inline-warning" role="status">@T("BootstrapRecoveryUncertainDetails")</p> }
+                else if (CanResumeSelectedApplication) { <p role="status">@T("BootstrapRecoverySafeDetails")</p> }
                 @if (selectedApplication.Definition.Error is not null && selectedApplication.Definition.Status is not BootstrapApplicationStatus.Failed and not BootstrapApplicationStatus.PartiallyApplied) { <p class="error-panel" role="alert">@ApplicationError(selectedApplication.Definition.Error)</p> }
                 <BootstrapApplicationProgress Application="@selectedApplication" TargetLabel="@ApplicationTargetLabel(selectedApplication)" />
                 <details class="bootstrap-application-audit"><summary>@T("ApplicationDetail")</summary>
@@ -232,7 +191,7 @@ else
                     <dt>@T("ContentLocale")</dt><dd>@provenance.Locale</dd>
                     <dt>@T("ContentPath")</dt><dd><code>@provenance.Path</code></dd>
                 }
-                <dt>@T("Target")</dt><dd>@ApplicationTargetLabel(selectedApplication)</dd>
+                <dt>@T("Target")</dt><dd data-workspace-id="@ConfirmedWorkspaceId(selectedApplication)">@ApplicationTargetLabel(selectedApplication)</dd>
                 <dt>@T("Profiles")</dt><dd>@string.Join(" → ", selectedApplication.Definition.Profiles)</dd>
                 <dt>@T("Bindings")</dt><dd>@(selectedApplication.Definition.Bindings.Count == 0 ? T("None") : string.Join(", ", selectedApplication.Definition.Bindings.Select(BindingLabel)))</dd>
                 <dt>@T("Digest")</dt><dd><code>@selectedApplication.Definition.Digest</code></dd>
@@ -259,16 +218,159 @@ else
 @if (confirmApply && preview is not null)
 {
     <ModalFrame IsOpen="true" Busy="@applying" TitleId="bootstrap-confirm-title" OnClose="() => confirmApply = false">
-            <h2 id="bootstrap-confirm-title">@T("ApplyBootstrapProfiles")</h2>
-            <p>@T("ApplyConfirmation")</p>
-            <p><strong>@string.Join(" → ", selectedProfiles)</strong><br />@string.Join(" · ", PreviewTargets.Select(item => item.TargetLabel))</p>
-            <FormActions Class="dialog-actions"><button class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button><button class="button-primary" disabled="@(!CanApplyLegacyPreview || applying)" @onclick="ApplyAsync">@(applying ? T("Applying") : T("ApplyProfiles"))</button></FormActions>
+            @if (AuthoritativePlan is { Target.Scope: BootstrapProfileScope.Workspace } approved)
+            {
+                <h2 id="bootstrap-confirm-title">@WorkspaceApprovalButton(approved)</h2>
+                <p>@T(approved.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(approved.Target))</p>
+                <p><code>@approved.Fingerprint</code></p>
+            }
+            else
+            {
+                <h2 id="bootstrap-confirm-title">@T("ApplyBootstrapProfiles")</h2>
+                <p>@T("ApplyConfirmation")</p>
+                <p><strong>@string.Join(" → ", selectedProfiles)</strong><br />@string.Join(" · ", PreviewTargets.Select(item => item.TargetLabel))</p>
+            }
+            <FormActions Class="dialog-actions">
+                <button type="button" class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button>
+                <button type="button" class="button-primary" disabled="@(!CanConfirmPreview || applying)" @onclick="ApplyAsync">
+                    @(applying ? T("Applying") : AuthoritativePlan is { Target.Scope: BootstrapProfileScope.Workspace } plan
+                        ? WorkspaceApprovalButton(plan) : T("ApplyProfiles"))
+                </button>
+            </FormActions>
     </ModalFrame>
 }
 
 </div>
 
 @code {
+
+    private RenderFragment PreparationTargets => @<div>
+        <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
+                <p>@T("PlanOrderHelp")</p>
+                @if (sourceSelection is not null) { <p>@T("SourceSelection", sourceSelection.Publisher, sourceSelection.SourceName, sourceSelection.Locale) <code>@sourceSelection.Path</code></p> }
+                @foreach (var group in selectedProfiles.GroupBy(name => Profile(name).Scope))
+                {
+                    <div class="bootstrap-scope-group"><h3>@ScopeLabel(group.Key)</h3>
+                    <ol class="bootstrap-order">
+                    @foreach (var name in group)
+                    {
+                        var profile = Profile(name);
+                        var index = selectedProfiles.IndexOf(name);
+                        <li @key="name" data-bootstrap-profile="@name">
+                            <div><strong>@profile.DisplayName</strong><small><code>@name</code> · @T("ProfileVersion") @profile.Version</small></div>
+                            @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
+                            else
+                            {
+                                <FormField Label="@T("TargetForProfile", profile.DisplayName)" Class="bootstrap-target">
+                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@busy" data-target-profile="@name">
+                                        <option value="">@(profile.Scope == BootstrapProfileScope.Tenant ? T("SelectTenant") : T("SelectWorkspace"))</option>
+                                        @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
+                                    </ClearableSelect>
+                                </FormField>
+                                @if (profile.Scope == BootstrapProfileScope.Workspace && packSelection?.Pack?.Build is null)
+                                {
+                                    <div class="bootstrap-workspace-destination">
+                                        @if (!TargetOptions(name).Any())
+                                        {
+                                            <p class="muted">@T("WorkspaceDestinationNoExisting")</p>
+                                        }
+                                        <BootstrapWorkspaceDestinationPicker Tenants="@(view?.Tenants ?? [])"
+                                            Destination="@workspaceDestinations.GetValueOrDefault(name)"
+                                            DestinationChanged="destination => SetWorkspaceDestination(name, destination)" Disabled="@busy" />
+                                    </div>
+                                }
+                            }
+                            <span class="bootstrap-order-actions">
+                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
+                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
+                            </span>
+                            @if (packSelection is null)
+                            {
+                                <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                            }
+                        </li>
+                    }
+                    </ol></div>
+                }
+            </div></ChildContent></FormSection>
+    </div>;
+
+    private RenderFragment PreparationBindings => @<div>
+        <FormSection Title="@T("ResolveBindings")"><ChildContent><div class="bootstrap-binding-grid">
+            @foreach (var item in SelectedBindings)
+            {
+                var key = BindingKey(item.Profile, item.Binding.Name);
+                var input = bindingTargets[key];
+                var options = BindingOptions(item.Profile, item.Binding.TargetKind);
+                <fieldset class="bootstrap-binding" data-target-kind="@item.Binding.TargetKind">
+                    <legend>@item.Binding.DisplayName</legend>
+                    <p><code>@item.Profile/@item.Binding.Name</code> · @BindingTargetKindLabel(item.Binding.TargetKind)</p>
+                    @if (item.Binding.Description is not null) { <p class="muted">@item.Binding.Description</p> }
+                    <FormField Label="@T("Resource")"><ClearableSelect TValue="string" Value="@BindingTargetValue(input)" disabled="@busy" ValueChanged="value => UpdateBindingTarget(key, new ChangeEventArgs { Value = value })">
+                        <option value="">@T("SelectCompatibleResource")</option>
+                        @foreach (var option in options) { <option value="@BindingTargetValue(option)">@option.DisplayName — @(option.ScopeRef?.Value ?? T("InheritedScope"))/@option.Namespace/@option.Name@(option.TargetProfile is { } producer ? $" [{producer}]" : null)@(option.Planned ? $" ({T("Planned")})" : null)</option> }
+                    </ClearableSelect></FormField>
+                </fieldset>
+            }
+            </div></ChildContent></FormSection>
+    </div>;
+
+    private RenderFragment PreparationInfrastructure => @<FormSection Title="@T("InfrastructureStep")"><ChildContent>
+        @if (InfrastructureVariants.Count == 0)
+        {
+            <p class="form-alert form-alert-danger" role="alert">@T("InfrastructureNoCommonVariant")</p>
+        }
+        else
+        {
+            <FormField Label="@T("InfrastructureVariant")" Required="true"><ChildContent>
+                <ClearableSelect TValue="string" Value="@(ActiveInfrastructureVariant ?? string.Empty)" ValueChanged="SelectInfrastructureVariantAsync"
+                    disabled="@(busy || loadingInfrastructureModels)" data-testid="bootstrap-infrastructure-variant">
+                    <option value="">@T("InfrastructureSelectVariant")</option>
+                    @foreach (var variant in InfrastructureVariants) { <option value="@variant">@variant</option> }
+                </ClearableSelect>
+            </ChildContent></FormField>
+        }
+        @if (loadingInfrastructureModels) { <p role="status">@T("InfrastructureLoadingModels")</p> }
+        else if (ActiveInfrastructureVariant is { } active)
+        {
+            @if (infrastructureModelsUnavailable)
+            {
+                <p class="form-alert form-alert-danger" role="alert">@T("InfrastructureModelsUnavailable")</p>
+                <button class="button-secondary" type="button" @onclick="ReadInfrastructureModelsAsync">@T("InfrastructureRetry")</button>
+            }
+            else if (InfrastructureGroups(active) is not { } groups)
+            {
+                <p class="form-alert form-alert-danger" role="alert">@T("InfrastructureInputsUnavailable")</p>
+            }
+            else
+            {
+                @foreach (var group in groups)
+                {
+                    var label = string.Join(" · ", group.Roles.Select(role => T($"InfrastructureRole.{role.Role}")));
+                    var options = CompatibleModels(group).ToArray();
+                    <div class="bootstrap-infrastructure-model" @key="group.Key" data-testid="bootstrap-infrastructure-role">
+                        <h3>@label</h3>
+                        <p><code>@group.Key.Lookup.Namespace.Value/@group.Key.Lookup.Name</code> · <ResourceScopeBadge ScopeRef="group.Key.Lookup.Scope" /></p>
+                        @if (group.FixedModel is { } fixedModel)
+                        {
+                            <p><code>@fixedModel</code></p>
+                        }
+                        else
+                        {
+                            <FormField Label="@T("InfrastructureModelForRole", label)" Required="true"><ChildContent>
+                                <ClearableSelect TValue="string" Value="@SelectedModel(group)" ValueChanged="value => SelectInfrastructureModel(group, value)"
+                                    disabled="@(busy || options.Length == 0)" data-configuration="@group.Configuration">
+                                    <option value="">@T("InfrastructureSelectModel")</option>
+                                    @foreach (var model in options) { <option value="@model.Name">@model.DisplayName — @model.Name</option> }
+                                </ClearableSelect>
+                            </ChildContent></FormField>
+                        }
+                        @if (options.Length == 0) { <p class="inline-warning" role="status">@T("InfrastructureNoCompatibleModel")</p> }
+                    </div>
+                }
+            }
+        }
+    </ChildContent></FormSection>;
     private IReadOnlyList<BootstrapInputSelection> inputSelections = [];
     private bool inputsChanged;
     private void InputChanged(BootstrapInputSelection input)
@@ -385,9 +487,7 @@ else
 
     private IReadOnlyList<(string Profile, BootstrapProfileBinding Binding)> SelectedBindings => selectedProfiles
         .SelectMany(name => Profile(name).Bindings.Where(binding => binding.ExtensionTarget is null).Select(binding => (name, binding))).ToArray();
-    private bool CanPreview => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null
-        || packSelection?.Pack?.Imported is not null && workspaceDestinations.ContainsKey(name))
-        && SelectedBindings.All(item => !item.Binding.Required || !string.IsNullOrWhiteSpace(bindingTargets[BindingKey(item.Profile, item.Binding.Name)].Name));
+    private bool CanPreview => TargetsReady && BindingsReady && InfrastructureReady;
     private bool CanApplyLegacyPreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
         && !ExpectsDeclarativePlan && preview is { CanApply: true } && previewSelection is { Composition: null };
     private bool ExpectsDeclarativePlan => previewSelection?.DeclarativePlanOptions is not null || preview?.DeclarativePlan is not null;
@@ -446,6 +546,7 @@ else
             var selection = PackProfileLink is null ? TrySourceSelection() : null;
             if (PackProfileLink is null && (sourceSelection != selection || selection is not null && sourceProfile is null))
             {
+                ResetInfrastructure();
                 sourceSelection = selection;
                 sourceProfile = null;
                 selectedProfiles.Clear();
@@ -476,6 +577,7 @@ else
 
     private void Deny()
     {
+        ResetInfrastructure();
         denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; preview = null;
         packProfile = null; packSelection = null; loadedPackLink = null;
         selectedProfiles.Clear(); selectedRevisions.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
@@ -484,6 +586,7 @@ else
     private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && PackProfileLink is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
+        InvalidateInfrastructureModels();
         if (args.Value is true && !selectedProfiles.Contains(profile.Name))
         {
             selectedProfiles.Add(profile.Name);
@@ -545,6 +648,7 @@ else
     }
     private async Task SelectProfileTargetAsync(string profile, string value)
     {
+        InvalidateInfrastructureModels();
         workspaceDestinations.Remove(profile);
         targetChoices[profile] = value; preview = null; previewSelection = null; error = null;
         bindingOptions.Clear();
@@ -563,6 +667,7 @@ else
     }
     private async Task LoadBindingOptionsAsync()
     {
+        if (InfrastructureProfiles.Count > 0 && ActiveInfrastructureVariant is null) return;
         if (!selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null)) return;
         busy = true;
         try
@@ -576,7 +681,9 @@ else
                 var instanceValue = Profile(item.Profile).Scope == BootstrapProfileScope.Instance
                     && item.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
                 if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService || instanceValue)
-                    bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(request, lifetime.Token);
+                    bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(
+                        request with { Variant = request.Applications is not null || Profile(item.Profile).Infrastructure is not null && packSelection is null ? ActiveInfrastructureVariant : null },
+                        lifetime.Token);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { error = ApplicationError(exception.Message); }
@@ -592,6 +699,7 @@ else
     private void BackToPreparation()
     {
         screen = BootstrapScreen.Prepare; confirmApply = false;
+        replacementSelection = null; supersedesApplicationId = null;
         focusCatalog = true;
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["stage"] = null, ["applicationId"] = null }));
     }
@@ -605,11 +713,22 @@ else
 
     private async Task PreviewAsync()
     {
-        if (!CanPreview) return;
+        if (busy || replacementSelection is null && !CanPreview) return;
         busy = previewing = true; error = null; lastApplication = null; confirmApply = false;
         try
         {
-            var selection = Selection();
+            if (replacementSelection is null && InfrastructureProfiles.Count > 0)
+            {
+                await ReadInfrastructureModelsAsync();
+                if (!CanPreview)
+                {
+                    preview = null;
+                    previewSelection = null;
+                    if (screen == BootstrapScreen.Preview) BackToPreparation();
+                    return;
+                }
+            }
+            var selection = replacementSelection is { } replacement ? replacement with { Inputs = inputSelections } : WithInfrastructure(Selection());
             preview = await Client.PreviewAsync(selection, lifetime.Token); previewPage = 1; requestId = Guid.NewGuid();
             previewSelection = selection;
             inputsChanged = false;
@@ -622,17 +741,36 @@ else
 
     private async Task ApplyAsync()
     {
-        if (preview is null || !CanApplyLegacyPreview || applying) return;
+        if (preview is null || !confirmApply || !CanConfirmPreview || applying) return;
         busy = applying = true; error = null;
         try
         {
-            lastApplication = await Client.ApplyAsync(previewSelection!, preview.Digest, lifetime.Token, requestId);
-            selectedApplication = lastApplication;
+            var accepted = supersedesApplicationId is { } previous
+                ? await Client.ApplyReplacementAsync(previewSelection!, preview.Digest, previous, requestId, lifetime.Token)
+                : await Client.ApplyAsync(previewSelection!, preview.Digest, lifetime.Token, requestId);
+            if (AuthoritativePlan is { } approved && !MatchesAcceptedApproval(accepted, approved))
+                throw new InvalidOperationException("bootstrap_plan_approval_stale");
+            lastApplication = selectedApplication = accepted;
+            replacementSelection = null; supersedesApplicationId = null;
             confirmApply = false; preview = null;
             UpdateApplication(lastApplication);
             PinApplication(lastApplication.Metadata.Name);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException) { error = ApplicationError(exception.Message); confirmApply = false; }
+        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            Deny();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            error = ApplicationError(exception.Message);
+            confirmApply = false;
+            if (exception.Message is "bootstrap_plan_approval_stale" or "bootstrap_plan_blocked" or "bootstrap_plan_scope_or_budget_invalid")
+            {
+                preview = null;
+                previewSelection = null;
+                BackToPreparation();
+            }
+        }
         finally { busy = applying = false; }
     }
 
@@ -661,9 +799,9 @@ else
 
     private async Task CancelApplicationAsync()
     {
-        if (selectedApplication is null || busy || selectedApplication.Definition.Status != BootstrapApplicationStatus.Running) return;
+        if (selectedApplication is not { } exact || busy || !CanCancelSelectedApplication) return;
         busy = true;
-        try { UpdateApplication(await Client.CancelAsync(selectedApplication.Metadata.Name, lifetime.Token)); }
+        try { AcceptRecoveryObservation(exact, await Client.CancelAsync(exact.Metadata.Name, lifetime.Token)); }
         catch (Exception exception) when (exception is not OperationCanceledException) { observationInterrupted = true; }
         finally { busy = false; }
     }
@@ -676,15 +814,21 @@ else
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                var running = view?.Applications.Where(application => application.Definition.Status == BootstrapApplicationStatus.Running).ToArray() ?? [];
+                var selectedId = selectedApplication?.Metadata.Name;
+                var running = view?.Applications.Where(application => application.Definition.Status == BootstrapApplicationStatus.Running)
+                    .OrderByDescending(application => application.Metadata.Name == selectedId).ToArray() ?? [];
                 foreach (var application in running)
                 {
                     try
                     {
                         var latest = await Client.GetApplicationAsync(application.Metadata.Name, cancellationToken);
-                        if (latest is null) { observationInterrupted = true; continue; }
+                        if (latest?.Metadata.Name != application.Metadata.Name)
+                        {
+                            if (selectedApplication?.Metadata.Name == application.Metadata.Name) observationInterrupted = true;
+                            continue;
+                        }
                         UpdateApplication(latest);
-                        observationInterrupted = false;
+                        if (selectedApplication?.Metadata.Name == application.Metadata.Name) observationInterrupted = false;
                     }
                     catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
                     {
@@ -694,7 +838,7 @@ else
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
-                        observationInterrupted = true;
+                        if (selectedApplication?.Metadata.Name == application.Metadata.Name) observationInterrupted = true;
                     }
                 }
                 if (running.Length > 0) await InvokeAsync(StateHasChanged);
@@ -712,7 +856,11 @@ else
         if (selectedApplication?.Metadata.Name == application.Metadata.Name) selectedApplication = application;
     }
 
-    private string ApplicationTargetLabel(BootstrapApplicationResource application) => application.Definition.Applications.Count > 0
+    private string ApplicationTargetLabel(BootstrapApplicationResource application) =>
+        application.Definition.DeclarativeExecution?.ApprovedPlan.Target is { PlannedWorkspace: not null } approvedTarget
+            ? ConfirmedWorkspaceId(application) is not null ? ApprovalTargetLabel(approvedTarget)
+                : T("WorkspaceApprovalPending", ApprovalTargetLabel(approvedTarget))
+        : application.Definition.Applications.Count > 0
         ? string.Join(" · ", application.Definition.Applications.Select(item => item.TargetLabel).Distinct(StringComparer.Ordinal))
         : application.Definition.Selection?.Applications is { Count: > 0 } entries
         ? string.Join(" · ", entries.Select(item => item.PlannedTarget is { } target ? target.TenantName + (target.WorkspaceName is null ? string.Empty : " / " + target.WorkspaceName) : TargetLabel(item.Target)).Distinct(StringComparer.Ordinal))
@@ -762,9 +910,12 @@ else
         "bootstrap_input_selection_invalid" => T("Diagnostic.bootstrap_input_selection_invalid"),
         "bootstrap_application_cancelled" => T("ApplicationCancelled"),
         "bootstrap_application_interrupted" => T("ApplicationInterrupted"),
+        "bootstrap_execution_reconciliation_required" => T("BootstrapRecoveryUncertainDetails"),
+        "bootstrap_execution_requires_new_approval" or "bootstrap_prior_approval_unavailable" => T("ApplicationHistoryPinnedInputsUnavailable"),
         "bootstrap_application_failed" or "bootstrap_resource_failed" => T("ApplicationFailed"),
         "bootstrap_application_invalid" or "bootstrap_request_identity_required" or "bootstrap_selection_invalid" => T("ApplicationInvalid"),
         "bootstrap_request_identity_conflict" => T("RequestIdentityConflict"),
+        "bootstrap_plan_approval_stale" or "bootstrap_plan_blocked" or "bootstrap_plan_scope_or_budget_invalid" => T("PlanPreviewUnavailable"),
         "bootstrap_request_identity_limit" or "bootstrap_application_queue_full" => T("ApplicationQueueFull"),
         _ => code
     };

@@ -253,4 +253,29 @@
   <data name="ApplicationHistoryStep.AwaitingApproval" xml:space="preserve"><value>Awaiting approval</value></data>
   <data name="ApplicationHistoryStep.AwaitingProvider" xml:space="preserve"><value>Awaiting provider</value></data>
   <data name="ApplicationHistoryStep.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="ApproveExistingWorkspace"><value>Apply to Workspace</value></data>
+  <data name="ApproveNewWorkspace"><value>Create Workspace and apply</value></data>
+  <data name="ApproveExistingWorkspaceText"><value>Apply this exact plan to {0}.</value></data>
+  <data name="ApproveNewWorkspaceText"><value>Create {0} and apply this exact plan after the Workspace is available.</value></data>
+  <data name="WorkspaceApprovalPending"><value>{0} · Pending Workspace creation</value></data>
+  <data name="ReconnectApplication"><value>Reconnect to this application</value></data>
+  <data name="ResumeApprovedApplication"><value>Resume approved application</value></data>
+  <data name="ReconcileApplication"><value>Check the uncertain effect</value></data>
+  <data name="ReviewChangedPlan"><value>Preview the changed plan</value></data>
+  <data name="BootstrapRecoveryUncertainDetails"><value>The last effect is uncertain. Check its recorded outcome before continuing.</value></data>
+  <data name="BootstrapRecoverySafeDetails"><value>Completed effects are kept. Resume only the remaining approved actions.</value></data>
+  <data name="HistoryUnavailable"><value>This application is no longer available to you.</value></data>
+  <data name="InfrastructureStep"><value>Infrastructure</value></data>
+  <data name="InfrastructureVariant"><value>Provider variant</value></data>
+  <data name="InfrastructureSelectVariant"><value>Select one variant</value></data>
+  <data name="InfrastructureNoCommonVariant"><value>The selected profiles have no common infrastructure variant.</value></data>
+  <data name="InfrastructureLoadingModels"><value>Checking authorized models…</value></data>
+  <data name="InfrastructureModelsUnavailable"><value>Model choices are unavailable for this provider and target. Check your access and retry.</value></data>
+  <data name="InfrastructureInputsUnavailable"><value>Select an authorized destination and a variant with verified model inputs.</value></data>
+  <data name="InfrastructureModelForRole"><value>Model for {0}</value></data>
+  <data name="InfrastructureSelectModel"><value>Select a compatible model</value></data>
+  <data name="InfrastructureNoCompatibleModel"><value>No available model meets the exact capabilities required for this role.</value></data>
+  <data name="InfrastructureRetry"><value>Check models again</value></data>
+  <data name="InfrastructureRole.ToolChat"><value>Tool-enabled chat</value></data>
+  <data name="InfrastructureRole.JsonClassification"><value>JSON classification</value></data>
 </root>

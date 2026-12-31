@@ -26,7 +26,8 @@ public sealed partial class NamespacedAgentDetailsTests
         using var culture = new CultureScope("en-US");
         using var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddSingleton<IManagementApiClient>(new FakeManagementClient(packManaged: false));
-        context.Services.AddSingleton<IPacksClient>(new FakePacksClient());
+        var packs = new FakePacksClient();
+        context.Services.AddSingleton<IPacksClient>(packs);
         context.Services.AddSingleton<IAgentRunnerRuntimeClient>(new FakeRuntimeClient());
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
 
@@ -36,6 +37,8 @@ public sealed partial class NamespacedAgentDetailsTests
 
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         Assert.AreEqual($"http://localhost/agents/assistant-diagnostics?namespace=agentstration.assistant&scopeRef={Uri.EscapeDataString(FakeManagementClient.Scope.Value)}&context={Uri.EscapeDataString(FakeManagementClient.Scope.Value)}", navigation.Uri);
+        Assert.AreEqual(0, packs.InventoryReads);
+        Assert.AreEqual(0, packs.LegacyReads);
     }
 
     [TestMethod]
@@ -338,7 +341,30 @@ public sealed partial class NamespacedAgentDetailsTests
     private sealed class FakePacksClient : IPacksClient
     {
         public Exception? ReadError { get; set; }
+        public Exception? InventoryError { get; set; }
+        public PackDeploymentInventoryDetails? Inventory { get; set; }
+        public PackAvailableVersionPage? Retained { get; set; }
+        public int LegacyReads { get; private set; }
+        public int InventoryReads { get; private set; }
+        public int CatalogueReads { get; private set; }
+        public (ResourceScopeRef Owner, PackIdentity Identity, Guid ProfileUid)? InventoryAddress { get; private set; }
         public ResourceScopeRef PackScope { get; set; } = FakeManagementClient.Scope;
+
+        public Task<PackDeploymentInventoryDetails> GetDeploymentInventoryAsync(ResourceScopeRef owner, PackIdentity identity, Guid deploymentUid,
+            CancellationToken cancellationToken)
+        {
+            InventoryReads++;
+            InventoryAddress = (owner, identity, deploymentUid);
+            return InventoryError is { } error ? Task.FromException<PackDeploymentInventoryDetails>(error)
+                : Task.FromResult(Inventory ?? throw new InvalidOperationException("Set up the exact deployment inventory."));
+        }
+
+        public Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
+            PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null)
+        {
+            CatalogueReads++;
+            return Task.FromResult(Retained ?? new([], null));
+        }
         public Task<IReadOnlyList<PackProjectSourceDocument>> GetPackResourcesAsync(string publisher, string name, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<PackProjectSourceDocument>>([new(
                 "agents/concierge.yaml",
@@ -367,6 +393,7 @@ public sealed partial class NamespacedAgentDetailsTests
 
         public Task<ResourceSnapshot<InstalledPackResource>> GetPackAsync(string publisher, string name, CancellationToken cancellationToken)
         {
+            LegacyReads++;
             if (ReadError is { } error) return Task.FromException<ResourceSnapshot<InstalledPackResource>>(error);
             var resource = new InstalledPackResource
             {

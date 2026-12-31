@@ -115,6 +115,8 @@ public sealed partial class BootstrapProfileManagementService
                 ? approved.Target.ExistingScope != ResourceScopeRef.Workspace(workspace)
                 : prior.ApprovedPlan.Target != approved.Target))
             throw new DeclarativeBootstrapException("bootstrap_prior_approval_unavailable");
+        if (prior.Steps.Any(step => step.State is BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain))
+            throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
         if (prior.ApprovedPlan.Fingerprint == approved.Fingerprint)
             throw new DeclarativeBootstrapException("bootstrap_resume_existing_approval");
     }

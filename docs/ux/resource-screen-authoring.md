@@ -104,6 +104,8 @@ Existing adopters using `Content` and `Sections` remain supported during migrati
 
 Bootstrap creation provenance appears in the same Identity content slot through `BootstrapResourceProvenance`. It reads `AppliedBy` from the saved resource and shows the profile, immutable version, and relative manifest location. Platform administrators can follow the link to the exact version, application and target. Pack origin remains visible alongside Bootstrap provenance. Use the same component in previews and legacy Identity layouts for resources that carry `AppliedBy`.
 
+The managed Agent’s Definition Identity links to its Pack profile deployment when an authorized inventory read confirms the exact Agent UID, owner and generation. Borrowed resources retain their own ownership. The retained catalogue link requires access to the exact archive digest and carries a return link to the Agent in the same Workspace. Identity presents the logical administrative scope when the Agent is stored in its internal operating Workspace.
+
 ## Extensions adoption
 
 The Extension detail route `/extensions/{RegistrationName}` uses `ConsoleResourceDetailsTemplate`, `ResourceDefinitionForm` and `ResourceIdentityEditor`. Its persisted registration remains the authority for UID, namespace, scope, enablement, validation and ETag. The saved observed version belongs in the header, while availability, contributions and bundle counts occupy the metrics region. Creation uses the shared `CreationWizard` inside the registration dialog, with retained Identity, Connection, Authentication and Review stages. Authorization to create a Tenant registration remains independent of permission to read the aggregated inventory.

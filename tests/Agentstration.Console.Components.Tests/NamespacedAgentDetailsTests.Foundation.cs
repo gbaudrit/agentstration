@@ -225,11 +225,15 @@ public sealed partial class NamespacedAgentDetailsTests
         Assert.IsEmpty(cut.FindAll("[data-testid=agent-quick-actions], [data-testid=agent-header-run], [data-testid=agent-header-reconcile]"));
     }
 
-    private static BunitContext ManagedContext(out FakeManagementClient client, ResourceListContextProvider? provider = null)
+    private static BunitContext ManagedContext(out FakeManagementClient client, IConsoleContextProvider? provider = null)
     {
         var context = new BunitContext().WithCollectionPresentation();
         client = new();
-        if (provider is not null) context.WithResourceListContext(provider);
+        if (provider is not null)
+        {
+            context.Services.AddSingleton(provider);
+            context.Services.AddSingleton<ConsoleContextState>();
+        }
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
         context.Services.AddSingleton<IManagementApiClient>(client);
         context.Services.AddSingleton<IPacksClient>(new FakePacksClient());

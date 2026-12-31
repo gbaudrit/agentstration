@@ -18,15 +18,28 @@
         </div>
         <div class="bootstrap-application-summary" role="status">
             <strong>@Localizer["ApplicationStatus." + Application.Definition.Status]</strong>
-            @if (Application.Definition.TotalResources > 0)
+            @if (TotalResources > 0)
             {
-                <span>@Localizer["ProcessedCount", Application.Definition.Resources.Count, Application.Definition.TotalResources]</span>
-                <progress max="@Application.Definition.TotalResources" value="@Application.Definition.Resources.Count" aria-label="@Localizer["ProgressLabel"]"></progress>
+                <span>@Localizer["ProcessedCount", ProcessedResources, TotalResources]</span>
+                <progress max="@TotalResources" value="@ProcessedResources" aria-label="@Localizer["ProgressLabel"]"></progress>
             }
             else if (Application.Definition.Status == BootstrapApplicationStatus.Running && Application.Definition.Resources.Count == 0) { <span>@Localizer["PreparingApplication"]</span> }
             else { <span>@Localizer["ProcessedResources", Application.Definition.Resources.Count]</span> }
         </div>
         @if (Application.Definition.CurrentResource is { } current) { <p>@Localizer["CurrentResource", Application.Definition.Resources.Count + 1] <code>@current.Kind/@current.Name</code></p> }
+        @if (Application.Definition.DeclarativeExecution is not null
+            && Application.Definition.Status != BootstrapApplicationStatus.Succeeded
+            && journalRows.FirstOrDefault(row => row.IsCurrent) is { JournalStep: { } step } journal)
+        {
+            <div role="status" data-testid="bootstrap-journal-active-operation">
+                <p><code>@journal.Resource.Kind/@journal.Resource.Name</code> · @Localizer[$"ApplicationHistoryStep.{step.State}"]</p>
+                @if (step.StartedAt is { } started && step.State == BootstrapDeclarativeStepState.Running)
+                {
+                    <p>@Localizer["OperationElapsed", Math.Max(0, (Time.GetUtcNow() - started).TotalSeconds).ToString("F0", System.Globalization.CultureInfo.CurrentCulture)]</p>
+                }
+                @if (step.Code is { } code) { <p>@Diagnostic(code)</p> }
+            </div>
+        }
         @if (Application.Definition.Operation is { } operation && Application.Definition.Status == BootstrapApplicationStatus.Running)
         {
             <div role="status" data-testid="bootstrap-operation-stage">
@@ -35,7 +48,8 @@
                 <p>@Localizer["ConsumersPending"]</p>
             </div>
         }
-        @if (Application.Definition.ResourcePlan.Count == 0 && Application.Definition.TotalResources > 0) { <p>@Localizer["ObservedResourcesOnly"]</p> }
+        @if (Application.Definition.DeclarativeExecution is null && Application.Definition.ResourcePlan.Count == 0
+            && Application.Definition.TotalResources > 0) { <p>@Localizer["ObservedResourcesOnly"]</p> }
     </HeaderContent>
 </StepProgress>
 
@@ -55,11 +69,20 @@
         }
     }
     private string? observedApplication;
-    private string ProgressKey => Application.Definition.Resources.Count + ":" + Application.Definition.CurrentResource?.Location + ":" + Application.Definition.Status;
+    private string ProgressKey => $"{ProcessedResources}:{Application.Definition.CurrentResource?.Location}:{Application.Definition.Status}:" +
+        string.Join(',', journalRows.Where(row => row.IsCurrent).Select(row => $"{row.JournalStep!.Id}/{row.JournalStep.State}"));
     private Task FollowChanged(bool value) { following = value; return Task.CompletedTask; }
     private IReadOnlyList<BootstrapApplicationProgressGroup> groups = [];
-    private bool Prepared => !(Application.Definition.Error == "bootstrap_application_invalid" && Application.Definition.Resources.Count == 0)
-        && (Application.Definition.TotalResources > 0 || Application.Definition.Resources.Count > 0 || Application.Definition.Status == BootstrapApplicationStatus.Succeeded);
+    private IReadOnlyList<BootstrapApplicationProgressRow> journalRows = [];
+    private int TotalResources => Application.Definition.DeclarativeExecution is null ? Application.Definition.TotalResources : journalRows.Count;
+    private int ProcessedResources => Application.Definition.DeclarativeExecution is null ? Application.Definition.Resources.Count
+        : journalRows.Count(row => row.Result is not null);
+    private bool Prepared => Application.Definition.DeclarativeExecution is { } execution
+        ? execution.ApprovedPlan.Target.PlannedWorkspace is null || execution.ApprovedPlan.Actions
+            .Where(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace)
+            .Any(action => execution.Steps.Any(step => step.Id == action.Id && step.State == BootstrapDeclarativeStepState.Committed))
+        : !(Application.Definition.Error == "bootstrap_application_invalid" && Application.Definition.Resources.Count == 0)
+            && (Application.Definition.TotalResources > 0 || Application.Definition.Resources.Count > 0 || Application.Definition.Status == BootstrapApplicationStatus.Succeeded);
     private ProgressStepStatus ApplicationStatus => Application.Definition.Status switch
     {
         BootstrapApplicationStatus.Running => ProgressStepStatus.Running,
@@ -69,12 +92,20 @@
         _ => ProgressStepStatus.Failed
     };
     private string ActiveStep => !Prepared ? "prepare" : groups.FirstOrDefault(group => group.Rows.Any(row => row.IsCurrent)) is { } current ? "resources:" + current.Id : groups.FirstOrDefault(group => group.Rows.Any(row => row.Status == ProgressStepStatus.Failed)) is { } failed ? "resources:" + failed.Id : "resources";
-    private int Count(BootstrapResourceDisposition disposition) => Application.Definition.Resources.Count(row => row.Disposition == disposition);
+    private int Count(BootstrapResourceDisposition disposition) => Application.Definition.DeclarativeExecution is null
+        ? Application.Definition.Resources.Count(row => row.Disposition == disposition)
+        : journalRows.Count(row => row.Result?.Disposition == disposition);
     protected override void OnParametersSet()
     {
         if (observedApplication != Application.Metadata.Name) following = true;
         observedApplication = Application.Metadata.Name;
         groups = BootstrapApplicationProgressModel.Groups(Application);
+        journalRows = Application.Definition.DeclarativeExecution is null ? [] : groups.SelectMany(group => group.Rows).ToArray();
+    }
+    private string Diagnostic(string code)
+    {
+        var localized = Localizer["Diagnostic." + code];
+        return localized.ResourceNotFound ? code : localized.Value;
     }
     private string Family(string kind)
     {
@@ -107,9 +138,19 @@
         }
     }
     private RenderFragment Preparation => @<section><h2>@Localizer["Preparation"]</h2><p>@Localizer["PreparationDescription"]</p><p>@string.Join(" → ", Application.Definition.Profiles)</p>
-        @foreach (var profile in Application.Definition.Profiles)
+        @if (Application.Definition.DeclarativeExecution is { } execution)
         {
-            <div><strong>@profile</strong><BootstrapProfileSourceViewer @key="profile" Profile="@profile" Source="@Application.Definition.Selection?.Source" /></div>
+            @foreach (var profile in execution.ApprovedPlan.Profiles)
+            {
+                <p><strong>@profile.Profile</strong> · @Localizer["ProfileVersion"] @profile.Version</p>
+            }
+        }
+        else
+        {
+            @foreach (var profile in Application.Definition.Profiles)
+            {
+                <div><strong>@profile</strong><BootstrapProfileSourceViewer @key="profile" Profile="@profile" Source="@Application.Definition.Selection?.Source" /></div>
+            }
         }
     </section>;
     private RenderFragment Panel(IReadOnlyList<BootstrapApplicationProgressRow> rows, string title) => @<BootstrapApplicationResources Rows="rows" Title="@title" TargetLabel="@TargetLabel" FollowCurrent="@following" FollowCurrentChanged="FollowChanged" />;

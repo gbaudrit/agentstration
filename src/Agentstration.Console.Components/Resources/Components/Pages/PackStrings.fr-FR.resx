@@ -132,6 +132,7 @@
 <data name="Composer.pack_portable_workspace_required"><value>Sélectionnez un espace de travail avant de composer un profil portable.</value></data>
   <data name="Catalogue.AvailableVersions" xml:space="preserve"><value>Versions de Pack disponibles</value></data>
   <data name="Catalogue.BrowseProfiles" xml:space="preserve"><value>Parcourir les profils</value></data>
+  <data name="Catalogue.BackToAgent" xml:space="preserve"><value>Retour à l’agent</value></data>
   <data name="Catalogue.Profiles" xml:space="preserve"><value>Profils vérifiés</value></data>
   <data name="Catalogue.Configure" xml:space="preserve"><value>Configurer le profil</value></data>
   <data name="Catalogue.ConfigureProfile" xml:space="preserve"><value>Configurer {0}, version {1}, langue {2}</value></data>

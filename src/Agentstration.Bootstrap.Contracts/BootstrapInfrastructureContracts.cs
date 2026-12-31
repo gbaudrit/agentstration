@@ -16,3 +16,7 @@ public enum BootstrapModelRole
 }
 
 public sealed record BootstrapInfrastructureModelRole(BootstrapModelRole Role, ResourceReference ModelProfile);
+
+/// <summary>Model selection declared by a verified Model Profile in one infrastructure variant.</summary>
+public sealed record BootstrapInfrastructureModelInput(string Variant, BootstrapModelRole Role,
+    ResourceReference Provider, string? Configuration, string? FixedModel, string? DefaultModel, string? OutputFormat);

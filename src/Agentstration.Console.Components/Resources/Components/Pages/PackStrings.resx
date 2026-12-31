@@ -132,6 +132,7 @@
 <data name="Composer.pack_portable_workspace_required"><value>Select a Workspace before composing a portable profile.</value></data>
   <data name="Catalogue.AvailableVersions" xml:space="preserve"><value>Available Pack versions</value></data>
   <data name="Catalogue.BrowseProfiles" xml:space="preserve"><value>Browse profiles</value></data>
+  <data name="Catalogue.BackToAgent" xml:space="preserve"><value>Back to Agent</value></data>
   <data name="Catalogue.Profiles" xml:space="preserve"><value>Verified profiles</value></data>
   <data name="Catalogue.Configure" xml:space="preserve"><value>Configure profile</value></data>
   <data name="Catalogue.ConfigureProfile" xml:space="preserve"><value>Configure {0}, version {1}, locale {2}</value></data>

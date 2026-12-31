@@ -1,4 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using Agentstration.Api.Contracts;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Models;
+using Agentstration.Models.Contracts;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
@@ -16,6 +22,196 @@ namespace Agentstration.Web.Tests;
 [DoNotParallelize]
 public sealed class BootstrapProgressComponentTests
 {
+    private const string FoundryChat = "Agentstration:Bootstrap:Parameters:NantesFoundryChatModel";
+    private const string FoundryClassification = "Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel";
+    private const string OllamaModel = "Agentstration:Bootstrap:Parameters:NantesOllamaModel";
+
+    [TestMethod]
+    public void FixedEchoUsesOnlyTheDestinationStepAndNeverReadsProviderModels()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var client = new StubClient { MixedCatalog = true, WorkspaceProfile = new("echo", "Echo", null, BootstrapProfileScope.Workspace, 2, 2, new string('a', 64), []) };
+        using var provider = new InfrastructureModelsHandler();
+        using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(client, application: false);
+        context.Services.AddSingleton<IModelProvidersClient>(new ModelProvidersApiClient(http));
+        var page = context.Render<BootstrapProfiles>();
+        page.Find("[data-profile-name='echo']").Change(true);
+
+        page.WaitForAssertion(() =>
+        {
+            var steps = page.FindAll("[data-wizard-step]").Select(step => step.GetAttribute("data-wizard-step")).ToArray();
+            CollectionAssert.AreEqual(new[] { "destination" }, steps, $"Observed steps: {string.Join(", ", steps)}");
+        });
+        Assert.IsEmpty(page.FindAll("[data-testid='bootstrap-infrastructure-variant']"));
+        page.Find("[data-target-profile='echo']").Change(StubClient.WorkspaceId.ToString("D"));
+        page.Find("[data-testid='bootstrap-profile-preview']").Click();
+        Assert.AreEqual(1, client.Previews);
+        Assert.IsNull(client.LastSelection?.Variant);
+        Assert.IsEmpty(client.LastSelection?.Inputs ?? []);
+        Assert.IsEmpty(provider.Requests);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Tool-enabled chat", "JSON classification")]
+    [DataRow("fr-FR", "Conversation avec outils", "Classification JSON")]
+    public void ConfigurableWorkspaceReadsOnlyTheActiveProviderAndPreservesCompatibleChoices(
+        string locale, string toolChat, string classification)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new StubClient { MixedCatalog = true, WorkspaceProfile = NantesProfile("workspace") };
+        using var provider = new InfrastructureModelsHandler();
+        using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(client, application: false);
+        context.Services.AddSingleton<IModelProvidersClient>(new ModelProvidersApiClient(http));
+        var page = context.Render<BootstrapProfiles>();
+        page.Find("[data-profile-name='workspace']").Change(true);
+        page.Find("[data-target-profile='workspace']").Change(StubClient.WorkspaceId.ToString("D"));
+        page.Find("[data-wizard-step='infrastructure']").Click();
+        Assert.IsEmpty(provider.Requests);
+        Assert.IsTrue(page.Find("[data-testid='bootstrap-profile-preview']").HasAttribute("disabled"));
+
+        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("foundry");
+        var tool = Configuration(page, FoundryChat);
+        var json = Configuration(page, FoundryClassification);
+        CollectionAssert.AreEquivalent(new[] { "", "both", "tools-only" }, OptionValues(tool));
+        CollectionAssert.AreEquivalent(new[] { "", "both", "json-only" }, OptionValues(json));
+        Assert.Contains(toolChat, page.FindAll("[data-testid='bootstrap-infrastructure-role']")[0].TextContent);
+        Assert.Contains(classification, page.FindAll("[data-testid='bootstrap-infrastructure-role']")[1].TextContent);
+        Assert.AreEqual(("foundry", ResourceScopeRef.Workspace(StubClient.WorkspaceId).Value), provider.Requests.Single());
+        tool.Change("both");
+        json.Change("both");
+
+        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("ollama");
+        CollectionAssert.AreEqual(new[] { "", "both" }, OptionValues(Configuration(page, OllamaModel)));
+        Assert.AreEqual(("bootstrap-ollama", ResourceScopeRef.Workspace(StubClient.WorkspaceId).Value), provider.Requests[^1]);
+        Assert.IsEmpty(page.FindAll($"[data-configuration='{FoundryChat}']"));
+
+        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("foundry");
+        Assert.AreEqual("both", Configuration(page, FoundryChat).GetAttribute("value"));
+        Assert.AreEqual("both", Configuration(page, FoundryClassification).GetAttribute("value"));
+        provider.Revoked = true;
+        page.Find("[data-testid='bootstrap-profile-preview']").Click();
+        Assert.AreEqual(0, client.Previews);
+        Assert.IsEmpty(page.FindAll("[data-testid='bootstrap-infrastructure-role']"));
+        Assert.IsNotEmpty(page.FindAll("[role='alert']"));
+        Assert.IsTrue(page.Find("[data-testid='bootstrap-profile-preview']").HasAttribute("disabled"));
+
+        provider.Revoked = false;
+        page.FindAll("button").Single(button => button.TextContent.Trim() == (locale == "fr-FR" ? "Vérifier à nouveau les modèles" : "Check models again")).Click();
+        page.Find("[data-testid='bootstrap-profile-preview']").Click();
+        Assert.AreEqual(1, client.Previews);
+        Assert.AreEqual("foundry", client.LastSelection?.Variant);
+        Assert.AreEqual(StubClient.WorkspaceId, client.LastSelection?.Target?.WorkspaceId);
+        var inputs = client.LastSelection!.Inputs!;
+        CollectionAssert.AreEquivalent(new[] { FoundryChat, FoundryClassification }, inputs.Select(input => input.Configuration).ToArray());
+        Assert.IsTrue(inputs.All(input => input.Kind == "literal" && input.Literal?.GetString() == "both"));
+        Assert.AreEqual(1, provider.Requests.Count(request => request.Provider == "bootstrap-ollama"));
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
+    public void ProspectivePackReadsModelPermissionsAtTheSelectedTenant()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var summary = NantesProfile("nantes");
+        var client = new StubClient { MixedCatalog = true, PackSummary = summary };
+        using var provider = new InfrastructureModelsHandler();
+        using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(client, application: false);
+        context.Services.AddSingleton<IModelProvidersClient>(new ModelProvidersApiClient(http));
+        var archive = new PackArchivePin(new("agentstration", "nantes"), "1.0.0", "sha256:" + new string('a', 64));
+        var packProfile = new PackAvailableProfile(new(new("agentstration.nantes"), "nantes", "1.0.0"), "nantes/profile.json", summary.Digest, 2);
+        var version = new PackAvailableVersion(archive, [packProfile], Guid.NewGuid());
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForBootstrap(version, packProfile, null));
+        var page = context.Render<BootstrapProfiles>();
+        const string prefix = "[data-testid='bootstrap-workspace-destination-";
+        page.Find(prefix + "open']").Click();
+        page.Find(prefix + "tenant']").Change(StubClient.TenantId.ToString("D"));
+        page.Find(prefix + "name']").Input("future");
+        page.Find(prefix + "display-name']").Input("Future Nantes");
+        page.Find(prefix + "check']").Click();
+        page.WaitForElement(prefix + "summary']");
+        page.Find("[data-wizard-step='infrastructure']").Click();
+        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("foundry");
+        Assert.AreEqual(("foundry", ResourceScopeRef.Tenant(StubClient.TenantId).Value), provider.Requests.Single());
+        Configuration(page, FoundryChat).Change("both");
+        Configuration(page, FoundryClassification).Change("both");
+        page.Find("[data-testid='bootstrap-profile-preview']").Click();
+        Assert.IsNull(client.LastSelection?.Target);
+        Assert.AreEqual("future", client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.Name);
+        Assert.AreEqual(StubClient.TenantId, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
+        Assert.AreEqual("foundry", client.LastSelection?.Variant);
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    private static AngleSharp.Dom.IElement Configuration(IRenderedComponent<BootstrapProfiles> page, string key) =>
+        page.Find($"[data-configuration='{key}']");
+
+    private static string[] OptionValues(AngleSharp.Dom.IElement select) =>
+        select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")!).ToArray();
+
+    private static BootstrapProfileSummary NantesProfile(string name)
+    {
+        BootstrapInfrastructureModelRole[] roles =
+        [
+            new(BootstrapModelRole.ToolChat, new("nantes-tool-chat")),
+            new(BootstrapModelRole.JsonClassification, new("nantes-json-classifier"))
+        ];
+        var foundry = new ResourceReference("foundry", ResourceScopeRef.Instance, ResourceNamespace.Default);
+        var ollama = new ResourceReference("bootstrap-ollama", ResourceScopeRef.Instance, ResourceNamespace.Default);
+        return new(name, "Nantes", null, BootstrapProfileScope.Workspace, 2, 2, new string('b', 64), [])
+        {
+            Infrastructure = new([new("ollama", ["ollama.yaml"], roles), new("foundry", ["foundry.yaml"], roles)]),
+            InfrastructureModelInputs =
+            [
+                new("ollama", BootstrapModelRole.ToolChat, ollama, OllamaModel, null, null, null),
+                new("ollama", BootstrapModelRole.JsonClassification, ollama, OllamaModel, null, null, "JsonObject"),
+                new("foundry", BootstrapModelRole.ToolChat, foundry, FoundryChat, null, null, null),
+                new("foundry", BootstrapModelRole.JsonClassification, foundry, FoundryClassification, null, null, "JsonObject")
+            ]
+        };
+    }
+
+    private sealed class InfrastructureModelsHandler : HttpMessageHandler
+    {
+        public List<(string Provider, string Scope)> Requests { get; } = [];
+        public bool Revoked { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.IsNotNull(request.RequestUri);
+            var path = request.RequestUri.AbsolutePath.Split('/');
+            Assert.AreEqual("models", path[^1]);
+            Requests.Add((path[^2], request.Headers.GetValues("X-Agentstration-Context").Single()));
+            if (Revoked) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            AvailableModelResponse[] models =
+            [
+                Model("both", true, ModelStructuredOutputFormat.JsonObject),
+                Model("tools-only", true, null),
+                Model("json-only", false, ModelStructuredOutputFormat.JsonObject),
+                Model("wrong-json-format", false, ModelStructuredOutputFormat.JsonSchema),
+                Model("old", true, ModelStructuredOutputFormat.JsonObject) with { Status = "unavailable" }
+            ];
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new ValueResponse<AvailableModelResponse>(models)) });
+        }
+
+        private static AvailableModelResponse Model(string name, bool tools, ModelStructuredOutputFormat? format) => new(name, name, "available",
+            new ModelSpecification
+            {
+                Features = new()
+                {
+                    Tools = tools ? new() { Support = ModelFeatureSupport.Native } : null,
+                    StructuredOutput = format is { } output ? new()
+                    {
+                        Support = ModelFeatureSupport.Native,
+                        Formats = new Dictionary<ModelStructuredOutputFormat, ModelStructuredOutputFormatSpecification> { [output] = new() }
+                    } : null
+                }
+            });
+    }
+
     [TestMethod]
     [DataRow("en-US", "View YAML files", "Profile file")]
     [DataRow("fr-FR", "Voir les fichiers YAML", "Fichier du profil")]
@@ -107,6 +303,47 @@ public sealed class BootstrapProgressComponentTests
         Assert.AreEqual(link, anchor.TextContent);
         Assert.AreEqual("/flow-runs/flowrun-discovery?context=%2Finstance", anchor.GetAttribute("href"));
         Assert.HasCount(0, cut.FindAll("[data-testid='bootstrap-operation-stage'] progress"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Awaiting provider")]
+    [DataRow("fr-FR", "En attente du fournisseur")]
+    public async Task DeclarativeProgressUsesTheJournalAndKeepsTotalsWhileInspecting(string locale, string waiting)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = Context(new StubClient());
+        var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var id = Guid.NewGuid();
+        var actions = Enumerable.Range(1, 30).Select(index => new BootstrapDeclarativePlanAction("parameter-" + index,
+            index == 2 ? BootstrapDeclarativeActionKind.Retain : BootstrapDeclarativeActionKind.Create,
+            new(ResourceNamespace.Default, "Parameter", "parameter-" + index), owner, null, null, null, [], ["profile:fixture"])).ToArray();
+        var states = new[] { BootstrapDeclarativeStepState.Committed, BootstrapDeclarativeStepState.Retained };
+        var journal = actions.Select((action, index) => new BootstrapDeclarativeStep(action.Id, action.Id,
+            index < states.Length ? states[index] : index == 28 ? BootstrapDeclarativeStepState.AwaitingProvider : BootstrapDeclarativeStepState.Pending,
+            index == 28 ? 1 : 0)).ToArray();
+        var plan = new BootstrapDeclarativePlan("agentstration-bootstrap-application-plan-v1", new string('b', 64), Guid.NewGuid(),
+            BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Workspace, owner, null), null, 30, [], actions, []);
+        var application = new BootstrapApplicationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = BootstrapKinds.BootstrapApplication,
+            Metadata = new() { Name = id.ToString("N") },
+            ScopeRef = owner,
+            Definition = new() { DeclarativeExecution = new(id, plan, journal) }
+        };
+        var cut = context.Render<BootstrapApplicationProgress>(parameters => parameters.Add(value => value.Application, application));
+        Assert.Contains(waiting, cut.Find("[data-testid=bootstrap-journal-active-operation]").TextContent);
+        Assert.Contains("parameter-29", cut.Find("[data-progress-current='true']").TextContent);
+        Assert.AreEqual("30", cut.Find("progress").GetAttribute("max"));
+        Assert.AreEqual("2", cut.Find("progress").GetAttribute("value"));
+
+        await cut.InvokeAsync(cut.FindComponent<StepProgress>().Instance.PauseFollowingAsync);
+        cut.Find("input[type=search]").Input("parameter-11");
+        Assert.HasCount(1, cut.FindAll("[data-testid=bootstrap-application-resource]"));
+        Assert.AreEqual("30", cut.Find("progress").GetAttribute("max"));
+        Assert.AreEqual("2", cut.Find("progress").GetAttribute("value"));
+        cut.Find(".step-progress-follow").Click();
+        Assert.Contains("parameter-29", cut.Find("[data-progress-current='true']").TextContent);
     }
 
     [TestMethod]
@@ -646,6 +883,52 @@ public sealed class BootstrapProgressComponentTests
         Assert.AreEqual(0, client.DestinationChecks);
     }
 
+    [TestMethod]
+    [DataRow(false, "Resume approved application")]
+    [DataRow(true, "Check the uncertain effect")]
+    public async Task RecoveryTargetsTheSameApprovalAndKeepsConfirmedEffects(bool uncertain, string label)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var id = Guid.NewGuid();
+        var scope = ResourceScopeRef.Workspace(StubClient.WorkspaceId);
+        var actions = new BootstrapDeclarativePlanAction[]
+        {
+            new("first", BootstrapDeclarativeActionKind.Create, new(ResourceNamespace.Default, "Parameter", "confirmed"),
+                scope, null, null, null, [], []),
+            new("next", BootstrapDeclarativeActionKind.Create, new(ResourceNamespace.Default, "Parameter", "interrupted"),
+                scope, null, null, null, ["first"], [])
+        };
+        var plan = new BootstrapDeclarativePlan("agentstration-bootstrap-application-plan-v1", new string('b', 64), Guid.NewGuid(),
+            BootstrapDeclarativeSelectionMode.Explicit, new(BootstrapProfileScope.Workspace, scope, null), null, 2, [], actions, []);
+        var state = uncertain ? BootstrapDeclarativeStepState.Uncertain : BootstrapDeclarativeStepState.AwaitingProvider;
+        var app = new BootstrapApplicationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = BootstrapKinds.BootstrapApplication,
+            Metadata = new() { Name = id.ToString("N") },
+            ScopeRef = scope,
+            Definition = new()
+            {
+                Status = BootstrapApplicationStatus.Interrupted,
+                DeclarativeExecution = new(id, plan,
+                    [new("first", "confirmed-key", BootstrapDeclarativeStepState.Committed, 1), new("next", "pending-key", state, 1)])
+            }
+        };
+        var client = new StubClient { ApplicationOverride = app, IncludeNewerApplication = true };
+        using var context = Context(client, application: false);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo($"/settings/bootstrap?applicationId={id:N}");
+        var cut = context.Render<BootstrapProfiles>();
+        var button = cut.FindAll("button").Single(button => button.TextContent.Trim() == label);
+        Assert.IsNull(client.ResumeRequest);
+        Assert.AreEqual("1", cut.Find("progress").GetAttribute("value"));
+        await button.ClickAsync(new());
+        Assert.AreEqual((id.ToString("N"), plan.Fingerprint), client.ResumeRequest);
+        Assert.AreEqual(0, client.Submissions);
+        Assert.AreEqual("1", cut.Find("progress").GetAttribute("value"));
+        Assert.Contains(id.ToString("N"), navigation.Uri);
+    }
+
     private sealed class StubClient : IBootstrapProfilesApiClient
     {
         public int FileReads { get; private set; }
@@ -683,6 +966,8 @@ public sealed class BootstrapProgressComponentTests
         public bool EmptyWorkspaces { get; init; }
         public bool EmptyTenants { get; init; }
         public bool DestinationConflict { get; set; }
+        public BootstrapProfileSummary? WorkspaceProfile { get; init; }
+        public BootstrapProfileSummary? PackSummary { get; init; }
         public BootstrapDeclarativePlan? AuthorizedPlan { get; init; }
         public string? PreviewDigest { get; init; }
         public int DestinationChecks { get; private set; }
@@ -699,7 +984,7 @@ public sealed class BootstrapProgressComponentTests
         [
             CatalogProfile with { Topology = [new("Tenant", "future-tenant")] },
             new("tenant", "Tenant fixture", null, BootstrapProfileScope.Tenant, 1, 1, "tenant-digest", []) { Topology = [new("Workspace", "future-workspace")] },
-            new("workspace", "Workspace fixture", null, BootstrapProfileScope.Workspace, 1, 1, "workspace-digest", [])
+            WorkspaceProfile ?? new("workspace", "Workspace fixture", null, BootstrapProfileScope.Workspace, 1, 1, "workspace-digest", [])
         ];
         public int Previews { get; private set; }
         private BootstrapApplicationResource? submitted;
@@ -710,6 +995,8 @@ public sealed class BootstrapProgressComponentTests
             : [];
         public bool DisconnectOnce { get; init; }
         public bool IncludeNewerApplication { get; init; }
+        public BootstrapApplicationResource? ApplicationOverride { get; init; }
+        public (string Id, string Fingerprint)? ResumeRequest { get; private set; }
         private BootstrapApplicationResource Newer => application with
         {
             Metadata = application.Metadata with { Name = "newer-application" },
@@ -722,7 +1009,7 @@ public sealed class BootstrapProgressComponentTests
             new BootstrapManagementView(new(null, false, [], CatalogProfiles),
                 MixedCatalog && !EmptyTenants ? [new(TenantId, "current", "Current Tenant")] : [],
                 MixedCatalog && !EmptyWorkspaces ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [],
-                IncludeNewerApplication ? [Newer, application] : [application]));
+                IncludeNewerApplication ? [Newer, ApplicationOverride ?? application] : [ApplicationOverride ?? application]));
         public Task<IReadOnlyList<AppliedBootstrapProfile>> ListAppliedProfilesAsync(CancellationToken cancellationToken) => Task.FromResult(AppliedProfiles);
         public Task<IReadOnlyList<AppliedBootstrapVersion>> ListVersionsAsync(string profileId, CancellationToken cancellationToken) => Task.FromResult(AppliedVersions);
         public Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(string profileId, string version, ResourceScopeRef scope, CancellationToken cancellationToken)
@@ -732,6 +1019,7 @@ public sealed class BootstrapProgressComponentTests
         }
         public Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, CancellationToken cancellationToken)
         {
+            if (ApplicationOverride?.Metadata.Name == applicationId) return Task.FromResult<BootstrapApplicationResource?>(ApplicationOverride);
             if (submitted?.Metadata.Name == applicationId) return Task.FromResult<BootstrapApplicationResource?>(submitted);
             if (applicationId == "newer-application") return Task.FromResult<BootstrapApplicationResource?>(Newer);
             Assert.AreEqual(application.Metadata.Name, applicationId);
@@ -748,6 +1036,11 @@ public sealed class BootstrapProgressComponentTests
                         new("load-test", "10-parameters.yaml#2", "Parameter", "bootstrap-load-test-002", BootstrapResourceDisposition.Skip)]
                 }
             });
+        }
+        public Task<BootstrapApplicationResource?> ResumeAsync(string applicationId, string expectedFingerprint, CancellationToken cancellationToken)
+        {
+            ResumeRequest = (applicationId, expectedFingerprint);
+            return Task.FromResult(ApplicationOverride);
         }
         public Task<BootstrapApplicationResource> CancelAsync(string applicationId, CancellationToken cancellationToken)
         {
@@ -777,6 +1070,8 @@ public sealed class BootstrapProgressComponentTests
                 return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], plan.Target.Scope, selection.Target, [], PreviewDigest ?? plan.Fingerprint,
                     [new("base", "legacy.yaml", "Parameter", "legacy", BootstrapResourceDisposition.Create)])
                 { ActiveVariant = plan.Variant, DeclarativePlan = plan });
+            if (PackSummary is { } pack && selection.Composition is not null)
+                return Task.FromResult(new BootstrapCompositionPreview([pack], pack.Scope, selection.Target, [], new string('a', 64), []));
             if (selection.Applications is { Count: > 0 } applications)
                 return Task.FromResult(new BootstrapCompositionPreview(applications.Select(item => MixedProfiles.Single(profile => profile.Name == item.Profile)).ToArray(), BootstrapProfileScope.Instance, null, [], new string('a', 64),
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())
@@ -785,6 +1080,8 @@ public sealed class BootstrapProgressComponentTests
             return Task.FromResult(new BootstrapCompositionPreview([profile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
                 [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
         }
+        public Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken) =>
+            Task.FromResult(PackSummary ?? throw new InvalidOperationException("The fixture has no Pack profile."));
         public Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(
             BootstrapWorkspaceDestinationRequest request, CancellationToken cancellationToken)
         {

@@ -23,6 +23,8 @@ public sealed record BootstrapProfileSummary(
     public IReadOnlyList<BootstrapProfileUnitRoot>? UnitRoots { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapInfrastructureChoice? Infrastructure { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapInfrastructureModelInput>? InfrastructureModelInputs { get; init; }
 }
 
 public sealed record BootstrapProfileBinding(

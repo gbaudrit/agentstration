@@ -25,6 +25,10 @@ public interface IBootstrapProfilesApiClient
     Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(BootstrapWorkspaceDestinationRequest request,
         CancellationToken cancellationToken);
     Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null);
+    Task<BootstrapApplicationResource> ApplyReplacementAsync(BootstrapProfileSelection selection, string expectedDigest, Guid supersedes,
+        Guid requestId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<BootstrapApplicationResource?> ResumeAsync(string applicationId, string expectedFingerprint, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<BootstrapApplicationResource> CancelAsync(string applicationId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, CancellationToken cancellationToken);
 }
@@ -95,13 +99,33 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
         return await ReadAsync<BootstrapWorkspaceDestination>(response, "Bootstrap Workspace destination", cancellationToken);
     }
 
-    public async Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null)
+    public Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null) =>
+        StartAsync(selection, expectedDigest, requestId, null, cancellationToken);
+
+    public Task<BootstrapApplicationResource> ApplyReplacementAsync(BootstrapProfileSelection selection, string expectedDigest,
+        Guid supersedes, Guid requestId, CancellationToken cancellationToken) =>
+        StartAsync(selection, expectedDigest, requestId, supersedes, cancellationToken);
+
+    private async Task<BootstrapApplicationResource> StartAsync(BootstrapProfileSelection selection, string expectedDigest, Guid? requestId,
+        Guid? supersedes, CancellationToken cancellationToken)
     {
-        using var response = await httpClient.PostAsJsonAsync(
-            "api/bootstrap/applications",
+        using var response = await httpClient.PostAsJsonAsync("api/bootstrap/applications",
             new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source, requestId, selection.Applications, selection.Inputs)
-            { Composition = selection.Composition, Variant = selection.Variant, DeclarativePlanOptions = selection.DeclarativePlanOptions, ExpectedProfiles = selection.ExpectedProfiles },
-            cancellationToken);
+            {
+                Composition = selection.Composition,
+                Variant = selection.Variant,
+                DeclarativePlanOptions = selection.DeclarativePlanOptions,
+                ExpectedProfiles = selection.ExpectedProfiles,
+                SupersedesApplicationId = supersedes
+            }, cancellationToken);
+        return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
+    }
+
+    public async Task<BootstrapApplicationResource?> ResumeAsync(string applicationId, string expectedFingerprint, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"api/bootstrap/applications/{Uri.EscapeDataString(applicationId)}/resume",
+            new BootstrapDeclarativeResumeRequest(expectedFingerprint), cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
         return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
     }
 

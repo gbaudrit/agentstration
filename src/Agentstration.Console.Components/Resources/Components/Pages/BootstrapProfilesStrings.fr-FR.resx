@@ -253,4 +253,29 @@
   <data name="ApplicationHistoryStep.AwaitingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
   <data name="ApplicationHistoryStep.AwaitingProvider" xml:space="preserve"><value>En attente du fournisseur</value></data>
   <data name="ApplicationHistoryStep.Cancelled" xml:space="preserve"><value>Annulée</value></data>
+  <data name="ApproveExistingWorkspace"><value>Appliquer à l’espace de travail</value></data>
+  <data name="ApproveNewWorkspace"><value>Créer l’espace de travail et appliquer</value></data>
+  <data name="ApproveExistingWorkspaceText"><value>Appliquez ce plan exact à {0}.</value></data>
+  <data name="ApproveNewWorkspaceText"><value>Créez {0}, puis appliquez ce plan exact une fois l’espace de travail disponible.</value></data>
+  <data name="WorkspaceApprovalPending"><value>{0} · Création de l’espace de travail en attente</value></data>
+  <data name="ReconnectApplication"><value>Se reconnecter à cette application</value></data>
+  <data name="ResumeApprovedApplication"><value>Reprendre l’application approuvée</value></data>
+  <data name="ReconcileApplication"><value>Vérifier l’effet incertain</value></data>
+  <data name="ReviewChangedPlan"><value>Prévisualiser le plan modifié</value></data>
+  <data name="BootstrapRecoveryUncertainDetails"><value>Le dernier effet est incertain. Vérifiez le résultat enregistré avant de poursuivre.</value></data>
+  <data name="BootstrapRecoverySafeDetails"><value>Les effets terminés sont conservés. Reprenez uniquement les actions approuvées restantes.</value></data>
+  <data name="HistoryUnavailable"><value>Cette application n’est plus disponible pour vous.</value></data>
+  <data name="InfrastructureStep"><value>Infrastructure</value></data>
+  <data name="InfrastructureVariant"><value>Variante de fournisseur</value></data>
+  <data name="InfrastructureSelectVariant"><value>Sélectionnez une variante</value></data>
+  <data name="InfrastructureNoCommonVariant"><value>Les profils sélectionnés n’ont aucune variante d’infrastructure commune.</value></data>
+  <data name="InfrastructureLoadingModels"><value>Vérification des modèles autorisés…</value></data>
+  <data name="InfrastructureModelsUnavailable"><value>Les modèles sont indisponibles pour ce fournisseur et cette cible. Vérifiez vos droits et réessayez.</value></data>
+  <data name="InfrastructureInputsUnavailable"><value>Sélectionnez une destination autorisée et une variante dont les entrées de modèles sont vérifiées.</value></data>
+  <data name="InfrastructureModelForRole"><value>Modèle pour {0}</value></data>
+  <data name="InfrastructureSelectModel"><value>Sélectionnez un modèle compatible</value></data>
+  <data name="InfrastructureNoCompatibleModel"><value>Aucun modèle disponible ne possède les capacités exactes requises pour ce rôle.</value></data>
+  <data name="InfrastructureRetry"><value>Vérifier à nouveau les modèles</value></data>
+  <data name="InfrastructureRole.ToolChat"><value>Conversation avec outils</value></data>
+  <data name="InfrastructureRole.JsonClassification"><value>Classification JSON</value></data>
 </root>

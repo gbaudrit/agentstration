@@ -105,6 +105,85 @@ public sealed class PackImportConsoleTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task WorkspaceApprovalSubmitsOnlyThePreviewFingerprintAndBindsOnlyAMatchingReceipt(bool planned, bool validReceipt)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AvailableHandler { ReturnAuthoritativePlan = true, ValidWorkspaceReceipt = validReceipt };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var context = Context(http, authorized: true, workspace: true);
+        var available = context.Render<PackAvailableVersions>();
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(available.Find("[data-testid=configure-pack-profile]")
+            .GetAttribute("href")!);
+        var wizard = context.Render<BootstrapProfiles>();
+        wizard.WaitForElement("[data-target-profile='onboarding']");
+        if (planned)
+        {
+            await wizard.Find("[data-testid=bootstrap-workspace-destination-open]").ClickAsync(new());
+            await wizard.Find("[data-testid=bootstrap-workspace-destination-tenant]").ChangeAsync(new() { Value = AvailableHandler.Tenant.ToString("D") });
+            wizard.Find("[data-testid=bootstrap-workspace-destination-name]").Input("future");
+            wizard.Find("[data-testid=bootstrap-workspace-destination-display-name]").Input("Future Workspace");
+            await wizard.Find("[data-testid=bootstrap-workspace-destination-check]").ClickAsync(new());
+            wizard.WaitForElement("[data-testid=bootstrap-workspace-destination-summary]");
+        }
+        else
+            await wizard.InvokeAsync(() => wizard.Find("[data-target-profile='onboarding']")
+                .ChangeAsync(new() { Value = AvailableHandler.Workspace.ToString("D") }));
+
+        await wizard.InvokeAsync(() => wizard.FindAll("button").Single(button => button.TextContent == "Preview application").ClickAsync(new()));
+        var button = wizard.WaitForElement("[data-testid=bootstrap-workspace-approval-open]");
+        var label = planned ? "Create Workspace and apply" : "Apply to Workspace";
+        Assert.AreEqual(label, button.TextContent.Trim());
+        Assert.IsNull(handler.Admission);
+        await button.ClickAsync(new());
+        Assert.Contains(handler.Fingerprint, wizard.Find("dialog").TextContent);
+        Assert.IsNull(handler.Admission);
+        await wizard.Find("dialog button.button-secondary").ClickAsync(new());
+        await wizard.Find("[data-testid=bootstrap-workspace-approval-open]").ClickAsync(new());
+        await wizard.Find("dialog button.button-primary").ClickAsync(new());
+
+        Assert.IsNotNull(handler.Admission);
+        Assert.IsNotNull(handler.Admission.RequestId);
+        Assert.IsTrue(string.Equals(handler.Fingerprint, handler.Admission.ExpectedDigest, StringComparison.Ordinal));
+        Assert.AreEqual(BootstrapDeclarativeSelectionMode.Explicit, handler.Admission.DeclarativePlanOptions?.Mode);
+        Assert.AreEqual(512, handler.Admission.DeclarativePlanOptions?.MaximumEffects);
+        if (planned) Assert.AreEqual(AvailableHandler.Tenant, handler.Admission.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
+        Assert.AreEqual(AvailableHandler.CatalogueUid, handler.Admission.Composition?.Profiles.Single().Pack?.Imported?.CatalogueUid);
+        Assert.AreEqual(1, handler.Admissions);
+        if (planned)
+        {
+            Assert.IsNull(handler.Admission.Target);
+            Assert.AreEqual(validReceipt, wizard.FindAll("[data-workspace-id]").Count == 1);
+            if (validReceipt) Assert.AreEqual(AvailableHandler.FutureWorkspace.ToString("D"), wizard.Find("[data-workspace-id]").GetAttribute("data-workspace-id"));
+            else Assert.Contains("Pending Workspace creation", wizard.Markup);
+        }
+        else Assert.AreEqual(AvailableHandler.Workspace, handler.Admission.Target?.WorkspaceId);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AgentCatalogueLinkKeepsTheExactArchiveAndReturnContext(bool archiveMatches)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AvailableHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var context = Context(http, authorized: true, workspace: true);
+        var archive = AvailableHandler.Version.Archive;
+        var owner = ResourceScopeRef.Workspace(AvailableHandler.Workspace);
+        var returnUrl = ConsoleResourceUrls.Agent(archive.Identity.Namespace, "concierge", owner, owner) + "#definition/identity";
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForRetained(archive.Identity, archive.Version,
+            archiveMatches ? archive.ArchiveDigest : "sha256:" + new string('f', 64), returnUrl));
+
+        var available = context.Render<PackAvailableVersions>();
+        Assert.HasCount(archiveMatches ? 1 : 0, available.FindAll("[data-testid=pack-available-version]"));
+        Assert.AreEqual(returnUrl, available.Find("[data-testid=pack-catalogue-back]").GetAttribute("href"));
+        Assert.Contains("version=" + archive.Version, handler.LastCatalogueRequest!);
+    }
+
+    [TestMethod]
     public void BuildProfilesPreserveTheExactWorkspaceAndBuildCoordinates()
     {
         using var handler = new AvailableHandler();
@@ -171,6 +250,14 @@ public sealed class PackImportConsoleTests
         internal string? LastCatalogueRequest { get; private set; }
         internal string? LastBuildRequest { get; private set; }
         internal BootstrapProfilePreviewRequest? Preview { get; private set; }
+        internal bool ReturnAuthoritativePlan { get; init; }
+        internal bool ValidWorkspaceReceipt { get; init; }
+        internal string Fingerprint { get; } = "sha256:" + new string('f', 64);
+        internal ApplyBootstrapProfilesRequest? Admission { get; private set; }
+        internal int Admissions { get; private set; }
+        internal static readonly Guid FutureWorkspace = Guid.Parse("ccc28303-7d86-482f-9198-52b0fa11969c");
+        private BootstrapDeclarativePlan? approved;
+        private BootstrapApplicationResource? application;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -198,10 +285,55 @@ public sealed class PackImportConsoleTests
                 Assert.AreEqual(Version.Archive, selection?.Pack?.Selection.Archive);
                 return Ok(Summary);
             }
+            if (uri.AbsolutePath == "/api/bootstrap/workspace-destination/preview")
+            {
+                var destination = await request.Content!.ReadFromJsonAsync<BootstrapWorkspaceDestinationRequest>(cancellationToken);
+                return Ok(new BootstrapWorkspaceDestination(Tenant, "Tenant", new("tenant", destination!.Name), destination.DisplayName, []));
+            }
+            if (uri.AbsolutePath == "/api/bootstrap/applications")
+            {
+                Admissions++;
+                Admission = await request.Content!.ReadFromJsonAsync<ApplyBootstrapProfilesRequest>(cancellationToken);
+                var plan = approved!;
+                var id = Guid.NewGuid();
+                var future = plan.Target.PlannedWorkspace;
+                BootstrapApplicationTarget? created = future is null ? null : new(Tenant, FutureWorkspace);
+                BootstrapDeclarativeStep[] steps = future is null ? []
+                    : [new(plan.Actions.Single().Id, "create-key", BootstrapDeclarativeStepState.Committed, 1,
+                        Receipt: new("create-key", null, null, created, WorkspaceName: ValidWorkspaceReceipt ? future.Name : "different"))];
+                application = new()
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = BootstrapKinds.BootstrapApplication,
+                    Metadata = new() { Name = id.ToString("N") },
+                    ScopeRef = future is null ? ResourceScopeRef.Workspace(Workspace) : ResourceScopeRef.Tenant(Tenant),
+                    Definition = new()
+                    {
+                        Status = BootstrapApplicationStatus.Succeeded,
+                        Scope = BootstrapProfileScope.Workspace,
+                        Digest = plan.Fingerprint,
+                        Target = created ?? Admission?.Target,
+                        DeclarativeExecution = new(id, plan, steps, CreatedWorkspace: created, ReservedWorkspaceUid: created?.WorkspaceId)
+                    }
+                };
+                return Ok(application);
+            }
+            if (uri.AbsolutePath.StartsWith("/api/bootstrap/applications/", StringComparison.Ordinal)) return Ok(application);
             Assert.AreEqual("/api/bootstrap/profiles/preview", uri.AbsolutePath);
             Preview = await request.Content!.ReadFromJsonAsync<BootstrapProfilePreviewRequest>(cancellationToken);
-            return Ok(new BootstrapCompositionPreview([Summary], BootstrapProfileScope.Workspace, new(Tenant, Workspace), [],
-                new string('a', 64), []));
+            if (!ReturnAuthoritativePlan)
+                return Ok(new BootstrapCompositionPreview([Summary], BootstrapProfileScope.Workspace, new(Tenant, Workspace), [],
+                    new string('a', 64), []));
+
+            var planned = Preview!.DeclarativePlanOptions?.PlannedWorkspace;
+            var target = new BootstrapDeclarativePlanTarget(BootstrapProfileScope.Workspace,
+                planned is null ? ResourceScopeRef.Workspace(Workspace) : null, planned);
+            BootstrapDeclarativePlanAction[] actions = planned is null ? [] : [new("create", BootstrapDeclarativeActionKind.CreateWorkspace,
+                null, ResourceScopeRef.Tenant(Tenant), null, null, null, [], ["target"])];
+            approved = new("agentstration-bootstrap-application-plan-v1", Fingerprint, Guid.NewGuid(),
+                BootstrapDeclarativeSelectionMode.Explicit, target, null, 2, [], actions, []);
+            return Ok(new BootstrapCompositionPreview([Summary], BootstrapProfileScope.Workspace, Preview.Target, [], Fingerprint, [])
+            { DeclarativePlan = approved });
         }
 
         private static HttpResponseMessage Ok<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
