@@ -20,7 +20,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         var references = request.Definition.Pattern is MagenticOrchestrationPattern magentic
             ? request.Definition.Participants.Concat([magentic.Manager]).ToArray()
             : request.Definition.Participants;
-        var participants = await ResolveParticipantsAsync(references, request.RuntimeBindings, ToolScope(request), cancellationToken);
+        var participants = await ResolveParticipantsAsync(references, request.RuntimeBindings, ToolScope(request), request.ContractContext, cancellationToken);
         var bindings = references.Select(reference => participants[reference.Id].Binding).ToArray();
         yield return new FlowRuntimeBindingsResolved(bindings);
         var built = await BuildWorkflowAsync(request.Definition, participants, cancellationToken);
@@ -121,7 +121,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     var responseId = ResponseKey(update.Update.ResponseId, update.Update.MessageId, state.Active?.ResponseId);
                     if (state.IsCompleted(responseId))
                     {
-                        state.Capture(update.Update.Contents);
+                        state.Capture(responseId, update.Update.Contents);
                         break;
                     }
                     if (state.Active is null)
@@ -138,7 +138,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     {
                         state.Correlate(responseId);
                     }
-                    state.Capture(update.Update.Contents);
+                    state.Capture(responseId, update.Update.Contents);
                     if (!string.IsNullOrEmpty(update.Update.Text))
                     {
                         var delta = state.Append(update.Update.Text);
@@ -169,7 +169,11 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     }
                     state = states[actor.Id];
                     responseId = ResponseKey(response.Response.ResponseId, null, state.Active?.ResponseId);
-                    if (state.IsCompleted(responseId)) break;
+                    if (state.IsCompleted(responseId))
+                    {
+                        state.Capture(responseId, response.Response.Messages.SelectMany(message => message.Contents));
+                        break;
+                    }
                     if (state.Active is null)
                     {
                         if (request.Definition.Pattern is HandoffOrchestrationPattern
@@ -184,7 +188,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     {
                         state.Correlate(responseId);
                     }
-                    state.Capture(response.Response.Messages.SelectMany(message => message.Contents));
+                    state.Capture(responseId, response.Response.Messages.SelectMany(message => message.Contents));
                     if (state.Active!.Content.Length == 0 && !string.IsNullOrEmpty(response.Response.Text))
                     {
                         var delta = state.Append(response.Response.Text);
@@ -214,11 +218,12 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
             yield return new FlowParticipantTurnCompleted(state.Participant.Id, completed.Turn.Turn);
         }
 
-        var participantResults = request.Definition.Participants
+        var completedParticipants = request.Definition.Participants
             .Select(participant => states[participant.Id])
             .Where(state => state.Turns.Count > 0)
-            .Select(state => state.ToResult())
+            .Select(state => state.ToResult(request.RunId, request.ContractContext))
             .ToArray();
+        var participantResults = completedParticipants.Select(participant => participant.Result).ToArray();
         foreach (var participantResult in participantResults)
             yield return new FlowParticipantCompleted(participantResult);
 
@@ -229,7 +234,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     ? "The orchestration returned no supported terminal output."
                     : $"The orchestration returned unsupported terminal output: {string.Join(", ", unsupportedOutputTypes)}.");
 
-        var finalOutput = SelectFinalOutput(request.Definition.Strategy, finalMessages ?? [], participantResults, terminationPhrase);
+        var finalOutput = SelectFinalOutput(request.Definition.Strategy, finalMessages ?? [], completedParticipants, terminationPhrase);
         yield return new FlowExecutionCompleted(new FlowOrchestrationResult(
             request.Definition.Strategy,
             finalOutput,
@@ -239,25 +244,32 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
     private static JsonElement SelectFinalOutput(
         FlowOrchestrationStrategy strategy,
         IReadOnlyList<ChatMessage> finalMessages,
-        IReadOnlyList<FlowParticipantResult> participants,
+        IReadOnlyList<CompletedParticipant> participants,
         string? terminationPhrase)
     {
         if (strategy == FlowOrchestrationStrategy.Concurrent)
             return JsonSerializer.SerializeToElement(participants.Select(result => new
             {
-                result.ParticipantId,
-                Output = result.Output
+                result.Result.ParticipantId,
+                result.Result.Output
             }).ToArray(), JsonOptions);
-        var text = finalMessages
+        var terminal = finalMessages
             .Where(message => message.Role == ChatRole.Assistant)
-            .Select(message => VisibleHandoffText(message.Text, terminationPhrase))
-            .LastOrDefault(value => !string.IsNullOrWhiteSpace(value))
-            ?? participants
-                .SelectMany(participant => participant.Turns)
+            .Select(message => (Text: VisibleHandoffText(message.Text, terminationPhrase), message.AuthorName))
+            .LastOrDefault(value => !string.IsNullOrWhiteSpace(value.Text));
+        var text = terminal.Text ?? participants
+                .SelectMany(participant => participant.Result.Turns)
                 .Select(turn => VisibleHandoffText(turn.Content, terminationPhrase))
                 .LastOrDefault(value => !string.IsNullOrWhiteSpace(value))
-            ?? string.Empty;
-        return JsonSerializer.SerializeToElement(text);
+                ?? string.Empty;
+        var matching = participants
+            .Where(participant => participant.BusinessTurn is not null
+                && string.Equals(VisibleHandoffText(participant.Text, terminationPhrase), text, StringComparison.Ordinal)
+                && (terminal.AuthorName is null || terminal.AuthorName == participant.Result.ParticipantId
+                    || terminal.AuthorName == participant.Result.AgentResourceId))
+            .MaxBy(participant => participant.BusinessTurn);
+        return matching is { HasJsonOutput: true }
+            ? matching.Result.Output : JsonSerializer.SerializeToElement(text);
     }
 
     private static string VisibleHandoffText(string? text, string? terminationPhrase)

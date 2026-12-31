@@ -120,6 +120,7 @@ internal sealed class AwpAssignmentRunner(
                 DataContractException contract => contract.Code,
                 AwpExecutionNotSupportedException unsupported => unsupported.Code,
                 AwpClientException authorityFailure => authorityFailure.Code,
+                AwpModelStreamException streamFailure => streamFailure.Code,
                 _ => "worker_execution_failed"
             };
             activity?.SetStatus(ActivityStatusCode.Error, code);

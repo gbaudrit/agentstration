@@ -17,6 +17,8 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -25,6 +27,115 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class ModelProfileApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    public async Task LegacyProfileOutputRequiresAnExplicitMigrationAndNeverAppearsInProfileResponses()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string profileName = "legacy-output";
+        const string profilePath = "/api/modelprofiles/legacy-output?scopeRef=%2Finstance";
+        const string migrationPath = "/api/modelprofiles/legacy-output/output-migration?scopeRef=%2Finstance";
+        const string legacy = """{"format":"jsonSchema","strict":true,"jsonSchema":{"type":"object"}}""";
+        var create = Request(profileName, "qwen3:8b") with { ScopeRef = ResourceScopeRef.Instance };
+        using var created = await client.PostAsJsonAsync("/api/modelprofiles", create);
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+
+        var context = await GetBootstrapContextAsync(factory);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var profiles = factory.Services.GetRequiredService<ModelProfileManagementService>();
+        var agents = factory.Services.GetRequiredService<AgentManagementService>();
+        var spec = new AgentDeploymentSpec
+        {
+            Environment = "test",
+            RuntimeProfileName = "maf-builtin",
+            HostingMode = AgentHostingMode.InProcess
+        };
+        var equivalentSchema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}""");
+        using (scopes.PushInstance(context))
+        {
+            const string otherProfileName = "replacement-output";
+            _ = await profiles.CreateAsync(Profile(otherProfileName, ResourceScopeRef.Instance), default);
+            foreach (var name in new[] { "edited-contract", "edited-profile" })
+            {
+                var agent = await agents.PutAgentAsync(
+                    Agent(name, ResourceScopeRef.Instance, new ResourceReference(profileName, ResourceScopeRef.Instance)),
+                    null, true, default);
+                var revision = await agents.CreateRevisionAsync(ResourceNamespace.Default, name, ResourceScopeRef.Instance, spec, default);
+                Assert.IsNotNull(revision.Value.Definition.ModelProfilePin);
+                var definition = name == "edited-contract"
+                    ? agent.Value.Definition with { OutputSchema = equivalentSchema }
+                    : agent.Value.Definition with { ModelProfile = new ResourceReference(otherProfileName, ResourceScopeRef.Instance) };
+                _ = await agents.PutAgentAsync(agent.Value with { Definition = definition }, agent.ETag, false, default);
+            }
+        }
+
+        var directory = factory.Services.GetRequiredService<IConfiguration>()["Data:Directory"]!;
+        await using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "control-plane.db")
+        }.ConnectionString))
+        {
+            await sqlite.OpenAsync();
+            using var seed = sqlite.CreateCommand();
+            seed.CommandText = "UPDATE ControlPlaneResources SET Payload = json_set(Payload, '$.definition.output', json($legacy)) WHERE Kind = 'ModelProfile' AND Name = $name";
+            seed.Parameters.AddWithValue("$legacy", legacy);
+            seed.Parameters.AddWithValue("$name", profileName);
+            Assert.AreEqual(1, await seed.ExecuteNonQueryAsync());
+        }
+
+        var profile = await client.GetFromJsonAsync<JsonElement>(profilePath);
+        Assert.IsFalse(profile.GetProperty("definition").TryGetProperty("output", out _));
+        using var edit = await client.PutAsJsonAsync(profilePath, new PutModelProfileRequest(create.Properties));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, edit.StatusCode);
+        Assert.Contains(LegacyModelProfileOutput.ErrorCode, await edit.Content.ReadAsStringAsync());
+
+        using var preview = await client.GetAsync(migrationPath);
+        Assert.AreEqual(HttpStatusCode.OK, preview.StatusCode, await preview.Content.ReadAsStringAsync());
+        var output = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.IsTrue(output.GetProperty("requiresMigration").GetBoolean());
+        Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(legacy), output.GetProperty("legacyOutput")));
+        var consumers = output.GetProperty("consumers").EnumerateArray().ToArray();
+        foreach (var name in new[] { "edited-contract", "edited-profile" })
+        {
+            var revision = consumers.Single(row => row.GetProperty("name").GetString() == name
+                && row.TryGetProperty("agentVersion", out var version) && version.ValueKind == JsonValueKind.Number);
+            Assert.AreEqual(1L, revision.GetProperty("agentVersion").GetInt64());
+            Assert.AreEqual(AgentRevision.NameFor(name, 1), revision.GetProperty("revisionName").GetString());
+            Assert.AreEqual("missingContract", revision.GetProperty("review").GetString());
+        }
+        var draft = consumers.Single(row => row.GetProperty("name").GetString() == "edited-contract"
+            && (!row.TryGetProperty("agentVersion", out var version) || version.ValueKind == JsonValueKind.Null));
+        Assert.AreEqual("equivalentSchema", draft.GetProperty("review").GetString());
+        Assert.AreEqual(1, consumers.Count(row => row.GetProperty("name").GetString() == "edited-profile"));
+
+        using var stale = new HttpRequestMessage(HttpMethod.Post, migrationPath);
+        stale.Headers.IfMatch.Add(new EntityTagHeaderValue("\"stale\""));
+        using var rejected = await client.SendAsync(stale);
+        Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
+        using var apply = new HttpRequestMessage(HttpMethod.Post, migrationPath);
+        apply.Headers.IfMatch.Add(preview.Headers.ETag!);
+        using var applied = await client.SendAsync(apply);
+        Assert.AreEqual(HttpStatusCode.OK, applied.StatusCode, await applied.Content.ReadAsStringAsync());
+        Assert.AreNotEqual(preview.Headers.ETag, applied.Headers.ETag);
+        var updated = await applied.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual(profile.GetProperty("generation").GetInt64(), updated.GetProperty("generation").GetInt64());
+        var migrated = await client.GetFromJsonAsync<JsonElement>(migrationPath);
+        Assert.IsFalse(migrated.GetProperty("requiresMigration").GetBoolean());
+    }
+
+    [TestMethod]
+    [DataRow("""{"format":"text","strict":false,"jsonSchema":null}""", false)]
+    [DataRow("""{"format":"jsonObject"}""", true)]
+    [DataRow("""{"format":"text","strict":true}""", true)]
+    public void ManifestCompatibilityReadsLegacyOutputWithoutWritingIt(string legacy, bool migrationRequired)
+    {
+        var definition = ResourceManifestSerializer.FromJsonStrict<ModelProfileProperties>($$"""
+            {"displayName":"Example","provider":{"name":"provider"},"model":{"name":"model"},"output":{{legacy}} }
+            """);
+        Assert.AreEqual(migrationRequired, LegacyModelProfileOutput.RequiresMigration(definition.LegacyOutput));
+        Assert.IsFalse(JsonSerializer.Deserialize<JsonElement>(ResourceManifestSerializer.ToJson(definition)).TryGetProperty("output", out _));
+    }
     [TestMethod]
     public async Task ProfileSearchFindsUnicodeDisplayNamesBeyondTheFirstStoragePage()
     {
@@ -1005,7 +1116,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Model = new ModelSelection { Name = "qwen3:8b" },
                 Generation = new ModelGenerationOptions { Temperature = 0.2, TopP = 0.8, TopK = 20, MaxOutputTokens = 4096 },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled, Effort = ReasoningEffort.Medium },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject },
                 ProviderOptions = new Dictionary<string, VersionedExtensionOptions>
                 {
                     ["ollama"] = new()
@@ -1056,7 +1166,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Provider = new ResourceReference("diagnostic-local", ResourceScopeRef.Instance),
                 Model = new ModelSelection { Name = "local-model" },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject }
             }, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, profileResponse.StatusCode);
 

@@ -39,7 +39,7 @@ public sealed partial class ModelProviderNavigationTests
     }
 
     [TestMethod]
-    public async Task ProfileRetainsInvalidSchemaContextAndOriginalEtagUntilExplicitDiscard()
+    public async Task ProfileRetainsInvalidGenerationOptionsAndOriginalEtagUntilExplicitDiscard()
     {
         using var culture = new TestCultureScope("en-US");
         using var context = CreateContext(out _);
@@ -50,8 +50,8 @@ public sealed partial class ModelProviderNavigationTests
         var form = cut.FindComponent<ResourceDefinitionForm>().Instance;
         Assert.AreSame(adapter.SectionState, form.SectionState);
         Assert.AreSame(adapter.SectionPresentations, form.Sections);
-        cut.FindAll("select").Single(element => element.QuerySelector("option[value=JsonSchema]") is not null).Change("JsonSchema");
-        cut.FindAll("textarea").Single(element => element.GetAttribute("rows") == "10").Change("{invalid-schema");
+        Assert.IsEmpty(cut.FindAll("select option[value=JsonSchema]"));
+        cut.Find("input[type=number][step='0.1']").Change("3");
         await cut.Find("[data-testid=model-profile-form]").SubmitAsync();
         Assert.IsTrue(form.EditContext.GetValidationMessages().Any());
         client.Profile = client.Profile with { Generation = 2, Definition = client.Profile.Definition with { DisplayName = "New saved name" } };
@@ -63,7 +63,7 @@ public sealed partial class ModelProviderNavigationTests
         Assert.IsTrue(form.EditContext.GetValidationMessages().Any());
         await ProfileSection(context, cut, "yaml");
         await ProfileSection(context, cut, "definition/generation");
-        Assert.AreEqual("{invalid-schema", cut.FindAll("textarea").Single(element => element.GetAttribute("rows") == "10").GetAttribute("value"));
+        Assert.AreEqual("3", cut.Find("input[type=number][step='0.1']").GetAttribute("value"));
         Assert.IsNull(client.UpdatedRequest);
         cut.Find(".unsaved-changes-bar button[type=button]").Click();
         await ProfileSection(context, cut, "definition/identity");
@@ -180,7 +180,7 @@ public sealed partial class ModelProviderNavigationTests
         var model = new ModelProfileEditorModel { Name = "profile", Namespace = "default", DisplayName = "Profile", ScopeRef = ResourceScopeRef.Instance, ProviderName = "provider", ModelName = "model", TopP = 2 };
         Assert.IsTrue(model.InvalidFields().SetEquals([nameof(model.TopP)]));
         model.TopP = .5;
-        model.JsonSchema = "{invalid";
-        Assert.IsTrue(model.InvalidFields().SetEquals([nameof(model.JsonSchema)]));
+        model.ProviderOptionsJson = "{invalid";
+        Assert.IsTrue(model.InvalidFields().SetEquals([nameof(model.ProviderOptionsJson)]));
     }
 }

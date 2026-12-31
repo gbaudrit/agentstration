@@ -135,6 +135,8 @@ internal sealed class AwpModelStreamResult(
         AwpModelStreamLimitException limit => (limit.Code, limit.Message),
         RuntimeExecutionMaterialException material => (material.Code, material.Message),
         RuntimeAssignmentException assignment => (assignment.Code, assignment.Message),
+        RuntimeGovernedOperationException governed => (governed.Code, governed.Message),
+        Agentstration.Models.ModelProfileValidationException profile => (profile.Code, profile.Message),
         OperationCanceledException => ("model_stream_cancelled", "The governed model stream was cancelled."),
         _ => ("model_stream_failed", "The governed model stream failed.")
     };

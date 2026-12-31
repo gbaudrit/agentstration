@@ -153,12 +153,17 @@ public sealed class ModelProfilePackResourceHandler(ModelProfileManagementServic
     }
     public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken)
     {
-        var stored = await service.PutAsync(current.Namespace, current.Name, Parse(resource).Definition, current.VersionToken, cancellationToken);
+        var stored = await service.UpdateFromPackAsync(current.Namespace, current.Name, Parse(resource).Definition, current.VersionToken, cancellationToken);
         return Managed(resource, current.Namespace, stored.ETag);
     }
     public async Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => (await service.GetAsync(@namespace, name, cancellationToken))?.ETag;
     public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) => service.DeleteAsync(resource.Namespace, resource.Name, resource.VersionToken, cancellationToken);
-    private static ModelProfileResource Parse(PackResourceDocument resource) => ResourceManifestSerializer.FromJson<ModelProfileResource>(resource.Manifest.GetRawText());
+    private static ModelProfileResource Parse(PackResourceDocument resource)
+    {
+        var profile = ResourceManifestSerializer.FromJson<ModelProfileResource>(resource.Manifest.GetRawText());
+        LegacyModelProfileOutput.EnsureMigrated(profile.Definition);
+        return profile;
+    }
     private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace @namespace, string token) => new() { Namespace = @namespace, Kind = resource.Kind, Name = resource.Name, Path = resource.Path, VersionToken = token };
 }
 

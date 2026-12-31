@@ -12,7 +12,6 @@ definition:
         default: "qwen3:1.7b"
   generation: { temperature: 0 }
   reasoning: { mode: disabled }
-  output: { format: jsonObject }
 ---
 apiVersion: agentstration.io/v1
 kind: Agent

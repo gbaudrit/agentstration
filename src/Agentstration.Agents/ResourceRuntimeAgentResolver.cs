@@ -186,6 +186,8 @@ public static class RuntimeAgentDefinitionMapper
         InputSchema = definition.InputSchema,
         OutputSchema = definition.OutputSchema,
         OutputContract = definition.OutputContract,
+        PublishedInputSchema = SchemaEvidence(definition, "$.inputSchema"),
+        PublishedOutputSchema = SchemaEvidence(definition, "$.outputSchema"),
         ModelProfileName = definition.ModelProfileName,
         ModelProfileNamespace = modelProfileNamespace ?? definition.ModelProfileNamespace ?? ResourceNamespace.Default,
         RuntimeProfileName = definition.RuntimeProfileName,
@@ -203,4 +205,13 @@ public static class RuntimeAgentDefinitionMapper
         Handler = definition.Handler,
         DefinitionHash = definition.DefinitionHash
     };
+
+    private static Agentstration.Schemas.SchemaContractEvidence? SchemaEvidence(ResolvedAgentDefinition definition, string path)
+    {
+        var binding = definition.SchemaBindings.GetValueOrDefault(path);
+        if (binding?.Source is not { ScopeRef: { } scope, Namespace: { } ns } source
+            || binding.SchemaUid is not { } uid || binding.SchemaGeneration is not { } generation) return null;
+        return new(source.Name, source.Version, scope, ns, uid, generation,
+            binding.ParentDefinitionHash ?? binding.DefinitionHash, source.SchemaPath, binding.DefinitionHash);
+    }
 }

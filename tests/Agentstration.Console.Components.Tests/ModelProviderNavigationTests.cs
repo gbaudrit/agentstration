@@ -1030,7 +1030,7 @@ public sealed partial class ModelProviderNavigationTests
                 new("ollama/local", "ollama/local", "Local Ollama", "ollama", "available",
                     ProviderNamespace.Value),
                 new("qwen3", "available"),
-                new(Profile.Definition.Generation, Profile.Definition.Reasoning, Profile.Definition.Output),
+                new(Profile.Definition.Generation, Profile.Definition.Reasoning),
                 "available",
                 []));
 

@@ -16,6 +16,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         IReadOnlyList<FlowTargetReference> references,
         IReadOnlyList<RuntimeExecutionBinding>? persistedBindings,
         ToolExecutionScope executionScope,
+        Agentstration.Schemas.InvocationDataContracts? contractContext,
         CancellationToken cancellationToken)
     {
         var participants = new Dictionary<string, ResolvedParticipant>(StringComparer.Ordinal);
@@ -39,6 +40,12 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
             if (!string.Equals(resolved.Definition.Handler, agentFactory.Handler, StringComparison.Ordinal))
                 throw new FlowValidationException("flow_participant_handler_unsupported", $"Agent '{reference.Id}' does not use the supported runtime handler.");
             var tokenUsage = new ModelTokenUsage();
+            Agentstration.Schemas.ResolvedDataContract? outputContract = null;
+            try { outputContract = AgentFrameworkRuntimeFactory.ResolveOutputContract(resolved.Definition, contractContext); }
+            catch (Agentstration.Schemas.DataContractException error) when (error.Code == "data_contract_unresolved")
+            {
+                // Inactive orchestration participants have no result to validate.
+            }
             var agent = await agentFactory.CreateAgentAsync(
                 resolved.Definition,
                 resolved.RevisionId,
@@ -46,7 +53,8 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                 new AgentRuntimeContext(tools, toolExecution),
                 executionScope,
                 cancellationToken,
-                tokenUsage);
+                tokenUsage,
+                outputContract);
             var effectiveBinding = binding ?? new RuntimeExecutionBinding
             {
                 ParticipantId = reference.Id,

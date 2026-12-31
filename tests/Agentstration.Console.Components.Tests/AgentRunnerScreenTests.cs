@@ -438,7 +438,7 @@ public sealed class AgentRunnerScreenTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath; var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
-            if (path.EndsWith("/model", StringComparison.Ordinal)) { ModelOwner = query["scopeRef"].ToString(); return Reply(new AgentModelResponse(new(new("current-profile", "current-profile")), new(null, new("current-model"), new(new(), new(), new())), "ready", [])); }
+            if (path.EndsWith("/model", StringComparison.Ordinal)) { ModelOwner = query["scopeRef"].ToString(); return Reply(new AgentModelResponse(new(new("current-profile", "current-profile")), new(null, new("current-model"), new(new(), new())), "ready", [])); }
             if (path.EndsWith("/readiness", StringComparison.Ordinal)) { ReadinessOwner = query["scopeRef"].ToString(); return Reply(new AgentRuntimeReadinessResponse("runner", 7, true, "Ready", null, null, null)); }
             if (path.EndsWith("/prepare", StringComparison.Ordinal)) { Prepares++; return Reply(new PrepareAgentRuntimeResponse("runner", 7, "deployment", "revision", "Ready")); }
             if (path.EndsWith("/events", StringComparison.Ordinal) && DenyObservation) return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "event_read_denied" }) };

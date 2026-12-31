@@ -53,11 +53,15 @@ public sealed record RuntimeModelCall(
     public string? ParticipantId { get; init; }
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
+    public ModelOutputSelection? OutputFormat { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 }
+
+public sealed record ModelOutputSelection(string Format, string? Reason = null,
+    string? ContractOrigin = null, string? ContractDigest = null, string? MediaType = null, bool Strict = false);
 
 public static class RuntimeToolCallIdentity
 {

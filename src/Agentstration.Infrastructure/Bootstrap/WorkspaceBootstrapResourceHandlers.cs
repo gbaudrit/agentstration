@@ -199,6 +199,7 @@ public sealed class ModelProfileBootstrapResourceHandler(
         CancellationToken cancellationToken)
     {
         var value = WorkspaceBootstrapResource.Parse<ModelProfileResource>(resource);
+        LegacyModelProfileOutput.EnsureMigrated(value.Definition);
         var scopeRef = value.ScopeRef ?? TargetScope(operation);
         value = value with { ScopeRef = scopeRef };
         if (await service.GetExactAsync(scopeRef, value.Namespace, value.Name, cancellationToken) is not null)
@@ -220,9 +221,13 @@ public sealed class ModelProfileBootstrapResourceHandler(
         BootstrapResourceOperationContext operation,
         CancellationToken cancellationToken)
     {
-        if (operation.WaitForDependencies && dependencies is not null)
-            resource = await dependencies.WaitAsync(resource, operation, cancellationToken);
         var value = WorkspaceBootstrapResource.Parse<ModelProfileResource>(resource);
+        LegacyModelProfileOutput.EnsureMigrated(value.Definition);
+        if (operation.WaitForDependencies && dependencies is not null)
+        {
+            resource = await dependencies.WaitAsync(resource, operation, cancellationToken);
+            value = WorkspaceBootstrapResource.Parse<ModelProfileResource>(resource);
+        }
         var scopeRef = value.ScopeRef ?? TargetScope(operation);
         value = value with { ScopeRef = scopeRef };
         var existing = await service.GetExactAsync(scopeRef, value.Namespace, value.Name, cancellationToken);

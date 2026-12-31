@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
@@ -253,6 +254,21 @@ public sealed record RuntimeAssignmentTerminalCommand(
     string? ErrorDetails = null)
 {
     public RuntimeAssignmentExecutionFence? ValidatedExecution { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public JsonElement? ModelResult { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeOutputValidation? ValidatedOutputContract { get; init; }
+
+    public DataContractFailure? GetRunContractFailure(string runId)
+    {
+        if (Outcome == RuntimeAssignmentTerminalOutcome.Failed
+            && ErrorCode is ("data_contract_violation" or "data_contract_json_invalid"))
+        {
+            return DataContracts.ParseFailure(ErrorDetails) is { Boundary: "agent-output", StepName: "agent" } failure
+                && failure.Code == ErrorCode && failure.FlowRunId == runId
+                ? failure : null;
+        }
+
+        return RuntimeToolInputFailure.FromAssignmentFailure(ErrorCode, ErrorDetails);
+    }
 }
 
 public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns, int Events)

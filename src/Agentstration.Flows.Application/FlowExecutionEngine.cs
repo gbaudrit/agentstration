@@ -13,7 +13,10 @@ public sealed record FlowOrchestrationExecutionRequest(
     IReadOnlyList<RuntimeExecutionBinding>? RuntimeBindings = null,
     DurableRuntimeStateReference? RuntimeState = null,
     InputRequest? AnsweredInput = null,
-    FlowRunScope? Scope = null);
+    FlowRunScope? Scope = null)
+{
+    public Agentstration.Schemas.InvocationDataContracts? ContractContext { get; init; }
+}
 
 public abstract record FlowExecutionEvent;
 

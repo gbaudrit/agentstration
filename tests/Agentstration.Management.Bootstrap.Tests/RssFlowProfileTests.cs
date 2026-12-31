@@ -101,7 +101,7 @@ public sealed partial class DeclarativeBootstrapTests
         var classifier = Named("Agent", "nantes-item-classifier");
         var classifierModel = Named("ModelProfile", "nantes-ollama-classifier");
         Assert.AreEqual(classifierModel.Metadata.Name, classifier.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
-        Assert.AreEqual("jsonObject", classifierModel.Definition.GetProperty("output").GetProperty("format").GetString());
+        Assert.IsFalse(classifierModel.Definition.TryGetProperty("output", out _));
         Assert.AreEqual("disabled", classifierModel.Definition.GetProperty("reasoning").GetProperty("mode").GetString());
         Assert.IsFalse(classifier.Definition.TryGetProperty("knowledgeRequirements", out _));
         Assert.IsFalse(classifier.Definition.TryGetProperty("privateStoreRequirements", out _));

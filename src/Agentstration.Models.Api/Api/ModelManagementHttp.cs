@@ -91,8 +91,7 @@ internal static class ModelsApiHttp
             resolution.Model?.SpecificationOverride),
         new EffectiveModelOptionsResponse(
             resolution.Profile.Definition.Generation,
-            resolution.Profile.Definition.Reasoning,
-            resolution.Profile.Definition.Output),
+            resolution.Profile.Definition.Reasoning),
         resolution.Status,
         resolution.Warnings,
         Capabilities(resolution),

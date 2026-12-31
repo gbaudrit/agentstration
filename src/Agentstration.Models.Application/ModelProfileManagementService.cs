@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Agents;
 using Agentstration.Identity;
@@ -7,9 +8,18 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Models;
+
+public sealed record ModelProfileOutputMigrationConsumer(ResourceNamespace Namespace, string Name, ResourceScopeRef ScopeRef, string Review)
+{
+    public string? RevisionName { get; init; }
+    public long? AgentVersion { get; init; }
+}
+public sealed record ModelProfileOutputMigrationPreview(string ETag, JsonElement? LegacyOutput,
+    IReadOnlyList<ModelProfileOutputMigrationConsumer> Consumers, bool RequiresMigration);
 
 public sealed class ModelProfileManagementService(
     IResourceStore store,
@@ -57,20 +67,121 @@ public sealed class ModelProfileManagementService(
     public async Task<StoredResource<ModelProfileResource>> PutAsync(ResourceNamespace @namespace, string name, ModelProfileProperties definition, string? ifMatch, CancellationToken cancellationToken)
         => await PutAsync(@namespace, name, null, definition, ifMatch, cancellationToken);
 
-    public async Task<StoredResource<ModelProfileResource>> PutAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scopeRef, ModelProfileProperties definition, string? ifMatch, CancellationToken cancellationToken)
+    public Task<StoredResource<ModelProfileResource>> PutAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scopeRef, ModelProfileProperties definition, string? ifMatch, CancellationToken cancellationToken) =>
+        WriteProfileAsync(@namespace, name, scopeRef, definition, ifMatch, packUpdate: false, cancellationToken);
+
+    public Task<StoredResource<ModelProfileResource>> UpdateFromPackAsync(ResourceNamespace @namespace, string name,
+        ModelProfileProperties definition, string ifMatch, CancellationToken cancellationToken) =>
+        WriteProfileAsync(@namespace, name, null, definition, ifMatch, packUpdate: true, cancellationToken);
+
+    private async Task<StoredResource<ModelProfileResource>> WriteProfileAsync(ResourceNamespace @namespace, string name,
+        ResourceScopeRef? scopeRef, ModelProfileProperties definition, string? ifMatch, bool packUpdate, CancellationToken cancellationToken)
     {
         var existing = await GetAsync(@namespace, name, scopeRef, cancellationToken) ?? throw new ResourceNotFoundException(new(ModelResourceKinds.ModelProfile, name, @namespace));
         var resolvedScopeRef = existing.Value.ScopeRef ?? throw Invalid("scopeRef", "The model profile has no ownership scope.");
         return await scopeOperations.WriteAsync(existing.Value, resolvedScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
+            var replacingLegacyPackProfile = packUpdate
+                && existing.Value.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.PackInstallation
+                && LegacyModelProfileOutput.RequiresMigration(existing.Value.Definition.LegacyOutput);
+            if (!replacingLegacyPackProfile) LegacyModelProfileOutput.EnsureMigrated(existing.Value.Definition);
             await ValidateDefinitionAsync(existing.Value.Namespace, definition, resolvedScopeRef, token);
+            var migrationOnly = replacingLegacyPackProfile && JsonElement.DeepEquals(
+                JsonSerializer.SerializeToElement(existing.Value.Definition), JsonSerializer.SerializeToElement(definition));
             return await store.PutExactAsync(resolvedScopeRef, existing.Value with
             {
-                Generation = checked(existing.Value.Generation + 1),
+                Generation = migrationOnly ? existing.Value.Generation : checked(existing.Value.Generation + 1),
                 Definition = definition,
                 Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded }
             }, ifMatch, false, token);
         }, cancellationToken);
+    }
+
+    public async Task<ModelProfileOutputMigrationPreview> PreviewOutputMigrationAsync(ResourceNamespace @namespace,
+        string name, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
+    {
+        var stored = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
+            ?? throw new ResourceNotFoundException(new(ModelResourceKinds.ModelProfile, name, @namespace));
+        return await scopeOperations.WriteAsync<ModelProfileOutputMigrationPreview>(stored.Value, scopeRef,
+            AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var legacy = stored.Value.Definition.LegacyOutput;
+            if (!LegacyModelProfileOutput.RequiresMigration(legacy)) return new(stored.ETag, null, [], false);
+
+            var consumers = new List<ModelProfileOutputMigrationConsumer>();
+            foreach (var usage in await GetUsagesAsync(stored.Value, token))
+            {
+                using var consumerScope = EnterUsageScope(usage.ScopeRef, await GetUsageScopeContextAsync(usage.ScopeRef, token));
+                var agent = await store.GetExactAsync<AgentResource>(
+                    ScopedResourceAddress.Create(usage.ScopeRef, usage.Namespace, AgentResourceKinds.Agent, usage.Name), token);
+                if (agent is null) continue;
+                var definition = agent.Value.Definition;
+                consumers.Add(new(usage.Namespace, usage.Name, usage.ScopeRef,
+                    ReviewOutput(legacy!.Value, definition.OutputContract, definition.OutputSchema, definition.OutputSchemaBinding is not null)));
+            }
+
+            foreach (var scope in await readableScopes.GetAsync(token))
+            {
+                if (!IsSameOrDescendant(scopeRef, scope)) continue;
+                using var consumerScope = EnterUsageScope(scope.ScopeRef, await GetUsageScopeContextAsync(scope.ScopeRef, token));
+                var revisions = await ListExactResourcesAsync<AgentRevision>(scope.ScopeRef, AgentResourceKinds.AgentRevision, token);
+                foreach (var entry in revisions)
+                {
+                    var revision = entry.Value;
+                    var definition = revision.Definition;
+                    if (definition.ModelProfilePin is not { } pin
+                        || pin.Uid != stored.Value.Uid || pin.ScopeRef != scopeRef
+                        || pin.Namespace != stored.Value.Namespace || pin.Name != stored.Value.Name
+                        || pin.Kind != ModelResourceKinds.ModelProfile || pin.Generation != stored.Value.Generation)
+                        continue;
+
+                    var review = ReviewOutput(legacy!.Value, definition.OutputContract, definition.OutputSchema,
+                        definition.SchemaBindings.ContainsKey("$.outputSchema"));
+                    consumers.Add(new(revision.Namespace, revision.AgentName, scope.ScopeRef, review)
+                    {
+                        AgentVersion = revision.AgentVersion,
+                        RevisionName = revision.Name
+                    });
+                }
+            }
+            return new(stored.ETag, legacy, consumers, true);
+        }, cancellationToken);
+    }
+
+    public async Task<StoredResource<ModelProfileResource>> ApplyOutputMigrationAsync(ResourceNamespace @namespace,
+        string name, ResourceScopeRef scopeRef, string? ifMatch, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch == "*")
+            throw new ResourceConcurrencyException("Use the current output migration preview ETag in If-Match.");
+        var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
+            ?? throw new ResourceNotFoundException(new(ModelResourceKinds.ModelProfile, name, @namespace));
+        return await scopeOperations.WriteAsync(existing.Value, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            if (!string.Equals(ifMatch, existing.ETag, StringComparison.Ordinal))
+                throw new ResourceConcurrencyException("The Model Profile changed since the output migration preview.");
+            if (!LegacyModelProfileOutput.RequiresMigration(existing.Value.Definition.LegacyOutput)) return existing;
+            return await store.PutExactAsync(scopeRef, existing.Value with
+            {
+                Definition = existing.Value.Definition with { LegacyOutput = null }
+            }, ifMatch, false, token);
+        }, cancellationToken);
+    }
+
+    private static string ReviewOutput(JsonElement legacy, DataContractDefinition? contract, JsonElement? outputSchema, bool hasBinding)
+    {
+        if (contract?.Mode == DataContractMode.Dynamic) return "reviewDynamicContract";
+        if (hasBinding) return "reviewPublishedSchemaBinding";
+        var schema = contract?.Schema ?? outputSchema;
+        if (schema is null) return contract?.MediaType is null ? "missingContract" : "reviewMediaType";
+        if (legacy.ValueKind != JsonValueKind.Object) return "invalidLegacyOutput";
+        if (legacy.TryGetProperty("jsonSchema", out var previous) && previous.ValueKind != JsonValueKind.Null)
+            return JsonElement.DeepEquals(previous, schema.Value) ? "equivalentSchema" : "conflictingSchema";
+        if (legacy.TryGetProperty("format", out var format)
+            && (format.ValueKind == JsonValueKind.String && string.Equals(format.GetString(), "jsonObject", StringComparison.OrdinalIgnoreCase)
+                || format.ValueKind == JsonValueKind.Number && format.TryGetInt32(out var index) && index == 1)
+            && schema.Value.ValueKind == JsonValueKind.Object && schema.Value.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String && type.GetString() == "object") return "equivalentObjectShape";
+        return "reviewContract";
     }
 
     public Task<StoredResource<ModelProfileResource>?> GetAsync(string name, CancellationToken cancellationToken) => store.GetAsync<ModelProfileResource>(new ResourceKey(ModelResourceKinds.ModelProfile, name), cancellationToken);
@@ -198,7 +309,7 @@ public sealed class ModelProfileManagementService(
                 continue;
             var targetContext = await GetUsageScopeContextAsync(scope.ScopeRef, cancellationToken);
             using var targetScope = EnterUsageScope(scope.ScopeRef, targetContext);
-            foreach (var agent in await ListExactAgentsAsync(scope.ScopeRef, cancellationToken))
+            foreach (var agent in await ListExactResourcesAsync<AgentResource>(scope.ScopeRef, AgentResourceKinds.Agent, cancellationToken))
             {
                 if (agent.Value.ScopeRef is not { } agentScopeRef) continue;
                 StoredResource<ModelProfileResource>? resolved;
@@ -237,16 +348,16 @@ public sealed class ModelProfileManagementService(
                 .ToArray());
     }
 
-    private async Task<IReadOnlyList<StoredResource<AgentResource>>> ListExactAgentsAsync(
+    private async Task<IReadOnlyList<StoredResource<T>>> ListExactResourcesAsync<T>(
         ResourceScopeRef scopeRef,
-        CancellationToken cancellationToken)
+        string kind,
+        CancellationToken cancellationToken) where T : Resource
     {
         const int pageSize = 500;
-        var result = new List<StoredResource<AgentResource>>();
+        var result = new List<StoredResource<T>>();
         while (true)
         {
-            var page = await store.ListExactAsync<AgentResource>(
-                scopeRef, AgentResourceKinds.Agent, result.Count, pageSize, cancellationToken);
+            var page = await store.ListExactAsync<T>(scopeRef, kind, result.Count, pageSize, cancellationToken);
             result.AddRange(page);
             if (page.Count < pageSize) return result;
         }
@@ -297,6 +408,8 @@ public sealed class ModelProfileManagementService(
         CancellationToken cancellationToken,
         bool includeCapabilityDiagnostics = false)
     {
+        if (LegacyModelProfileOutput.RequiresMigration(profile.Definition.LegacyOutput))
+            return new(profile, null, new("unknown"), null, "invalidConfiguration", [LegacyModelProfileOutput.Guidance]);
         using var dependencyScope = EnterInstanceDependencyScope();
         ModelProviderConfiguration provider;
         try
@@ -361,7 +474,6 @@ public sealed class ModelProfileManagementService(
             {
                 ExecutionCompatibilityValidator.Validate(
                     profile.Definition.Reasoning,
-                    profile.Definition.Output,
                     new ModelExecutionOptions(Streaming: RuntimeStreamingMode.Disabled),
                     effective,
                     provider.ContributionId,
@@ -399,15 +511,7 @@ public sealed class ModelProfileManagementService(
     public async ValueTask<ModelProfileConfiguration> GetRequiredAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default)
     {
         var profile = await GetAsync(@namespace, name, cancellationToken) ?? throw new ModelProfileNotFoundException($"{@namespace}/{name}");
-        return new()
-        {
-            Name = profile.Value.Metadata.Name,
-            DeploymentName = profile.Value.Metadata.Name,
-            Generation = profile.Value.Definition.Generation,
-            Reasoning = profile.Value.Definition.Reasoning,
-            Output = profile.Value.Definition.Output,
-            ProviderOptions = profile.Value.Definition.ProviderOptions
-        };
+        return ToConfiguration(profile.Value);
     }
 
     public async ValueTask<ModelProfileConfiguration> GetRequiredAsync(ResourceScopeRef scopeRef,
@@ -524,6 +628,7 @@ public sealed class ModelProfileManagementService(
     {
         using var dependencyScope = EnterInstanceDependencyScope();
         ArgumentNullException.ThrowIfNull(definition);
+        LegacyModelProfileOutput.EnsureMigrated(definition);
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.DisplayName);
         if (definition.Provider.ScopeRef != ResourceScopeRef.Instance)
             throw Invalid("definition.provider.scopeRef", "A model profile requires an exact Instance Model Provider reference.");
@@ -578,17 +683,22 @@ public sealed class ModelProfileManagementService(
             throw Invalid($"{path}.schemaDigest", "A sha256 schema digest is required.");
         if (options.Values.ValueKind != System.Text.Json.JsonValueKind.Object)
             throw Invalid($"{path}.values", "Extension option values must be a JSON object.");
+        if (ModelProviderNativeOptionRules.HasOutputOverride(providerType, options.Values))
+            throw Invalid($"{path}.values", "Response format options are controlled by the effective Agent output contract.");
     }
 
-    private static ModelProfileConfiguration ToConfiguration(ModelProfileResource profile) => new()
+    private static ModelProfileConfiguration ToConfiguration(ModelProfileResource profile)
     {
-        Name = profile.Metadata.Name,
-        DeploymentName = profile.Metadata.Name,
-        Generation = profile.Definition.Generation,
-        Reasoning = profile.Definition.Reasoning,
-        Output = profile.Definition.Output,
-        ProviderOptions = profile.Definition.ProviderOptions
-    };
+        LegacyModelProfileOutput.EnsureMigrated(profile.Definition);
+        return new()
+        {
+            Name = profile.Metadata.Name,
+            DeploymentName = profile.Metadata.Name,
+            Generation = profile.Definition.Generation,
+            Reasoning = profile.Definition.Reasoning,
+            ProviderOptions = profile.Definition.ProviderOptions
+        };
+    }
 
     private static ModelProfileValidationException Invalid(string field, string message) => new("model_profile_invalid", message, new Dictionary<string, string[]> { [field] = [message] });
 

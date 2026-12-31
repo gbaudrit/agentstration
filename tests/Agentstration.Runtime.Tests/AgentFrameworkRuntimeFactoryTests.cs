@@ -404,8 +404,12 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
 
     [TestMethod]
     [TestCategory("Component")]
-    public async Task HandoffUsesTheContinuationPromptToStopAfterAnUnmarkedAnswer()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HandoffUsesTheContinuationPromptToStopAfterAnUnmarkedAnswer(bool structured)
     {
+        const string json = """{"ok":true}""";
+        var answer = (structured ? json : "HANDOFF_OK") + "\n";
         using var chatClient = new RecordingChatClient
         {
             Metadata = new ModelChatClientMetadata(
@@ -438,7 +442,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                         [new FunctionCallContent("handoff-1", handoff.Name, new Dictionary<string, object?>())]));
                 }
                 return call == 2
-                    ? new ChatResponse(new ChatMessage(ChatRole.Assistant, "HANDOFF_OK"))
+                    ? new ChatResponse(new ChatMessage(ChatRole.Assistant, answer))
                     {
                         Usage = new UsageDetails { InputTokenCount = 12, OutputTokenCount = 3 }
                     }
@@ -455,7 +459,11 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                 Autonomous: true,
                 TerminationPhrase: "[[HANDOFF_COMPLETE]]"),
             chatClient,
-            new RecordingAgentResolver(instructions: id => $"Instructions for {id}."));
+            new RecordingAgentResolver(
+                instructions: id => $"Instructions for {id}.",
+                outputSchema: _ => structured
+                    ? JsonSerializer.Deserialize<JsonElement>("""{"type":"object","required":["ok"]}""")
+                    : null));
 
         Assert.HasCount(3, chatClient.Calls);
         Assert.IsTrue(chatClient.CallOptions[0].Instructions?.Contains("Instructions for agent-1.", StringComparison.Ordinal) == true);
@@ -485,7 +493,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
         Assert.AreEqual("agent-1", handoff.FromParticipantId);
         Assert.AreEqual("agent-2", handoff.ToParticipantId);
         CollectionAssert.AreEqual(
-            new[] { string.Empty, "HANDOFF_OK" },
+            new[] { string.Empty, answer },
             events.OfType<FlowParticipantCompleted>()
                 .SelectMany(value => value.Result.Turns)
                 .Select(value => value.Content)
@@ -496,7 +504,17 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
         var destination = events.OfType<FlowParticipantCompleted>().Single(value => value.Result.ParticipantId == "agent-2");
         Assert.AreEqual(24, destination.Result.Usage?.InputTokens);
         Assert.AreEqual(6, destination.Result.Usage?.OutputTokens);
-        Assert.AreEqual("HANDOFF_OK", events.OfType<FlowExecutionCompleted>().Single().Result.FinalOutput.GetString());
+        var finalOutput = events.OfType<FlowExecutionCompleted>().Single().Result.FinalOutput;
+        if (structured)
+        {
+            Assert.AreEqual(JsonValueKind.Object, destination.Result.Output.ValueKind);
+            Assert.AreEqual(JsonValueKind.Object, finalOutput.ValueKind);
+            Assert.IsTrue(finalOutput.GetProperty("ok").GetBoolean());
+        }
+        else
+        {
+            Assert.AreEqual("HANDOFF_OK", finalOutput.GetString());
+        }
         Assert.IsFalse(events.OfType<FlowParticipantDelta>()
             .Any(value => value.Content.Contains("HANDOFF_COMPLETE", StringComparison.Ordinal)));
         Assert.IsFalse(events.OfType<FlowParticipantCompleted>()
@@ -744,7 +762,6 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
     [TestCategory("Component")]
     public async Task RuntimeMapsCanonicalOptionsAndNormalizesStreamingEvents()
     {
-        using var schema = JsonDocument.Parse("{\"type\":\"object\"}");
         using var chatClient = new RecordingChatClient
         {
             Metadata = new ModelChatClientMetadata(
@@ -761,8 +778,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
                     Seed = 42,
                     StopSequences = ["STOP"]
                 },
-                Reasoning: new ModelReasoningOptions { Mode = ReasoningMode.Enabled, Effort = Agentstration.Models.ReasoningEffort.Medium },
-                Output: new ModelOutputOptions { Format = ModelOutputFormat.JsonSchema, JsonSchema = schema.RootElement.Clone(), Strict = true })
+                Reasoning: new ModelReasoningOptions { Mode = ReasoningMode.Enabled, Effort = Agentstration.Models.ReasoningEffort.Medium })
         };
         var runtime = await new AgentFrameworkRuntimeFactory(new RecordingResolver(chatClient), NullLoggerFactory.Instance, new GenAiObservabilityOptions { Enabled = false })
             .CreateAsync(Definition(), "revision-1", new AgentRuntimeContext(new EmptyToolCatalog()), default);
@@ -781,8 +797,7 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
         Assert.AreEqual(0.2f, chatClient.Options?.Temperature);
         Assert.AreEqual(0.8f, chatClient.Options?.TopP);
         Assert.AreEqual(20, chatClient.Options?.TopK);
-        Assert.IsNotNull(chatClient.Options?.ResponseFormat);
-        Assert.AreEqual(true, chatClient.Options?.AdditionalProperties?["json_schema_strict"]);
+        Assert.IsNull(chatClient.Options?.ResponseFormat);
         Assert.AreEqual("medium", chatClient.Options?.AdditionalProperties?["reasoning_effort"]);
     }
 

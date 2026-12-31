@@ -35,6 +35,10 @@
     {
         <ContractFailurePanel Diagnostic="@contractFailure" Compact="true" Collapsible="true" />
     }
+    @if (state.Run?.Status.ValidatedOutputContract is { } validated)
+    {
+        <p class="muted" role="status">@I("OutputContractValidated") · @validated.Origin</p>
+    }
     @if (connectionLost)
     {
         <div class="form-alert form-alert-danger" role="alert"><strong>@T("StreamDisconnected")</strong><span>@T("StreamDisconnectedMessage")</span></div>
