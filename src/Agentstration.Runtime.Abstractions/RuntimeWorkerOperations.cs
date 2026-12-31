@@ -35,6 +35,7 @@ public sealed record RuntimeGovernedModelRequest(
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
+    public bool SuppressToolsDuringOutputCorrection { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty

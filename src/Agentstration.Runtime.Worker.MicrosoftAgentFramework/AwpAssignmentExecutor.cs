@@ -329,7 +329,7 @@ internal sealed partial class AwpAssignmentExecutor(
         var outputs = graph.Steps.ToDictionary(step => step.Name, _ => (JsonElement?)null, StringComparer.Ordinal);
         var transitions = FlowProcessGraph.ExecutionTransitions(graph);
         var completedSteps = material.CompletedGraphSteps?.Deserialize<FlowStepRun[]>(JsonOptions) ?? [];
-        var durable = material.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredGraph;
+        var durable = RuntimeExecutionMaterialVersions.IsDeferredGraph(material.SchemaVersion);
         var saved = durable ? await ReadGraphContinuationAsync(session, material, cancellationToken) : null;
         var completed = completedSteps.ToDictionary(step => step.StepName, StringComparer.Ordinal);
         var current = graph.EntryStep;

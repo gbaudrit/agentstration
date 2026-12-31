@@ -63,7 +63,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
     internal static JsonElement? CompletedGraphSteps(RuntimeWorkerAssignment assignment, FlowRun run)
     {
         if (run.DefinitionSnapshot.Graph is not { } graph) return null;
-        if (assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph)
+        if (RuntimeExecutionMaterialVersions.IsDeferredGraph(assignment.ExecutionMaterialVersion))
         {
             var path = new List<FlowStepRun>();
             var currentStep = ActiveGraphStep(run, path);

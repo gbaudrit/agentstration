@@ -712,7 +712,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
                     var ended = current with { State = RuntimeAssignmentAttemptState.Interrupted, CompletedAt = observedAt, ErrorCode = errorCode };
                     assignment = assignment with { Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(ended).ToArray() };
                 }
-                if (!cancelled && !timedOut && assignment.CanRecoverGraphTool(observedAt))
+                if (!cancelled && !timedOut && assignment.CanRecoverGraphContinuation(observedAt))
                 {
                     Apply(document, assignment with { State = RuntimeAssignmentState.Pending, UpdatedAt = observedAt }, null, null);
                     continue;
@@ -767,7 +767,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
                     UpdatedAt = observedAt,
                     Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(interrupted).ToArray()
                 };
-                if (assignment.CanRecoverGraphTool(observedAt))
+                if (assignment.CanRecoverGraphContinuation(observedAt))
                 {
                     Apply(document, assignment with { State = RuntimeAssignmentState.Pending }, null, null);
                     continue;

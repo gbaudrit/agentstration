@@ -262,6 +262,22 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    public async Task DeferredGraphOutputCorrectionRequiresTheCombinedWorkerCapability()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        const string version = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection;
+        await fixture.CreateAssignmentAsync(materialVersion: version);
+
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+        var claim = await fixture.Service.ClaimNextAsync(
+            new RuntimeWorkerId(Guid.NewGuid()), new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { version }, 1, default);
+        Assert.IsNotNull(claim);
+        Assert.AreEqual(version, claim.Assignment.ExecutionMaterialVersion);
+    }
+
+    [TestMethod]
     public async Task WorkerCapacityIsEnforcedByTheAtomicStoreClaim()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();

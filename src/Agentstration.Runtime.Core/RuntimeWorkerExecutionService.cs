@@ -157,9 +157,39 @@ public sealed partial class RuntimeWorkerExecutionService(
             throw new RuntimeExecutionMaterialException("agent_constraint_material_unsupported", "The assignment does not support Agent constraints.");
         var step = AuthorizedFlowStep(owner, stepExecutionId, "Agent constraint review");
         using var lease = await CreateLeaseGuardAsync(proof, owner, ct);
-        return await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId,
+        var deferredCorrection = owner.Assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection;
+        var purpose = $"graph-output-correction/{step.Id:N}";
+        if (deferredCorrection)
+        {
+            if (owner.Assignment.GraphAdmission is not { UnsupportedStep: null } graph
+                || !graph.OutputCorrectionSteps.Contains(step.StepDefinitionId, StringComparer.Ordinal)
+                || owner.Assignment.StepExecutions.LastOrDefault()?.Id != step.Id)
+                throw InvalidParticipant();
+            if (session is { } checkpoint)
+            {
+                // Leave room for the protected envelope within the existing ledger payload limit.
+                if (checkpoint.ValueKind != JsonValueKind.Object
+                    || System.Text.Encoding.UTF8.GetByteCount(checkpoint.GetRawText()) > 256 * 1024)
+                    throw new RuntimeExecutionMaterialException("agent_constraint_state_limit", "The correction session exceeds its durable payload limit.");
+                session = JsonSerializer.SerializeToElement(new
+                {
+                    protectedSession = DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId, purpose, checkpoint)
+                });
+            }
+        }
+
+        var review = await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId,
             reviewId, candidate, session, lease.Token)
             ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
+        lease.Token.ThrowIfCancellationRequested();
+        if (!deferredCorrection || review.Session is not { } saved) return review;
+        if (saved.ValueKind != JsonValueKind.Object || !saved.TryGetProperty("protectedSession", out var envelope)
+            || envelope.ValueKind != JsonValueKind.String)
+            throw new RuntimeExecutionMaterialException("flow_checkpoint_invalid", "The protected correction session is missing.");
+        return review with
+        {
+            Session = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId, purpose, envelope.GetString()!)
+        };
     }
 
     public async Task<RuntimeAssignmentCheckpoint> StoreCheckpointAsync(
@@ -230,7 +260,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
-            AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
+            AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment),
+            SuppressToolsDuringOutputCorrection = authorization.Assignment.ExecutionMaterialVersion
+                == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
         }, lease.Token);
     }
 
@@ -250,6 +282,12 @@ public sealed partial class RuntimeWorkerExecutionService(
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
                 "The model stream does not reference an authorized Turn and TurnAttempt.");
+        if (authorization.Assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
+            && authorization.Assignment.GraphAdmission is { } graph
+            && StepName(authorization.Assignment, turn.StepExecutionId) is { } step
+            && graph.OutputCorrectionSteps.Contains(step, StringComparer.Ordinal))
+            throw new RuntimeExecutionMaterialException("agent_constraint_model_stream_unsupported",
+                "The assigned Agent step requires a recorded model response.");
         var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         try
         {
@@ -299,7 +337,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
         if (tool.Execution?.Deferred == true || tool.RequiresBoundApproval
             || (tool.RequiresApproval && (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 }
-                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow or RuntimeExecutionMaterialVersions.DeferredGraph })))
+                || material is RuntimeRootFlowExecutionMaterial flow
+                && (flow.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+                    || RuntimeExecutionMaterialVersions.IsDeferredGraph(flow.SchemaVersion)))))
             throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var capture = RuntimeToolCapturePolicy.Resolve(material, authorization.Assignment.TransientPayloads);

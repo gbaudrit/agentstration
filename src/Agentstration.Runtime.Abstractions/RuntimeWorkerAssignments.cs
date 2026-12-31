@@ -104,15 +104,25 @@ public sealed record RuntimeWorkerAssignment
             : next;
     }
 
-    // A lost worker may have acknowledged a settled Tool locally. Reissue only the
-    // continuation. The authority owns the durable result and never dispatches it again.
-    public bool CanRecoverGraphTool(DateTimeOffset now) =>
-        TargetKind == RuntimeAssignmentTargetKind.FlowRun && ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraph
-        && CancellationRequestedAt is null && GetRunDeadline(now) > now
-        && DeferredBatch is { Calls: [{ GraphToolStep: { } step, ProtectedResult: not null }] } batch
-        && StepExecutions.LastOrDefault()?.StepDefinitionId == step
-        && Checkpoints.Any(value => value.CheckpointId == batch.CheckpointId
-            && value.SchemaVersion == RuntimeDeferredToolProtocol.GraphCheckpointSchema);
+    public bool CanRecoverGraphContinuation(DateTimeOffset now)
+    {
+        if (TargetKind != RuntimeAssignmentTargetKind.FlowRun || !RuntimeExecutionMaterialVersions.IsDeferredGraph(ExecutionMaterialVersion)
+            || CancellationRequestedAt is not null || !(GetRunDeadline(now) > now) || DeferredBatch?.Next is not null
+            || StepExecutions.LastOrDefault() is not { } step || step.FlowRunId != TargetRunId)
+            return false;
+
+        // The constraint ledger owns recorded model replies, Tool effects and review decisions.
+        if (ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
+            && step.StepType == "agent" && GraphAdmission is { UnsupportedStep: null } graph
+            && graph.OutputCorrectionSteps.Contains(step.StepDefinitionId, StringComparer.Ordinal))
+            return true;
+
+        // A lost worker may have already received a settled explicit Tool result.
+        return DeferredBatch is { Calls: [{ GraphToolStep: { } name, ProtectedResult: not null }] } batch
+            && step.StepDefinitionId == name
+            && Checkpoints.Any(value => value.CheckpointId == batch.CheckpointId
+                && value.SchemaVersion == RuntimeDeferredToolProtocol.GraphCheckpointSchema);
+    }
 
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {

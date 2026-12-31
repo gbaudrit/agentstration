@@ -165,6 +165,7 @@ public sealed record RuntimeGraphAgentToolPin(Guid ToolUid, long ToolGeneration,
 public sealed record RuntimeGraphAdmission(IReadOnlyDictionary<string, Guid> AgentRevisions,
     IReadOnlyList<RuntimeGraphToolPin> Tools, string? UnsupportedStep = null)
 {
+    public IReadOnlyList<string> OutputCorrectionSteps { get; init; } = [];
     public IReadOnlyDictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>> AgentPublications { get; init; }
         = new Dictionary<string, IReadOnlyList<RuntimeGraphAgentToolPin>>(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, IReadOnlyList<RuntimeToolReference>> AgentTools { get; init; }
