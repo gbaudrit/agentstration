@@ -105,6 +105,7 @@ public sealed partial class DataSourceDatasetTests
 
         var execution = await WaitForFlowAssignmentAsync(factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>(), run, ct);
         Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection, execution.ExecutionMaterialVersion);
+        Assert.AreEqual(1, execution.StepExecutions.Count(step => step.StepDefinitionId == "compose"));
         var status = cancel ? FlowRunStatus.Cancelled : succeeds ? FlowRunStatus.Succeeded : FlowRunStatus.Failed;
         Assert.AreEqual(status, run.Status, JsonSerializer.Serialize(run.Error));
         Assert.AreEqual(knowledge ? 1 : 2, model.ToolRequests);
@@ -132,7 +133,12 @@ public sealed partial class DataSourceDatasetTests
         }
 
         Assert.AreEqual("agent-failed", step.SelectedTransition);
-        var cause = behavior == "tool-call" ? "agent_constraint_output_correction_tool_call" : "data_contract_violation";
+        var cause = behavior switch
+        {
+            "tool-call" => "agent_constraint_output_correction_tool_call",
+            _ when retries == 0 => "data_contract_json_invalid",
+            _ => "data_contract_violation"
+        };
         Assert.AreEqual(cause, step.Error?.Code);
         Assert.IsEmpty(deliveries);
     }
@@ -192,7 +198,12 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(options?.Tools is null or { Count: 0 });
                 CollectionAssert.AreEqual(ExpectedResults, results);
                 Assert.IsTrue(history.Any(message => message.Role == ChatRole.Assistant && message.Text == "invalid draft"));
-                return behavior == "tool-call" ? Call("extra") : Final(behavior is "repair" or "restart" or "restart-accepted" or "restart-before-review" or "knowledge");
+                return behavior switch
+                {
+                    "tool-call" => Call("extra"),
+                    "invalid" => Final("""{"message":42}"""),
+                    _ => Valid()
+                };
             }
 
             var tool = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().Single();
@@ -204,7 +215,7 @@ public sealed partial class DataSourceDatasetTests
             }
             CollectionAssert.AreEqual(ExpectedResults, results);
             FirstCandidates++;
-            return Final(behavior == "valid");
+            return behavior == "valid" ? Valid() : Final("invalid draft");
         }
 
         private Task<ChatResponse> Call(string value)
@@ -215,8 +226,9 @@ public sealed partial class DataSourceDatasetTests
                 [new FunctionCallContent(value, toolName!, arguments)])) { FinishReason = ChatFinishReason.ToolCalls });
         }
 
-        private Task<ChatResponse> Final(bool valid) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-            valid ? JsonSerializer.Serialize(new { message = Summary }) : "invalid draft"))
+        private Task<ChatResponse> Valid() => Final(JsonSerializer.Serialize(new { message = Summary }));
+
+        private static Task<ChatResponse> Final(string text) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, text))
         { FinishReason = ChatFinishReason.Stop });
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
