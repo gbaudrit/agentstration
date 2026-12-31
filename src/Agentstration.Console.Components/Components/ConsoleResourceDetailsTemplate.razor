@@ -22,7 +22,7 @@
                          ReadOnlyTestId="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? "inherited-resource-notice" : null)"
                          ResourceIdentity="@EffectiveIdentity" SectionState="SectionState" SelectionChanged="SelectionChanged" SectionPresentations="SectionPresentations"
                          DefinitionSections="DefinitionSections" AdditionalSections="ComposedSections" AdditionalContent="@ComposedContent"
-                         OverviewMetrics="@OverviewMetrics" IdentityDetails="@IdentityDetails" IdentityContent="@Provenance" IdentityLabels="Resource?.Metadata.Tags" ResourceUid="Resource?.Uid" OverviewConfiguration="@OverviewConfiguration" OverviewContent="@OverviewContent" OverviewSummary="@OverviewSummary"
+                         OverviewMetrics="@OverviewMetrics" IdentityDetails="@SavedIdentityDetails" IdentityContent="@Provenance" IdentityLabels="Resource?.Metadata.Tags" ResourceUid="Resource?.Uid" OverviewConfiguration="@OverviewConfiguration" OverviewContent="@OverviewContent" OverviewSummary="@OverviewSummary"
                          OverviewSupplement="@OverviewRelationshipMap"
                          DefinitionContent="@DefinitionContent" AccessContent="@(Resource is null ? null : AccessContent ?? (CanManageAccess ? AccessPanel : null))" YamlContent="@YamlEditor"
                          YamlTitle="@YamlTitle" YamlDescription="@YamlDescription"
@@ -31,6 +31,8 @@
 }
 
 @code {
+    private Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels =>
+        Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings>>();
     [Parameter, EditorRequired] public Agentstration.Resources.Resource? Resource { get; set; }
     [Parameter] public ResourceAddress? RequestedAddress { get; set; }
     [Parameter, EditorRequired] public string ResourceIdentity { get; set; } = string.Empty;
@@ -186,6 +188,17 @@
     private RenderFragment YamlEditor => @<ResourceYamlEditor InputTestId="@YamlInputTestId" Value="@Yaml" ValueChanged="YamlChanged" ReadOnly="@(YamlReadOnly || EffectiveReadOnlyReason is not null)" Busy="Busy"
         Error="@YamlError" Label="@YamlLabel" Feedback="@YamlFeedback" />;
 
+    private bool HasLifecycle => Resource is { ScopeRef: not null } saved && saved.Uid != Guid.Empty
+        && Services.GetService(typeof(IResourceLifecycleClient)) is not null;
+    private bool CanEditLifecycle => EffectiveReadOnlyReason is null
+        && (Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState)?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
+    private RenderFragment? SavedIdentityDetails => HasLifecycle
+        ? @<text>
+            @IdentityDetails
+            <dt>@LifecycleLabels["Title"]</dt><dd><a href="@ResourceLifecycleLocations.Resource(Services, Resource!.Uid)" data-testid="resource-lifecycle-link">@LifecycleLabels["ViewSettings"]</a></dd>
+        </text>
+        : IdentityDetails;
+
     private RenderFragment? Provenance => Resource is { ScopeRef: { } owner } saved
         ? @<text>
             @if (saved.Governance.Origin.Kind == ResourceOriginKind.Extension
@@ -194,6 +207,11 @@
                 <ExtensionManagedResourcePanel Governance="saved.Governance" ScopeRef="owner" PresentationScopeRef="PresentationScopeRef" Namespace="saved.Namespace" Kind="@saved.Kind" Name="@saved.Name" Uid="saved.Uid" Embedded />
             }
             <BootstrapResourceProvenance AppliedBy="saved.Governance.AppliedBy" Origin="saved.Governance.Origin" />
+            @if (HasLifecycle)
+            {
+                <ResourceLifecyclePanel @key="(EffectiveIdentity, ConsoleContextScope)" Uid="saved.Uid" ExpectedAddress="@(new ScopedResourceAddress(owner, saved.Namespace, saved.Kind, saved.Name))"
+                    PermitChanges="CanEditLifecycle" />
+            }
         </text>
         : null;
 

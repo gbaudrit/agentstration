@@ -125,8 +125,13 @@ internal sealed class SourceEndpoints : IManagementEndpoint
                 : StatusCodes.Status200OK);
         });
 
-    private static Task<IResult> ListAsync(SourceManagementService service, CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await service.ListAsync(cancellationToken)));
+    private static Task<IResult> ListAsync(SourceManagementService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var sources = await service.ListAsync(cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(sources.Select(item => item.Source.Uid).ToArray(), cancellationToken);
+            return Results.Ok(sources.Where(item => !unlisted.Contains(item.Source.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetSavedSummaryAsync(string publisher, string name, string scopeRef,
         SourceManagementService service, CancellationToken cancellationToken) => SourcesApiHttp.ExecuteAsync(async () =>
@@ -205,10 +210,16 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         string name,
         string? scopeRef,
         SourceManagementService service,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(Scope(scopeRef) is { } scope
-            ? await service.ListVersionsExactAsync(scope, publisher, name, cancellationToken)
-            : await service.ListVersionsAsync(publisher, name, cancellationToken)));
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var versions = Scope(scopeRef) is { } scope
+                ? await service.ListVersionsExactAsync(scope, publisher, name, cancellationToken)
+                : await service.ListVersionsAsync(publisher, name, cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(versions.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(versions.Where(item => !unlisted.Contains(item.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetVersionAsync(
         string publisher,
@@ -331,10 +342,15 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         string? scopeRef,
         SourceChannelSnapshotService service,
         SourceManagementService sources,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await service.ListAsync(
-            await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken),
-            publisher, name, versionUid, channel, cancellationToken)));
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var snapshots = await service.ListAsync(await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken),
+                publisher, name, versionUid, channel, cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(snapshots.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(snapshots.Where(item => !unlisted.Contains(item.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetChannelSnapshotAsync(
         string publisher,

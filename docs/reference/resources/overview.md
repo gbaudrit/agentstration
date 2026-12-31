@@ -20,3 +20,13 @@ definition: {}
 References use `{ name, workspaceRef? }`. Local references omit `workspaceRef`; cross-workspace resolution is explicit and is rejected until an installation enables it.
 
 JSON and YAML manifests use the same field names and round-trip through `ResourceManifestSerializer`.
+
+## Listing and deprecation
+
+Open the saved resource’s **Identity** to view listing and deprecation. For a Flow publication, open the exact version from the Flow’s publication list. The authorized **Resource lifecycle** inventory in Resource Scopes includes changed settings for the selected owner, including unlisted entries.
+
+Unlisting withdraws the selected identity from ordinary discovery. Relist it to make it available again. Deprecation can carry an exact replacement of the same kind that the source scope may use. Remove the replacement independently or clear it by undeprecating the resource. These operations preserve existing references and publication hashes. [ADR-0384](../../decisions/0384-resource-listing-is-independent-of-publication.md)
+
+The lifecycle endpoint is `GET /api/management/resource-lifecycle/{uid}`. For a Flow publication or a version embedded in a Storage type, Connected Service type or Connected Service operation type, include `?version=...` with the owning resource UID. `PUT` accepts the returned exact target and an explicit operation. Send the lifecycle `ETag` as `If-Match` when editing existing metadata. The first change uses the default listed state and creates its metadata row. The administrative inventory accepts `scopeRef`, `offset` and `limit`.
+
+Embedded type versions retain deprecation declared by the publishing provider. Their discovery views use a listed version when the publisher’s preferred version is unlisted. Existing type references keep their exact version and schema digest. AEP option-set declarations and imported Source and Pack archive versions have their own publication identities and selection contracts.

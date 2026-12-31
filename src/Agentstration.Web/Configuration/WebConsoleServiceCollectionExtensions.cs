@@ -114,6 +114,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<DataMaterializationsApiClient, IDataMaterializationsClient>(services, configured.ManagementApi);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
+        AddClient<ResourceLifecycleApiClient, IResourceLifecycleClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);
         AddClient<RuntimeApiClient, IAgentRunnerRuntimeClient>(services, configured.RuntimeApi);
         services.AddScoped<IConsoleContextHttpClientFactory, ConsoleContextHttpClientFactory>();

@@ -12,6 +12,23 @@ public sealed class ResourceScopeOperationService(
     IIdentityStore identities,
     IResourceScopeResolver scopes) : IResourceScopeOperations
 {
+    public ResourceScopeRef? CurrentScopeRef => requestContext.AccessMode switch
+    {
+        ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+        ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(requestContext.Current.TenantId),
+        ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(requestContext.Current.WorkspaceId),
+        _ => null
+    };
+
+    public bool IsSystemContext => requestContext.AccessMode == ControlPlaneAccessMode.System;
+
+    public async Task<bool> CanWriteAsync(ResourceScopeRef scopeRef, string permission, CancellationToken cancellationToken)
+    {
+        if (scopeRef == default || await scopes.ResolveAsync(scopeRef, cancellationToken) is null) return false;
+        try { return await WriteCoreAsync(scopeRef, permission, static _ => Task.FromResult(true), cancellationToken); }
+        catch (Exception exception) when (exception is ResourceScopeAccessDeniedException or AuthorizationDeniedException) { return false; }
+    }
+
     public ResourceScopeRef DefaultScopeRef(string kind)
     {
         var allowed = ResourceScopePolicy.AllowedScopes(kind);

@@ -1,0 +1,12 @@
+@namespace Agentstration.Web.Components
+
+<code>@Target.Address.Kind · @Target.Address.Namespace/@Target.Address.Name</code>
+<ResourceScopeBadge ScopeRef="Target.Address.ScopeRef" JoinedName />
+@if (Target.Version is not null)
+{
+    <code>@Target.Version</code>
+}
+
+@code {
+    [Parameter, EditorRequired] public ResourceLifecycleTarget Target { get; set; } = null!;
+}

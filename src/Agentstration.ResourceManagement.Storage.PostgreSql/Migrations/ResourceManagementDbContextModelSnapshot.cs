@@ -326,6 +326,56 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql.Migrations
                     b.ToTable("Users", "management");
                 });
 
+            modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ResourceLifecycleRow", b =>
+                {
+                    b.Property<Guid>("Uid")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Version")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ETag")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("IsDeprecated")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsListed")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Namespace")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ReplacementJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ScopeRef")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Uid", "Kind", "Version");
+
+                    b.HasIndex("ScopeRef");
+
+                    b.ToTable("ResourceLifecycles", "management");
+                });
+
             modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ResourceScopeRow", b =>
                 {
                     b.Property<long>("Id")

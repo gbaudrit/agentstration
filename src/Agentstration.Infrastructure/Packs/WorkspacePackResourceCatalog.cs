@@ -29,43 +29,51 @@ public sealed class WorkspacePackResourceCatalog(
     IResourceStore store,
     FlowService flows,
     IWorkplaceRepository workplace,
-    IWorkplaceContext workplaceContext) : IPackWorkspaceResourceCatalog
+    IWorkplaceContext workplaceContext,
+    IResourceLifecycleStore? lifecycle = null) : IPackWorkspaceResourceCatalog
 {
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
     public async Task<IReadOnlyList<PackCompositionCatalogItem>> ListAsync(CancellationToken cancellationToken)
     {
         var resources = new List<PackCompositionCatalogItem>();
-        resources.AddRange((await store.ListAsync<AgentResource>(ResourceNamespace.Default, AgentResourceKinds.Agent, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<AgentResource>(AgentResourceKinds.Agent, cancellationToken))
             .Select(value => AgentItem(value.Value)));
-        resources.AddRange((await flows.ListAsync(workplaceContext.WorkspaceId, ResourceNamespace.Default, 0, 1000, cancellationToken)).Items
-            .Select(value => FlowItem(value.Value)));
+        var flowPage = await flows.ListAsync(workplaceContext.WorkspaceId, ResourceNamespace.Default, 0, 1000, cancellationToken);
+        var unlistedFlows = lifecycle is null ? null : await lifecycle.FindUnlistedAsync(flowPage.Items.Select(value => value.Value.Uid).ToArray(), cancellationToken);
+        var visibleFlows = flowPage.Items.Select(value => value.Value).Where(value => unlistedFlows?.Contains(value.Uid) != true).ToArray();
+        var flowPublications = await flows.ListCataloguePublicationsAsync(visibleFlows, cancellationToken);
+        resources.AddRange(visibleFlows.Select(value =>
+        {
+            var publication = flowPublications[(value.ScopeRef, value.Id)];
+            return FlowItem(value) with { Version = publication.PreferredVersion ?? value.Version };
+        }));
         resources.AddRange((await workplace.ListEntryDraftsAsync(workplaceContext.WorkspaceId, cancellationToken))
             .Where(value => value.Id.Namespace.IsDefault)
             .Select(EntryItem));
-        resources.AddRange((await store.ListAsync<ModelProfileResource>(ResourceNamespace.Default, ModelResourceKinds.ModelProfile, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<ModelProfileResource>(ModelResourceKinds.ModelProfile, cancellationToken))
             .Select(value => ModelProfileItem(value.Value)));
-        resources.AddRange((await store.ListAsync<ModelProviderResource>(ResourceNamespace.Default, ModelResourceKinds.ModelProvider, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<ModelProviderResource>(ModelResourceKinds.ModelProvider, cancellationToken))
             .Select(value => ModelProviderItem(value.Value)));
-        resources.AddRange((await store.ListAsync<ParameterResource>(ResourceNamespace.Default, ParameterResourceKinds.Parameter, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<ParameterResource>(ParameterResourceKinds.Parameter, cancellationToken))
             .Select(value => ParameterItem(value.Value)));
-        resources.AddRange((await store.ListAsync<KnowledgeResource>(ResourceNamespace.Default, KnowledgeKinds.Knowledge, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<KnowledgeResource>(KnowledgeKinds.Knowledge, cancellationToken))
             .Select(value => KnowledgeItem(value.Value)));
-        resources.AddRange((await store.ListAsync<StoreProfileDefinitionResource>(ResourceNamespace.Default, StoreProfileKinds.Definition, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<StoreProfileDefinitionResource>(StoreProfileKinds.Definition, cancellationToken))
             .Select(value => StoreProfileItem(value.Value)));
-        resources.AddRange((await store.ListAsync<StorageResource>(ResourceNamespace.Default, StorageResourceKinds.Storage, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<StorageResource>(StorageResourceKinds.Storage, cancellationToken))
             .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "Storage is selected at installation.")));
-        resources.AddRange((await store.ListAsync<ProjectionResource>(ResourceNamespace.Default, ProjectionKinds.Projection, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<ProjectionResource>(ProjectionKinds.Projection, cancellationToken))
             .Select(value => ProjectionItem(value.Value)));
-        resources.AddRange((await store.ListAsync<DataSourceResource>(ResourceNamespace.Default, DataSourceResourceKinds.DataSource, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<DataSourceResource>(DataSourceResourceKinds.DataSource, cancellationToken))
             .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "The Data Source is selected at installation.")));
-        resources.AddRange((await store.ListAsync<KnowledgeBindingResource>(ResourceNamespace.Default, KnowledgeKinds.Binding, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<KnowledgeBindingResource>(KnowledgeKinds.Binding, cancellationToken))
             .Select(value => BindingItem(value.Value, value.Value.Name, "The Knowledge binding is selected at installation.")));
-        resources.AddRange((await store.ListAsync<RuntimeProfileResource>(ResourceNamespace.Default, RuntimeProfileResourceKinds.RuntimeProfile, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile, cancellationToken))
             .Select(value => RuntimeProfileItem(value.Value)));
-        resources.AddRange((await store.ListAsync<SecretResource>(ResourceNamespace.Default, SecretResourceKinds.Secret, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<SecretResource>(SecretResourceKinds.Secret, cancellationToken))
             .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "Secrets are converted to installation bindings; their values are never exported.")));
-        resources.AddRange((await store.ListAsync<ExtensionRegistrationResource>(ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, 0, 1000, cancellationToken))
+        resources.AddRange((await ListCatalogueResourcesAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration, cancellationToken))
             .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "Extension registrations are installation bindings; endpoints and credentials are never exported.")));
         await AddUnsupportedAsync<VaultResource>(resources, SecretResourceKinds.Vault, "Vaults and their configuration are never copied into a Pack.", cancellationToken);
         await AddUnsupportedAsync<ToolProviderResource>(resources, ToolResourceKinds.ToolProvider, "Tool Providers are not yet exportable by the Composer.", cancellationToken);
@@ -946,9 +954,12 @@ public sealed class WorkspacePackResourceCatalog(
         _ => []
     };
 
+    private Task<IReadOnlyList<StoredResource<T>>> ListCatalogueResourcesAsync<T>(string kind, CancellationToken token) where T : Resource =>
+        lifecycle.ListPageAsync<T>((offset, limit, ct) => store.ListAsync<T>(ResourceNamespace.Default, kind, offset, limit, ct), 0, 1000, token);
+
     private async Task AddUnsupportedAsync<T>(ICollection<PackCompositionCatalogItem> target, string kind, string reason, CancellationToken token) where T : Resource
     {
-        foreach (var stored in await store.ListAsync<T>(ResourceNamespace.Default, kind, 0, 1000, token))
+        foreach (var stored in await ListCatalogueResourcesAsync<T>(kind, token))
             target.Add(new PackCompositionCatalogItem { Resource = new(kind, stored.Value.Name), DisplayName = DisplayName(stored.Value), Availability = PackCompositionAvailability.Unsupported, AvailabilityReason = reason });
     }
 

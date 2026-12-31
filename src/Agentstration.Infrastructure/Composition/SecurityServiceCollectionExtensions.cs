@@ -29,6 +29,7 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<DescendantResourceUseAuthorizer>();
         services.AddSingleton<IResourceIdentityContributor, FlowResourceIdentityContributor>();
         services.AddSingleton<IResourceIdentityCatalog, ResourceIdentityCatalog>();
+        services.AddSingleton<ResourceLifecycleService>();
         services.AddSingleton<ResourceAccessPolicyService>();
         services.AddSingleton<IResourceAccessPolicyService>(provider => provider.GetRequiredService<ResourceAccessPolicyService>());
         services.AddSingleton<ParameterManagementService>();

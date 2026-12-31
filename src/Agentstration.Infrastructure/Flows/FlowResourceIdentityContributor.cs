@@ -15,6 +15,23 @@ public sealed class FlowResourceIdentityContributor(IFlowRepository flows) : IRe
         return stored is null ? null : Identity(stored);
     }
 
+    public async Task<ResourceLifecycleIdentity?> GetLifecycleIdentityAsync(Guid uid, string? version, CancellationToken cancellationToken)
+    {
+        var stored = await flows.GetByUidAsync(uid, cancellationToken);
+        if (stored is null) return null;
+        var identity = Identity(stored);
+        if (version is null) return new(identity, stored.Value.Governance);
+        var publication = await flows.GetVersionExactAsync(stored.Value.ScopeRef, stored.Value.Id, version, cancellationToken);
+        if (publication is null || publication.Value.ResourceUid is { } owner && owner != uid) return null;
+        return new(identity with
+        {
+            Kind = "FlowVersion",
+            Version = publication.Value.Version,
+            ETag = publication.ETag,
+            AccessPolicySource = new(uid, identity.ScopeRef, identity.Namespace, identity.Kind)
+        }, publication.Value.Governance.IsManaged ? publication.Value.Governance : stored.Value.Governance, publication.Value.Version);
+    }
+
     public async Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken)

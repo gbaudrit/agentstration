@@ -31,10 +31,10 @@ internal static class ToolSetEndpoints
             .WithSummary("Delete an unpublished ToolSet");
     }
 
-    private static Task<IResult> ListAsync(string? resourceNamespace, ToolSetService service, CancellationToken token) =>
+    private static Task<IResult> ListAsync(string? resourceNamespace, ToolSetService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
-            var values = (await service.ListAsync(token)).Select(value => value.Value);
+            var values = (await lifecycle.FilterListedAsync(await service.ListAsync(token), token)).Select(value => value.Value);
             if (!string.IsNullOrWhiteSpace(resourceNamespace))
             {
                 var ns = ResourceNamespace.Parse(resourceNamespace);
@@ -54,12 +54,14 @@ internal static class ToolSetEndpoints
     });
 
     private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string? scopeRef,
-        ToolSetService service, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>
-            Results.Ok(new ValueResponse<ToolSetVersionResource>(
-                (await (scopeRef is null ? service.ListVersionsAsync(ResourceNamespace.Parse(resourceNamespace), name, token)
-                    : service.ListVersionsExactAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, token)))
-                .Select(value => value.Value)
-                .ToArray())));
+        ToolSetService service, IResourceLifecycleStore lifecycle, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>
+    {
+        var ns = ResourceNamespace.Parse(resourceNamespace);
+        var versions = scopeRef is null ? await service.ListVersionsAsync(ns, name, token)
+            : await service.ListVersionsExactAsync(ResourceScopeRef.Parse(scopeRef), ns, name, token);
+        var listed = await lifecycle.FilterListedAsync(versions, token);
+        return Results.Ok(new ValueResponse<ToolSetVersionResource>(listed.Select(value => value.Value).ToArray()));
+    });
 
     private static Task<IResult> GetVersionAsync(string name, string version, string? resourceNamespace, string? scopeRef,
         ToolSetService service, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>

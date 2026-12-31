@@ -111,8 +111,9 @@ internal sealed class PackEndpoints : IManagementEndpoint
         return await archiveReader.ReadAsync(buffered, source, cancellationToken);
     }
 
-    private static Task<IResult> ListAsync(PackManagementService service, CancellationToken cancellationToken) =>
-        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await service.ListAsync(cancellationToken)).Select(value => value.Value)));
+    private static Task<IResult> ListAsync(PackManagementService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
+        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken))
+            .Select(value => value.Value)));
 
     private static Task<IResult> GetAsync(
         string publisher,
@@ -181,8 +182,9 @@ internal sealed class PackEndpoints : IManagementEndpoint
             return Results.Created(response.Headers.Location, project.Value);
         });
 
-    private static Task<IResult> ListProjectsAsync(PackAuthoringService service, CancellationToken token) =>
-        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await service.ListProjectsAsync(token)).Select(value => value.Value)));
+    private static Task<IResult> ListProjectsAsync(PackAuthoringService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await lifecycle.FilterListedAsync(await service.ListProjectsAsync(token), token))
+            .Select(value => value.Value)));
 
     private static Task<IResult> ListCompositionResourcesAsync(PackCompositionService service, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () => Results.Ok(await service.ListResourcesAsync(token)));
@@ -259,8 +261,9 @@ internal sealed class PackEndpoints : IManagementEndpoint
             return Results.Created(response.Headers.Location, build.Value);
         });
 
-    private static Task<IResult> ListBuildsAsync(Guid projectId, PackAuthoringService service, CancellationToken token) =>
-        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await service.ListBuildsAsync(projectId, token)).Select(value => value.Value)));
+    private static Task<IResult> ListBuildsAsync(Guid projectId, PackAuthoringService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+        PacksApiHttp.ExecuteAsync(async () => Results.Ok((await lifecycle.FilterListedAsync(await service.ListBuildsAsync(projectId, token), token))
+            .Select(value => value.Value)));
 
     private static Task<IResult> DownloadBuildAsync(Guid projectId, Guid buildId, PackAuthoringService service, CancellationToken token) =>
         PacksApiHttp.ExecuteAsync(async () =>

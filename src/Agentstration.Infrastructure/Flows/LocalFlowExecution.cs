@@ -160,7 +160,8 @@ public sealed class ManagementFlowResourceReferenceResolver(
     IResourceStore store,
     IFlowRepository flows,
     ToolSetService? toolSets = null,
-    IEnumerable<IFlowScopeHierarchy>? scopeHierarchies = null) : IFlowResourceReferenceResolver
+    IEnumerable<IFlowScopeHierarchy>? scopeHierarchies = null,
+    IFlowDiscoveryPolicy? discovery = null) : IFlowResourceReferenceResolver
 {
     public async Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace, CancellationToken cancellationToken) =>
         await store.GetAsync<AgentResource>(new ResourceKey(AgentResourceKinds.Agent, resourceId, @namespace ?? ResourceNamespace.Default), cancellationToken) is not null;
@@ -183,6 +184,7 @@ public sealed class ManagementFlowResourceReferenceResolver(
         {
             var current = await flows.GetExactAsync(scopeRef, id, cancellationToken);
             if (current is null || !current.Value.Enabled || current.Value.ActiveVersion is null) return null;
+            if (!await IsActivePublicationListedAsync(current.Value, cancellationToken)) return null;
             version = current.Value.ActiveVersion;
         }
         else if (string.IsNullOrWhiteSpace(version))
@@ -233,7 +235,10 @@ public sealed class ManagementFlowResourceReferenceResolver(
         {
             foreach (var visibleScope in visibleScopes)
             {
-                if (await flows.GetExactAsync(visibleScope, id, cancellationToken) is null) continue;
+                var candidate = await flows.GetExactAsync(visibleScope, id, cancellationToken);
+                if (candidate is null) continue;
+                if (reference.VersionStrategy == FlowCallVersionStrategy.Active && discovery is not null
+                    && (await discovery.FindUnlistedFlowsAsync([candidate.Value.Uid], cancellationToken)).Contains(candidate.Value.Uid)) continue;
                 if (scopeRef is not null) return null;
                 scopeRef = visibleScope;
             }
@@ -245,6 +250,7 @@ public sealed class ManagementFlowResourceReferenceResolver(
         {
             var current = await flows.GetExactAsync(scopeRef.Value, id, cancellationToken);
             if (current is null || !current.Value.Enabled || current.Value.ActiveVersion is null) return null;
+            if (!await IsActivePublicationListedAsync(current.Value, cancellationToken)) return null;
             version = current.Value.ActiveVersion;
         }
         else if (string.IsNullOrWhiteSpace(version))
@@ -265,6 +271,14 @@ public sealed class ManagementFlowResourceReferenceResolver(
                 ScopeRef = published.Value.ScopeRef,
                 OutputMediaType = published.Value.Graph is { } graph ? FlowDataContracts.OutputMediaType(graph) : null
             };
+    }
+
+    private async Task<bool> IsActivePublicationListedAsync(FlowResource flow, CancellationToken cancellationToken)
+    {
+        if (discovery is null) return true;
+        if ((await discovery.FindUnlistedFlowsAsync([flow.Uid], cancellationToken)).Contains(flow.Uid)) return false;
+        var publication = FlowPublicationCandidate.Create(flow, flow.ActiveVersion!);
+        return !(await discovery.FindUnlistedPublicationsAsync([publication], cancellationToken)).Contains(publication);
     }
 
     public async Task<ResolvedFlowTool?> ResolveToolAsync(

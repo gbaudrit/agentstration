@@ -25,7 +25,8 @@ public sealed class ModelProviderManagementService(
     ISecretAccessAuthorizer secrets,
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
-    ModelProviderDiscoveryState discoveryState) : IModelProviderConfigurationStore
+    ModelProviderDiscoveryState discoveryState,
+    IResourceLifecycleStore? lifecycle = null) : IModelProviderConfigurationStore
 {
     public static string ModelProviderId(string name) => name;
     public async Task ValidateForCreateAsync(ModelProviderResource resource, CancellationToken cancellationToken)
@@ -115,7 +116,8 @@ public sealed class ModelProviderManagementService(
                 cancellationToken);
             if (decision.Allowed) discoverable.Add(resource);
         }
-        return await Task.WhenAll(discoverable.Select(async resource =>
+        var listed = await lifecycle.FilterListedAsync(discoverable, cancellationToken);
+        return await Task.WhenAll(listed.Select(async resource =>
             await InspectAsync(await ToConfigurationAsync(resource.Value, cancellationToken), true, cancellationToken)));
     }
 

@@ -1,0 +1,69 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@using ConsoleLifecycleOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation
+@implements IDisposable
+@inject IResourceLifecycleClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> Labels
+
+<FormSection Title="@Labels["Title"]" TestId="resource-lifecycle-panel">
+    @if (loading)
+    {
+        <p role="status">@Labels["Loading"]</p>
+    }
+    @if (error is not null)
+    {
+        <p class="error-panel" role="alert">@Labels[error]</p>
+        @if (snapshot is null && !loading)
+        {
+            <button type="button" class="button-secondary" @onclick="ReloadAsync">@Labels["Retry"]</button>
+        }
+    }
+    @if (snapshot is { State: var state })
+    {
+        <p data-testid="lifecycle-state"><StatusBadge Text="@Labels[state.IsListed ? "Listed" : "Unlisted"]" Status="@(state.IsListed ? UiStatus.Success : UiStatus.Neutral)" />
+            <StatusBadge Text="@Labels[state.IsDeprecated ? "Deprecated" : "Current"]" Status="@(state.IsDeprecated ? UiStatus.Warning : UiStatus.Neutral)" /></p>
+        @if (state.Replacement is { } replacement)
+        {
+            <p><strong>@Labels["Replacement"]</strong> <ResourceLifecycleIdentity Target="replacement" /></p>
+        }
+        @if (CanEdit)
+        {
+            <FormActions>
+                <button type="button" class="button-secondary" disabled="@Busy" @onclick="() => ChangeAsync(state.IsListed ? ConsoleLifecycleOperation.Unlist : ConsoleLifecycleOperation.List)">@Labels[state.IsListed ? "Unlist" : "List"]</button>
+                @if (!snapshot.PublisherDeprecated)
+                {
+                    <button type="button" class="button-secondary" disabled="@Busy" @onclick="() => ChangeAsync(state.IsDeprecated ? ConsoleLifecycleOperation.Undeprecate : ConsoleLifecycleOperation.Deprecate)">@Labels[state.IsDeprecated ? "Undeprecate" : "Deprecate"]</button>
+                }
+                @if (state.Replacement is not null)
+                {
+                    <button type="button" class="button-secondary" disabled="@Busy" @onclick="() => ChangeAsync(ConsoleLifecycleOperation.ClearReplacement)">@Labels["ClearReplacement"]</button>
+                }
+            </FormActions>
+            @if (state.IsDeprecated)
+            {
+                <details>
+                    <summary>@Labels["ChooseReplacement"]</summary>
+                    <FormGrid>
+                        <label>@Labels["ReplacementUid"] <input type="text" @bind="replacementUid" @bind:event="oninput" @bind:after="ClearCandidate" disabled="@Busy" maxlength="36" /></label>
+                        @if (state.Target.Version is not null)
+                        {
+                            <label>@Labels["ReplacementVersion"] <input type="text" @bind="replacementVersion" @bind:event="oninput" @bind:after="ClearCandidate" disabled="@Busy" maxlength="128" /></label>
+                        }
+                    </FormGrid>
+                    <FormActions>
+                        <button type="button" class="button-secondary" disabled="@(Busy || !CandidateInputValid)" @onclick="PreviewCandidateAsync">@Labels["CheckReplacement"]</button>
+                        @if (candidate is { } reviewed)
+                        {
+                            <ResourceLifecycleIdentity Target="reviewed" />
+                            <button type="button" class="button-primary" disabled="@Busy" @onclick="() => ChangeAsync(ConsoleLifecycleOperation.SetReplacement, reviewed)">@Labels["SetReplacement"]</button>
+                        }
+                    </FormActions>
+                </details>
+            }
+        }
+        else
+        {
+            <p class="muted">@Labels["ReadOnly"]</p>
+        }
+    }
+</FormSection>

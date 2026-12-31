@@ -9,6 +9,8 @@ namespace Agentstration.Web.Console;
 public interface IConnectedServicesClient
 {
     Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken cancellationToken);
+    Task<ConnectedServiceTypeResource?> GetTypeAsync(ScopedResourceAddress address, CancellationToken cancellationToken) =>
+        Task.FromResult<ConnectedServiceTypeResource?>(null);
     Task<IReadOnlyList<ConnectedServiceResource>> GetConnectedServicesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<ResourceScopeTargetResponse>> GetScopeTargetsAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ConnectedServiceResource>> GetConnectedServiceAsync(string name, ResourceScopeRef scopeRef, CancellationToken cancellationToken);
@@ -43,6 +45,10 @@ public sealed class ConnectedServicesApiClient(HttpClient httpClient) : IConnect
 {
     public async Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken token) =>
         await ApiResponse.ReadAsync<ConnectedServiceTypeResource[]>(httpClient, "api/connected-service-types", token);
+
+    public async Task<ConnectedServiceTypeResource?> GetTypeAsync(ScopedResourceAddress address, CancellationToken token) =>
+        await ApiResponse.ReadAsync<ConnectedServiceTypeResource>(httpClient,
+            $"api/connected-service-types/{Uri.EscapeDataString(address.Name)}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&namespace={Uri.EscapeDataString(address.Namespace.Value)}", token);
 
     public async Task<IReadOnlyList<ConnectedServiceResource>> GetConnectedServicesAsync(CancellationToken token) =>
         await ApiResponse.ReadAsync<ConnectedServiceResource[]>(httpClient, "api/connected-services", token);

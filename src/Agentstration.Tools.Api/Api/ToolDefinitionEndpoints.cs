@@ -65,12 +65,13 @@ internal static class ToolDefinitionEndpoints
         });
 
     private static Task<IResult> VersionsAsync(string name, string? @namespace, string? scopeRef, ToolDefinitionService service,
-        ICurrentRequestContext current, IRequestContextScopeFactory scopes, CancellationToken cancellationToken) => ToolsApiHttp.ExecuteAsync(async () =>
+        IResourceLifecycleStore lifecycle, ICurrentRequestContext current, IRequestContextScopeFactory scopes, CancellationToken cancellationToken) => ToolsApiHttp.ExecuteAsync(async () =>
         {
             var target = string.IsNullOrWhiteSpace(scopeRef) ? (ResourceScopeRef?)null : ResourceScopeRef.Parse(scopeRef);
             using var operationalScope = ToolsApiHttp.EnterOperationalWorkspace(target, current, scopes);
-            return Results.Ok(new ValueResponse<ToolDefinitionVersionResource>(await service.ListVersionsAsync(name,
-                ResourceNamespace.Parse(@namespace), target, cancellationToken)));
+            var publications = await service.ListVersionsAsync(name, ResourceNamespace.Parse(@namespace), target, cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(publications.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(new ValueResponse<ToolDefinitionVersionResource>(publications.Where(item => !unlisted.Contains(item.Uid)).ToArray()));
         });
 
     private static Task<IResult> PublishAsync(string name, string? @namespace, PublishToolDefinitionRequest body,
@@ -79,7 +80,7 @@ internal static class ToolDefinitionEndpoints
                 await service.PublishAsync(scopeOperations.DefaultScopeRef(ToolResourceKinds.ToolDefinition), name, ResourceNamespace.Parse(@namespace), body.Version, cancellationToken, body.ExpectedETag)));
 
     private static Task<IResult> ListAsync(string? @namespace, ToolDefinitionService service, ICurrentRequestContext current,
-        IRequestContextScopeFactory scopes, CancellationToken cancellationToken) =>
+        IRequestContextScopeFactory scopes, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
             var values = (await service.ListAsync(cancellationToken)).Select(value => value.Value)
@@ -89,7 +90,9 @@ internal static class ToolDefinitionEndpoints
                 var parsed = ResourceNamespace.Parse(@namespace);
                 values = values.Where(value => value.Namespace == parsed);
             }
-            return Results.Ok(new ValueResponse<ToolDefinitionResource>(values.ToArray()));
+            var candidates = values.ToArray();
+            var unlisted = await lifecycle.FindUnlistedAsync(candidates.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(new ValueResponse<ToolDefinitionResource>(candidates.Where(item => !unlisted.Contains(item.Uid)).ToArray()));
         });
 
     private static Task<IResult> GetAsync(string name, string? @namespace, string? scopeRef, HttpResponse response,

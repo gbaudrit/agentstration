@@ -58,6 +58,12 @@ public interface IFlowDiscoveryPolicy
 {
     Task<bool> CanDiscoverAsync(FlowResource flow, ResourceScopeRef consumerScopeRef,
         CancellationToken cancellationToken);
+
+    Task<IReadOnlySet<Guid>> FindUnlistedFlowsAsync(IReadOnlyCollection<Guid> flowUids, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
+
+    Task<IReadOnlySet<FlowPublicationCandidate>> FindUnlistedPublicationsAsync(IReadOnlyCollection<FlowPublicationCandidate> publications,
+        CancellationToken cancellationToken) => Task.FromResult<IReadOnlySet<FlowPublicationCandidate>>(new HashSet<FlowPublicationCandidate>());
 }
 
 public interface IFlowUsePolicy
@@ -244,8 +250,10 @@ public sealed partial class FlowService(
                 var page = @namespace is null
                     ? await repository.ListExactAsync(scopeRef, offset, pageSize, cancellationToken)
                     : await repository.ListExactAsync(scopeRef, @namespace.Value, offset, pageSize, cancellationToken);
+                var unlisted = discoveryPolicy is null || page.Items.Count == 0 ? null
+                    : await discoveryPolicy.FindUnlistedFlowsAsync(page.Items.Select(item => item.Value.Uid).ToArray(), cancellationToken);
                 foreach (var item in page.Items)
-                    if (await CanDiscoverAsync(item.Value, consumerScopeRef, cancellationToken))
+                    if (unlisted?.Contains(item.Value.Uid) != true && await CanDiscoverAsync(item.Value, consumerScopeRef, cancellationToken))
                         values.Add(item);
                 offset += page.Items.Count;
                 if (!page.HasMore || page.Items.Count == 0) break;
