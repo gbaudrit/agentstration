@@ -927,7 +927,8 @@ else
             error = ApplicationError(code);
             confirmApply = false;
             if (code is "bootstrap_plan_approval_stale" or "bootstrap_plan_blocked" or "bootstrap_plan_scope_or_budget_invalid"
-                || IsMaintenanceSelection(previewSelection) && exception is AgentstrationApiException { IsConcurrencyConflict: true })
+                || IsMaintenanceSelection(previewSelection) && exception is AgentstrationApiException rejection
+                    && (rejection.StatusCode == System.Net.HttpStatusCode.BadRequest || rejection.IsConcurrencyConflict))
             {
                 if (aepSelection is not null) inputsChanged = true;
                 else

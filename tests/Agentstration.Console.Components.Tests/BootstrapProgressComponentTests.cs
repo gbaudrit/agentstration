@@ -1090,7 +1090,7 @@ public sealed partial class BootstrapProgressComponentTests
             Definition = application.Definition with { StartedAt = DateTimeOffset.UnixEpoch.AddMinutes(1) }
         };
         public bool AcceptExactPlan { get; init; }
-        public bool StaleApproval { get; init; }
+        public (HttpStatusCode Status, string Code)? RejectedApproval { get; init; }
         public Guid? SubmittedRequestId { get; private set; }
         public BootstrapAepCatalogueCancellation? CancelledAepStage { get; private set; }
         public BootstrapProfileSelection? SubmittedExactSelection { get; private set; }
@@ -1144,9 +1144,8 @@ public sealed partial class BootstrapProgressComponentTests
         {
             Submissions++;
             SubmittedRequestId = requestId;
-            if (StaleApproval)
-                throw new AgentstrationApiException("stale", "fixture", HttpStatusCode.Conflict)
-                { ProblemCode = "bootstrap_plan_approval_stale" };
+            if (RejectedApproval is { } rejection)
+                throw new AgentstrationApiException("stale", "fixture", rejection.Status) { ProblemCode = rejection.Code };
             if (AcceptExactPlan && AuthorizedPlan is { } plan)
             {
                 SubmittedExactSelection = selection;

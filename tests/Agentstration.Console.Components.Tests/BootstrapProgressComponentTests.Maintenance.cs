@@ -21,14 +21,21 @@ public sealed partial class BootstrapProgressComponentTests
     private static ResourceScopeRef MaintenanceWorkspace => ResourceScopeRef.Workspace(StubClient.WorkspaceId);
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task WithdrawsTheExactInventoryResourceWithAnExplicitAndCurrentApproval(bool stale)
+    [DataRow(null, HttpStatusCode.OK)]
+    [DataRow("bootstrap_plan_approval_stale", HttpStatusCode.Conflict)]
+    [DataRow("bootstrap_unlist_target_changed", HttpStatusCode.BadRequest)]
+    public async Task WithdrawsTheExactInventoryResourceWithAnExplicitAndCurrentApproval(string? rejection, HttpStatusCode status)
     {
         using var culture = new TestCultureScope("en-US");
         var target = MaintenanceTarget(SchemaResourceKinds.Schema);
         var plan = MaintenancePlan(MaintenanceUnlist(target));
-        var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactPlan = true, StaleApproval = stale };
+        var client = new StubClient
+        {
+            MixedCatalog = true,
+            AuthorizedPlan = plan,
+            AcceptExactPlan = true,
+            RejectedApproval = rejection is null ? null : (status, rejection)
+        };
         using var http = MaintenanceHttp(request =>
         {
             Assert.AreEqual($"/api/management/resource-lifecycle/{target.Uid:D}", request.RequestUri!.AbsolutePath);
@@ -51,7 +58,7 @@ public sealed partial class BootstrapProgressComponentTests
 
         Assert.AreEqual(1, client.Submissions);
         Assert.IsTrue(client.SubmittedRequestId is { } id && id != Guid.Empty);
-        if (stale)
+        if (rejection is not null)
         {
             page.WaitForElement("[data-testid='bootstrap-maintenance-resource-preview']");
             Assert.IsEmpty(page.FindAll("dialog"));
