@@ -135,6 +135,14 @@ public sealed partial class ConnectedServiceApiTests
         Assert.AreEqual(operation.Uid, (await client.GetFromJsonAsync<ConnectedServiceOperationResource>(detailUrl))!.Uid);
         Assert.HasCount(1, (await client.GetFromJsonAsync<ConnectedServiceOperationResource[]>(serviceListUrl))!);
         Assert.IsTrue((await client.GetFromJsonAsync<ConnectedServiceOperationResource[]>("/api/connected-service-operations"))!.Any(o => o.Uid == operation.Uid));
+        var lifecycle = factory.Services.GetRequiredService<IResourceLifecycleStore>();
+        var listing = await lifecycle.PutAsync(new(new(operation.Uid, address), IsListed: false), null, default);
+        Assert.IsEmpty((await client.GetFromJsonAsync<ConnectedServiceOperationResource[]>(serviceListUrl))!);
+        Assert.IsFalse((await client.GetFromJsonAsync<ConnectedServiceOperationResource[]>("/api/connected-service-operations"))!.Any(o => o.Uid == operation.Uid));
+        Assert.AreEqual(operation.Uid, (await client.GetFromJsonAsync<ConnectedServiceOperationResource>(detailUrl))!.Uid);
+        using (var exact = await client.PostAsJsonAsync("/api/connected-service-operations/contract", reference))
+            Assert.AreEqual(HttpStatusCode.OK, exact.StatusCode);
+        await lifecycle.PutAsync(listing.State with { IsListed = true }, listing.ETag, default);
         using (scopes.Push(context))
         {
             Assert.IsTrue((await policies.EvaluateAsync(new(operation.Uid, owner, ns, operation.Kind, operation.Generation), consumer, ResourceAccessAction.Use, default)).Allowed);

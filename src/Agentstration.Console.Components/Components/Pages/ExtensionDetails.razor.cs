@@ -224,7 +224,21 @@ public partial class ExtensionDetails
         var selected = RegistrationName is not null
             ? inventory.SingleOrDefault(value => value.RegistrationName == RegistrationName && value.RegistrationNamespace == (ResourceNamespaceValue ?? ResourceNamespace.DefaultValue) && (owner is null || value.RegistrationScopeRef == owner))
             : inventory.SingleOrDefault(value => value.EnrollmentInstanceId == EnrollmentInstanceId);
+        if (selected is null)
+        {
+            if (RegistrationName is { } registrationName)
+                selected = await Client.GetRegistrationInventoryAsync(owner,
+                    ResourceNamespace.Parse(ResourceNamespaceValue ?? ResourceNamespace.DefaultValue), registrationName, cancellation.Token);
+            else if (EnrollmentInstanceId is { } requestedInstanceId)
+                selected = await Client.GetEnrollmentInventoryAsync(requestedInstanceId, cancellation.Token);
+            if (!Current(revision, key)) return null;
+        }
         if (selected is null) throw new AgentstrationApiException(T("ExtensionNotFound"), string.Empty, HttpStatusCode.NotFound);
+        if (RegistrationName is { } requestedName
+            && (selected.RegistrationName != requestedName || selected.RegistrationNamespace != (ResourceNamespaceValue ?? ResourceNamespace.DefaultValue)
+                || owner is not null && selected.RegistrationScopeRef != owner)
+            || RegistrationName is null && selected.EnrollmentInstanceId != EnrollmentInstanceId)
+            throw new IdentityMismatchException(T("IdentityMismatch"));
         ResourceSnapshot<ExtensionRegistrationResource>? saved = null;
         if (selected.RegistrationName is { } name)
         {

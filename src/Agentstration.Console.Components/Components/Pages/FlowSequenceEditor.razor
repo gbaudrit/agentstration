@@ -81,7 +81,7 @@
     @if (Value.Count == 0) { <p class="muted">@T("SequenceIdentity")</p> }
     @for (var index = 0; index < Value.Count; index++)
     {
-        var position = index; var call = Value[index]; var selected = options.FirstOrDefault(option => Key(option.Reference) == Key(FlowReference(call)));
+        var position = index; var call = Value[index]; var selected = SelectedOption(FlowReference(call));
         var contracts = analysis?.Steps.ElementAtOrDefault(position);
         var function = call.Function is null ? null : functionOptions.FirstOrDefault(option => FunctionKey(option.Function.Reference) == FunctionKey(call.Function));
         <section class="source-step-card @(selectedPosition == position + 1 ? "source-sequence-selected" : "")" data-testid="flow-sequence-call" data-flow-reference="@Key(FlowReference(call))" data-disabled="@call.Disabled.ToString().ToLowerInvariant()" data-collapsed="@collapsed.Contains(position).ToString().ToLowerInvariant()" @onclick="() => selectedPosition = position + 1">
@@ -117,11 +117,11 @@
             <div class="flow-sequence-selection">
                 <FormField Label="@T("SequenceSearchFlow")"><ClearableText Type="search" Value="@searches.GetValueOrDefault(position)" ValueChanged="value => searches[position] = value" Disabled="@ReadOnly" data-testid="flow-sequence-search" /></FormField>
                 <FormField Label="@T("SequenceResource")"><ClearableSelect TValue="string" AllowClear="false" Value="@FlowKey(FlowReference(call))" ValueChanged="value => SelectFlowAsync(position, value)" disabled="@(ReadOnly || call.Disabled)" data-testid="flow-sequence-flow">
-                    @if (selected is null) { <option value="@FlowKey(FlowReference(call))">@FlowReference(call).ResourceId · @T("SequenceUnavailable")</option> }
+                    @if (!options.Any(option => FlowKey(option.Reference) == FlowKey(FlowReference(call)))) { <option value="@FlowKey(FlowReference(call))">@(selected?.Label ?? $"{FlowReference(call).ResourceId} · {T("SequenceUnavailable")}")</option> }
                     @foreach (var option in FlowOptions(position, FlowReference(call))) { <option value="@FlowKey(option.Reference)">@option.Label</option> }
                 </ClearableSelect></FormField>
                 <FormField Label="@T("SequenceVersion")"><ClearableSelect TValue="string" AllowClear="false" Value="@Key(FlowReference(call))" ValueChanged="value => SelectAsync(position, value)" disabled="@(ReadOnly || call.Disabled)" data-testid="flow-sequence-target">
-                    @if (selected is null) { <option value="@Key(FlowReference(call))" selected>@FlowReference(call).Version · @T("SequenceUnavailable")</option> }
+                    @if (!options.Any(option => Key(option.Reference) == Key(FlowReference(call)))) { <option value="@Key(FlowReference(call))" selected>@(selected?.Reference.Version ?? $"{FlowReference(call).Version} · {T("SequenceUnavailable")}")</option> }
                     @foreach (var option in Versions(FlowReference(call))) { <option value="@Key(option.Reference)" selected="@(Key(option.Reference) == Key(FlowReference(call)))">@option.Reference.Version</option> }
                 </ClearableSelect></FormField>
                 @if (selected is not null) { <a class="text-button" href="@VersionUrl(FlowReference(call))" target="_blank" rel="noopener noreferrer" data-testid="flow-sequence-open">@T("SequenceOpenVersion") ↗</a> }
@@ -245,7 +245,7 @@
     private string? restoredSelectionKey;
     private string SelectedStepLabel => selectedPosition == 0 ? T("Preview.Input") : Value.ElementAtOrDefault(selectedPosition - 1) is { } call
         ? call.Function is { } function ? functionOptions.FirstOrDefault(c => FunctionKey(c.Function.Reference) == FunctionKey(function))?.DisplayName ?? function.Name
-            : options.FirstOrDefault(c => Key(c.Reference) == Key(FlowReference(call)))?.Label ?? FlowReference(call).ResourceId
+            : SelectedOption(FlowReference(call))?.Label ?? FlowReference(call).ResourceId
         : T("Preview.Input");
     private void RememberSample()
     {
@@ -376,6 +376,7 @@
     private Task SetEnabledAsync(int position, bool enabled) => ValueChanged.InvokeAsync(Value.Select((call, index) => index == position ? call with { Disabled = !enabled } : call).ToArray());
     private readonly CancellationTokenSource cancellation = new();
     private readonly List<Option> options = [];
+    private readonly Dictionary<string, Option> retained = new(StringComparer.Ordinal);
     private IReadOnlyList<FunctionChoice> functionOptions = [];
     private bool loadFailed, loading, showCreator;
     private JsonElement? templateInput, templateOutput;
@@ -387,7 +388,7 @@
     private static readonly JsonElement UnconstrainedSchema = JsonSerializer.SerializeToElement(new { });
     private JsonElement CreationInput => (analysis?.Steps.LastOrDefault()?.Output is { Format: SchemaFormatIds.JsonSchema } output ? output.Content : (JsonElement?)null) ?? (Value.LastOrDefault(call => !call.Disabled) is { } active
         ? active.Function is { } function ? functionOptions.FirstOrDefault(option => FunctionKey(option.Function.Reference) == FunctionKey(function))?.Function.OutputSchema
-            : options.FirstOrDefault(option => Key(option.Reference) == Key(FlowReference(active)))?.OutputSchema
+            : SelectedOption(FlowReference(active))?.OutputSchema
         : AcquisitionOutputSchema is { } acquired && SampleAcquisition is not null && FlowCompositionInputs.IsTextResponse(acquired)
             ? acquired.GetProperty("properties").GetProperty("content")
             : InputSchema ?? templateInput ?? (InputContract is { Format: SchemaFormatIds.JsonSchema } contract ? contract.Content : AcquisitionOutputSchema)) ?? UnconstrainedSchema;
@@ -395,7 +396,7 @@
     protected override Task OnInitializedAsync() => LoadAsync();
     private async Task LoadAsync()
     {
-        options.Clear(); templateInput = null; templateOutput = null; loadFailed = false;
+        options.Clear(); retained.Clear(); templateInput = null; templateOutput = null; loadFailed = false;
         if (Services.GetService(typeof(IFlowApiClient)) is not IFlowApiClient flows) { loadFailed = true; return; }
         loading = true;
         try
@@ -405,7 +406,7 @@
             {
                 var flow = await flows.GetFlowAsync(summary.Namespace, summary.Id, summary.ScopeRef, cancellation.Token);
                 if (!flow.Enabled || flow.ScopeRef is null) continue;
-                foreach (var version in await flows.GetFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, cancellation.Token))
+                foreach (var version in await flows.GetSelectableFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, cancellation.Token))
                 {
                     if (TemplateFlow is { } template && flow.Id == template.ResourceId && flow.ScopeRef == template.ScopeRef && flow.Namespace == (template.Namespace ?? ResourceNamespace.Default)
                         && (template.Version is null || version.Version == template.Version))
@@ -414,21 +415,57 @@
                         templateInput = point?.InputSchema.Clone(); templateOutput = point?.OutputSchema.Clone();
                     }
                     if (flow.Metadata.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
-                    if (version.Graph?.ResolveInputSchema() is { } input && version.Graph.ResolveSingleSuccessOutputSchema(out _) is not null)
-                    {
-                        var parameters = !version.Graph.ContentTransformation && input.TryGetProperty("properties", out var properties) && properties.TryGetProperty("value", out _)
-                            && properties.TryGetProperty("parameters", out var declaredParameters) ? declaredParameters : JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
-                        options.Add(new(new(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef),
-                            $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {flow.Namespace}/{flow.Name}", parameters.Clone(), version.Graph.ResolveSingleSuccessOutputSchema(out _), version.PublishedAt) { ContentInput = version.Graph.ContentTransformation || !(input.TryGetProperty("properties", out var contentProperties) && contentProperties.TryGetProperty("value", out _) && contentProperties.TryGetProperty("parameters", out _)) });
-                    }
+                    var reference = new FlowCallReference(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef);
+                    if (Project(reference, version, $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {flow.Namespace}/{flow.Name}") is { } choice)
+                        options.Add(choice);
                 }
             }
+            if (TemplateFlow is { ScopeRef: { } templateScope, Version: { } templateVersion } templatePin
+                && templateInput is null && templateOutput is null
+                && await ReadExactAsync(flows, templatePin, templateScope, templateVersion) is { } exactTemplate)
+            {
+                var point = exactTemplate.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().SingleOrDefault(value => value.Point == TemplatePoint);
+                templateInput = point?.InputSchema.Clone();
+                templateOutput = point?.OutputSchema.Clone();
+            }
+            foreach (var pin in Value.Select(FlowReference).DistinctBy(Key))
+                if (pin is { VersionStrategy: FlowCallVersionStrategy.Exact, ScopeRef: { } owner, Version: { } exactVersion }
+                    && SelectedOption(pin) is null && await ReadExactAsync(flows, pin, owner, exactVersion) is { } exact
+                    && Project(pin, exact, pin.ResourceId) is { } retainedOption)
+                    retained.Add(Key(pin), retainedOption);
             options.Sort((left, right) => right.PublishedAt.CompareTo(left.PublishedAt));
             await LoadFunctionsAsync();
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { options.Clear(); loadFailed = true; }
         finally { loading = false; loadRevision++; }
         await AnalyzeAsync();
+    }
+    private Option? SelectedOption(FlowCallReference reference) =>
+        options.FirstOrDefault(option => Key(option.Reference) == Key(reference)) ?? retained.GetValueOrDefault(Key(reference));
+
+    private static Option? Project(FlowCallReference reference, FlowVersionResponse version, string label)
+    {
+        if (version.Graph is not { } graph || graph.ResolveInputSchema() is not { } input
+            || graph.ResolveSingleSuccessOutputSchema(out _) is not { } output) return null;
+        var declaredParameters = default(JsonElement);
+        var hasEnvelope = input.TryGetProperty("properties", out var properties) && properties.TryGetProperty("value", out _)
+            && properties.TryGetProperty("parameters", out declaredParameters);
+        var parameters = !graph.ContentTransformation && hasEnvelope ? declaredParameters.Clone()
+            : JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
+        return new(reference, label, parameters, output, version.PublishedAt) { ContentInput = graph.ContentTransformation || !hasEnvelope };
+    }
+
+    private async Task<FlowVersionResponse?> ReadExactAsync(IFlowApiClient flows, FlowCallReference pin, ResourceScopeRef owner, string version)
+    {
+        try
+        {
+            var exact = await flows.GetFlowVersionAsync(pin.Namespace ?? OwnerNamespace, pin.ResourceId, version, owner, cancellation.Token);
+            return exact.Version == version && exact.FlowId == pin.ResourceId ? exact : null;
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
     }
     private void OpenCreator()
     {
@@ -465,7 +502,9 @@
         return ValueChanged.InvokeAsync(Value.Where((_, index) => index != position).ToArray());
     }
     private Task SetParametersAsync(int position, JsonElement parameters, string? derivedParentHash = null) => ValueChanged.InvokeAsync(Value.Select((value, index) => index == position ? value with { Parameters = parameters.Clone(), FunctionSchemaSnapshots = null, DerivedItemSchemaParentHash = derivedParentHash } : value).ToArray());
-    private Task SelectAsync(int position, string? key) => ValueChanged.InvokeAsync(Value.Select((value, index) => index == position ? value with { Flow = options.Single(option => Key(option.Reference) == key).Reference } : value).ToArray());
+    private Task SelectAsync(int position, string? key) => options.SingleOrDefault(option => Key(option.Reference) == key) is { } selected
+        ? ValueChanged.InvokeAsync(Value.Select((value, index) => index == position ? value with { Flow = selected.Reference } : value).ToArray())
+        : Task.CompletedTask;
     private Task MoveAsync(int position, int direction)
     {
         var firstCollapsed = collapsed.Remove(position); var secondCollapsed = collapsed.Remove(position + direction);
@@ -484,8 +523,13 @@
     private IEnumerable<Option> FlowOptions(int position, FlowCallReference current) => options.DistinctBy(option => FlowKey(option.Reference))
         .Where(option => FlowKey(option.Reference) == FlowKey(current) || option.Label.Contains(searches.GetValueOrDefault(position) ?? string.Empty, StringComparison.OrdinalIgnoreCase))
         .OrderBy(option => option.Label, StringComparer.CurrentCultureIgnoreCase);
-    private Task SelectFlowAsync(int position, string? key) => ValueChanged.InvokeAsync(Value.Select((value, index) => index == position
-        ? new FlowCompositionCall { Flow = options.First(option => FlowKey(option.Reference) == key).Reference } : value).ToArray());
+    private Task SelectFlowAsync(int position, string? key)
+    {
+        if (FlowKey(FlowReference(Value[position])) == key || options.FirstOrDefault(option => FlowKey(option.Reference) == key) is not { } target)
+            return Task.CompletedTask;
+        return ValueChanged.InvokeAsync(Value.Select((value, index) => index == position
+            ? new FlowCompositionCall { Flow = target.Reference } : value).ToArray());
+    }
     private string VersionUrl(FlowCallReference reference)
     {
         var space = reference.Namespace ?? ResourceNamespace.Default;

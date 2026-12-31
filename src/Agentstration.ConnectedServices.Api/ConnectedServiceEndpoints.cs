@@ -213,7 +213,7 @@ internal static class ConnectedServiceEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         services.MapGet("/{name}/operations", async (string name, string scopeRef, string? @namespace,
             ConnectedServiceOperationDiscoveryService service, CancellationToken token) =>
-            await Execute(async () => Results.Ok(await service.ListOperationsAsync(
+            await Execute(async () => Results.Ok(await service.ListCataloguedOperationsAsync(
                 ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace ?? ResourceNamespace.DefaultValue), name, token))))
             .Produces<ConnectedServiceOperationResource[]>()
             .WithSummary("List Connected Service operations")

@@ -389,14 +389,17 @@ else
     private async Task LoadProfilesAsync()
     {
         var version = loadVersion;
-        var catalog = (await Profiles.GetAsync(cancellation.Token)).Where(value => value.ActiveVersion is not null && value.Definition.Enabled).ToArray();
-        var schemas = await Task.WhenAll(catalog.Select(async item =>
+        var catalog = (await Profiles.GetAsync(cancellation.Token)).Where(value => value.ActiveVersion is not null
+            && value.Definition.Enabled && value.ScopeRef is not null).ToArray();
+        var choices = await Task.WhenAll(catalog.Select(async item =>
         {
-            var revisions = await Profiles.GetRevisionsAsync(item.Namespace, item.Name, item.ScopeRef!.Value, cancellation.Token);
-            return new KeyValuePair<string, JsonElement>(ProfileKey(item), revisions.Single(value => value.Version == item.ActiveVersion).Definition.ConfigurationSchema.Clone());
+            var revisions = await Profiles.GetSelectableRevisionsAsync(item.Namespace, item.Name, item.ScopeRef!.Value, cancellation.Token);
+            return (Profile: item, Revision: revisions.SingleOrDefault(value => value.Version == item.ActiveVersion));
         }));
         if (version != loadVersion || disposed) return;
-        profiles = catalog; profileSchemas = schemas.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        profiles = choices.Where(item => item.Revision is not null).Select(item => item.Profile).ToArray();
+        profileSchemas = choices.Where(item => item.Revision is not null)
+            .ToDictionary(item => ProfileKey(item.Profile), item => item.Revision!.Definition.ConfigurationSchema.Clone(), StringComparer.Ordinal);
     }
     private async Task SaveAsync()
     {
@@ -568,6 +571,8 @@ else
 
     private static string ProfileKey(DataSourceProfileResource item) => $"{item.ScopeRef!.Value.Value}|{item.Namespace.Value}|{item.Name}";
     private static string ProfileKey(ResolvedDataSourceProfile item) => $"{item.ScopeRef.Value}|{item.Namespace.Value}|{item.Name}";
+    private string? SavedProfileKey => source is { Definition.Profile: { } pinned } existing
+        ? $"{pinned.ScopeRef ?? existing.ScopeRef}|{pinned.Namespace ?? existing.Namespace}|{pinned.Name}" : null;
     private static (ResourceScopeRef Scope, ResourceNamespace Namespace, string Name) ParseProfile(string key) { var parts = key.Split('|', 3); return (ResourceScopeRef.Parse(parts[0]), ResourceNamespace.Parse(parts[1]), parts[2]); }
     private string Url(DataSourceResource item) => $"/data-sources/{Uri.EscapeDataString(item.Name)}?namespace={Uri.EscapeDataString(item.Namespace.Value)}&scopeRef={Uri.EscapeDataString(item.ScopeRef!.Value.Value)}&context={Uri.EscapeDataString(CurrentConsoleScope.Value)}";
     private string AcquisitionStateLabel(DataSourceAcquisitionState state) => T($"AcquisitionState.{state}");
@@ -598,7 +603,7 @@ else
         DisplayNameTestId="data-source-display-name" TechnicalNameTestId="data-source-name" />;
     private RenderFragment ConfigurationContent => @<FormSection Title="@T("Configuration")"><FormGrid>
         @if (IsNew) { <label class="checkbox-field resource-enabled-toggle"><FormCheckbox @bind-Value="model.Enabled" role="switch" /><span>@T("Enabled")</span></label> }
-        <FormField Label="@T("Profile")" Required="true"><ChildContent><ClearableSelect TValue="string" @bind-Value="model.ProfileKey" data-testid="data-source-profile"><option value="">@T("Select")</option>@foreach (var item in profiles) { <option value="@ProfileKey(item)">@item.Definition.DisplayName · @item.ActiveVersion · @item.ScopeRef</option> }@if (source?.Definition.Profile is not null && profiles.All(item => ProfileKey(item) != model.ProfileKey)) { <option value="@model.ProfileKey">@source.Definition.Profile.Name</option> }</ClearableSelect></ChildContent><Validation><ValidationMessage For="@(() => model.ProfileKey)" /></Validation></FormField>
+        <FormField Label="@T("Profile")" Required="true"><ChildContent><ClearableSelect TValue="string" @bind-Value="model.ProfileKey" data-testid="data-source-profile"><option value="">@T("Select")</option>@foreach (var item in profiles) { <option value="@ProfileKey(item)">@item.Definition.DisplayName · @item.ActiveVersion · @item.ScopeRef</option> }@if (source?.Definition.Profile is { } pinned && SavedProfileKey == model.ProfileKey && profiles.All(item => ProfileKey(item) != model.ProfileKey)) { <option value="@model.ProfileKey">@pinned.Name</option> }</ClearableSelect></ChildContent><Validation><ValidationMessage For="@(() => model.ProfileKey)" /></Validation></FormField>
         <div class="form-field-wide schema-backed-input" data-testid="data-source-configuration"><span>@T("Configuration")</span><JsonSchemaInputEditor Schema="ConfigurationSchema" Value="model.Configuration" ValueChanged="value => model.Configuration = value" ValidationChanged="ConfigurationValidated" Disabled="busy" /></div>
     </FormGrid></FormSection>;
     private RenderFragment<string> DefinitionContent => path => path == "definition/identity" ? IdentityContent : ConfigurationContent;

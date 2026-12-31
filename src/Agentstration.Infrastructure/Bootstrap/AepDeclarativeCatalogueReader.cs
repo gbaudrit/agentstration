@@ -31,7 +31,7 @@ public sealed record AepProvisionalCatalogueSelection(AepProvisionalInstallation
 public sealed class AepDeclarativeCatalogueReader(
     BootstrapExtensionReferenceResolver extensions, IResourceScopeOperations scopes, IHttpClientFactory clients,
     ISecretResolver secrets, AepTransportSecurityOptions transport, ResourceManifestCatalogReader manifests,
-    AepEnrollmentService? provisionalEnrollments = null)
+    AepEnrollmentService? provisionalEnrollments = null, IResourceLifecycleStore? lifecycle = null)
 {
     internal const string HttpClientName = "agentstration-aep-catalogue";
 
@@ -55,7 +55,7 @@ public sealed class AepDeclarativeCatalogueReader(
         }
         return ReadAsync(new() { Id = request.ExtensionId, InstanceId = request.InstanceId }, consumer, null,
             (client, _, installation, inventory, token) => BrowseSelectionAsync(request.Target, inventory, installation, null,
-                client.ReadDeclarativeManifestFileAsync, token), cancellationToken);
+                client.ReadDeclarativeManifestFileAsync, token), cancellationToken, listedOnly: true);
     }
 
     private async Task<BootstrapAepSelectionCatalogue> BrowseSelectionAsync(BootstrapApplicationTarget? target,
@@ -186,7 +186,7 @@ public sealed class AepDeclarativeCatalogueReader(
 
     private Task<T> ReadAsync<T>(BootstrapExtensionSelector selection, ResourceScopeRef consumer, AepCatalogueInstallationPin? expected,
         Func<AepClient, ExtensionRegistrationResource, AepCatalogueInstallationPin, AepDeclarativeCatalogueInventory?, CancellationToken, Task<T>> read,
-        CancellationToken cancellationToken) => scopes.WriteAsync(ExtensionKinds.ExtensionRegistration, consumer,
+        CancellationToken cancellationToken, bool listedOnly = false) => scopes.WriteAsync(ExtensionKinds.ExtensionRegistration, consumer,
             AuthorizationPermissions.ResourcesRead, async token =>
             {
                 var (registration, enrollment) = await extensions.ResolveInstallationAsync(selection, consumer, token);
@@ -194,6 +194,9 @@ public sealed class AepDeclarativeCatalogueReader(
                 if (stored.Definition.AuthenticationMode != AepTransportAuthenticationMode.StaticBearer
                     || stored.Definition.Credential is null || stored.Uid == Guid.Empty || enrollment.Value.Uid == Guid.Empty)
                     throw Failure("aep_catalogue_authentication_required", "An enrolled installation with an authorized credential is required.");
+                if (listedOnly && lifecycle is not null
+                    && (await lifecycle.FindUnlistedAsync([stored.Uid, enrollment.Value.Uid], token)).Count != 0)
+                    throw Failure("aep_catalogue_installation_unavailable", "The enrolled installation is unavailable for new catalogue selection.");
                 if (expected is not null && (stored.Uid != expected.RegistrationUid || stored.Generation != expected.RegistrationGeneration
                     || registration.ETag != expected.RegistrationETag || enrollment.Value.Uid != expected.EnrollmentUid
                     || enrollment.Value.Generation != expected.EnrollmentGeneration || enrollment.ETag != expected.EnrollmentETag))

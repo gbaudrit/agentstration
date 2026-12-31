@@ -655,6 +655,11 @@ public sealed partial class SourceRegistryManagementBehaviorTests
             imported.Version.Definition.Origin.Registry.ExpectedManifestDigest, StringComparison.Ordinal));
         Assert.AreEqual("\"manifest-1\"", imported.Version.Definition.Origin.Registry.ManifestETag);
 
+        fixture.UnlistedRegistry = selection.RegistrationUid;
+        Assert.AreEqual(0, (await fixture.Discovery.SearchAsync(new(), default)).Total);
+        Assert.IsEmpty(await fixture.Discovery.ListPublishersAsync(default));
+        Assert.IsNotNull((await fixture.Service.GetAsync("trusted", default))?.Observed.Definition.Current);
+
         fixture.Documents.Enqueue(Document(
             "https://registry.example/v1/sources/agentstration/sample/1/source.yaml",
             "source.yaml", manifest, "\"manifest-1\""));

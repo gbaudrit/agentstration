@@ -3,14 +3,14 @@
 
 <section class="panel form-section agent-tools-panel" data-testid="agent-toolset-configuration">
     <div class="panel-header"><div><p class="eyebrow">@T("ToolSetConfiguration")</p><h2>@T("GovernedToolSets")</h2><p>@T("ToolSetConfigurationHelp")</p></div><a class="button-secondary" href="/tools/sets">@T("ManageToolSets")</a></div>
-    @if (Versions.Count == 0)
+    @if (VisibleVersions.Count == 0)
     {
         <p class="muted">@T("NoPublishedToolSets")</p>
     }
     else
     {
         <div class="agent-toolset-grid">
-        @foreach (var version in Versions.OrderBy(value => value.ToolSetName, StringComparer.CurrentCultureIgnoreCase).ThenByDescending(value => value.PublishedAt))
+        @foreach (var version in VisibleVersions.OrderBy(value => value.ToolSetName, StringComparer.CurrentCultureIgnoreCase).ThenByDescending(value => value.PublishedAt))
         {
             var assignment = Assignment(version);
             <article class="agent-toolset-card @(assignment is not null ? "selected" : null)" data-toolset="@version.ToolSetName" data-version="@version.Version" data-scope="@version.ScopeRef?.Value">
@@ -47,12 +47,16 @@
 
 @code {
     [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> RetainedVersions { get; set; } = [];
+    [Parameter] public ResourceNamespace AgentNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<AgentToolSetSelection> Selected { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> SelectedChanged { get; set; }
+    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => Versions.Concat(RetainedVersions.Where(version => Assignment(version) is not null))
+        .DistinctBy(version => (version.ScopeRef, version.Namespace, version.ToolSetName, version.Version)).ToArray();
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private AgentToolSetSelection? Assignment(ToolSetVersionResource version) => Selected.SingleOrDefault(value =>
         string.Equals(value.ToolSet.Name, version.ToolSetName, StringComparison.Ordinal)
-        && (value.ToolSet.Namespace ?? ResourceNamespace.Default) == version.Namespace
+        && (value.ToolSet.Namespace ?? AgentNamespace) == version.Namespace
         && (value.ToolSet.ScopeRef is null || value.ToolSet.ScopeRef == version.ScopeRef)
         && string.Equals(value.Version, version.Version, StringComparison.Ordinal));
     private async Task ToggleFullAsync(ToolSetVersionResource version, bool selected)
@@ -75,8 +79,8 @@
     }
     private List<AgentToolSetSelection> WithoutToolSet(ToolSetVersionResource version) => Selected.Where(value =>
         !string.Equals(value.ToolSet.Name, version.ToolSetName, StringComparison.Ordinal)
-        || (value.ToolSet.Namespace ?? ResourceNamespace.Default) != version.Namespace
-        || value.ToolSet.ScopeRef != version.ScopeRef).ToList();
+        || (value.ToolSet.Namespace ?? AgentNamespace) != version.Namespace
+        || value.ToolSet.ScopeRef is { } owner && owner != version.ScopeRef).ToList();
     private static AgentToolSetSelection Create(ToolSetVersionResource version, IReadOnlyList<string> members) => new()
     {
         ToolSet = new ResourceReference(version.ToolSetName, version.ScopeRef, version.Namespace), Version = version.Version, Members = members

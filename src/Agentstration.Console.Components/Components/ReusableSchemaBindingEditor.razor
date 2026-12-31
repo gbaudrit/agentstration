@@ -3,7 +3,7 @@
 <SchemaBindingEditor Title="@Title" TestId="@TestId" Binding="@Binding" LegacySchema="@LegacySchema"
     SchemaVersions="versions" ValueChanged="@ValueChanged" ReadOnly="@ReadOnly"
     HelpText="@HelpText" ShowSourceControls="@ShowSourceControls" ShowSharedSchemaDocument="@ShowSharedSchemaDocument"
-    DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
+    DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" ResolveExactVersion="ResolveExactVersionAsync" />
 
 @code {
     [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
@@ -23,7 +23,7 @@
         var schemas = await Schemas.GetSchemasAsync();
         var pending = schemas
             .Where(schema => schema.ScopeRef is not null)
-            .Select(async schema => (Schema: schema, Versions: await Schemas.GetVersionsAsync(
+            .Select(async schema => (Schema: schema, Versions: await Schemas.GetSelectableVersionsAsync(
                 schema.ScopeRef!.Value, schema.Namespace, schema.Name)))
             .ToArray();
         await Task.WhenAll(pending);
@@ -39,6 +39,24 @@
                 version.Content.Clone())))
             .Where(version => string.Equals(version.Format, SchemaFormatIds.JsonSchema, StringComparison.Ordinal))
             .ToArray();
+    }
+
+    private async Task<FlowDesignerSchemaVersion?> ResolveExactVersionAsync(SchemaVersionReference reference, CancellationToken cancellationToken)
+    {
+        if (reference.ScopeRef is not { } owner) return null;
+        var ns = reference.Namespace ?? ResourceNamespace.Default;
+        try
+        {
+            var version = await Schemas.GetVersionAsync(owner, ns, reference.Name, reference.Version, cancellationToken);
+            return version.ScopeRef == owner && version.SchemaNamespace == ns && version.SchemaName == reference.Name
+                && version.Version == reference.Version && version.Format == SchemaFormatIds.JsonSchema
+                ? new(version.SchemaName, version.SchemaName, ns, owner, version.Version, version.Format, version.Dialect, version.Content.Clone())
+                : null;
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
     }
 
     private Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request) =>

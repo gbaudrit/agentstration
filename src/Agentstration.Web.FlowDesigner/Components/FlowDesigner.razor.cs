@@ -231,7 +231,7 @@ public partial class FlowDesigner
             token.ThrowIfCancellationRequested();
             var loadedSchemas = await Resources.GetSchemaVersionsAsync(token);
             token.ThrowIfCancellationRequested();
-            var versions = loaded.IsReadOnly ? [] : await Resources.GetFlowVersionsAsync(owner, target.Namespace, target.ResourceId, token);
+            var versions = loaded.IsReadOnly ? [] : await Resources.GetFlowVersionHistoryAsync(owner, target.Namespace, target.ResourceId, token);
             token.ThrowIfCancellationRequested();
             agents = routerAgents = loadedAgents;
             flows = loadedFlows;
@@ -525,7 +525,7 @@ public partial class FlowDesigner
     private async Task LoadFlowVersionsAsync(FlowCallStepDefinition call)
     {
         var token = targetCancellation!.Token;
-        var versions = await Resources.GetFlowVersionsAsync(ResolveFlowScope(call.Flow), call.Flow.Namespace ?? Namespace, call.Flow.ResourceId, token);
+        var versions = await ReadCallVersionsAsync(call, token);
         token.ThrowIfCancellationRequested();
         flowVersions = versions;
         flowVersionCatalog[FlowKey(call.Flow)] = versions;
@@ -543,13 +543,14 @@ public partial class FlowDesigner
             var targetScope = ResolveFlowScope(call.Flow);
             var key = ResourceKey(targetScope, targetNamespace, call.Flow.ResourceId);
             if (!versionsByTarget.TryGetValue(key, out var versions))
-            {
                 versions = await Resources.GetFlowVersionsAsync(targetScope, targetNamespace, call.Flow.ResourceId, token);
-                token.ThrowIfCancellationRequested();
-                if (loadRevision != resourceLoadRevision) return;
-                versionsByTarget[key] = versions;
-                flowVersionCatalog[key] = versions;
-            }
+            token.ThrowIfCancellationRequested();
+            if (loadRevision != resourceLoadRevision) return;
+            versions = await WithPinnedCallVersionAsync(call, versions, token);
+            token.ThrowIfCancellationRequested();
+            if (loadRevision != resourceLoadRevision) return;
+            versionsByTarget[key] = versions;
+            flowVersionCatalog[key] = versions;
             if (ResolveFlowVersion(call, versions) is { NamedOutputs.Count: > 0 } selected)
                 resolved[call.Name] = selected.NamedOutputs;
         }
@@ -563,6 +564,21 @@ public partial class FlowDesigner
             if (loadRevision != resourceLoadRevision) return;
             if (Editor.State.LocalRevision != revision) ScheduleAutosave();
         }
+    }
+
+    private async Task<IReadOnlyList<FlowDesignerFlowVersion>> ReadCallVersionsAsync(FlowCallStepDefinition call, CancellationToken token)
+    {
+        var versions = await Resources.GetFlowVersionsAsync(ResolveFlowScope(call.Flow), call.Flow.Namespace ?? Namespace, call.Flow.ResourceId, token);
+        return await WithPinnedCallVersionAsync(call, versions, token);
+    }
+
+    private async Task<IReadOnlyList<FlowDesignerFlowVersion>> WithPinnedCallVersionAsync(FlowCallStepDefinition call,
+        IReadOnlyList<FlowDesignerFlowVersion> versions, CancellationToken token)
+    {
+        if (call.Flow.VersionStrategy != FlowCallVersionStrategy.Exact || call.Flow.Version is not { Length: > 0 } version
+            || versions.Any(value => value.Version == version)) return versions;
+        var exact = await Resources.GetExactFlowVersionAsync(ResolveFlowScope(call.Flow), call.Flow.Namespace ?? Namespace, call.Flow.ResourceId, version, token);
+        return exact is null ? versions : [.. versions, exact with { Selectable = false }];
     }
     private async Task SyncFlowCallOutputsAsync(FlowCallStepDefinition call, IReadOnlyList<FlowDesignerFlowVersion> versions)
     {

@@ -179,7 +179,7 @@ public partial class FlowDetails
     {
         if (flow is null) return;
         var current = flow; var physical = ResourceScopeRef.Workspace(ContextState.Current!.WorkspaceId);
-        var historyTask = Client.GetFlowVersionsAsync(current.Namespace, current.Id, current.ScopeRef, lifetimeToken);
+        var historyTask = Client.GetFlowVersionHistoryAsync(current.Namespace, current.Id, current.ScopeRef, lifetimeToken);
         var recentTask = Client.GetFlowRunsAsync(current.Namespace, current.Id, current.ScopeRef, physical, lifetimeToken);
         try { await Task.WhenAll(historyTask, recentTask); }
         catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or TimeoutException) { /* Each family result is classified below. */ }

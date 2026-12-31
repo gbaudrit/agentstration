@@ -137,6 +137,20 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
     public async Task<IReadOnlyList<FlowVersionResponse>> GetFlowVersionsAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<FlowVersionResponse[]>(httpClient, $"{FlowPath(@namespace, flowId)}/versions{ScopeQuery(scopeRef)}", contextScope, cancellationToken);
 
+    public async Task<IReadOnlyList<FlowVersionResponse>> GetSelectableFlowVersionsAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef,
+        CancellationToken cancellationToken, ResourceScopeRef? contextScope = null)
+    {
+        var path = $"{FlowPath(@namespace, flowId)}/versions?selectable=true{ScopeParameter(scopeRef)}";
+        return contextScope is { } actor
+            ? await ApiResponse.ReadAsync<FlowVersionResponse[]>(httpClient, path, actor, cancellationToken)
+            : await ApiResponse.ReadAsync<FlowVersionResponse[]>(httpClient, path, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<FlowVersionResponse>> GetFlowVersionHistoryAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef,
+        CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<FlowVersionResponse[]>(httpClient,
+            $"{FlowPath(@namespace, flowId)}/versions?selectable=false{ScopeParameter(scopeRef)}", cancellationToken);
+
     public Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, ResourceScopeRef? scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<FlowVersionResponse>(httpClient, $"{FlowPath(@namespace, flowId)}/versions/{Uri.EscapeDataString(version)}{ScopeQuery(scopeRef)}", contextScope, cancellationToken);
 

@@ -92,6 +92,10 @@ public interface IExtensionsClient
                 value.RegistrationEnabled,
                 value.EnrollmentMode,
                 value.Status)])).ToArray();
+    Task<ExtensionInventoryItemResponse?> GetRegistrationInventoryAsync(ResourceScopeRef? owner, ResourceNamespace resourceNamespace,
+        string name, CancellationToken cancellationToken) => Task.FromResult<ExtensionInventoryItemResponse?>(null);
+    Task<ExtensionInventoryItemResponse?> GetEnrollmentInventoryAsync(Guid instanceId, CancellationToken cancellationToken) =>
+        Task.FromResult<ExtensionInventoryItemResponse?>(null);
     Task<IReadOnlyList<ExtensionRegistrationResource>> GetRegistrationsAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
@@ -186,6 +190,18 @@ public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClie
 
     public async Task<IReadOnlyList<ExtensionInventoryItemResponse>> GetExtensionInventoryAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ExtensionInventoryItemResponse>>(httpClient, "api/extensions/inventory", cancellationToken)).Value;
+
+    public async Task<ExtensionInventoryItemResponse?> GetRegistrationInventoryAsync(ResourceScopeRef? owner,
+        ResourceNamespace resourceNamespace, string name, CancellationToken cancellationToken)
+    {
+        var path = $"api/extensions/inventory/registrations/{Uri.EscapeDataString(name)}?resourceNamespace={Uri.EscapeDataString(resourceNamespace.Value)}";
+        if (owner is { } scope) path += $"&scopeRef={Uri.EscapeDataString(scope.Value)}";
+        return await ApiResponse.ReadAsync<ExtensionInventoryItemResponse>(httpClient, path, cancellationToken);
+    }
+
+    public async Task<ExtensionInventoryItemResponse?> GetEnrollmentInventoryAsync(Guid instanceId, CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<ExtensionInventoryItemResponse>(httpClient,
+            $"api/extensions/inventory/enrollments/{instanceId:D}", cancellationToken);
 
     public async Task<IReadOnlyList<ExtensionRegistrationResource>> GetRegistrationsAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ExtensionRegistrationResource>>(httpClient, "api/extensionregistrations", cancellationToken)).Value;

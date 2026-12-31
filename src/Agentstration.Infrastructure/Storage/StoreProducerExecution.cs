@@ -10,7 +10,8 @@ using Agentstration.Stores;
 namespace Agentstration.Infrastructure.Storage;
 
 internal sealed class StoreProducerExecution(IResourceStore resources, DataSourceManagementService sources,
-    DataSourceAcquisitionService acquisitions, ProjectionManagementService definitions, KnowledgeProjectionService projections, TimeProvider clock)
+    DataSourceAcquisitionService acquisitions, ProjectionManagementService definitions, KnowledgeProjectionService projections,
+    TimeProvider clock, IResourceLifecycleStore lifecycle)
     : IStoreProducerExecution
 {
     public async Task<IReadOnlyList<StoreProducerCandidate>> ListCandidatesAsync(StoreResource store, CancellationToken ct)
@@ -30,7 +31,7 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             for (var skip = 0; ; skip += pageSize)
             {
                 var page = await resources.ListVisibleAsync<T>(owner, kind, skip, pageSize, ct);
-                foreach (var entry in page)
+                foreach (var entry in await lifecycle.FilterListedAsync(page, ct))
                 {
                     var item = entry.Value;
                     var (label, enabled, design) = examine(item);

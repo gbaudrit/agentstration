@@ -46,7 +46,13 @@ public sealed record ResourceLifecycleIdentity(ResourceIdentitySnapshot Identity
         var definition = payload.TryGetProperty("definition", out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
         if (requestedVersion is not null && ResourceLifecycleKinds.EmbeddedVersionKind(identity.Kind) is { } memberKind)
         {
-            if (definition.ValueKind != JsonValueKind.Object || !definition.TryGetProperty("versions", out var members)
+            var (owner, property) = memberKind switch
+            {
+                ResourceLifecycleKinds.StoreModelRevision => (payload, "modelRevisions"),
+                ResourceLifecycleKinds.DataMaterializationVersion => (payload, "versions"),
+                _ => (definition, "versions")
+            };
+            if (owner.ValueKind != JsonValueKind.Object || !owner.TryGetProperty(property, out var members)
                 || members.ValueKind != JsonValueKind.Array) return null;
             var matches = members.EnumerateArray().Where(member => ReadVersion(member) == requestedVersion).Take(2).ToArray();
             if (matches is not [var member]) return null;

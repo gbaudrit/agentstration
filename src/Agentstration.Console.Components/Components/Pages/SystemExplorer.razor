@@ -40,6 +40,8 @@
                 <FormField Label="@T("DefinitionCompare")"><ClearableSelect TValue="string" aria-label="@T("DefinitionCompare")" Value="@(CompareQuery ?? "")" ValueChanged="value => ChangeComparison(new ChangeEventArgs { Value = value })"><option value="">@T("DefinitionSingle")</option>
                     @foreach (var value in catalog.Revisions.Where(value => value.Id != graphRoot)) { <option value="@value.Id">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }
                 </ClearableSelect></FormField>
+                @if (catalog.Revisions.FirstOrDefault(value => value.Id == graphRoot) is { } primaryRevision)
+                { <ResourceLifecycleLink Uid="primaryRevision.Identity.ResourceUid" /> }
             </div>
             <p>@T("DefinitionDynamicNote")</p>
         }

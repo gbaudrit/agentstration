@@ -13,6 +13,10 @@ public static class ExtensionEndpoints
     {
         endpoints.MapGet("/api/extensions", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         endpoints.MapGet("/api/extensions/inventory", ListInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        endpoints.MapGet("/api/extensions/inventory/registrations/{name}", GetRegistrationInventoryAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        endpoints.MapGet("/api/extensions/inventory/enrollments/{instanceId:guid}", GetEnrollmentInventoryAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         var registrations = endpoints.MapGroup("/api/extensionregistrations");
         registrations.MapGet("/{registrationName}/configuration", (string registrationName, string? resourceNamespace,
             IExtensionConfigurationService service, CancellationToken token) => ExtensionsApiHttp.ExecuteAsync(async () =>
@@ -41,7 +45,7 @@ public static class ExtensionEndpoints
         CancellationToken cancellationToken) =>
         await ExtensionsApiHttp.ExecuteAsync(async () =>
         {
-            var views = await service.ListAsync(cancellationToken);
+            var views = await service.ListCataloguedAsync(cancellationToken);
             return Results.Ok(new ValueResponse<ExtensionResponse>(views.Select(Map).ToArray()));
         });
 
@@ -59,7 +63,25 @@ public static class ExtensionEndpoints
         ExtensionRegistrationManagementService service,
         CancellationToken cancellationToken) =>
         ExtensionsApiHttp.ExecuteAsync(async () => Results.Ok(new ValueResponse<ExtensionRegistrationResource>(
-            (await service.ListAsync(cancellationToken)).Select(value => value.Value).ToArray())));
+            (await service.ListCataloguedAsync(cancellationToken)).Select(value => value.Value).ToArray())));
+
+    private static Task<IResult> GetRegistrationInventoryAsync(string name, string? scopeRef, string? resourceNamespace,
+        ICurrentRequestContext current, ExtensionInventoryService service, CancellationToken cancellationToken) =>
+        ExtensionsApiHttp.ExecuteAsync(async () =>
+        {
+            var item = await service.GetRegistrationAsync(current.Current,
+                scopeRef is null ? null : ResourceScopeRef.Parse(scopeRef),
+                ExtensionsApiHttp.Namespace(resourceNamespace), name, cancellationToken);
+            return item is null ? Results.NotFound() : Results.Ok(MapInventory(item));
+        });
+
+    private static Task<IResult> GetEnrollmentInventoryAsync(Guid instanceId, ICurrentRequestContext current,
+        ExtensionInventoryService service, CancellationToken cancellationToken) =>
+        ExtensionsApiHttp.ExecuteAsync(async () =>
+        {
+            var item = await service.GetEnrollmentAsync(current.Current, instanceId, cancellationToken);
+            return item is null ? Results.NotFound() : Results.Ok(MapInventory(item));
+        });
 
     private static Task<IResult> GetRegistrationAsync(
         string registrationName,

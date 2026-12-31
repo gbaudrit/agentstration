@@ -78,6 +78,29 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
     }
 
     [TestMethod]
+    [DataRow("registration")]
+    [DataRow("enrollment")]
+    public async Task UnlistedInstallationIsUnavailableForNewSelectionAndKeepsPinnedAepReads(string unlisted)
+    {
+        using var fixture = new Fixture();
+        var (_, profile) = await VerifiedPinsAsync(fixture);
+        fixture.Unlisted = unlisted;
+        var originalRequests = fixture.Transport.Requests;
+        var failure = await Assert.ThrowsExactlyAsync<AepProtocolException>(() =>
+            fixture.Reader.BrowseSelectionAsync(new(Target, ExtensionId, Instance), Scope,
+                new(Guid.NewGuid(), Target.TenantId!.Value, Scope.TargetId!.Value), default));
+        Assert.AreEqual("aep_catalogue_installation_unavailable", failure.Code);
+        Assert.AreEqual(originalRequests, fixture.Transport.Requests);
+        var pinned = profile.Aep!;
+        var publication = pinned.Catalogue;
+        var overview = await fixture.Reader.BrowseAsync(new() { Id = ExtensionId, InstanceId = Instance }, Scope, default);
+        Assert.IsNotNull(overview);
+        var selected = new AepCatalogueSelection(overview.Installation, publication.Namespace, publication.Version, publication.Digest);
+        var retained = await fixture.Reader.ReadProfileAsync(selected, new(pinned.Name, pinned.Version, pinned.Locale, pinned.Digest), default);
+        Assert.AreEqual(profile.Digest, retained.Profile.Digest);
+    }
+
+    [TestMethod]
     public async Task AChangedNativeRegistrationFailsBeforeAnyNewEndpointRead()
     {
         using var fixture = new Fixture();
@@ -375,6 +398,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public ResourceManifestCatalogReader Manifests { get; }
         public AepDeclarativeCatalogueReader Reader { get; }
         public string RegistrationRevision { get; set; } = "registration";
+        public string? Unlisted { get; set; }
 
         public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null,
             object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null)
@@ -441,7 +465,12 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             secrets.Setup(value => value.ResolveAsync(It.IsAny<SecretReference>(), It.IsAny<SecretResolutionContext>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new ResolvedSecret(new(ResourceNamespace.Default, "Secret", "fixture-credential"),
                     new(ResourceNamespace.Default, "Vault", "fixture-vault"), new("synthetic authentication fixture"u8)));
-            Reader = new(new(store.Object, []), scopes.Object, factory.Object, secrets.Object, new(), Manifests);
+            var lifecycle = new Mock<IResourceLifecycleStore>(MockBehavior.Strict);
+            lifecycle.Setup(value => value.FindUnlistedAsync(It.IsAny<IReadOnlyCollection<Guid>>(), default)).ReturnsAsync(
+                (IReadOnlyCollection<Guid> candidates, CancellationToken _) => candidates.Where(candidate =>
+                    candidate == RegistrationUid && Unlisted == "registration"
+                    || candidate == EnrollmentUid && Unlisted == "enrollment").ToHashSet());
+            Reader = new(new(store.Object, []), scopes.Object, factory.Object, secrets.Object, new(), Manifests, lifecycle: lifecycle.Object);
         }
 
         private static void Authorize<T>(Mock<IResourceScopeOperations> scopes) => scopes.Setup(value => value.WriteAsync(

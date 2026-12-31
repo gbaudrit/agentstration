@@ -14,7 +14,8 @@ public sealed class ConnectedServiceOperationService(
     ConnectedServiceManagementService services,
     ConnectedServiceOperationTypeManagementService types,
     IRequestContextScopeFactory? requestContexts = null,
-    Agentstration.Schemas.Contracts.ISchemaBindingResolver? schemaBindings = null)
+    Agentstration.Schemas.Contracts.ISchemaBindingResolver? schemaBindings = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public async Task<StoredResource<ConnectedServiceOperationResource>> AdoptContentAsync(
         ScopedResourceAddress address, AdoptOperationContentContractRequest request, string? etag, CancellationToken ct)
@@ -47,7 +48,8 @@ public sealed class ConnectedServiceOperationService(
     }
 
     public async Task<IReadOnlyList<ConnectedServiceOperationResource>> ListAsync(CancellationToken cancellationToken) =>
-        (await store.ListAllAsync<ConnectedServiceOperationResource>(ConnectedServiceResourceKinds.ConnectedServiceOperation, cancellationToken))
+        (await lifecycle.FilterListedAsync(await store.ListAllAsync<ConnectedServiceOperationResource>(
+            ConnectedServiceResourceKinds.ConnectedServiceOperation, cancellationToken), cancellationToken))
             .Select(item => item.Value).ToArray();
 
     public async Task<StoredResource<ConnectedServiceOperationResource>> SetEnabledAsync(

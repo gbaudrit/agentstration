@@ -585,10 +585,11 @@ public sealed class WorkspacePackResourceCatalog(
         var definition = stored.Value;
         var versions = await PublicationsAsync<KnowledgeVersionResource>(definition.ScopeRef!.Value, KnowledgeKinds.Version,
             item => item.KnowledgeUid == definition.Uid, ct);
-        var publication = versions.Where(item => KnowledgeDefinitionService.MatchesDefinition(item, definition.Definition))
+        var listed = await ListedPublicationsAsync(versions, ct);
+        var publication = listed.Where(item => KnowledgeDefinitionService.MatchesDefinition(item, definition.Definition))
             .MaxBy(item => item.PublishedAt);
         if (publication is null && versions.Count > 0)
-            throw new InvalidOperationException("Publish the current Knowledge definition before exporting it.");
+            throw new InvalidOperationException("List or publish a version of the current Knowledge definition before exporting it.");
         return JsonSerializer.SerializeToElement(new
         {
             apiVersion = ResourceApiVersions.CoreV1,
@@ -705,13 +706,14 @@ public sealed class WorkspacePackResourceCatalog(
         var storage = definition.Storage.Storage;
         var versions = await PublicationsAsync<StoreProfileVersionResource>(stored.Value.ScopeRef!.Value, StoreProfileKinds.Version,
             item => item.DefinitionUid == stored.Value.Uid, ct);
-        var publication = versions.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
+        var listed = await ListedPublicationsAsync(versions, ct);
+        var publication = listed.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
             && MatchesModel(item.Snapshot.ExpectedModel, definition.ExpectedModel?.Inline)
             && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
             && item.Snapshot.Implementation.Operations.SequenceEqual(definition.Operations) && JsonElement.DeepEquals(item.Snapshot.Options, definition.Options))
             .MaxBy(item => item.PublishedAt);
         if (publication is null && versions.Count > 0)
-            throw new InvalidOperationException("Publish the current Store profile before exporting it.");
+            throw new InvalidOperationException("List or publish a version of the current Store profile before exporting it.");
         return ToElement(new JsonObject
         {
             ["apiVersion"] = ResourceApiVersions.CoreV1,
@@ -743,6 +745,13 @@ public sealed class WorkspacePackResourceCatalog(
 
     private static bool SameJson<T>(T left, T right) =>
         JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
+
+    private async Task<IReadOnlyList<T>> ListedPublicationsAsync<T>(IReadOnlyList<T> publications, CancellationToken ct) where T : Resource
+    {
+        if (lifecycle is null || publications.Count == 0) return publications;
+        var unlisted = await lifecycle.FindUnlistedAsync(publications.Select(publication => publication.Uid).ToArray(), ct);
+        return publications.Where(publication => !unlisted.Contains(publication.Uid)).ToArray();
+    }
 
     private async Task<IReadOnlyList<T>> PublicationsAsync<T>(ResourceScopeRef scope, string kind, Func<T, bool> matches, CancellationToken ct)
         where T : Resource

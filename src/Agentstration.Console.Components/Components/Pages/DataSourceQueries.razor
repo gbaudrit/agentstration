@@ -248,7 +248,7 @@
     private async Task AdoptQueryAsync(ResourceSnapshot<DataSourceQueryResource> saved)
     {
         selected = saved;
-        versions = await Client.GetQueryVersionsAsync(saved.Value.ScopeRef!.Value, saved.Value.Namespace, saved.Value.Name, cancellation.Token);
+        versions = await Client.GetSelectableQueryVersionsAsync(saved.Value.ScopeRef!.Value, saved.Value.Namespace, saved.Value.Name, cancellation.Token);
         selectedUid = saved.Value.Uid.ToString(); selectedVersion = ""; result = null; showAccess = false;
         name = saved.Value.Name; displayName = saved.Value.Definition.DisplayName; enabled = saved.Value.Definition.Enabled;
         payload = JsonSerializer.Serialize(saved.Value.Definition.Query, Pretty);
@@ -264,22 +264,27 @@
     {
         await SaveCoreAsync();
         _ = await Client.PublishQueryAsync(selected!.Value, publishVersion, selected.ETag, cancellation.Token);
-        versions = await Client.GetQueryVersionsAsync(selected.Value.ScopeRef!.Value, selected.Value.Namespace, name, cancellation.Token);
+        versions = await Client.GetSelectableQueryVersionsAsync(selected.Value.ScopeRef!.Value, selected.Value.Namespace, name, cancellation.Token);
         await LoadAsync(); notice = true;
     });
     private void ClearResult() => result = null;
     private string ReferenceJson => JsonSerializer.Serialize(new { query = new DataSourceQueryReference
     { Query = new(selected!.Value.Name, selected.Value.ScopeRef, selected.Value.Namespace), QueryUid = selected.Value.Uid, Version = RunVersion } },
         new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
-    private string? RunVersion => string.IsNullOrEmpty(selectedVersion) ? null : selectedVersion;
-    private Task RunAsync() => PerformAsync(async () => result = await Client.ExecuteQueryAsync(selected!.Value, RunVersion, new(), cancellation.Token));
-    private Task NextAsync() => PerformAsync(async () => result = await Client.ExecuteQueryAsync(selected!.Value, RunVersion,
+    private string? RunVersion => string.IsNullOrEmpty(selectedVersion) ? versions.FirstOrDefault()?.Version
+        : versions.FirstOrDefault(value => value.Version == selectedVersion)?.Version;
+    private Task RunAsync() => RunVersion is { } version
+        ? PerformAsync(async () => result = await Client.ExecuteQueryAsync(selected!.Value, version, new(), cancellation.Token))
+        : Task.CompletedTask;
+    private Task NextAsync() => PerformAsync(async () => result = await Client.ExecuteQueryAsync(selected!.Value, result!.Query.Version,
         new() { Cursor = result!.NextCursor }, cancellation.Token));
     private Task PublishToolAsync() => PerformAsync(async () =>
     {
         var item = Retained.FirstOrDefault(a => a.Uid.ToString() == acquisitionUid);
         if (acquisitionMode == "exact" && item is null) throw new InvalidOperationException(T("Queries.Failed"));
-        _ = await Client.PublishQueryToolAsync(selected!.Value, new(toolName, toolDisplayName, toolVersion, RunVersion,
+        if (RunVersion is not { } version) return;
+        _ = await Client.PublishQueryToolAsync(selected!.Value, new(toolName, toolDisplayName, toolVersion,
+            string.IsNullOrEmpty(selectedVersion) ? null : version,
             acquisitionMode == "exact" && item is not null ? new(item.Name, item.Uid) : null, approval), cancellation.Token);
         await LoadAsync(); notice = true;
     });

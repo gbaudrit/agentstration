@@ -33,8 +33,11 @@ public sealed partial class KnowledgeDefinitionService
         var versions = await MatchingVersionsAsync(projection.ScopeRef, item => item.Namespace == projection.Namespace &&
             item.ScopeRef == projection.ScopeRef && item.Manifest is not null &&
             item.Components?.Any(component => component.ProjectionUid == uid) == true, ct);
+        var unlisted = lifecycle is null ? null : await lifecycle.FindUnlistedAsync(
+            versions.SelectMany(version => new[] { version.Uid, version.KnowledgeUid }).Distinct().ToArray(), ct);
         var available = new List<KnowledgeVersionResource>();
-        foreach (var release in versions.OrderBy(item => item.Knowledge.Name, StringComparer.Ordinal)
+        foreach (var release in versions.Where(item => unlisted?.Contains(item.Uid) != true && unlisted?.Contains(item.KnowledgeUid) != true)
+            .OrderBy(item => item.Knowledge.Name, StringComparer.Ordinal)
             .ThenByDescending(item => SemanticVersion(item.Version)))
         {
             try

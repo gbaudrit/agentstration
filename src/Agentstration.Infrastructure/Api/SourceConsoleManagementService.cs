@@ -115,8 +115,9 @@ public sealed class SourceConsoleManagementService(
             channelViews.Add(new(channel, status, history, current, snapshotVerification, discoveredCatalogs, catalogFailure));
         }
 
-        var availableProviders = await lifecycle.FilterListedAsync(await providers.ListVisibleAsync(scopeRef, cancellationToken), cancellationToken);
-        var providerCandidates = await DiscoverProviderCandidatesAsync(scopeRef, availableProviders, cancellationToken);
+        var visibleProviders = await providers.ListVisibleAsync(scopeRef, cancellationToken);
+        var availableProviders = await lifecycle.FilterListedAsync(visibleProviders, cancellationToken);
+        var providerCandidates = await DiscoverProviderCandidatesAsync(scopeRef, visibleProviders, cancellationToken);
         return new(
             source,
             versions.Where(value => value.Uid == versionUid || !unlistedVersions.Contains(value.Uid)).ToArray(),
@@ -241,7 +242,7 @@ public sealed class SourceConsoleManagementService(
             ?? throw new SourceProviderValidationException($"Source scope '{sourceScopeRef}' does not exist.");
         var visibleScopeRefs = new HashSet<ResourceScopeRef>(
             [sourceScope.Scope.Ref, .. sourceScope.Ancestors.Select(value => value.Ref)]);
-        foreach (var extension in await extensions.ListAsync(cancellationToken))
+        foreach (var extension in await extensions.ListCataloguedAsync(cancellationToken))
         {
             if (!string.Equals(extension.Status, "available", StringComparison.OrdinalIgnoreCase)
                 || extension.RegistrationScopeRef is not { } registrationScopeRef
@@ -266,7 +267,7 @@ public sealed class SourceConsoleManagementService(
         SourceConsoleProviderCandidate candidate,
         CancellationToken cancellationToken)
     {
-        var extension = (await extensions.ListAsync(cancellationToken)).SingleOrDefault(value =>
+        var extension = (await extensions.ListCataloguedAsync(cancellationToken)).SingleOrDefault(value =>
             string.Equals(value.RegistrationNamespace, candidate.RegistrationNamespace.Value, StringComparison.Ordinal)
             && string.Equals(value.RegistrationName, candidate.RegistrationName, StringComparison.Ordinal)
             && value.RegistrationScopeRef == candidate.RegistrationScopeRef);
@@ -279,7 +280,12 @@ public sealed class SourceConsoleManagementService(
 
         var availableProviders = await providers.ListAsync(cancellationToken);
         var existing = availableProviders.SingleOrDefault(provider => References(provider.Value, extension, candidate.ContributionId));
-        if (existing is not null) return ProviderReference(existing.Value);
+        if (existing is not null)
+        {
+            if ((await FindUnlistedAsync([existing.Value.Uid], cancellationToken)).Contains(existing.Value.Uid))
+                throw new SourceProviderValidationException("The selected Source Provider contribution is no longer available.");
+            return ProviderReference(existing.Value);
+        }
 
         var baseName = Slug($"{candidate.RegistrationName}-{candidate.ContributionId}");
         var name = baseName;
@@ -312,6 +318,8 @@ public sealed class SourceConsoleManagementService(
             var raced = (await providers.ListAsync(cancellationToken))
                 .SingleOrDefault(provider => References(provider.Value, extension, candidate.ContributionId));
             if (raced is null) throw;
+            if ((await FindUnlistedAsync([raced.Value.Uid], cancellationToken)).Contains(raced.Value.Uid))
+                throw new SourceProviderValidationException("The selected Source Provider contribution is no longer available.");
             created = raced;
         }
         return ProviderReference(created.Value);

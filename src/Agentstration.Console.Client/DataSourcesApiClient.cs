@@ -22,6 +22,8 @@ public interface IDataSourcesClient
     Task<ResourceSnapshot<DataSourceQueryResource>> GetQueryAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceSnapshot<DataSourceQueryResource>> SaveQueryAsync(DataSourceQueryResource value, string? etag = null, CancellationToken ct = default) => throw new NotSupportedException();
     Task<IReadOnlyList<DataSourceQueryVersionResource>> GetQueryVersionsAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<IReadOnlyList<DataSourceQueryVersionResource>> GetSelectableQueryVersionsAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+        GetQueryVersionsAsync(scope, ns, name, ct);
     Task<DataSourceQueryVersionResource> PublishQueryAsync(DataSourceQueryResource value, string version, string etag, CancellationToken ct = default) => throw new NotSupportedException();
     Task<DataSourceQueryExecutionResult> ExecuteQueryAsync(DataSourceQueryResource value, string? version, DataSourceQueryExecutionRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<JsonElement> ListSnapshotsAsync(DataSourceQueryResource value, string version, DataSourceSnapshotSearch search, CancellationToken ct = default) => throw new NotSupportedException();
@@ -59,6 +61,9 @@ public interface IDataSourcesClient
     Task<IReadOnlyList<DataSourceAcquisitionTargetView>> GetAcquisitionTargetsAsync(ResourceNamespace ns, string name,
         ResourceScopeRef sourceScope, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<DataSourceAcquisitionTargetView>>([]);
+    Task<IReadOnlyList<DataSourceAcquisitionTargetView>> GetSelectableAcquisitionTargetsAsync(ResourceNamespace ns, string name,
+        ResourceScopeRef sourceScope, CancellationToken cancellationToken = default) =>
+        GetAcquisitionTargetsAsync(ns, name, sourceScope, cancellationToken);
     Task<ResourceSnapshot<DataSourceAcquisitionTargetResource>> PromoteTargetAsync(ResourceNamespace ns,
         string discoveryId, PromoteDataSourceAcquisitionTargetRequest request,
         CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -74,6 +79,9 @@ public interface IDataSourceProfilesClient
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DataSourceProfileRevisionResource>> GetRevisionsAsync(ResourceNamespace ns, string name,
         ResourceScopeRef scope, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DataSourceProfileRevisionResource>> GetSelectableRevisionsAsync(ResourceNamespace ns, string name,
+        ResourceScopeRef scope, CancellationToken cancellationToken = default) =>
+        GetRevisionsAsync(ns, name, scope, cancellationToken);
     Task<ResourceSnapshot<DataSourceProfileResource>> CreateAsync(CreateDataSourceProfileRequest request,
         CancellationToken cancellationToken = default);
     Task<ResourceSnapshot<DataSourceProfileResource>> UpdateAsync(ResourceNamespace ns, string name, ResourceScopeRef scope,
@@ -138,6 +146,8 @@ public sealed class DataSourcesApiClient(HttpClient httpClient) : IDataSourcesCl
             etag is null ? value : value.Definition, etag, ct);
     public Task<IReadOnlyList<DataSourceQueryVersionResource>> GetQueryVersionsAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<DataSourceQueryVersionResource>>(httpClient, QueryPath(scope, ns, name, "versions"), ct);
+    public Task<IReadOnlyList<DataSourceQueryVersionResource>> GetSelectableQueryVersionsAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+        ApiResponse.ReadAsync<IReadOnlyList<DataSourceQueryVersionResource>>(httpClient, QueryPath(scope, ns, name, "versions") + "&selectable=true", ct);
     public async Task<DataSourceQueryVersionResource> PublishQueryAsync(DataSourceQueryResource value, string version, string etag, CancellationToken ct = default) =>
         (await SendAsync<DataSourceQueryVersionResource>(HttpMethod.Post, QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "versions"), new PublishDataSourceQueryRequest(version), etag, ct)).Value;
     public Task<DataSourceQueryExecutionResult> ExecuteQueryAsync(DataSourceQueryResource value, string? version, DataSourceQueryExecutionRequest request, CancellationToken ct = default) =>
@@ -219,6 +229,10 @@ public sealed class DataSourcesApiClient(HttpClient httpClient) : IDataSourcesCl
         ResourceScopeRef sourceScope, CancellationToken cancellationToken = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<DataSourceAcquisitionTargetView>>(httpClient,
             ChildPath(ns, name, sourceScope, "acquisition-targets"), cancellationToken);
+    public Task<IReadOnlyList<DataSourceAcquisitionTargetView>> GetSelectableAcquisitionTargetsAsync(ResourceNamespace ns, string name,
+        ResourceScopeRef sourceScope, CancellationToken cancellationToken = default) =>
+        ApiResponse.ReadAsync<IReadOnlyList<DataSourceAcquisitionTargetView>>(httpClient,
+            ChildPath(ns, name, sourceScope, "acquisition-targets") + "&selectable=true", cancellationToken);
     public Task<ResourceSnapshot<DataSourceAcquisitionTargetResource>> PromoteTargetAsync(ResourceNamespace ns,
         string discoveryId, PromoteDataSourceAcquisitionTargetRequest request,
         CancellationToken cancellationToken = default) => SendAsync<DataSourceAcquisitionTargetResource>(HttpMethod.Post,
@@ -266,6 +280,10 @@ public sealed class DataSourceProfilesApiClient(HttpClient httpClient) : IDataSo
         ResourceScopeRef scope, CancellationToken cancellationToken = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<DataSourceProfileRevisionResource>>(httpClient,
             ChildPath(ns, name, scope, "revisions"), cancellationToken);
+    public Task<IReadOnlyList<DataSourceProfileRevisionResource>> GetSelectableRevisionsAsync(ResourceNamespace ns, string name,
+        ResourceScopeRef scope, CancellationToken cancellationToken = default) =>
+        ApiResponse.ReadAsync<IReadOnlyList<DataSourceProfileRevisionResource>>(httpClient,
+            ChildPath(ns, name, scope, "revisions") + "&selectable=true", cancellationToken);
     public Task<ResourceSnapshot<DataSourceProfileResource>> CreateAsync(CreateDataSourceProfileRequest request,
         CancellationToken cancellationToken = default) => SendAsync<DataSourceProfileResource>(HttpMethod.Post,
             "api/datasourceprofiles", request, null, cancellationToken);

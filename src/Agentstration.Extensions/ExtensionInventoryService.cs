@@ -39,11 +39,23 @@ public sealed class ExtensionInventoryService(
     IResourceStore store,
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    ICurrentRequestContext requestContext)
+    ICurrentRequestContext requestContext,
+    IResourceLifecycleStore? lifecycle = null)
 {
-    public async Task<IReadOnlyList<ExtensionInventoryItem>> ListAsync(
-        RequestContext context,
-        CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ExtensionInventoryItem>> ListAsync(RequestContext context, CancellationToken cancellationToken) =>
+        ReadAsync(context, null, ResourceNamespace.Default, null, null, cancellationToken);
+
+    public async Task<ExtensionInventoryItem?> GetRegistrationAsync(RequestContext context, ResourceScopeRef? owner,
+        ResourceNamespace resourceNamespace, string name, CancellationToken cancellationToken) =>
+        (await ReadAsync(context, owner, resourceNamespace, name, null, cancellationToken))
+            .SingleOrDefault(item => item.RegistrationName == name);
+
+    public async Task<ExtensionInventoryItem?> GetEnrollmentAsync(RequestContext context, Guid instanceId, CancellationToken cancellationToken) =>
+        (await ReadAsync(context, null, ResourceNamespace.Default, null, instanceId, cancellationToken))
+            .SingleOrDefault(item => item.EnrollmentInstanceId == instanceId);
+
+    private async Task<IReadOnlyList<ExtensionInventoryItem>> ReadAsync(RequestContext context, ResourceScopeRef? owner,
+        ResourceNamespace resourceNamespace, string? name, Guid? instanceId, CancellationToken cancellationToken)
     {
         using var scopeContext = PushRequestScope(context);
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ResourcesRead, cancellationToken);
@@ -51,18 +63,36 @@ public sealed class ExtensionInventoryService(
             context.PrincipalId,
             cancellationToken);
 
-        var observed = await extensions.ListAsync(cancellationToken);
-        var enrollments = (await store.ListExactAsync<AepEnrollmentRequestResource>(
-                ResourceScopeRef.Instance,
-                ExtensionKinds.AepEnrollmentRequest,
-                0,
-                200,
-                cancellationToken))
+        var catalogued = name is null && instanceId is null;
+        var enrollmentCandidates = await ReadEnrollmentsAsync(instanceId, cancellationToken);
+        var listedEnrollments = catalogued ? await lifecycle.FilterListedAsync(enrollmentCandidates, cancellationToken) : enrollmentCandidates;
+        var enrollments = listedEnrollments
             .Select(value => value.Value)
             .Where(value => value.Definition.TargetScopeRef is null
                 ? isPlatformAdministrator
                 : IsVisibleFrom(value.Definition.TargetScopeRef, context))
             .ToArray();
+
+        IReadOnlyList<StoredResource<ExtensionRegistrationResource>> registrations;
+        if (instanceId is null)
+            registrations = await ReadRegistrationsAsync(owner, resourceNamespace, name, cancellationToken);
+        else if (enrollments.SingleOrDefault()?.Definition is { TargetScopeRef: { } assigned, RegistrationName: { } linkedName })
+            registrations = await ReadRegistrationsAsync(assigned, ResourceNamespace.Default, linkedName, cancellationToken);
+        else
+            registrations = [];
+
+        var listedRegistrations = catalogued ? await lifecycle.FilterListedAsync(registrations, cancellationToken) : registrations;
+        if (catalogued && listedRegistrations.Count != registrations.Count)
+        {
+            var listedRegistrationIds = listedRegistrations.Select(value => value.Value.Uid).ToHashSet();
+            var withdrawn = registrations.Where(value => !listedRegistrationIds.Contains(value.Value.Uid))
+                .Select(value => (value.Value.ScopeRef, value.Value.Namespace, value.Value.Name)).ToHashSet();
+            enrollments = enrollments.Where(value => value.Definition.RegistrationName is not { } registered
+                || !withdrawn.Contains((value.Definition.TargetScopeRef, ResourceNamespace.Default, registered))).ToArray();
+        }
+        if (name is not null)
+            enrollments = enrollments.Where(value => registrations.Any(candidate => MatchesRegistration(candidate.Value, value))).ToArray();
+        var observed = await extensions.DescribeAsync(listedRegistrations, cancellationToken);
 
         var result = new List<ExtensionInventoryItem>(observed.Count + enrollments.Length);
         foreach (var group in observed.GroupBy(value => (value.RegistrationScopeRef, Endpoint: EndpointKey(value.Endpoint).ToUpperInvariant())))
@@ -119,7 +149,7 @@ public sealed class ExtensionInventoryService(
             .Where(value => value.EnrollmentInstanceId.HasValue)
             .Select(value => value.EnrollmentInstanceId!.Value)
             .ToHashSet();
-        foreach (var enrollment in enrollments.Where(value => !linkedInstances.Contains(value.Definition.InstanceId)))
+        foreach (var enrollment in enrollments.Where(value => name is null && !linkedInstances.Contains(value.Definition.InstanceId)))
         {
             result.Add(new ExtensionInventoryItem(
                 EnrollmentKey(enrollment.Definition.InstanceId),
@@ -145,6 +175,33 @@ public sealed class ExtensionInventoryService(
             .ThenBy(value => value.Key, StringComparer.Ordinal)
             .ToArray();
     }
+
+    private async Task<IReadOnlyList<StoredResource<ExtensionRegistrationResource>>> ReadRegistrationsAsync(ResourceScopeRef? owner,
+        ResourceNamespace resourceNamespace, string? name, CancellationToken cancellationToken)
+    {
+        if (name is null)
+            return await store.ListAllAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration, cancellationToken);
+        var address = new ResourceAddress(resourceNamespace, ExtensionKinds.ExtensionRegistration, name);
+        var exact = owner is { } scope
+            ? await store.GetExactAsync<ExtensionRegistrationResource>(new(scope, address.Namespace, address.Kind, address.Name), cancellationToken)
+            : await store.GetAsync<ExtensionRegistrationResource>(new(address.Kind, address.Name, address.Namespace), cancellationToken);
+        return exact is null ? [] : [exact];
+    }
+
+    private async Task<IReadOnlyList<StoredResource<AepEnrollmentRequestResource>>> ReadEnrollmentsAsync(Guid? instanceId,
+        CancellationToken cancellationToken)
+    {
+        if (instanceId is not { } id)
+            return await store.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance,
+                ExtensionKinds.AepEnrollmentRequest, 0, 200, cancellationToken);
+        var exact = await store.GetExactAsync<AepEnrollmentRequestResource>(new(ResourceScopeRef.Instance,
+            ResourceNamespace.Default, ExtensionKinds.AepEnrollmentRequest, id.ToString("N")), cancellationToken);
+        return exact is not null && exact.Value.Definition.InstanceId == id ? [exact] : [];
+    }
+
+    private static bool MatchesRegistration(ExtensionRegistrationResource registration, AepEnrollmentRequestResource enrollment) =>
+        registration.Namespace.IsDefault && registration.ScopeRef == enrollment.Definition.TargetScopeRef
+        && registration.Name == enrollment.Definition.RegistrationName;
 
     public static string RegistrationKey(ResourceScopeRef? scopeRef, string @namespace, string name) =>
         $"registration:{scopeRef?.Value ?? "visible"}:{@namespace}/{name}";

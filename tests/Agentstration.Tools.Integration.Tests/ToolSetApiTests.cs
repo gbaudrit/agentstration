@@ -2,6 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Api.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
@@ -10,6 +14,7 @@ using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Tools;
 using Microsoft.Extensions.DependencyInjection;
+using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
 
 namespace Agentstration.Management.Tests;
 
@@ -104,6 +109,76 @@ public sealed class ToolSetApiTests : ModelManagementApiTestBase
         Assert.IsEmpty(await store.FindLatestToolSetVersionsAsync([], default));
         Assert.IsEmpty(await store.FindLatestToolSetVersionsAsync([Guid.NewGuid()], default));
         await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => store.FindLatestToolSetVersionsAsync(Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray(), default));
+    }
+
+    [TestMethod]
+    public async Task PublicationSelectorsOmitUnlistedVersionsAndParentsWhileHistoryRemainsReadable()
+    {
+        await using var factory = Factory();
+        var context = await GetBootstrapContextAsync(factory);
+        var owner = ResourceScopeRef.Workspace(context.WorkspaceId);
+        using var request = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        await SeedToolAsync(store, owner, "catalogue.read", "read");
+        var sets = factory.Services.GetRequiredService<ToolSetService>();
+        var draft = await sets.CreateAsync(ToolSet(owner, "catalogue-set", "1.0.0",
+            [Member("catalogue.read", "knowledge.read", "read")]), default);
+        await sets.PutAsync(ResourceNamespace.Default, draft.Value.Name, draft.Value.Definition with { Version = "2.0.0" },
+            draft.ETag, default);
+        var retired = (await sets.GetVersionExactAsync(owner, ResourceNamespace.Default, draft.Value.Name, "2.0.0", default))!.Value;
+
+        var flowRepository = factory.Services.GetRequiredService<IFlowRepository>();
+        var id = new FlowId("catalogue-flow", new("catalogue.fixture"));
+        var definition = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "assistant"));
+        var epoch = DateTimeOffset.UnixEpoch;
+        var flow = (await flowRepository.CreateAsync(new(owner, id, id.Value, null, "2.0.0", true, "2.0.0",
+            definition, new Dictionary<string, string>(), epoch, epoch), default)).Value;
+        foreach (var version in new[] { "1.0.0", "2.0.0" })
+            await flowRepository.CreateVersionAsync(new(owner, id, version, null, definition, flow.Metadata,
+                version == "1.0.0" ? epoch : epoch.AddDays(1))
+            { ResourceUid = flow.Uid }, default);
+
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, owner);
+        var ownerQuery = "scopeRef=" + Uri.EscapeDataString(owner.Value);
+        var toolPath = $"/api/toolsets/{draft.Value.Name}/versions";
+        var flowPath = $"/api/namespaces/{id.Namespace.Value}/flows/{id.Value}/versions";
+        await UnlistAsync(new(retired.Uid, new(owner, retired.Namespace, retired.Kind, retired.Name), retired.Version));
+        await UnlistAsync(new(flow.Uid, new(owner, id.Namespace, ResourceLifecycleKinds.FlowVersion, id.Value), "2.0.0"));
+
+        Assert.AreEqual("1.0.0", (await ToolVersionsAsync("true")).Single());
+        string[] history = ["1.0.0", "2.0.0"];
+        CollectionAssert.AreEquivalent(history, await ToolVersionsAsync("false"));
+        Assert.AreEqual("1.0.0", (await FlowVersionsAsync("true")).Single());
+        CollectionAssert.AreEquivalent(history, await FlowVersionsAsync("false"));
+        var catalogue = await client.GetFromJsonAsync<ValueResponse<ToolSetResource>>("/api/toolsets");
+        Assert.AreEqual("1.0.0", catalogue!.Value.Single(item => item.Uid == draft.Value.Uid).PublishedVersion);
+
+        await UnlistAsync(new(draft.Value.Uid, new(owner, draft.Value.Namespace, draft.Value.Kind, draft.Value.Name)));
+        await UnlistAsync(new(flow.Uid, new(owner, id.Namespace, FlowResourceKinds.Flow, id.Value)));
+        Assert.IsEmpty(await ToolVersionsAsync("true"));
+        Assert.IsEmpty(await FlowVersionsAsync("true"));
+        Assert.HasCount(2, await ToolVersionsAsync("false"));
+        Assert.HasCount(2, await FlowVersionsAsync("false"));
+        var exactTool = await client.GetFromJsonAsync<ToolSetVersionResource>($"{toolPath}/2.0.0?{ownerQuery}");
+        Assert.AreEqual(retired.Uid, exactTool!.Uid);
+        var exactFlow = await client.GetFromJsonAsync<FlowVersionResponse>($"{flowPath}/2.0.0?{ownerQuery}");
+        Assert.AreEqual("2.0.0", exactFlow!.Version);
+
+        async Task UnlistAsync(ResourceLifecycleTarget target)
+        {
+            using var response = await client.PutAsJsonAsync($"/api/management/resource-lifecycle/{target.Uid:D}",
+                new ResourceLifecycleChange(target, CatalogueOperation.Unlist));
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        async Task<string[]> ToolVersionsAsync(string selectable) =>
+            (await client.GetFromJsonAsync<ValueResponse<ToolSetVersionResource>>($"{toolPath}?{ownerQuery}&selectable={selectable}"))!
+                .Value.Select(value => value.Version).ToArray();
+
+        async Task<string[]> FlowVersionsAsync(string selectable) =>
+            (await client.GetFromJsonAsync<FlowVersionResponse[]>($"{flowPath}?{ownerQuery}&selectable={selectable}"))!
+                .Select(value => value.Version).ToArray();
     }
 
     [TestMethod]
@@ -260,14 +335,14 @@ public sealed class ToolSetApiTests : ModelManagementApiTestBase
             ]
         }, v1.ETag, default);
 
-        CollectionAssert.AreEqual(new[] { "docs.search" }, revision.Value.Definition.EffectiveToolNames.ToArray());
+        Assert.AreEqual("docs.search", revision.Value.Definition.EffectiveToolNames.Single());
         Assert.HasCount(1, revision.Value.Definition.ToolSetAssignments);
         var assignment = revision.Value.Definition.ToolSetAssignments.Single();
         Assert.AreEqual("1.0.0", assignment.Version);
         Assert.AreEqual(v1Version.Value.Uid, assignment.ToolSetUid);
         Assert.AreEqual(scopeRef, assignment.ToolSetScopeRef);
         Assert.AreEqual(v1Version.Value.Generation, assignment.ToolSetGeneration);
-        CollectionAssert.AreEqual(new[] { "docs.search" }, assignment.Members.ToArray());
+        Assert.AreEqual("docs.search", assignment.Members.Single());
         Assert.HasCount(1, revision.Value.Definition.ToolPins);
         var toolPin = revision.Value.Definition.ToolPins.Single();
         Assert.AreEqual("docs.search", toolPin.Name);

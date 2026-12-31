@@ -35,12 +35,16 @@ public sealed class SecretManagementService(
     DescendantResourceUseAuthorizer useAuthorizer,
     IResourceAccessPolicyService accessPolicies,
     IEnumerable<ISecretVaultProvider> providers,
-    IEnumerable<ISecretUsageProvider>? usageProviders = null) : ISecretResolver, ISecretAccessAuthorizer
+    IEnumerable<ISecretUsageProvider>? usageProviders = null,
+    IResourceLifecycleStore? lifecycle = null) : ISecretResolver, ISecretAccessAuthorizer
 {
+    private async Task<IReadOnlyList<StoredResource<T>>> ListCandidatesAsync<T>(string kind, CancellationToken token) where T : Resource =>
+        await lifecycle.FilterListedAsync(await store.ListAllAsync<T>(kind, token), token);
+
     public async Task<IReadOnlyList<StoredResource<VaultResource>>> ListVaultsAsync(CancellationToken cancellationToken)
     {
         var visible = new List<StoredResource<VaultResource>>();
-        foreach (var stored in await store.ListAllAsync<VaultResource>(SecretResourceKinds.Vault, cancellationToken))
+        foreach (var stored in await ListCandidatesAsync<VaultResource>(SecretResourceKinds.Vault, cancellationToken))
         {
             var hydrated = await HydrateVaultAsync(stored, cancellationToken);
             if (await CanDiscoverAsync(hydrated.Value, cancellationToken)) visible.Add(hydrated);
@@ -53,7 +57,7 @@ public sealed class SecretManagementService(
     {
         await EnsureReadableScopeAsync(SecretResourceKinds.Vault, consumerScopeRef, cancellationToken);
         var visible = new List<VaultView>();
-        foreach (var stored in await store.ListAllAsync<VaultResource>(SecretResourceKinds.Vault, cancellationToken))
+        foreach (var stored in await ListCandidatesAsync<VaultResource>(SecretResourceKinds.Vault, cancellationToken))
         {
             var vault = (await HydrateVaultAsync(stored, cancellationToken)).Value;
             if ((await accessPolicies.EvaluateAsync(AccessIdentity(vault), consumerScopeRef,
@@ -165,7 +169,7 @@ public sealed class SecretManagementService(
     public async Task<IReadOnlyList<SecretView>> ListSecretsAsync(CancellationToken cancellationToken)
     {
         var visible = new List<SecretView>();
-        foreach (var stored in await store.ListAllAsync<SecretResource>(SecretResourceKinds.Secret, cancellationToken))
+        foreach (var stored in await ListCandidatesAsync<SecretResource>(SecretResourceKinds.Secret, cancellationToken))
         {
             var secret = (await HydrateSecretAsync(stored, cancellationToken)).Value;
             if (await CanDiscoverAsync(secret, cancellationToken))
@@ -177,7 +181,7 @@ public sealed class SecretManagementService(
     {
         await EnsureReadableScopeAsync(SecretResourceKinds.Secret, consumerScopeRef, cancellationToken);
         var visible = new List<SecretView>();
-        foreach (var stored in await store.ListAllAsync<SecretResource>(SecretResourceKinds.Secret, cancellationToken))
+        foreach (var stored in await ListCandidatesAsync<SecretResource>(SecretResourceKinds.Secret, cancellationToken))
         {
             var secret = (await HydrateSecretAsync(stored, cancellationToken)).Value;
             if ((await accessPolicies.EvaluateAsync(AccessIdentity(secret), consumerScopeRef,

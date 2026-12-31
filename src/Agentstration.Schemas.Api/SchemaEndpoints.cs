@@ -95,11 +95,23 @@ internal static class SchemaEndpoints
             ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, body.Properties,
             request.Headers.IfMatch.FirstOrDefault(), token), response, StatusCodes.Status200OK));
 
-    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string scopeRef,
+    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string scopeRef, bool? selectable,
         SchemaManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) => ExecuteAsync(async () =>
     {
-        var versions = await service.ListVersionsAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, token);
-        var listed = await lifecycle.FilterListedAsync(versions, token);
+        var scope = ResourceScopeRef.Parse(scopeRef);
+        var ns = ResourceNamespace.Parse(resourceNamespace);
+        if (selectable is not true)
+        {
+            var history = await service.ListVersionsAsync(scope, ns, name, token);
+            return Results.Ok(new ValueResponse<SchemaVersionResource>(history.Select(value => value.Value).ToArray()));
+        }
+
+        var schema = await service.GetExactAsync(scope, ns, name, token);
+        if (schema is null || (await lifecycle.FindUnlistedAsync([schema.Value.Uid], token)).Contains(schema.Value.Uid))
+            return Results.Ok(new ValueResponse<SchemaVersionResource>([]));
+
+        var versions = await service.ListVersionsAsync(scope, ns, name, token);
+        var listed = await lifecycle.FilterListedAsync(versions.Where(value => value.Value.SchemaUid == schema.Value.Uid).ToArray(), token);
         return Results.Ok(new ValueResponse<SchemaVersionResource>(listed.Select(value => value.Value).ToArray()));
     });
 

@@ -53,13 +53,26 @@ internal static class ToolSetEndpoints
         return ToolsApiHttp.ResourceResult(stored, response, StatusCodes.Status200OK);
     });
 
-    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string? scopeRef,
+    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string? scopeRef, bool? selectable,
         ToolSetService service, IResourceLifecycleStore lifecycle, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>
     {
         var ns = ResourceNamespace.Parse(resourceNamespace);
-        var versions = scopeRef is null ? await service.ListVersionsAsync(ns, name, token)
-            : await service.ListVersionsExactAsync(ResourceScopeRef.Parse(scopeRef), ns, name, token);
-        var listed = await lifecycle.FilterListedAsync(versions, token);
+        var scope = scopeRef is null ? (ResourceScopeRef?)null : ResourceScopeRef.Parse(scopeRef);
+        if (selectable is false)
+        {
+            var history = scope is { } exact ? await service.ListVersionsExactAsync(exact, ns, name, token)
+                : await service.ListVersionsAsync(ns, name, token);
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>(history.Select(value => value.Value).ToArray()));
+        }
+
+        var parent = scope is { } owner ? await service.GetExactAsync(owner, ns, name, token)
+            : await service.GetAsync(ns, name, token);
+        if (parent?.Value.ScopeRef is not { } parentScope
+            || (await lifecycle.FindUnlistedAsync([parent.Value.Uid], token)).Contains(parent.Value.Uid))
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>([]));
+
+        var versions = await service.ListVersionsExactAsync(parentScope, ns, name, token);
+        var listed = await lifecycle.FilterListedAsync(versions.Where(value => value.Value.ToolSetUid == parent.Value.Uid).ToArray(), token);
         return Results.Ok(new ValueResponse<ToolSetVersionResource>(listed.Select(value => value.Value).ToArray()));
     });
 

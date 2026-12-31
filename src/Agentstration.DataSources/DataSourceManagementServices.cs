@@ -110,15 +110,21 @@ public sealed class DataSourceProfileService(
         ResourceNamespace @namespace,
         string name,
         ResourceScopeRef? scopeRef,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool selectable = false)
     {
         var profile = await GetAsync(@namespace, name, scopeRef, cancellationToken) ?? throw NotFound(name, @namespace);
+        if (selectable && lifecycle is not null
+            && (await lifecycle.FindUnlistedAsync([profile.Value.Uid], cancellationToken)).Contains(profile.Value.Uid))
+            return [];
+
         var exact = RequireScope(profile.Value);
-        return (await store.ListExactAsync<DataSourceProfileRevisionResource>(exact,
+        var revisions = (await store.ListExactAsync<DataSourceProfileRevisionResource>(exact,
                 DataSourceResourceKinds.DataSourceProfileRevision, 0, 1000, cancellationToken))
             .Where(value => value.Value.ProfileUid == profile.Value.Uid)
             .OrderByDescending(value => value.Value.PublishedAt)
             .ToArray();
+        return selectable ? await lifecycle.FilterListedAsync(revisions, cancellationToken) : revisions;
     }
 
     public async Task<StoredResource<DataSourceProfileRevisionResource>?> GetRevisionAsync(
@@ -506,12 +512,13 @@ public sealed class DataSourceManagementService(
     ICurrentRequestContext requestContext,
     ISecurityAuditWriter audit,
     DataSourceDatasetCompositionService? datasets = null,
-    IAuthorizationService? authorization = null)
+    IAuthorizationService? authorization = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumConfigurationBytes = 64 * 1024;
 
-    public Task<IReadOnlyList<StoredResource<DataSourceResource>>> ListAsync(CancellationToken cancellationToken) =>
-        store.ListAllAsync<DataSourceResource>(DataSourceResourceKinds.DataSource, cancellationToken);
+    public async Task<IReadOnlyList<StoredResource<DataSourceResource>>> ListAsync(CancellationToken cancellationToken) =>
+        await lifecycle.FilterListedAsync(await store.ListAllAsync<DataSourceResource>(DataSourceResourceKinds.DataSource, cancellationToken), cancellationToken);
 
     public Task<StoredResource<DataSourceResource>?> GetAsync(ResourceNamespace ns, string name,
         ResourceScopeRef? scopeRef, CancellationToken cancellationToken) => scopeRef is { } exact

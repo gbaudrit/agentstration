@@ -1,4 +1,5 @@
 using Agentstration.Flows;
+using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
@@ -53,21 +54,38 @@ public sealed class FlowDesignerResourceProvider(
         ResourceScopeRef scopeRef,
         Agentstration.Resources.ResourceNamespace @namespace,
         string name,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        (await flowClient.GetSelectableFlowVersionsAsync(@namespace, name, scopeRef, cancellationToken)).Select(ProjectFlowVersion).ToArray();
+
+    public async Task<IReadOnlyList<FlowDesignerFlowVersion>> GetFlowVersionHistoryAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
+        (await flowClient.GetFlowVersionHistoryAsync(@namespace, name, scopeRef, cancellationToken)).Select(ProjectFlowVersion).ToArray();
+
+    public async Task<FlowDesignerFlowVersion?> GetExactFlowVersionAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken)
     {
-        var versions = await flowClient.GetFlowVersionsAsync(@namespace, name, scopeRef, cancellationToken);
-        return versions.Select(version =>
+        try
         {
-            var input = version.Graph?.Steps.OfType<InputFlowStepDefinition>().SingleOrDefault();
-            var inputReference = input?.Schema is not null
-                ? version.SchemaBindings?.GetValueOrDefault($"$.steps[{input.Name}].schema")?.Source
-                : version.SchemaBindings?.GetValueOrDefault("$.inputSchema")?.Source;
-            return new FlowDesignerFlowVersion(version.Version,
+            var exact = await flowClient.GetFlowVersionAsync(@namespace, name, version, scopeRef, cancellationToken);
+            return exact.Version == version && exact.FlowId == name ? ProjectFlowVersion(exact) with { Selectable = false } : null;
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
+    }
+
+    private static FlowDesignerFlowVersion ProjectFlowVersion(FlowVersionResponse version)
+    {
+        var input = version.Graph?.Steps.OfType<InputFlowStepDefinition>().SingleOrDefault();
+        var inputReference = input?.Schema is not null
+            ? version.SchemaBindings?.GetValueOrDefault($"$.steps[{input.Name}].schema")?.Source
+            : version.SchemaBindings?.GetValueOrDefault("$.inputSchema")?.Source;
+        return new(version.Version,
             input?.Schema ?? version.Graph?.InputSchema,
             version.Graph?.OutputSchema,
             version.Graph?.GetOutputs().Select(output => new FlowDesignerOutput(output.Name, output.DisplayName, output.Outcome, output.Schema)).ToArray() ?? [],
             inputReference);
-        }).ToArray();
     }
 
     public async Task<IReadOnlyList<FlowDesignerTool>> GetToolsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken)
@@ -123,12 +141,30 @@ public sealed class FlowDesignerResourceProvider(
         foreach (var schema in schemas)
         {
             if (schema.ScopeRef is not { } scopeRef) continue;
-            var versions = await schemasClient.GetVersionsAsync(scopeRef, schema.Namespace, schema.Name, cancellationToken);
+            var versions = await schemasClient.GetSelectableVersionsAsync(scopeRef, schema.Namespace, schema.Name, cancellationToken);
             result.AddRange(versions.Select(version => new FlowDesignerSchemaVersion(
                 schema.Name, schema.Definition.DisplayName, schema.Namespace, scopeRef, version.Version,
                 version.Format, version.Dialect, version.Content.Clone())));
         }
         return result;
+    }
+
+    public async Task<FlowDesignerSchemaVersion?> GetExactSchemaVersionAsync(SchemaVersionReference reference, CancellationToken cancellationToken)
+    {
+        if (reference.ScopeRef is not { } scope) return null;
+        var ns = reference.Namespace ?? ResourceNamespace.Default;
+        try
+        {
+            var version = await schemasClient.GetVersionAsync(scope, ns, reference.Name, reference.Version, cancellationToken);
+            return version.ScopeRef == scope && version.SchemaNamespace == ns && version.SchemaName == reference.Name
+                && version.Version == reference.Version && version.Format == SchemaFormatIds.JsonSchema
+                ? new(version.SchemaName, version.SchemaName, ns, scope, version.Version, version.Format, version.Dialect, version.Content.Clone())
+                : null;
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
     }
 
     public Task<SchemaFormatValidationResult> ValidateSchemaDefinitionAsync(ValidateSchemaDefinitionRequest request,

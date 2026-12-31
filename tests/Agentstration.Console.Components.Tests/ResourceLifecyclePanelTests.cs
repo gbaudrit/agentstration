@@ -1,8 +1,12 @@
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
+using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -97,12 +101,51 @@ public sealed class ResourceLifecyclePanelTests
         Assert.AreEqual(new ResourceLifecycleChange(target, ResourceLifecycleOperation.SetReplacement, replacement), client.Changes.Single().Change);
     }
 
+    [TestMethod]
+    public async Task AdminInventoryReopensAnUnlistedPublicationAtItsExactScopeAndVersion()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var target = Target();
+        var client = new ClientStub(new(new(target, IsListed: false, IsDeprecated: true), "\"saved\"") { CanManage = true }, inventory: true);
+        context.Services.AddSingleton<IResourceLifecycleClient>(client);
+        var state = new ConsoleContextState(new InventoryContextProvider(target.Address.ScopeRef));
+        context.Services.AddSingleton(state);
+        await state.EnsureLoadedAsync(default);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/resource-lifecycle");
+        var inventory = context.Render<ResourceLifecycleInventory>();
+        inventory.WaitForAssertion(() =>
+        {
+            Assert.AreEqual(target.Address.ScopeRef, client.RequestedScope);
+            Assert.Contains("Unlisted", inventory.Markup);
+        });
+        var rowLink = inventory.FindAll("a[href]").Single(link => link.GetAttribute("href")!.Contains(target.Uid.ToString("D"), StringComparison.Ordinal));
+        var href = rowLink.GetAttribute("href")!;
+        var address = QueryHelpers.ParseQuery(navigation.ToAbsoluteUri(href).Query);
+        inventory.Render(parameters => parameters
+            .Add(item => item.Uid, Guid.Parse(address["uid"].ToString()))
+            .Add(item => item.Version, address["version"].ToString()));
+        inventory.WaitForAssertion(() => Assert.IsNotNull(inventory.Find("[data-testid=lifecycle-state]")));
+        inventory.FindAll("button").Single(item => item.TextContent.Trim() == "Relist").Click();
+        Assert.AreEqual(new ResourceLifecycleChange(target, ResourceLifecycleOperation.List), client.Changes.Single().Change);
+    }
+
+    private sealed class InventoryContextProvider(ResourceScopeRef owner) : IConsoleContextProvider
+    {
+        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ConsoleContextSnapshot(
+            Guid.NewGuid(), "Operator", Guid.NewGuid(), "tenant", "Tenant", owner.TargetId!.Value, "workspace", "Workspace",
+            new HashSet<string> { "resources/read", "resources/write" }, []));
+    }
+
     private static ResourceLifecycleTarget Target() => new(Guid.NewGuid(),
         new(ResourceScopeRef.Workspace(Guid.NewGuid()), ResourceNamespace.Default, "Flow", "approved"), "1.0.0");
 
-    private sealed class ClientStub(ResourceLifecycleSnapshot snapshot, ResourceLifecycleTarget? replacement = null) : IResourceLifecycleClient
+    private sealed class ClientStub(ResourceLifecycleSnapshot snapshot, ResourceLifecycleTarget? replacement = null, bool inventory = false) : IResourceLifecycleClient
     {
         public List<(ResourceLifecycleChange Change, string? ETag)> Changes { get; } = [];
+        public ResourceScopeRef? RequestedScope { get; private set; }
         public Task<ResourceLifecycleSnapshot> GetAsync(Guid uid, string? version, CancellationToken cancellationToken)
         {
             if (replacement is not null && uid == replacement.Uid)
@@ -115,8 +158,14 @@ public sealed class ResourceLifecyclePanelTests
             return Task.FromResult(snapshot);
         }
 
-        public Task<ResourceLifecyclePage> GetPageAsync(ResourceScopeRef scope, int offset, int limit, CancellationToken cancellationToken) =>
-            throw new AssertFailedException("The identity panel does not load the inventory.");
+        public Task<ResourceLifecyclePage> GetPageAsync(ResourceScopeRef scope, int offset, int limit, CancellationToken cancellationToken)
+        {
+            if (!inventory) throw new AssertFailedException("The identity panel does not load the inventory.");
+            RequestedScope = scope;
+            Assert.AreEqual(0, offset);
+            Assert.AreEqual(50, limit);
+            return Task.FromResult(new ResourceLifecyclePage([snapshot], null));
+        }
 
         public Task<ResourceLifecycleSnapshot> ChangeAsync(ResourceLifecycleChange change, string? etag, CancellationToken cancellationToken)
         {

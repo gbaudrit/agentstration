@@ -38,7 +38,10 @@
     @if (Step.Flow.VersionStrategy == FlowCallVersionStrategy.Exact)
     {
         <FormField Label="@T("ExactVersion")"><ChildContent><ClearableSelect TValue="string" data-testid="flow-call-exact-version" disabled="@ReadOnly" Value="@Convert.ToString(Step.Flow.Version, System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => UpdateFlowExactVersionAsync.InvokeAsync(new ChangeEventArgs { Value = changed })">
-                @foreach (var version in FlowVersions) { <option value="@version.Version">@version.Version</option> }
+                @if (Step.Flow.Version is { } pinned && FlowVersions.All(version => version.Version != pinned))
+                { <option value="@pinned">@pinned</option> }
+                @foreach (var version in FlowVersions.Where(version => version.Selectable || version.Version == Step.Flow.Version))
+                { <option value="@version.Version">@version.Version</option> }
         </ClearableSelect></ChildContent></FormField>
     }
 }

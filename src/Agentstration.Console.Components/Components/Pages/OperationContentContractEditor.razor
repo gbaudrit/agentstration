@@ -61,10 +61,23 @@
         try
         {
             foreach (var schema in (await Schemas.GetSchemasAsync(cancellation.Token)).Where(s => s.ScopeRef is not null).Take(200))
-                foreach (var version in await Schemas.GetVersionsAsync(schema.ScopeRef!.Value, schema.Namespace, schema.Name, cancellation.Token))
+                foreach (var version in await Schemas.GetSelectableVersionsAsync(schema.ScopeRef!.Value, schema.Namespace, schema.Name, cancellation.Token))
                     if (version.Format is SchemaFormatIds.JsonSchema or BuiltinXmlSchemaFormatHandler.Format)
                         choices.Add(new($"{schema.Uid}:{version.Version}", $"{schema.Definition.DisplayName} · {version.Version} · {version.Format}",
                             new() { Name = schema.Name, Version = version.Version, ScopeRef = schema.ScopeRef, Namespace = schema.Namespace }, version.Format));
+            if (Operation.Definition.AdoptedContentContract?.Schema.Source is { ScopeRef: { } owner } pinned
+                && choices.All(choice => choice.Reference != pinned))
+            {
+                var ns = pinned.Namespace ?? ResourceNamespace.Default;
+                try
+                {
+                    var exact = await Schemas.GetVersionAsync(owner, ns, pinned.Name, pinned.Version, cancellation.Token);
+                    if (exact.ScopeRef == owner && exact.SchemaNamespace == ns && exact.SchemaName == pinned.Name && exact.Version == pinned.Version
+                        && exact.Format is SchemaFormatIds.JsonSchema or BuiltinXmlSchemaFormatHandler.Format)
+                        choices.Add(new($"{exact.SchemaUid}:{exact.Version}", $"{exact.SchemaName} · {exact.Version} · {exact.Format}", pinned, exact.Format));
+                }
+                catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden) { }
+            }
         }
         catch (Exception error) when (error is not OperationCanceledException) { failed = true; }
         finally { loading = false; }

@@ -34,6 +34,10 @@ public sealed class ResourceLifecyclePersistenceTests
             var wrongAddress = firstVersion with { Address = firstVersion.Address with { ScopeRef = foreign } };
             var nativeVersion = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default, "ToolSetVersion", "native"), "1.0.0");
             var embeddedVersion = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default, ResourceLifecycleKinds.StorageTypeVersion, "storage-type"), "1.0.0");
+            var modelRevision = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default,
+                ResourceLifecycleKinds.StoreModelRevision, "store"), "1.0.0");
+            var mappingVersion = new ResourceLifecycleTarget(Guid.NewGuid(), new(owner, ResourceNamespace.Default,
+                ResourceLifecycleKinds.DataMaterializationVersion, "mapping"), "1.0.0");
             ResourceLifecycleSnapshot written;
 
             await using (var host = Open(connection!, postgres))
@@ -58,6 +62,8 @@ public sealed class ResourceLifecyclePersistenceTests
                 await store.PutAsync(new(secondVersion), null, default);
                 await store.PutAsync(new(nativeVersion, IsListed: false), null, default);
                 await store.PutAsync(new(embeddedVersion, IsListed: false), null, default);
+                await store.PutAsync(new(modelRevision, IsListed: false), null, default);
+                await store.PutAsync(new(mappingVersion, IsListed: false), null, default);
                 ResourceLifecycleState hidden = new(firstVersion, IsListed: false, IsDeprecated: true, Replacement: secondVersion);
                 var writes = await Task.WhenAll(TryWriteAsync(store, hidden, null), TryWriteAsync(store, hidden, null));
                 written = writes.OfType<ResourceLifecycleSnapshot>().Single();
@@ -71,12 +77,12 @@ public sealed class ResourceLifecyclePersistenceTests
             var persisted = reopened.GetRequiredService<IResourceLifecycleStore>();
             Assert.AreEqual(written, await persisted.GetAsync(firstVersion, default));
             Assert.IsFalse((await persisted.GetAsync(secondVersion, default))!.State.IsDeprecated);
-            Assert.IsEmpty(await persisted.FindUnlistedAsync([flow.Uid, embeddedVersion.Uid], default));
+            Assert.IsEmpty(await persisted.FindUnlistedAsync([flow.Uid, embeddedVersion.Uid, modelRevision.Uid, mappingVersion.Uid], default));
             Assert.IsTrue((await persisted.FindUnlistedAsync([flow.Uid, nativeVersion.Uid], default)).SetEquals([nativeVersion.Uid]));
-            Assert.IsTrue((await persisted.FindUnlistedTargetsAsync([flow, firstVersion, secondVersion, wrongAddress, embeddedVersion], default))
-                .SetEquals([firstVersion, embeddedVersion]));
+            Assert.IsTrue((await persisted.FindUnlistedTargetsAsync([flow, firstVersion, secondVersion, wrongAddress, embeddedVersion, modelRevision, mappingVersion], default))
+                .SetEquals([firstVersion, embeddedVersion, modelRevision, mappingVersion]));
             Assert.IsEmpty(await persisted.ListAsync(foreign, 0, 100, default));
-            Assert.HasCount(5, await persisted.ListAsync(owner, 0, 100, default));
+            Assert.HasCount(7, await persisted.ListAsync(owner, 0, 100, default));
             Assert.HasCount(1, await persisted.ListAsync(owner, 1, 1, default));
 
             var proposed = written.State with { IsListed = true };

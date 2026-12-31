@@ -61,13 +61,19 @@ public sealed class ExtensionManagementService(
     IResourceStore store,
     IAepOptionSetLifecycle? optionLifecycle = null)
 {
-    public async Task<IReadOnlyList<ExtensionView>> ListAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ExtensionView>> ListAsync(CancellationToken cancellationToken) =>
+        await DescribeAsync(await registrations.ListAsync(cancellationToken), cancellationToken);
+
+    public async Task<IReadOnlyList<ExtensionView>> ListCataloguedAsync(CancellationToken cancellationToken) =>
+        await DescribeAsync(await registrations.ListCataloguedAsync(cancellationToken), cancellationToken);
+
+    internal async Task<IReadOnlyList<ExtensionView>> DescribeAsync(
+        IReadOnlyList<StoredResource<ExtensionRegistrationResource>> candidates, CancellationToken cancellationToken)
     {
         var configurations = await providers.ListAsync(cancellationToken);
         var profileResources = await profiles.ListAsync(cancellationToken);
         var views = new List<ExtensionView>();
-        foreach (var registration in (await registrations.ListAsync(cancellationToken))
-            .OrderBy(value => value.Value.Name, StringComparer.Ordinal))
+        foreach (var registration in candidates.OrderBy(value => value.Value.Name, StringComparer.Ordinal))
         {
             var resource = registration.Value;
             var endpoint = resource.Definition.Endpoint;

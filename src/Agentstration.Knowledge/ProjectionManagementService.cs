@@ -9,11 +9,14 @@ using Agentstration.Resources;
 namespace Agentstration.Knowledge;
 
 public sealed class ProjectionManagementService(IResourceStore resources, IResourceScopeOperations scopes,
-    IResourceAccessPolicyService access, ProjectionCompositionService validation)
+    IResourceAccessPolicyService access, ProjectionCompositionService validation, IResourceLifecycleStore? lifecycle = null)
 {
-    public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(int skip, int take, CancellationToken ct) =>
-        resources.ListVisibleAsync<ProjectionResource>(scopes.DefaultScopeRef(ProjectionKinds.Projection),
-            ProjectionKinds.Projection, skip, take, ct);
+    public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(int skip, int take, CancellationToken ct)
+    {
+        var target = scopes.DefaultScopeRef(ProjectionKinds.Projection);
+        return lifecycle.ListPageAsync<ProjectionResource>((offset, limit, token) =>
+            resources.ListVisibleAsync<ProjectionResource>(target, ProjectionKinds.Projection, offset, limit, token), skip, take, ct);
+    }
 
     public async Task<StoredResource<ProjectionResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         await resources.GetExactAsync<ProjectionResource>(address, ct)
