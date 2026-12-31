@@ -146,11 +146,12 @@ To withdraw one published Schema version, use
 native ETag and validates its owning Schema. The parent and other versions
 keep their existing catalogue state.
 
-## Replace an extension-managed Connected Service type
+## Replace an extension-managed type
 
-Select two distinct `ConnectedServiceType` units from the same AEP catalogue,
-registration and enrollment. Each unit can come from its own verified catalogue
-release. Use their exact catalogue pins from AEP browsing. Set
+Select two distinct units of the same kind (`ConnectedServiceType` or
+`StorageType`) from the same AEP catalogue, registration and enrollment. Each
+unit can come from its own verified catalogue release. Use their exact catalogue
+pins from AEP browsing. Set
 `declarativePlanOptions.replace.predecessor` to the stored predecessor's UID and
 scoped address. Supply its catalogue pin as
 `declarativePlanOptions.replace.aepPredecessor`.
@@ -164,8 +165,10 @@ It also checks the issuing installation and the visible impact of withdrawal.
 Submit the same selection and fingerprint with a request ID to
 `POST /api/bootstrap/applications`. The worker creates the successor under the
 installation's authority, confirms its native receipt, then unlists the
-predecessor under the same exact authority. Connected Services keep their pinned
-type versions. A changed installation, native revision or impact stops the
+predecessor under the same exact authority. Connected Services and Storage
+resources keep their pinned type versions. For `StorageType`, keep the
+predecessor's runtime contribution available while Storage consumers are still
+pinned to it. A changed installation, native revision or impact stops the
 operation at the last confirmed step.
 
 ## Approve deletion of a Tool Category
