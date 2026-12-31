@@ -69,12 +69,12 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 using var local = composition;
                 if (storage)
                 {
-                    aep.Transport.RuntimeStorage = runtime with { Versions = [runtimeVersion with { Limits = new(20, 1024, 1024) }] };
+                    aep.Transport.RuntimeStorageTypes = [runtime with { Versions = [runtimeVersion with { Limits = new(20, 1024, 1024) }] }];
                     var mismatch = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
                     Assert.IsFalse(mismatch.CanApprove);
                     Assert.Contains("bootstrap_plan_managed_authority_required", mismatch.Issues.Select(issue => issue.Code));
                     Assert.IsNull(await store.GetExactAsync<StorageTypeResource>(address, default));
-                    aep.Transport.RuntimeStorage = runtime;
+                    aep.Transport.RuntimeStorageTypes = [runtime];
                 }
                 var plan = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
                 Assert.IsTrue(plan.CanApprove, string.Join(", ", plan.Issues.Select(issue => issue.Code)));

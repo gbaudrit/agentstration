@@ -1,6 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
-using Agentstration.ConnectedServices.Contracts;
-using Agentstration.ResourceManagement;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
@@ -20,7 +19,7 @@ public sealed partial class BootstrapProfileManagementService
             || selection.Composition is not { Profiles: [], UnitRoots: [var successor], Selections: null or [], DependencyCandidates: null or [] }
             || selection.Profiles is not [] || selection.Source is not null || selection.Variant is not null
             || selection.Bindings is { Count: > 0 } || selection.Applications is { Count: > 0 } || selection.Inputs is { Count: > 0 }
-            || selection.ExpectedProfiles is { Count: > 0 } || successor.Reference?.Manifest is not { } identity
+            || selection.ExpectedProfiles is { Count: > 0 } || successor?.Reference?.Manifest is not { } identity
             || !IsAepReplacementPair(target, predecessor, new(owner, identity.Namespace, identity.Kind, identity.Name), successor))
             throw new DeclarativeBootstrapException(AepReplacementInvalid);
 
@@ -59,12 +58,12 @@ public sealed partial class BootstrapProfileManagementService
     internal static bool IsAepReplacementPair(ResourceLifecycleTarget predecessor, BootstrapCatalogUnitPin oldUnit,
         ScopedResourceAddress successor, BootstrapCatalogUnitPin newUnit) =>
         predecessor.Version is null && predecessor.Uid != Guid.Empty && predecessor.Address.ScopeRef == successor.ScopeRef
-        && predecessor.Address != successor && IsAepTypeUnit(predecessor.Address, oldUnit) && IsAepTypeUnit(successor, newUnit)
+        && predecessor.Address.Kind == successor.Kind && predecessor.Address != successor && IsAepTypeUnit(predecessor.Address, oldUnit) && IsAepTypeUnit(successor, newUnit)
         && oldUnit.Aep!.Installation == newUnit.Aep!.Installation && oldUnit.Aep.Namespace == newUnit.Aep.Namespace
         && oldUnit.Reference.Catalog == newUnit.Reference.Catalog;
 
     private static bool IsAepTypeUnit(ScopedResourceAddress address, BootstrapCatalogUnitPin unit) =>
-        address.Kind == ConnectedServiceResourceKinds.ConnectedServiceType
+        BootstrapAepManagedTypes.SupportsKind(address.Kind)
         && unit is
         {
             Aep.Installation: { } installation, LocalInstallationUid: null, Source: null, ProvisionalAep: null,
@@ -85,8 +84,8 @@ public sealed partial class BootstrapProfileManagementService
             throw new BootstrapApprovedPreflightException(AepReplacementAuthorityRequired);
         var publication = new BootstrapCompositionRootEvidence(target.Address, pin.ContentDigest, pin,
             ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged);
-        var (native, authority) = await managedTypes.VerifyReplacementTypeAsync(publication, cancellationToken);
-        if (native.Value.Uid != target.Uid || native.Value.Governance.AppliedBy is not { } applied
+        var (revision, governance, authority) = await managedTypes.VerifyReplacementTypeAsync(publication, cancellationToken);
+        if (revision.Uid != target.Uid || governance.AppliedBy is not { } applied
             || applied.ApplicationId == Guid.Empty || applied.TargetScope != target.Address.ScopeRef)
             throw new BootstrapApprovedPreflightException(AepReplacementAuthorityRequired);
 
@@ -99,7 +98,7 @@ public sealed partial class BootstrapProfileManagementService
             { Kind: BootstrapDeclarativeActionKind.Create, Manifest: { Catalog: { } original, ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged } } prior
             || original != pin || creation.Steps.SingleOrDefault(step => step.Id == prior.Id) is not
             { State: BootstrapDeclarativeStepState.Committed, Receipt: { } receipt } step
-            || receipt.ActionKey != step.Key || receipt.Address != target.Address || receipt.Revision != TypeRevision(native))
+            || receipt.ActionKey != step.Key || receipt.Address != target.Address || receipt.Revision != revision)
             throw new BootstrapApprovedPreflightException(AepReplacementAuthorityRequired);
 
         using var management = planGovernance.PushExact(authority, target.Address);
@@ -121,14 +120,11 @@ public sealed partial class BootstrapProfileManagementService
             || receipt.ActionKey != step.Key || receipt.Address != manifest.Target)
             throw new BootstrapApprovedPreflightException("bootstrap_replacement_successor_unconfirmed");
 
-        var (native, _) = await managedTypes.VerifyReplacementTypeAsync(manifest, cancellationToken);
-        var target = new ResourceLifecycleTarget(native.Value.Uid, manifest.Target);
-        if (native.Value.Uid == approval.Target.Uid || receipt.Revision != TypeRevision(native)
-            || native.Value.Governance.AppliedBy is not { } applied || applied.ApplicationId != execution.ApplicationId
+        var (revision, governance, _) = await managedTypes.VerifyReplacementTypeAsync(manifest, cancellationToken);
+        var target = new ResourceLifecycleTarget(revision.Uid, manifest.Target);
+        if (revision.Uid == approval.Target.Uid || receipt.Revision != revision
+            || governance.AppliedBy is not { } applied || applied.ApplicationId != execution.ApplicationId
             || applied.TargetScope != target.Address.ScopeRef || (await lifecycleState.GetAsync(target, cancellationToken))?.State.IsListed == false)
             throw new BootstrapApprovedPreflightException("bootstrap_replacement_successor_changed");
     }
-
-    private static BootstrapCompositionDependencyRevision TypeRevision(StoredResource<ConnectedServiceTypeResource> stored) =>
-        new(stored.Value.Uid, stored.Value.Generation, stored.ETag, null);
 }

@@ -397,6 +397,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public CatalogueTransport Transport { get; }
         public ResourceManifestCatalogReader Manifests { get; }
         public AepDeclarativeCatalogueReader Reader { get; }
+        public ExtensionRegistrationResource Registration { get; set; }
         public string RegistrationRevision { get; set; } = "registration";
         public string? Unlisted { get; set; }
 
@@ -405,9 +406,9 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         {
             Manifests = new([unitValidator ?? new NativeValidator()]);
             Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" }, managed, splitTypeReleases)
-            { RuntimeStorage = runtimeStorage };
+            { RuntimeStorageTypes = runtimeStorage is null ? [] : [runtimeStorage] };
             var store = new Mock<IResourceStore>(MockBehavior.Strict);
-            var registration = new ExtensionRegistrationResource
+            Registration = new ExtensionRegistrationResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = ExtensionKinds.ExtensionRegistration,
@@ -441,14 +442,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     ExtensionVersion = "4.0.0",
                     Endpoint = Endpoint,
                     TargetScopeRef = Scope,
-                    RegistrationName = registration.Name,
+                    RegistrationName = Registration.Name,
                     EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
                     State = AepEnrollmentState.Available
                 }
             };
             store.Setup(value => value.ListVisibleAsync<ExtensionRegistrationResource>(Scope, ExtensionKinds.ExtensionRegistration,
                     0, 1000, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => [new(registration, RegistrationRevision, DateTimeOffset.UnixEpoch)]);
+                .ReturnsAsync(() => [new(Registration, RegistrationRevision, DateTimeOffset.UnixEpoch)]);
             store.Setup(value => value.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance, ExtensionKinds.AepEnrollmentRequest,
                     0, 1000, It.IsAny<CancellationToken>()))
                 .ReturnsAsync([new(enrollment, "enrollment", DateTimeOffset.UnixEpoch)]);
@@ -489,7 +490,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public int Requests { get; private set; }
         public int ContentRequests { get; private set; }
 
-        public AepStorageTypeContribution? RuntimeStorage { get; set; }
+        public IReadOnlyList<AepStorageTypeContribution> RuntimeStorageTypes { get; set; } = [];
 
         public CatalogueTransport(ProfileUnit profileUnit, string unitKind, object unitDefinition, bool managed, bool splitTypeReleases)
         {
@@ -581,10 +582,10 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     var capabilities = new Dictionary<string, AepCapabilityDescriptor>
                     { [AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path) };
                     var contributions = new AepContributions([]);
-                    if (RuntimeStorage is { } storage)
+                    if (RuntimeStorageTypes.Count > 0)
                     {
                         capabilities.Add(AepStorageProtocol.Capability, new(AepStorageProtocol.Version, AepStorageProtocol.BindingPath));
-                        contributions = contributions with { StorageTypes = [storage] };
+                        contributions = contributions with { StorageTypes = RuntimeStorageTypes };
                     }
                     content = JsonContent.Create(new AepManifest(AepProtocol.Version, new(ExtensionId, "Fixture", "4.0.0"),
                         capabilities, contributions), options: AepProtocol.JsonOptions);
