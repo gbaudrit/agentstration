@@ -291,7 +291,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
 
     private static async Task<(BootstrapCatalogUnitPin Unit, BootstrapPinnedProfile Profile)> VerifiedPinsAsync(Fixture fixture, string unitName = "unit", string catalogueVersion = "7.0.0")
     {
-        var overview = (await fixture.Reader.BrowseAsync(new() { Id = ExtensionId, InstanceId = Instance }, Scope, default))!;
+        var overview = (await fixture.Reader.BrowseAsync(new() { Id = ExtensionId, InstanceId = Instance }, fixture.TargetScope, default))!;
         var release = overview.Catalogues.Catalogues.Single(candidate => candidate.Version == catalogueVersion);
         var digest = AepDeclarativeCatalogueProtocol.ReleaseDigest(release);
         var runtime = new AepCatalogueSelection(overview.Installation, release.Namespace, release.Version, digest);
@@ -394,6 +394,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
     {
         private static readonly Guid RegistrationUid = Guid.Parse("07546627-164a-43e4-8aba-4a675704bfdc");
         private static readonly Guid EnrollmentUid = Guid.Parse("351ca0cc-adb4-4604-ad51-e0b1514e6f4a");
+        public ResourceScopeRef TargetScope { get; }
         public CatalogueTransport Transport { get; }
         public ResourceManifestCatalogReader Manifests { get; }
         public AepDeclarativeCatalogueReader Reader { get; }
@@ -402,8 +403,11 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public string? Unlisted { get; set; }
 
         public Fixture(ProfileUnit profileUnit = ProfileUnit.Foreign, IResourceManifestDefinitionValidator? unitValidator = null,
-            object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null, bool splitTypeReleases = false)
+            object? unitDefinition = null, bool managed = false, AepStorageTypeContribution? runtimeStorage = null, bool splitTypeReleases = false,
+            ResourceScopeRef? targetScope = null)
         {
+            var scope = targetScope ?? Scope;
+            TargetScope = scope;
             Manifests = new([unitValidator ?? new NativeValidator()]);
             Transport = new(profileUnit, unitValidator?.Kind ?? Kind, unitDefinition ?? new { Label = "native content" }, managed, splitTypeReleases)
             { RuntimeStorageTypes = runtimeStorage is null ? [] : [runtimeStorage] };
@@ -414,7 +418,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Kind = ExtensionKinds.ExtensionRegistration,
                 Uid = RegistrationUid,
                 Generation = 2,
-                ScopeRef = Scope,
+                ScopeRef = scope,
                 Metadata = new() { Name = "fixture" },
                 Definition = new()
                 {
@@ -423,7 +427,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     ExpectedExtensionId = ExtensionId,
                     AuthenticationMode = AepTransportAuthenticationMode.StaticBearer,
                     EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
-                    Credential = new("fixture-credential", Scope, ResourceNamespace.Default)
+                    Credential = new("fixture-credential", scope, ResourceNamespace.Default)
                 }
             };
             var enrollment = new AepEnrollmentRequestResource
@@ -441,13 +445,13 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     ExtensionName = "Fixture",
                     ExtensionVersion = "4.0.0",
                     Endpoint = Endpoint,
-                    TargetScopeRef = Scope,
+                    TargetScopeRef = scope,
                     RegistrationName = Registration.Name,
                     EnrollmentMode = AepEnrollmentMode.SharedKeyFile,
                     State = AepEnrollmentState.Available
                 }
             };
-            store.Setup(value => value.ListVisibleAsync<ExtensionRegistrationResource>(Scope, ExtensionKinds.ExtensionRegistration,
+            store.Setup(value => value.ListVisibleAsync<ExtensionRegistrationResource>(scope, ExtensionKinds.ExtensionRegistration,
                     0, 1000, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => [new(Registration, RegistrationRevision, DateTimeOffset.UnixEpoch)]);
             store.Setup(value => value.ListExactAsync<AepEnrollmentRequestResource>(ResourceScopeRef.Instance, ExtensionKinds.AepEnrollmentRequest,
@@ -474,8 +478,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Reader = new(new(store.Object, []), scopes.Object, factory.Object, secrets.Object, new(), Manifests, lifecycle: lifecycle.Object);
         }
 
-        private static void Authorize<T>(Mock<IResourceScopeOperations> scopes) => scopes.Setup(value => value.WriteAsync(
-                ExtensionKinds.ExtensionRegistration, Scope, AuthorizationPermissions.ResourcesRead,
+        private void Authorize<T>(Mock<IResourceScopeOperations> scopes) => scopes.Setup(value => value.WriteAsync(
+                ExtensionKinds.ExtensionRegistration, TargetScope, AuthorizationPermissions.ResourcesRead,
                 It.IsAny<Func<CancellationToken, Task<T>>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, ResourceScopeRef _, string _, Func<CancellationToken, Task<T>> operation, CancellationToken token) => operation(token));
 

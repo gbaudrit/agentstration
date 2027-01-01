@@ -14,27 +14,34 @@ using Agentstration.Schemas;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.Contracts;
 using Agentstration.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
+using PostgreSqlContext = Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext;
 
 namespace Agentstration.Infrastructure.Tests;
 
 public sealed partial class AepDeclarativeCatalogueReaderTests
 {
     [TestMethod]
-    public async Task ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem()
+    [DataRow(false, DisplayName = "Mixed AEP and Pack native effect recovery on SQLite")]
+    [DataRow(true, DisplayName = "Mixed AEP and Pack native effect recovery on PostgreSQL")]
+    public async Task ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem(bool postgres)
     {
         var actor = Guid.NewGuid();
+        using var pack = new BootstrapBundledPackTests.Fixture();
+        var target = new BootstrapApplicationTarget(pack.Tenant, pack.Workspace);
+        var scope = ResourceScopeRef.Workspace(pack.Workspace);
         var clock = new FakeTimeProvider();
         var type = new ConnectedServiceTypeResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
             Metadata = new() { Name = "fixture-type" },
-            ScopeRef = Scope,
+            ScopeRef = scope,
             Generation = 1,
             Definition = new()
             {
@@ -43,7 +50,6 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Versions = [new("1.0.0", "fixture-contract", JsonSerializer.SerializeToElement(new { }), [], [])]
             }
         };
-        using var pack = new BootstrapBundledPackTests.Fixture(Target.TenantId, Target.WorkspaceId);
         await pack.WritePackAsync("""
             apiVersion: agentstration.io/v1
             kind: Schema
@@ -55,8 +61,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             """);
         var profile = await ReadBundledPackPinAsync(pack);
         var packPin = profile.Pack!;
-        var schemaAddress = new ScopedResourceAddress(Scope, packPin.Selection.Archive.Identity.Namespace, SchemaResourceKinds.Schema, "caption");
-        var serviceAddress = new ScopedResourceAddress(Scope, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "unit");
+        var schemaAddress = new ScopedResourceAddress(scope, packPin.Selection.Archive.Identity.Namespace, SchemaResourceKinds.Schema, "caption");
+        var serviceAddress = new ScopedResourceAddress(scope, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "unit");
         using var interruption = new CancellationTokenSource();
         Fixture? aep = null;
         var schemaCalls = 0;
@@ -64,35 +70,44 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         var root = Directory.CreateTempSubdirectory("bootstrap-mixed-effects-");
         try
         {
-            var connection = $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            var connection = postgres ? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES")
+                : $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            if (string.IsNullOrWhiteSpace(connection))
+                Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
             string applicationName;
             BootstrapDeclarativeExecution interrupted;
             StoredResource<ConnectedServiceResource> service;
             StoredResource<SchemaResource> schema;
-            await using (var host = BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres: false, clock))
+            await using (var host = BootstrapDeclarativeRecoveryTests.CreateHost(connection!, postgres, clock))
             {
+                if (postgres)
+                {
+                    await using var db = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync();
+                    await db.Database.MigrateAsync();
+                }
                 using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
                 var store = host.GetRequiredService<IResourceStore>();
                 await store.InitializeAsync(default);
                 var identity = host.GetRequiredService<IIdentityStore>();
-                await identity.AddTenantAsync(new(pack.Tenant, "mixed", "Mixed", TenantStatus.Active, clock.GetUtcNow()), default);
+                await identity.AddTenantAsync(new(pack.Tenant, $"mixed-{pack.Tenant:N}", "Mixed", TenantStatus.Active, clock.GetUtcNow()), default);
                 await identity.AddWorkspaceAsync(new(pack.Workspace, pack.Tenant, "mixed", "Mixed", WorkspaceStatus.Active, clock.GetUtcNow()), default);
-                type = (await store.PutExactAsync(Scope, type, null, true, default)).Value;
+                type = (await store.PutExactAsync(scope, type, null, true, default)).Value;
                 aep = new Fixture(ProfileUnit.None, new ConnectedServiceManifestDefinitionValidator(), new ConnectedServiceProperties
                 {
                     DisplayName = "AEP fixture service",
-                    Type = new() { Type = new(type.Name, Scope, type.Namespace), TypeUid = type.Uid, Version = "1.0.0", SchemaDigest = "fixture-contract" },
+                    Type = new() { Type = new(type.Name, scope, type.Namespace), TypeUid = type.Uid, Version = "1.0.0", SchemaDigest = "fixture-contract" },
                     Options = JsonSerializer.SerializeToElement(new { })
-                });
+                }, targetScope: scope);
                 var (unit, _) = await VerifiedPinsAsync(aep);
-                var selection = Select([profile], [unit]) with { DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) };
+                var selection = Select([profile], [unit]) with
+                { Target = target, DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) };
                 var (worker, composition, deployments) = BuildWorker(host, aep, failAfterService: true);
                 using var fixture = composition;
                 var plan = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
                 Assert.IsTrue(plan.CanApprove, string.Join(", ", plan.Issues.Select(issue => issue.Code + "/" + issue.ActionId)));
                 Assert.HasCount(3, plan.Actions);
                 Assert.AreEqual(serviceAddress.Address, plan.Actions[^1].Resource);
-                var request = new ApplyBootstrapProfilesRequest([], plan.Fingerprint, Target, RequestId: Guid.NewGuid())
+                var request = new ApplyBootstrapProfilesRequest([], plan.Fingerprint, target, RequestId: Guid.NewGuid())
                 { Composition = selection.Composition, DeclarativePlanOptions = selection.DeclarativePlanOptions };
                 applicationName = (await worker.StartAsync(request, actor, default)).Name;
                 for (var index = 0; index < plan.Actions.Count - 1; index++)
@@ -110,11 +125,11 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Assert.AreEqual(BootstrapDeclarativeStepState.Committed, StepFor(interrupted, schemaAddress).State);
                 Assert.AreEqual(BootstrapDeclarativeStepState.Running, StepFor(interrupted, serviceAddress).State);
                 Assert.IsNull(StepFor(interrupted, serviceAddress).Receipt);
-                Assert.IsNull((await deployments.GetAsync(Scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
+                Assert.IsNull((await deployments.GetAsync(scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
             }
 
             clock.Advance(TimeSpan.FromMinutes(3));
-            await using var reopened = BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres: false, clock);
+            await using var reopened = BootstrapDeclarativeRecoveryTests.CreateHost(connection!, postgres, clock);
             using var caller = reopened.GetRequiredService<CurrentRequestContext>().PushSystem();
             var (resumed, reopenedComposition, tracker) = BuildWorker(reopened, aep, failAfterService: false);
             using var reopenedFixture = reopenedComposition;
@@ -137,11 +152,11 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.AreEqual(schema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(schemaAddress, default))?.ETag);
             Assert.AreEqual(service.ETag, (await storeAfterRestart.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
             Assert.IsNull(service.Value.Governance.ManagedBy);
-            var deployment = (await tracker.GetAsync(Scope, packPin.Selection.Archive.Identity, default))!.Value;
+            var deployment = (await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))!.Value;
             var active = deployment.Definition.Active!;
             var deployedProfile = active.Profiles.Single();
             var approvedPack = completed.ApprovedPlan.PackDeployments!.Single() with { DeploymentUid = deployment.Uid };
-            Assert.IsTrue(BootstrapPackApplication.MatchesOwner(approvedPack, deployedProfile.Deployment.Uid, Scope, schema.Value.Governance));
+            Assert.IsTrue(BootstrapPackApplication.MatchesOwner(approvedPack, deployedProfile.Deployment.Uid, scope, schema.Value.Governance));
             Assert.AreEqual(packPin.Selection.Archive.ArchiveDigest[7..], active.Release.ArchiveSha256);
             Assert.AreEqual(schema.Value.Uid, deployedProfile.ManagedInventory.Single().Native.Uid);
             Assert.AreEqual(schema.ETag, deployedProfile.ManagedInventory.Single().Native.ETag);
@@ -168,10 +183,10 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 && request.WorkspaceId == pack.Workspace), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             var operations = new ResourceScopeOperationService(context, context, permissions.Object, platform.Object, identities, scopes);
             var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Strict);
-            var typeRevision = new ResourceAccessIdentity(type.Uid, Scope, type.Namespace, type.Kind, type.Generation);
-            access.Setup(value => value.EvaluateAsync(typeRevision, Scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+            var typeRevision = new ResourceAccessIdentity(type.Uid, scope, type.Namespace, type.Kind, type.Generation);
+            access.Setup(value => value.EvaluateAsync(typeRevision, scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ResourceAccessDecision(true, "fixture"));
-            access.Setup(value => value.EvaluateReadOnlyAsync(typeRevision, Scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+            access.Setup(value => value.EvaluateReadOnlyAsync(typeRevision, scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ResourceAccessDecision(true, "fixture"));
             var secrets = Mock.Of<ISecretResolver>(MockBehavior.Strict);
             var audit = Mock.Of<ISecurityAuditWriter>();

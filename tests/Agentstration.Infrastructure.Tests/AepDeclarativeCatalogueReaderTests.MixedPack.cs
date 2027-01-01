@@ -116,7 +116,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
     {
         var bundled = await pack.ReadProfileAsync();
         var wrapper = Select([new(bundled.Summary.Version, bundled.Summary.Digest, LocalProfile: pack.Profile)], []);
-        await using var loaded = await pack.Loader.LoadAsync(wrapper.Composition!, Target, default);
+        await using var loaded = await pack.Loader.LoadAsync(wrapper.Composition!, new(pack.Tenant, pack.Workspace), default);
         var revision = loaded.Profiles.Single(item => item.CompositionRevision?.Pack is not null).CompositionRevision!;
         return new(revision.Version, revision.ContentDigest) { Pack = revision.Pack };
     }
