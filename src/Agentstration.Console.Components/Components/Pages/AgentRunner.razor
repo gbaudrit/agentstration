@@ -31,9 +31,9 @@
     {
         <div class="form-alert form-alert-danger" role="alert"><strong>@T("RuntimeError")</strong><span>@errorMessage</span></div>
     }
-    @if (state.Run?.Status.ContractFailure is { } contractFailure)
+    @if (state.Run is { Status.ContractFailure: { } contractFailure } failedRun)
     {
-        <ContractFailurePanel Diagnostic="@contractFailure" Compact="true" Collapsible="true" />
+        <ContractFailurePanel Diagnostic="@contractFailure" RuntimeRunId="@failedRun.Id" Compact="true" Collapsible="true" />
     }
     @if (state.Run?.Status.ValidatedOutputContract is { } validated)
     {

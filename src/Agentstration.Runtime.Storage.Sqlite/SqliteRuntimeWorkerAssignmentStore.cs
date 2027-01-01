@@ -687,6 +687,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var run = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
             ? await RequiredRunAsync(context, assignment, cancellationToken)
             : null;
+        if (run is not null) command = command.SanitizeRunContractFailure(assignment.TargetRunId, JsonOptions);
         var cancelled = assignment.CancellationRequestedAt is not null || run?.State == nameof(RuntimeRunState.Cancelled)
             || await OwnerCancelledAsync(context, assignment, completedAt, cancellationToken);
         var assignmentState = cancelled ? RuntimeAssignmentState.Cancelled : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded

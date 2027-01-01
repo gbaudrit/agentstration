@@ -22,6 +22,7 @@ public static class LegacyModelProfileOutput
 
     public static void EnsureMigrated(ModelProfileProperties definition)
     {
+        ArgumentNullException.ThrowIfNull(definition);
         if (RequiresMigration(definition.LegacyOutput))
             throw new ModelProfileValidationException(ErrorCode, Guidance);
     }

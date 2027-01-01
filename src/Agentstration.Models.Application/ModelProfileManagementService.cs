@@ -44,6 +44,7 @@ public sealed class ModelProfileManagementService(
         ValidateIdentity(resource);
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ModelResourceKinds.ModelProfile);
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
+        LegacyModelProfileOutput.EnsureMigrated(resource.Definition);
         await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, cancellationToken);
     }
 
@@ -53,6 +54,7 @@ public sealed class ModelProfileManagementService(
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ModelResourceKinds.ModelProfile);
         return await scopeOperations.WriteAsync(resource, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
+            LegacyModelProfileOutput.EnsureMigrated(resource.Definition);
             await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, token);
             var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, ModelResourceKinds.ModelProfile, resource.Name);
             if (await store.GetExactAsync<ModelProfileResource>(address, token) is not null)
@@ -85,6 +87,7 @@ public sealed class ModelProfileManagementService(
                 && existing.Value.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.PackInstallation
                 && LegacyModelProfileOutput.RequiresMigration(existing.Value.Definition.LegacyOutput);
             if (!replacingLegacyPackProfile) LegacyModelProfileOutput.EnsureMigrated(existing.Value.Definition);
+            LegacyModelProfileOutput.EnsureMigrated(definition);
             await ValidateDefinitionAsync(existing.Value.Namespace, definition, resolvedScopeRef, token);
             var migrationOnly = replacingLegacyPackProfile && JsonElement.DeepEquals(
                 JsonSerializer.SerializeToElement(existing.Value.Definition), JsonSerializer.SerializeToElement(definition));
@@ -171,7 +174,7 @@ public sealed class ModelProfileManagementService(
     {
         if (contract?.Mode == DataContractMode.Dynamic) return "reviewDynamicContract";
         if (hasBinding) return "reviewPublishedSchemaBinding";
-        var schema = contract?.Schema ?? outputSchema;
+        var schema = outputSchema ?? contract?.Schema;
         if (schema is null) return contract?.MediaType is null ? "missingContract" : "reviewMediaType";
         if (legacy.ValueKind != JsonValueKind.Object) return "invalidLegacyOutput";
         if (legacy.TryGetProperty("jsonSchema", out var previous) && previous.ValueKind != JsonValueKind.Null)
@@ -628,7 +631,6 @@ public sealed class ModelProfileManagementService(
     {
         using var dependencyScope = EnterInstanceDependencyScope();
         ArgumentNullException.ThrowIfNull(definition);
-        LegacyModelProfileOutput.EnsureMigrated(definition);
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.DisplayName);
         if (definition.Provider.ScopeRef != ResourceScopeRef.Instance)
             throw Invalid("definition.provider.scopeRef", "A model profile requires an exact Instance Model Provider reference.");

@@ -9,6 +9,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Local;
 using Agentstration.Runtime.MicrosoftAgentFramework;
+using Agentstration.Schemas;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
@@ -337,6 +338,35 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
         var result = events.OfType<FlowExecutionCompleted>().Single().Result;
         CollectionAssert.AreEqual(new[] { "agent-1", "agent-2" }, result.Participants.Select(value => value.ParticipantId).ToArray());
         Assert.AreEqual("OK", result.FinalOutput.GetString());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow("invalid JSON", "data_contract_json_invalid")]
+    [DataRow("42", "data_contract_violation")]
+    [DataRow("{}", null)]
+    public async Task SequentialValidatesTheFirstParticipantBeforeInvokingTheSecond(string text, string? errorCode)
+    {
+        using var chatClient = new RecordingChatClient
+        {
+            ResponseFactory = (call, _, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant, call == 1 ? text : "OK"))
+        };
+        var schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}""");
+        var agents = new RecordingAgentResolver(outputSchema: id => id == "agent-1" ? schema : null);
+        var execution = ExecuteOrchestrationAsync(new SequentialOrchestrationPattern(), chatClient, agents);
+        if (errorCode is not null)
+        {
+            var failure = await Assert.ThrowsExactlyAsync<DataContractException>(() => execution);
+            Assert.AreEqual(errorCode, failure.Code);
+            Assert.AreEqual("agent-1", failure.Failure.StepName);
+            Assert.HasCount(1, chatClient.Calls);
+            return;
+        }
+
+        var events = await execution;
+        Assert.HasCount(2, chatClient.Calls);
+        Assert.IsTrue(chatClient.Calls[1].Any(message => message.Text.Contains(text, StringComparison.Ordinal)));
+        Assert.AreEqual(JsonValueKind.Object, events.OfType<FlowExecutionCompleted>().Single().Result.Participants[0].Output.ValueKind);
     }
 
     [TestMethod]

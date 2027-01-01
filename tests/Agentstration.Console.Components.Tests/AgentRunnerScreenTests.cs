@@ -158,6 +158,24 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    public void DirectAgentOutputDiagnosticShowsTheRunWithoutAFlowLink()
+    {
+        using var handler = new Handler
+        {
+            RecordedState = RuntimeRunState.Failed,
+            ContractFailure = new("agent-output", "agent:output", "$", "json_schema_instance_type",
+                "value matching the Agent output contract", "number", "recorded", "agent", "data_contract_violation")
+        };
+        using var context = Context(handler, canWrite: false);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
+        var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
+        page.WaitForElement(".contract-failure-toggle").Click();
+        var location = page.WaitForElement(".contract-location dd");
+        Assert.AreEqual("recorded", location.TextContent.Trim());
+        Assert.IsEmpty(location.QuerySelectorAll("a[href]"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", RuntimeRunState.Failed, null, "Failed — no response from the agent.")]
     [DataRow("fr-FR", RuntimeRunState.Failed, null, "Échec — aucune réponse de l’agent.")]
     [DataRow("en-US", RuntimeRunState.Cancelled, "", "Cancelled — no response from the agent.")]

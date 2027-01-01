@@ -20,7 +20,8 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         var references = request.Definition.Pattern is MagenticOrchestrationPattern magentic
             ? request.Definition.Participants.Concat([magentic.Manager]).ToArray()
             : request.Definition.Participants;
-        var participants = await ResolveParticipantsAsync(references, request.RuntimeBindings, ToolScope(request), request.ContractContext, cancellationToken);
+        var participants = await ResolveParticipantsAsync(references, request.RuntimeBindings, ToolScope(request), request.ContractContext,
+            request.Definition.Pattern is SequentialOrchestrationPattern ? request.RunId : null, cancellationToken);
         var bindings = references.Select(reference => participants[reference.Id].Binding).ToArray();
         yield return new FlowRuntimeBindingsResolved(bindings);
         var built = await BuildWorkflowAsync(request.Definition, participants, cancellationToken);
@@ -66,6 +67,9 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         {
             switch (workflowEvent)
             {
+                case WorkflowErrorEvent error when error.Exception?.GetBaseException() is Agentstration.Schemas.DataContractException contractFailure:
+                    throw contractFailure;
+
                 case WorkflowErrorEvent error:
                     throw new FlowValidationException(
                         "flow_orchestration_framework_failed",

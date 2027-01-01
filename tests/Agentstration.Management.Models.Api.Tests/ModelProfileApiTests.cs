@@ -52,6 +52,9 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
             HostingMode = AgentHostingMode.InProcess
         };
         var equivalentSchema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}""");
+        var conflictingSchema = JsonSerializer.Deserialize<JsonElement>("""{"type":"integer"}""");
+        var definitionRef = new ResourceReference(profileName, ResourceScopeRef.Instance);
+        StoredResource<AgentResource> draftToMigrate;
         using (scopes.PushInstance(context))
         {
             const string otherProfileName = "replacement-output";
@@ -68,6 +71,19 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                     : agent.Value.Definition with { ModelProfile = new ResourceReference(otherProfileName, ResourceScopeRef.Instance) };
                 _ = await agents.PutAgentAsync(agent.Value with { Definition = definition }, agent.ETag, false, default);
             }
+            var conflicting = Agent("conflicting-contract", ResourceScopeRef.Instance, definitionRef);
+            await agents.PutAgentAsync(conflicting with
+            {
+                Definition = conflicting.Definition with
+                {
+                    OutputSchema = conflictingSchema,
+                    OutputContract = new() { Schema = equivalentSchema }
+                }
+            }, null, true, default);
+            await agents.CreateRevisionAsync(ResourceNamespace.Default, conflicting.Name, ResourceScopeRef.Instance, spec, default);
+            draftToMigrate = await agents.PutAgentAsync(
+                Agent("migrate-before-removing-output", ResourceScopeRef.Instance, definitionRef), null, true, default);
+            await agents.CreateRevisionAsync(ResourceNamespace.Default, draftToMigrate.Value.Name, ResourceScopeRef.Instance, spec, default);
         }
 
         var directory = factory.Services.GetRequiredService<IConfiguration>()["Data:Directory"]!;
@@ -108,6 +124,26 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
             && (!row.TryGetProperty("agentVersion", out var version) || version.ValueKind == JsonValueKind.Null));
         Assert.AreEqual("equivalentSchema", draft.GetProperty("review").GetString());
         Assert.AreEqual(1, consumers.Count(row => row.GetProperty("name").GetString() == "edited-profile"));
+
+        var conflicts = consumers.Where(row => row.GetProperty("name").GetString() == "conflicting-contract").ToArray();
+        Assert.HasCount(2, conflicts);
+        Assert.IsTrue(conflicts.All(row => row.GetProperty("review").GetString() == "conflictingSchema"));
+
+        using (scopes.PushInstance(context))
+        {
+            var runtimeProfile = (IModelProfileStore)profiles;
+            var blocked = await Assert.ThrowsExactlyAsync<ModelProfileValidationException>(
+                () => runtimeProfile.GetRequiredAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, profileName).AsTask());
+            Assert.AreEqual(LegacyModelProfileOutput.ErrorCode, blocked.Code);
+
+            var edited = await agents.PutAgentAsync(draftToMigrate.Value with
+            {
+                Definition = draftToMigrate.Value.Definition with { OutputSchema = equivalentSchema }
+            }, draftToMigrate.ETag, false, default);
+            var published = await agents.CreateRevisionAsync(ResourceNamespace.Default, edited.Value.Name, ResourceScopeRef.Instance, spec, default);
+            Assert.AreEqual(2L, published.Value.AgentVersion);
+            Assert.IsTrue(JsonElement.DeepEquals(equivalentSchema, published.Value.Definition.OutputSchema!.Value));
+        }
 
         using var stale = new HttpRequestMessage(HttpMethod.Post, migrationPath);
         stale.Headers.IfMatch.Add(new EntityTagHeaderValue("\"stale\""));
