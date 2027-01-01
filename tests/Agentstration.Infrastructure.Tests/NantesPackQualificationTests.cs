@@ -1,12 +1,17 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Asc.Abstractions;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Packs;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Web.Hosting;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -37,8 +42,10 @@ public sealed class NantesPackQualificationTests
     };
     private const string MainRelease = "1.0.1";
     private const string UpgradeRelease = "1.0.2";
+    private const string DraftChainRelease = "1.0.3";
     private const string MarkerVersion = "1.0.0";
     private const string UpgradeMarkerVersion = "1.0.1";
+    private const string DraftChainMarkerVersion = "1.0.2";
     private const string UpgradeModelProfileName = "nantes-qualification-upgrade-check";
     private const string UpgradeModelConfiguration = "Agentstration:Bootstrap:Parameters:NantesQualificationUpgradeModel";
     private const string MainRoot = "profiles/nantes/";
@@ -192,11 +199,12 @@ public sealed class NantesPackQualificationTests
         var upgradedFiles = new SortedDictionary<string, byte[]>(installedFiles, StringComparer.Ordinal);
         var ollamaPath = AddQualificationModel(ollama, "ollama");
         var foundryPath = AddQualificationModel(foundry, "foundry");
+        var markerInfrastructure = new BootstrapInfrastructureChoice([
+            new("ollama", [ollamaPath], []), new("foundry", [foundryPath], [])
+        ]);
         upgradedFiles[SecondRoot + "profile.json"] = Serialize(Manifest("qualification-marker", "Nantes qualification marker",
-            UpgradeMarkerVersion, new BootstrapInfrastructureChoice([
-                new("ollama", [ollamaPath], []), new("foundry", [foundryPath], [])
-            ])));
-        upgradedFiles["pack.json"] = Serialize(installed with
+            UpgradeMarkerVersion, markerInfrastructure));
+        var upgradedManifest = installed with
         {
             Metadata = installed.Metadata with { Version = UpgradeRelease },
             Definition = installed.Definition with
@@ -204,7 +212,8 @@ public sealed class NantesPackQualificationTests
                 Profiles = [installed.Definition.Profiles![0], Entry("qualification-marker", UpgradeMarkerVersion, SecondRoot,
                     [SecondRoot + "marker.json", ollamaPath, foundryPath])]
             }
-        });
+        };
+        upgradedFiles["pack.json"] = Serialize(upgradedManifest);
 
         await using var zip = Archive(upgradedFiles);
         await using var repeated = Archive(upgradedFiles);
@@ -228,6 +237,8 @@ public sealed class NantesPackQualificationTests
         if (!string.IsNullOrWhiteSpace(output))
             await File.WriteAllBytesAsync(output, zip.ToArray(), token);
 
+        await VerifyDraftChainArchiveAsync(upgradedFiles, upgradedManifest, main, marker, markerInfrastructure, token);
+
         string AddQualificationModel(string[] variantFiles, string variant)
         {
             var sourcePath = variantFiles.Single(path => path.EndsWith("/nantes-tool-chat.json", StringComparison.Ordinal));
@@ -246,6 +257,119 @@ public sealed class NantesPackQualificationTests
             }));
             return path;
         }
+    }
+
+    private static async Task VerifyDraftChainArchiveAsync(SortedDictionary<string, byte[]> upgradedFiles,
+        PackManifest upgradedManifest, PackProfilePin upgradedMain, PackProfilePin upgradedMarker,
+        BootstrapInfrastructureChoice markerInfrastructure, CancellationToken token)
+    {
+        const string storageName = "nantes-qualification-draft-storage";
+        const string draftName = "nantes-qualification-store-profile-draft";
+        const string storagePath = SecondRoot + "maintenance/storage.json";
+        const string draftPath = SecondRoot + "maintenance/store-profile-draft.json";
+        const string localTypeVersion = "1.0.0";
+        const string localSchemaDigest = "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f";
+        const string localContractDigest = "sha256:b64617f5b91617bc12d5ebd4856ff8866b777a77a0fa1f83a81f4c25fc186ec6";
+        var storage = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageResourceKinds.Storage,
+            Metadata = new() { Name = storageName, Namespace = Identity.Namespace },
+            Definition = JsonSerializer.SerializeToElement(new
+            {
+                displayName = "Nantes qualification draft storage",
+                type = new
+                {
+                    resourceRef = new
+                    {
+                        name = StoragePlatformResourceProvisioner.LocalTypeName,
+                        version = localTypeVersion,
+                        scopeRef = ResourceScopeRef.Instance.Value,
+                        @namespace = ResourceNamespace.Default.Value,
+                        schemaDigest = localSchemaDigest,
+                        contractDigest = localContractDigest
+                    }
+                },
+                configuration = new { },
+                envelope = new { list = false, stat = false, read = false, write = false }
+            }, Json)
+        };
+        var draft = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreProfileKinds.Definition,
+            Metadata = new() { Name = draftName, Namespace = Identity.Namespace },
+            Definition = JsonSerializer.SerializeToElement(new
+            {
+                displayName = "Nantes qualification Store profile draft",
+                storage = new ResourceReference(storageName, @namespace: Identity.Namespace),
+                storeType = "local-content",
+                storeTypeVersion = "1.0.0",
+                options = new { },
+                operations = new[] { new StoreOperationRequirement(AscStoreLifecycle.Ensure, AscStoreLifecycle.Profile, "1.0.0") }
+            }, Json)
+        };
+        var upgradedProfiles = upgradedManifest.Definition.Profiles!;
+        var files = new SortedDictionary<string, byte[]>(upgradedFiles, StringComparer.Ordinal)
+        {
+            [storagePath] = Serialize(storage),
+            [draftPath] = Serialize(draft),
+            [SecondRoot + "profile.json"] = Serialize(Manifest("qualification-marker", "Nantes qualification marker",
+                DraftChainMarkerVersion, markerInfrastructure)),
+            ["pack.json"] = Serialize(upgradedManifest with
+            {
+                Metadata = upgradedManifest.Metadata with { Version = DraftChainRelease },
+                Definition = upgradedManifest.Definition with
+                {
+                    Profiles = [upgradedProfiles[0], Entry("qualification-marker", DraftChainMarkerVersion, SecondRoot,
+                        [.. upgradedProfiles[1].Resources!, storagePath, draftPath])]
+                }
+            })
+        };
+
+        await using var zip = Archive(files);
+        await using var repeated = Archive(files);
+        CollectionAssert.AreEqual(zip.ToArray(), repeated.ToArray());
+        var verified = await new ZipPackArchiveReader().ReadAsync(zip, $"nantes-{DraftChainRelease}.pack.zip", token);
+        var index = verified.ProfileIndex!;
+        Assert.AreEqual(Identity, index.Identity);
+        Assert.AreEqual(DraftChainRelease, index.Version);
+        Assert.HasCount(2, index.Profiles);
+        var main = index.Profiles.Single(profile => profile.Identity.Name == "nantes");
+        Assert.AreEqual(upgradedMain.Identity, main.Identity);
+        Assert.AreEqual(upgradedMain.Descriptor, main.Descriptor);
+        CollectionAssert.AreEqual(upgradedMain.Resources.ToArray(), main.Resources.ToArray());
+        var marker = index.Profiles.Single(profile => profile.Identity.Name == "qualification-marker");
+        Assert.AreEqual(DraftChainMarkerVersion, marker.Identity.Version);
+        Assert.HasCount(5, marker.Resources);
+        CollectionAssert.IsSubsetOf(upgradedMarker.Resources.ToArray(), marker.Resources.ToArray());
+        var documents = verified.ProfileContents.Single(profile => profile.Pin.Identity == marker.Identity).Resources;
+        var selectedStorage = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(documents.Single(document =>
+            document.Name == storageName).Manifest.GetRawText());
+        var selectedDraft = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(documents.Single(document =>
+            document.Name == draftName).Manifest.GetRawText());
+        var storageType = BootstrapCompositionDependencyPlanner.Describe(selectedStorage)!.Requirements.Single().References.Single();
+        Assert.AreEqual(new ResourceReference(StoragePlatformResourceProvisioner.LocalTypeName, ResourceScopeRef.Instance,
+            ResourceNamespace.Default), storageType.Resource);
+        Assert.AreEqual(localTypeVersion, storageType.Version);
+        Assert.AreEqual(localSchemaDigest, storageType.TypePin!.SchemaDigest);
+        Assert.AreEqual(localContractDigest, storageType.TypePin.ContractDigest);
+        Assert.IsTrue(StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(selectedStorage.Definition));
+        Assert.IsFalse(selectedStorage.Definition.TryGetProperty("connectedService", out _));
+        var envelope = selectedStorage.Definition.GetProperty("envelope");
+        Assert.AreEqual(4, envelope.GetPropertyCount());
+        Assert.IsTrue(envelope.EnumerateObject().All(property => property.Value.ValueKind == JsonValueKind.False));
+        var dependency = BootstrapCompositionDependencyPlanner.Describe(selectedDraft)!.Requirements.Single().References.Single();
+        Assert.AreEqual(new ResourceReference(storageName, @namespace: Identity.Namespace), dependency.Resource);
+        var declaration = ResourceManifestSerializer.FromJson<StoreProfileBootstrapResourceHandler.Declaration>(selectedDraft.Definition.GetRawText());
+        Assert.IsNull(declaration.Publish);
+        Assert.AreEqual(new StoreOperationRequirement(AscStoreLifecycle.Ensure, AscStoreLifecycle.Profile, "1.0.0"), declaration.Operations.Single());
+        StoreProfileImplementationResolver.ValidatePlannedLocal(declaration.StoreType, declaration.StoreTypeVersion,
+            declaration.Options, declaration.Operations, declaration.MinimumDeletionGuarantee, envelope);
+
+        var output = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DRAFT_CHAIN_PACK_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(output))
+            await File.WriteAllBytesAsync(output, zip.ToArray(), token);
     }
 
     private static BootstrapResourceDocument Portable(BootstrapResourceDocument original, IReadOnlySet<string> local)
