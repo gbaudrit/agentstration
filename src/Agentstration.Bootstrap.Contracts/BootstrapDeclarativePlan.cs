@@ -166,7 +166,17 @@ public sealed record BootstrapPackUpgradeRequest(Guid DeploymentUid, PackArchive
 public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
     IReadOnlyList<PackProfileDeployment> ActiveProfiles);
 
-public sealed record BootstrapPackVariantComparison(Guid ActiveApplicationUid, string? ActiveVariant, string? RequestedVariant);
+public sealed record BootstrapPackVariantModelBinding(ResourceReference ModelProfile, ResourceReference? Provider,
+    string? Configuration, string? FixedModel, string? DefaultModel, string? OutputFormat);
+
+public sealed record BootstrapPackVariantModelChange(string Profile, BootstrapModelRole Role,
+    BootstrapPackVariantModelBinding? Active, BootstrapPackVariantModelBinding? Requested);
+
+public sealed record BootstrapPackVariantComparison(Guid ActiveApplicationUid, string? ActiveVariant, string? RequestedVariant)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapPackVariantModelChange>? ModelChanges { get; init; }
+}
 
 public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, string? Variant, IReadOnlyList<string> Profiles,
     Guid? DeploymentUid, string? ETag)

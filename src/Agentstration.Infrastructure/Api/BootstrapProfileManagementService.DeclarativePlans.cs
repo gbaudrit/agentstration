@@ -45,7 +45,7 @@ public sealed partial class BootstrapProfileManagementService
             issues.Add(new("bootstrap_plan_input_missing", input.Profile + "/" + input.Resource));
         var packDeployments = packApplication is null ? null
             : await packApplication.DescribeAsync(proof.Profiles, target, preview.ActiveVariant, issues, cancellationToken,
-                includesArchiveUpgrade: options.PackUpgrade is not null);
+                includesArchiveUpgrade: options.PackUpgrade is not null, profileSummaries: preview.Profiles);
         if (packApplication is null && proof.Profiles.Any(profile => profile.Pack is not null))
             issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
         var actions = new List<BootstrapDeclarativePlanAction>();

@@ -207,7 +207,19 @@ public partial class BootstrapDeclarativePlanPreview
         yield return Fact("PlanPackVariantArchive", $"{deployment.Archive.Identity}@{deployment.Archive.Version}");
         yield return Fact("PlanPackCurrentVariant", comparison.ActiveVariant ?? T("PlanPackNoVariant"), comparison.ActiveVariant is not null);
         yield return Fact("PlanPackRequestedVariant", comparison.RequestedVariant ?? T("PlanPackNoVariant"), comparison.RequestedVariant is not null);
+        foreach (var change in comparison.ModelChanges ?? [])
+        {
+            yield return Fact($"PlanPackModelRole.{change.Role}", change.Profile);
+            yield return Fact("PlanPackActiveModelBinding", ModelBinding(change.Active), change.Active is not null);
+            yield return Fact("PlanPackRequestedModelBinding", ModelBinding(change.Requested), change.Requested is not null);
+        }
     }
+
+    private string ModelBinding(BootstrapPackVariantModelBinding? binding) => binding is null ? T("PlanPackNoModelBinding")
+        : string.Join(" · ", new[] { ResourceName(binding.ModelProfile), binding.Provider is { } provider ? ResourceName(provider) : null,
+            binding.FixedModel ?? binding.Configuration, binding.DefaultModel, binding.OutputFormat }.Where(value => value is not null));
+
+    private static string ResourceName(ResourceReference resource) => $"{resource.Namespace ?? ResourceNamespace.Default}/{resource.Name}";
 
     private IEnumerable<PlanFact> PackUpgradeEvidence(BootstrapApprovedPackDeployment deployment, BootstrapPackUpgradeEvidence upgrade)
     {

@@ -163,6 +163,11 @@
   <data name="PlanPackVariantArchive"><value>Pack archive</value></data>
   <data name="PlanPackCurrentVariant"><value>Current variant</value></data>
   <data name="PlanPackRequestedVariant"><value>Requested variant</value></data>
+  <data name="PlanPackModelRole.ToolChat"><value>Tool chat model</value></data>
+  <data name="PlanPackModelRole.JsonClassification"><value>JSON classification model</value></data>
+  <data name="PlanPackActiveModelBinding"><value>Model declared by the active variant</value></data>
+  <data name="PlanPackRequestedModelBinding"><value>Model declared by the requested variant</value></data>
+  <data name="PlanPackNoModelBinding"><value>No declared model binding</value></data>
   <data name="PlanPackNoVariant"><value>No variant</value></data>
   <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changing the active Pack variant requires a reconfiguration.</value></data>
   <data name="PlanPreviousPackArchive"><value>Current archive</value></data>

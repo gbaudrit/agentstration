@@ -17,7 +17,8 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
 
     internal async Task<IReadOnlyList<BootstrapApprovedPackDeployment>?> DescribeAsync(
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, ResourceScopeRef? workspace, string? variant,
-        ICollection<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, bool includesArchiveUpgrade = false)
+        ICollection<BootstrapDeclarativePlanIssue> issues, CancellationToken cancellationToken, bool includesArchiveUpgrade = false,
+        IReadOnlyList<BootstrapProfileSummary>? profileSummaries = null)
     {
         var groups = profiles.Where(profile => profile.Pack is not null)
             .GroupBy(profile => profile.Pack!.Selection.Archive.Identity).OrderBy(group => group.Key.ToString(), StringComparer.Ordinal);
@@ -37,9 +38,9 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
             var active = native?.Value.Definition.Active;
             if (!includesArchiveUpgrade && active?.RequiresVariantReconfiguration(variant) == true)
                 issues.Add(new(PackDeploymentService.VariantReconfigurationRequired));
-            result.Add(new(archives[0], variant, group.Select(profile => profile.Profile).Order(StringComparer.Ordinal).ToArray(),
-                native?.Value.Uid, native?.ETag)
-            { VariantComparison = active is null ? null : new(active.ApplicationId, active.Variant, variant) });
+            var profileNames = group.Select(profile => profile.Profile).Order(StringComparer.Ordinal).ToArray();
+            result.Add(new(archives[0], variant, profileNames, native?.Value.Uid, native?.ETag)
+            { VariantComparison = active is null ? null : CompareVariants(active, archives[0], profileNames, variant, profileSummaries) });
         }
         return result.Count == 0 ? null : result;
     }

@@ -34,6 +34,16 @@ public sealed partial class PackDeploymentStorageTests
         var pin = new BootstrapPackProfilePin(new(archive, new(pack.Namespace, "notes", "1.0.0"), "profiles/notes/profile.yaml"));
         var content = "sha256:" + new string('c', 64);
         var profile = new BootstrapProfileRevisionEvidence("notes", "1.0.0", content, content, null, []) { Pack = pin };
+        var role = BootstrapModelRole.JsonClassification;
+        var modelProfile = new ResourceReference("classify", workspace, pack.Namespace);
+        var localProvider = new ResourceReference("fixture-local", ResourceScopeRef.Instance, pack.Namespace);
+        var remoteProvider = new ResourceReference("fixture-remote", ResourceScopeRef.Instance, pack.Namespace);
+        BootstrapProfileSummary summary = new("notes", "Notes", null, BootstrapProfileScope.Workspace, 1, 1, content, [])
+        {
+            Infrastructure = new([new("local", [], [new(role, modelProfile)]), new("remote", [], [new(role, modelProfile)])]),
+            InfrastructureModelInputs = [new("local", role, localProvider, null, "fixed-classifier", null, "json"),
+                new("remote", role, remoteProvider, "RemoteModel", null, "remote-default", "json")]
+        };
         var target = new BootstrapDeclarativePlanTarget(BootstrapProfileScope.Workspace, workspace, null);
         var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1);
         StoredResource<PackDeploymentResource> retained;
@@ -59,11 +69,17 @@ public sealed partial class PackDeploymentStorageTests
                     new ResourceAddress(pack.Namespace, ParameterResourceKinds.Parameter, "new-notes"), workspace, null, null, null, [], ["selected"])
                 { ExpectedPack = pin };
                 var issues = new List<BootstrapDeclarativePlanIssue>();
-                var facts = (await application.DescribeAsync([profile], workspace, requestedVariant, issues, ct))!.Single();
+                var facts = (await application.DescribeAsync([profile], workspace, requestedVariant, issues, ct, profileSummaries: [summary]))!.Single();
                 Assert.AreEqual(prior.Value.Uid, facts.DeploymentUid);
                 Assert.AreEqual(prior.ETag, facts.ETag);
-                Assert.AreEqual(new BootstrapPackVariantComparison(prior.Value.Definition.Active!.ApplicationId, activeVariant, requestedVariant),
-                    facts.VariantComparison);
+                var comparison = facts.VariantComparison!;
+                Assert.AreEqual(prior.Value.Definition.Active!.ApplicationId, comparison.ActiveApplicationUid);
+                Assert.AreEqual(activeVariant, comparison.ActiveVariant);
+                Assert.AreEqual(requestedVariant, comparison.RequestedVariant);
+                Assert.AreEqual(new BootstrapPackVariantModelChange("notes", role,
+                    activeVariant is null ? null : new(modelProfile, localProvider, null, "fixed-classifier", null, "json"),
+                    requestedVariant is null ? null : new(modelProfile, remoteProvider, "RemoteModel", null, "remote-default", "json")),
+                    comparison.ModelChanges!.Single());
                 var plan = BootstrapDeclarativePlanBuilder.Build(actor.PrincipalId, options, target, requestedVariant,
                     [profile], [action], issues, ct, packDeployments: [facts]);
                 Assert.IsFalse(plan.CanApprove);
@@ -79,9 +95,18 @@ public sealed partial class PackDeploymentStorageTests
                 Assert.AreEqual(prior.ETag, (await service.GetAsync(workspace, pack, ct))?.ETag);
 
                 issues.Clear();
-                var repeated = (await application.DescribeAsync([profile], workspace, activeVariant, issues, ct))!.Single();
+                var otherArchive = archive with { ArchiveDigest = "sha256:" + new string('b', 64) };
+                var otherProfile = profile with { Pack = pin with { Selection = pin.Selection with { Archive = otherArchive } } };
+                var otherRelease = (await application.DescribeAsync([otherProfile], workspace, requestedVariant, issues, ct,
+                    profileSummaries: [summary]))!.Single();
+                Assert.IsNull(otherRelease.VariantComparison!.ModelChanges);
+                Assert.AreEqual(blocked, issues.Single().Code);
+
+                issues.Clear();
+                var repeated = (await application.DescribeAsync([profile], workspace, activeVariant, issues, ct, profileSummaries: [summary]))!.Single();
                 Assert.IsEmpty(issues);
                 Assert.AreEqual(activeVariant, repeated.VariantComparison!.ActiveVariant);
+                Assert.IsNull(repeated.VariantComparison.ModelChanges);
                 retained = await ActivateAsync(workspace, activeVariant, prior.ETag);
                 Assert.AreEqual(prior.Value.Uid, retained.Value.Uid);
                 Assert.AreEqual(prior.Value.Definition.Active!.Profiles.Single().Deployment, retained.Value.Definition.Active!.Profiles.Single().Deployment);
