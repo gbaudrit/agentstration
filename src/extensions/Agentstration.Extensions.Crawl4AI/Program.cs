@@ -32,6 +32,7 @@ builder.Services.AddAgentstrationAep(options =>
     options.Tools.Add(new AepToolContribution("crawl4ai.content.delete", "Delete acquired content", new("crawl4ai", "content_delete"), "Delete acquired temporary content after transfer."));
     options.DataSourceProfileBundles.Add(Crawl4AiDataSourceProfileBundle.Create());
 });
+builder.Services.AddDeclarativeCatalogue(Crawl4AiTransferCatalogue.Create());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 
