@@ -191,6 +191,7 @@ public sealed partial class DataSourceDatasetTests
         public int FirstCandidates { get; private set; }
         public int Corrections { get; private set; }
         public bool ReceivedRequiredToolCorrection { get; private set; }
+        private string? initialInstructions;
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -198,6 +199,9 @@ public sealed partial class DataSourceDatasetTests
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
+            Assert.IsNotNull(options?.Instructions);
+            initialInstructions ??= options.Instructions;
+            Assert.AreEqual(initialInstructions, options.Instructions);
             var history = messages.ToArray();
             var results = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => JsonSerializer.SerializeToElement(result.Result))

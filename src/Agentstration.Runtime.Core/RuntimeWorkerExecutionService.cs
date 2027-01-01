@@ -526,6 +526,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnId = turn.Id,
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
+            ReferenceTimeUtc = ModelReferenceTime(authorization.Assignment, turn.StepExecutionId),
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment),
@@ -574,6 +575,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 TurnId = turn.Id,
                 TurnAttemptId = turn.AttemptId,
                 StepExecutionId = turn.StepExecutionId,
+                ReferenceTimeUtc = ModelReferenceTime(authorization.Assignment, turn.StepExecutionId),
                 StepName = stepName,
                 UpstreamAgentInstructions = UpstreamInstructions(material, stepName),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
@@ -930,6 +932,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             throw;
         }
     }
+
+    private static DateTimeOffset ModelReferenceTime(RuntimeWorkerAssignment assignment, Guid? stepExecutionId) =>
+        assignment.StepExecutions.FirstOrDefault(step => step.Id == stepExecutionId)?.OpenedAt ?? assignment.CreatedAt;
 
     private static long ModelPayloadLength(IEnumerable<RuntimeGovernedModelMessage> messages) => messages
         .SelectMany(value => value.Contents)

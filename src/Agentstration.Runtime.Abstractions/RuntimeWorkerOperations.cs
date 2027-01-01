@@ -29,6 +29,7 @@ public sealed record RuntimeGovernedModelRequest(
 {
     public ExecutionDelegationEvidence? Delegation { get; init; }
     public IReadOnlyList<string> PreparedContext { get; init; } = [];
+    public DateTimeOffset? ReferenceTimeUtc { get; init; }
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public string? UpstreamAgentInstructions { get; init; }

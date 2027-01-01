@@ -1030,7 +1030,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var options = new ChatOptions
         {
             Instructions = instructions + "\n\nRuntime reference time (UTC): "
-                + timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                + (request.ReferenceTimeUtc ?? timeProvider.GetUtcNow()).ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 + ". Use this reference for today and other relative dates. Use an explicitly supplied user or source time zone when available.",
             Tools = tools
         };

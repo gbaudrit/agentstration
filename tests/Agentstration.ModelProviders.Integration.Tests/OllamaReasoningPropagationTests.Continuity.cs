@@ -31,8 +31,10 @@ public sealed partial class OllamaReasoningPropagationTests
         await using var extension = new OllamaExtensionFactory(capture);
         using var http = extension.CreateClient();
         using var gateway = CreateGateway(CreateResolver(http, new ModelReasoningOptions { Mode = reasoning }), clock);
+        var dynamicReference = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_3075_DYNAMIC_REFERENCE") == "1";
         var request = WorkerRequest() with
         {
+            ReferenceTimeUtc = dynamicReference ? null : clock.GetUtcNow(),
             Messages = [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(UserInput)])],
             Tools = scenario == "none" ? [] : [new(Lookup, "Read a synthetic record.", LookupSchema)]
         };
@@ -101,6 +103,8 @@ public sealed partial class OllamaReasoningPropagationTests
             var messages = native.GetProperty("messages");
             Assert.AreEqual(1, messages.EnumerateArray().Count(message => Role(message) == "system"));
             Assert.AreEqual("system", Role(messages[0]));
+            Assert.AreEqual(!dynamicReference || JsonElement.DeepEquals(native, capture.Requests[0]),
+                JsonElement.DeepEquals(firstMessages[0], messages[0]));
             Assert.AreEqual("user", Role(messages[1]));
             Assert.AreEqual(UserInput, messages[1].GetProperty("content").GetString());
             Assert.AreEqual(1, messages.EnumerateArray().Count(message =>
