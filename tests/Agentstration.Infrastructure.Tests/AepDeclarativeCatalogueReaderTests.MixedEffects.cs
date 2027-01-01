@@ -27,9 +27,13 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed partial class AepDeclarativeCatalogueReaderTests
 {
     [TestMethod]
-    [DataRow(false, DisplayName = "Mixed AEP and Pack native effect recovery on SQLite")]
-    [DataRow(true, DisplayName = "Mixed AEP and Pack native effect recovery on PostgreSQL")]
-    public async Task ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem(bool postgres)
+    [DataRow(false, "before-effect", DisplayName = "Mixed AEP and Pack restart before native effect on SQLite")]
+    [DataRow(false, "before-receipt", DisplayName = "Mixed AEP and Pack restart before receipt on SQLite")]
+    [DataRow(false, "after-receipt", DisplayName = "Mixed AEP and Pack restart after receipt on SQLite")]
+    [DataRow(true, "before-effect", DisplayName = "Mixed AEP and Pack restart before native effect on PostgreSQL")]
+    [DataRow(true, "before-receipt", DisplayName = "Mixed AEP and Pack restart before receipt on PostgreSQL")]
+    [DataRow(true, "after-receipt", DisplayName = "Mixed AEP and Pack restart after receipt on PostgreSQL")]
+    public async Task ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem(bool postgres, string interruptionPoint)
     {
         var actor = Guid.NewGuid();
         using var pack = new BootstrapBundledPackTests.Fixture();
@@ -76,7 +80,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
             string applicationName;
             BootstrapDeclarativeExecution interrupted;
-            StoredResource<ConnectedServiceResource> service;
+            StoredResource<ConnectedServiceResource>? service;
             StoredResource<SchemaResource> schema;
             await using (var host = BootstrapDeclarativeRecoveryTests.CreateHost(connection!, postgres, clock))
             {
@@ -101,7 +105,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 var (unit, _) = await VerifiedPinsAsync(aep);
                 var selection = Select([profile], [unit]) with
                 { Target = target, DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) };
-                var (worker, composition, deployments) = BuildWorker(host, aep, failAfterService: true);
+                var (worker, composition, deployments) = BuildWorker(host, aep, interruptionPoint);
                 using var fixture = composition;
                 var plan = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
                 Assert.IsTrue(plan.CanApprove, string.Join(", ", plan.Issues.Select(issue => issue.Code + "/" + issue.ActionId)));
@@ -117,26 +121,63 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     Assert.IsTrue(step.State is BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained,
                         $"{step.Id} is {step.State}: {step.Code}");
                 }
-                await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => worker.ProcessNextAsync(interruption.Token));
+                if (interruptionPoint == "after-receipt")
+                    Assert.IsTrue(await worker.ProcessNextAsync(interruption.Token));
+                else
+                    await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => worker.ProcessNextAsync(interruption.Token));
 
                 interrupted = (await worker.GetApplicationAsync(applicationName, actor, default))!.Definition.DeclarativeExecution!;
                 schema = (await store.GetExactAsync<SchemaResource>(schemaAddress, default))!;
-                service = (await store.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))!;
+                service = await store.GetExactAsync<ConnectedServiceResource>(serviceAddress, default);
                 Assert.AreEqual(BootstrapDeclarativeStepState.Committed, StepFor(interrupted, schemaAddress).State);
-                Assert.AreEqual(BootstrapDeclarativeStepState.Running, StepFor(interrupted, serviceAddress).State);
-                Assert.IsNull(StepFor(interrupted, serviceAddress).Receipt);
+                if (interruptionPoint == "after-receipt")
+                {
+                    Assert.IsNotNull(service);
+                    AssertReceipt(interrupted, serviceAddress, service.Value, service.ETag);
+                }
+                else
+                {
+                    Assert.AreEqual(BootstrapDeclarativeStepState.Running, StepFor(interrupted, serviceAddress).State);
+                    Assert.IsNull(StepFor(interrupted, serviceAddress).Receipt);
+                }
                 Assert.IsNull((await deployments.GetAsync(scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
             }
 
             clock.Advance(TimeSpan.FromMinutes(3));
             await using var reopened = BootstrapDeclarativeRecoveryTests.CreateHost(connection!, postgres, clock);
             using var caller = reopened.GetRequiredService<CurrentRequestContext>().PushSystem();
-            var (resumed, reopenedComposition, tracker) = BuildWorker(reopened, aep, failAfterService: false);
+            var (resumed, reopenedComposition, tracker) = BuildWorker(reopened, aep, null);
             using var reopenedFixture = reopenedComposition;
-            Assert.IsTrue(await resumed.ProcessNextAsync(default));
-            var checkpoint = (await resumed.GetApplicationAsync(applicationName, actor, default))!.Definition;
-            Assert.AreEqual(BootstrapApplicationStatus.Running, checkpoint.Status);
-            AssertReceipt(checkpoint.DeclarativeExecution!, serviceAddress, service.Value, service.ETag);
+            if (interruptionPoint == "before-effect")
+            {
+                Assert.IsNull(service);
+                Assert.IsTrue(await resumed.ProcessNextAsync(default));
+                var blocked = (await resumed.GetApplicationAsync(applicationName, actor, default))!.Definition;
+                Assert.AreEqual(BootstrapApplicationStatus.Interrupted, blocked.Status);
+                Assert.AreEqual("bootstrap_execution_reconciliation_required", blocked.Error);
+                var execution = blocked.DeclarativeExecution!;
+                Assert.AreEqual(interrupted.Fence + 1, execution.Fence);
+                AssertReceipt(execution, schemaAddress, schema.Value, schema.ETag);
+                Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, StepFor(execution, serviceAddress).State);
+                Assert.IsNull(StepFor(execution, serviceAddress).Receipt);
+                Assert.IsNull(await reopened.GetRequiredService<IResourceStore>()
+                    .GetExactAsync<ConnectedServiceResource>(serviceAddress, default));
+                Assert.IsNull((await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
+                Assert.AreEqual(1, schemaCalls);
+                Assert.AreEqual(0, serviceCalls);
+                Assert.IsFalse(await resumed.ProcessNextAsync(default));
+                return;
+            }
+
+            Assert.IsNotNull(service);
+            if (interruptionPoint == "before-receipt")
+            {
+                Assert.IsTrue(await resumed.ProcessNextAsync(default));
+                var checkpoint = (await resumed.GetApplicationAsync(applicationName, actor, default))!.Definition;
+                Assert.AreEqual(BootstrapApplicationStatus.Running, checkpoint.Status);
+                AssertReceipt(checkpoint.DeclarativeExecution!, serviceAddress, service.Value, service.ETag);
+            }
+
             Assert.IsTrue(await resumed.ProcessNextAsync(default));
             var result = (await resumed.GetApplicationAsync(applicationName, actor, default))!;
             Assert.AreEqual(BootstrapApplicationStatus.Succeeded, result.Definition.Status);
@@ -168,7 +209,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         }
 
         (BootstrapProfileManagementService Worker, CompositionFixture Composition, PackDeploymentService Deployments)
-            BuildWorker(IServiceProvider host, Fixture catalogue, bool failAfterService)
+            BuildWorker(IServiceProvider host, Fixture catalogue, string? stopAt)
         {
             var context = host.GetRequiredService<CurrentRequestContext>();
             var store = host.GetRequiredService<IResourceStore>();
@@ -202,7 +243,11 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                  new NativeEffectObserver(new ConnectedServiceBootstrapResourceHandler(typedService), token =>
                  {
                      serviceCalls++;
-                     if (failAfterService) interruption.Cancel();
+                     if (stopAt == "before-receipt") interruption.Cancel();
+                     token.ThrowIfCancellationRequested();
+                 }, token =>
+                 {
+                     if (stopAt == "before-effect") interruption.Cancel();
                      token.ThrowIfCancellationRequested();
                  })], NullLogger<DeclarativeBootstrapService>.Instance, governance: governance, compositions: composition.Loader);
             var deployments = new PackDeploymentService(store, operations, useAuthority, governance, clock);
@@ -225,7 +270,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         Assert.AreEqual(execution.ApplicationId, resource.Governance.AppliedBy?.ApplicationId);
     }
 
-    private sealed class NativeEffectObserver(IBootstrapResourceHandler handler, Action<CancellationToken> afterApply) : IBootstrapResourceHandler
+    private sealed class NativeEffectObserver(IBootstrapResourceHandler handler, Action<CancellationToken> afterApply,
+        Action<CancellationToken>? beforeApply = null) : IBootstrapResourceHandler
     {
         public string Kind => handler.Kind;
         public BootstrapProfileScope Scope => handler.Scope;
@@ -236,6 +282,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
             CancellationToken cancellationToken)
         {
+            beforeApply?.Invoke(cancellationToken);
             var result = await handler.ApplyAsync(resource, operation, cancellationToken);
             afterApply(cancellationToken);
             return result;
