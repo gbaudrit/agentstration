@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
@@ -70,10 +71,30 @@ public sealed partial class OpenApiExtensionTests
         using var anonymous = await http.PostAsJsonAsync(AepConnectedServiceDiscoveryProtocol.Path,
             new AepConnectedServiceDiscoveryRequest("unknown", "1.0.0", JsonSerializer.SerializeToElement(new { }), [], "test"), AepProtocol.JsonOptions);
         Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var anonymousCatalogue = await http.GetAsync(AepDeclarativeCatalogueProtocol.Path);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, anonymousCatalogue.StatusCode);
         http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", workloadToken);
         using var authenticated = await http.PostAsJsonAsync(AepConnectedServiceDiscoveryProtocol.Path,
             new AepConnectedServiceDiscoveryRequest("unknown", "1.0.0", JsonSerializer.SerializeToElement(new { }), [], "test"), AepProtocol.JsonOptions);
         Assert.AreEqual(HttpStatusCode.NotFound, authenticated.StatusCode);
+
+        var client = new AepClient(http);
+        var inventory = await client.GetDeclarativeCataloguesAsync();
+        Assert.IsNotNull(inventory);
+        var release = inventory.Catalogues.Single();
+        Assert.AreEqual("openapi", release.Namespace);
+        Assert.AreEqual("1.0.0", release.Version);
+        var profile = release.Profiles.Single();
+        Assert.AreEqual("openapi-connected-service-flows", profile.Name);
+        Assert.AreEqual("1.0.0", profile.Version);
+        Assert.AreEqual(AepDeclarativeCatalogueProtocol.ProfileDigest(profile.Files), profile.Digest);
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in profile.Files)
+            files.Add(file.Path, Encoding.UTF8.GetString(await client.ReadDeclarativeProfileFileAsync(release, profile, file)));
+        Assert.HasCount(3, files);
+        Assert.Contains("targetScope: instance", files["profile.yaml"]);
+        Assert.AreEqual(OpenApiConnectedService.Flow.ReplaceLineEndings("\n"), files["10-operation-discovery.yaml"]);
+        Assert.AreEqual(OpenApiConnectedService.AcquisitionFlow.ReplaceLineEndings("\n"), files["20-operation-acquisition.yaml"]);
     }
 
     [TestMethod]

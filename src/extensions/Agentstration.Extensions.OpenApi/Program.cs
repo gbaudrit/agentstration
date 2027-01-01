@@ -48,6 +48,7 @@ builder.Services.AddAgentstrationAep(options =>
     options.DataSourceProfileBundles.Add(new("openapi-connected-services", "OpenAPI Connected Service operations", "1.0.0",
         [OpenApiConnectedService.Flow, OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
 });
+builder.Services.AddDeclarativeCatalogue(OpenApiConnectedService.PublishFlows());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 

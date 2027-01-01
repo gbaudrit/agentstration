@@ -66,6 +66,27 @@ public static class OpenApiConnectedService
             }]));
     }
 
+    internal static AepDeclarativeCataloguePublication PublishFlows() => new("openapi", "1.0.0", Profiles:
+    [
+        new("openapi-connected-service-flows", "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+        {
+            ["profile.yaml"] = Encode("""
+                apiVersion: agentstration.io/v1
+                kind: BootstrapProfile
+                metadata: { name: openapi-connected-service-flows }
+                definition:
+                  version: "1.0.0"
+                  displayName: OpenAPI Connected Service Flows
+                  description: Publishes the discovery and acquisition Flows for typed OpenAPI operations.
+                  targetScope: instance
+                """),
+            ["10-operation-discovery.yaml"] = Encode(Flow),
+            ["20-operation-acquisition.yaml"] = Encode(AcquisitionFlow)
+        })
+    ]);
+
+    private static byte[] Encode(string manifest) => Encoding.UTF8.GetBytes(manifest.ReplaceLineEndings("\n"));
+
     public const string Flow = """
         apiVersion: agentstration.io/v1
         kind: Flow

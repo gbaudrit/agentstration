@@ -69,6 +69,12 @@ versions of `crawl4ai-web-acquisition` and `staged-artifacts-builtin`. The full
 acquisition profile also depends on the Instance Flow that publishes a corpus
 Artifact into Storage. Keep that dependency in the full bundle migration.
 
+OpenAPI publishes `openapi-connected-service-flows@1.0.0` in the
+`openapi@1.0.0` catalogue. The Instance profile declares the existing discovery
+and acquisition Flows with their unchanged protocol contracts. The service and
+operation type declarations still need exact references to those Flow
+publications as part of the full migration.
+
 ## Reproduce the offline evidence
 
 Build the changed modules in Release before starting their filtered test runners. A single filtered run per module can test several adjacent features against the same built artifacts. Run the native SQLite checks and PostgreSQL checks with the same revision and independent scratch stores. The latter use `AGENTSTRATION_TEST_POSTGRES` when the selected suite opts in. Record exit codes, test counts and skips for each store. Rebuild consumers whenever a shared Razor component or API contract changes.
