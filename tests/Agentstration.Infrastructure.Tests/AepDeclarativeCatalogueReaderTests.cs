@@ -334,16 +334,19 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Service = new(configuration, Catalog, [Handler], NullLogger<DeclarativeBootstrapService>.Instance, compositions: Loader);
         }
 
-        public async Task<BootstrapPinnedProfile> AddProfileAsync(string name, string resource, bool source = false)
-        {
-            var directory = Directory.CreateDirectory(Path.Combine(source ? this.source : local, name));
-            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "entry.yaml"), ResourceManifestSerializer.ToYaml(new
+        public Task<BootstrapPinnedProfile> AddProfileAsync(string name, string resource, bool source = false) =>
+            WriteProfileAsync(name, ResourceManifestSerializer.ToYaml(new
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind,
                 Metadata = new { Name = resource },
                 Definition = new { Label = resource }
-            }));
+            }), source);
+
+        public async Task<BootstrapPinnedProfile> WriteProfileAsync(string name, string yaml, bool source = false)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(source ? this.source : local, name));
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "entry.yaml"), yaml);
             var profile = await Catalog.LoadFromRootAsync(source ? this.source : local, name, default);
             return new(profile.Summary.Version, profile.Summary.Digest, source ? null : name, source ? SourceRequest(name) : null);
         }

@@ -66,6 +66,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         var profile = await ReadBundledPackPinAsync(pack);
         var packPin = profile.Pack!;
         var schemaAddress = new ScopedResourceAddress(scope, packPin.Selection.Archive.Identity.Namespace, SchemaResourceKinds.Schema, "caption");
+        var localAddress = new ScopedResourceAddress(scope, ResourceNamespace.Parse("a-local"), SchemaResourceKinds.Schema, "local-schema");
+        var sourceAddress = new ScopedResourceAddress(scope, ResourceNamespace.Parse("b-source"), SchemaResourceKinds.Schema, "source-schema");
         var serviceAddress = new ScopedResourceAddress(scope, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "unit");
         using var interruption = new CancellationTokenSource();
         Fixture? aep = null;
@@ -83,6 +85,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             BootstrapDeclarativeExecution interrupted;
             StoredResource<ConnectedServiceResource>? service;
             StoredResource<SchemaResource> schema;
+            StoredResource<SchemaResource> localSchema;
+            StoredResource<SchemaResource> sourceSchema;
             await using (var host = BootstrapDeclarativeRecoveryTests.CreateHost(connection!, postgres, clock))
             {
                 if (postgres)
@@ -104,13 +108,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                     Options = JsonSerializer.SerializeToElement(new { })
                 }, targetScope: scope);
                 var (unit, _) = await VerifiedPinsAsync(aep);
-                var selection = Select([profile], [unit]) with
-                { Target = target, DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) };
                 var (worker, composition, deployments) = BuildWorker(host, aep, interruptionPoint);
                 using var fixture = composition;
+                var (localPin, sourcePin) = await SeedProfilesAsync(composition);
+                var selection = Select([profile, localPin, sourcePin], [unit]) with
+                { Target = target, DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 4) };
                 var plan = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
                 Assert.IsTrue(plan.CanApprove, string.Join(", ", plan.Issues.Select(issue => issue.Code + "/" + issue.ActionId)));
-                Assert.HasCount(3, plan.Actions);
+                Assert.HasCount(5, plan.Actions);
                 Assert.AreEqual(serviceAddress.Address, plan.Actions[^1].Resource);
                 var request = new ApplyBootstrapProfilesRequest([], plan.Fingerprint, target, RequestId: Guid.NewGuid())
                 { Composition = selection.Composition, DeclarativePlanOptions = selection.DeclarativePlanOptions };
@@ -129,6 +134,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
 
                 interrupted = (await worker.GetApplicationAsync(applicationName, actor, default))!.Definition.DeclarativeExecution!;
                 schema = (await store.GetExactAsync<SchemaResource>(schemaAddress, default))!;
+                localSchema = (await store.GetExactAsync<SchemaResource>(localAddress, default))!;
+                sourceSchema = (await store.GetExactAsync<SchemaResource>(sourceAddress, default))!;
                 service = await store.GetExactAsync<ConnectedServiceResource>(serviceAddress, default);
                 Assert.AreEqual(BootstrapDeclarativeStepState.Committed, StepFor(interrupted, schemaAddress).State);
                 if (interruptionPoint == "after-receipt")
@@ -149,6 +156,9 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             using var caller = reopened.GetRequiredService<CurrentRequestContext>().PushSystem();
             var (resumed, reopenedComposition, tracker) = BuildWorker(reopened, aep, null);
             using var reopenedFixture = reopenedComposition;
+            var (_, reopenedSource) = await SeedProfilesAsync(reopenedComposition);
+            Assert.AreEqual(reopenedSource.Source!.SnapshotUid,
+                interrupted.ApprovedPlan.Profiles.Single(item => item.Source is not null).Source!.SnapshotUid);
             if (interruptionPoint == "before-effect")
             {
                 Assert.IsNull(service);
@@ -159,12 +169,14 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 var execution = blocked.DeclarativeExecution!;
                 Assert.AreEqual(interrupted.Fence + 1, execution.Fence);
                 AssertReceipt(execution, schemaAddress, schema.Value, schema.ETag);
+                AssertReceipt(execution, localAddress, localSchema.Value, localSchema.ETag);
+                AssertReceipt(execution, sourceAddress, sourceSchema.Value, sourceSchema.ETag);
                 Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, StepFor(execution, serviceAddress).State);
                 Assert.IsNull(StepFor(execution, serviceAddress).Receipt);
                 Assert.IsNull(await reopened.GetRequiredService<IResourceStore>()
                     .GetExactAsync<ConnectedServiceResource>(serviceAddress, default));
                 Assert.IsNull((await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))?.Value.Definition.Active);
-                Assert.AreEqual(1, schemaCalls);
+                Assert.AreEqual(3, schemaCalls);
                 Assert.AreEqual(0, serviceCalls);
                 Assert.IsFalse(await resumed.ProcessNextAsync(default));
                 return;
@@ -199,13 +211,17 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             var completed = result.Definition.DeclarativeExecution!;
             Assert.AreEqual(interrupted.Fence + 1, completed.Fence);
             AssertReceipt(completed, schemaAddress, schema.Value, schema.ETag);
+            AssertReceipt(completed, localAddress, localSchema.Value, localSchema.ETag);
+            AssertReceipt(completed, sourceAddress, sourceSchema.Value, sourceSchema.ETag);
             AssertReceipt(completed, serviceAddress, service.Value, service.ETag);
             Assert.IsFalse(await resumed.ProcessNextAsync(default));
-            Assert.AreEqual(1, schemaCalls);
+            Assert.AreEqual(3, schemaCalls);
             Assert.AreEqual(1, serviceCalls);
 
             var storeAfterRestart = reopened.GetRequiredService<IResourceStore>();
             Assert.AreEqual(schema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(schemaAddress, default))?.ETag);
+            Assert.AreEqual(localSchema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(localAddress, default))?.ETag);
+            Assert.AreEqual(sourceSchema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(sourceAddress, default))?.ETag);
             Assert.AreEqual(service.ETag, (await storeAfterRestart.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
             Assert.IsNull(service.Value.Governance.ManagedBy);
             var deployment = (await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))!.Value;
@@ -222,6 +238,23 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             aep?.Dispose();
             root.Delete(recursive: true);
         }
+
+        async Task<(BootstrapPinnedProfile Local, BootstrapPinnedProfile Source)> SeedProfilesAsync(CompositionFixture composition)
+        {
+            var local = await composition.WriteProfileAsync("native-local", SchemaYaml(localAddress));
+            var source = await composition.WriteProfileAsync("native-source", SchemaYaml(sourceAddress), source: true);
+            return (local, source);
+        }
+
+        static string SchemaYaml(ScopedResourceAddress address) => $$"""
+            apiVersion: agentstration.io/v1
+            kind: Schema
+            metadata: { name: {{address.Name}}, namespace: {{address.Namespace.Value}} }
+            definition:
+              displayName: {{address.Name}}
+              format: json-schema
+              content: { type: object }
+            """;
 
         (BootstrapProfileManagementService Worker, CompositionFixture Composition, PackDeploymentService Deployments)
             BuildWorker(IServiceProvider host, Fixture catalogue, string? stopAt)
