@@ -36,8 +36,11 @@ public sealed partial class PackDeploymentStorageTests
         var fixture = native.GetRequiredService<NantesCorpusFixture>();
         var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
         var projections = native.GetRequiredService<KnowledgeProjectionService>();
-        var a = await ReadNantesCorpusAsync(native, readerA, fixture.AddWorkspace(readerA.WorkspaceId, "A"), token);
-        var b = await ReadNantesCorpusAsync(native, readerB, fixture.AddWorkspace(readerB.WorkspaceId, "B"), token);
+        var publishers = await CreateNantesWorkspaceActorsAsync(native, readerA.TenantId, readerA.WorkspaceId, readerB.WorkspaceId,
+            "publisher", [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.ResourcesWrite,
+                AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute], token);
+        var a = await ReadNantesCorpusAsync(native, publishers.A, readerA, fixture.AddWorkspace(readerA.WorkspaceId, "A"), token);
+        var b = await ReadNantesCorpusAsync(native, publishers.B, readerB, fixture.AddWorkspace(readerB.WorkspaceId, "B"), token);
         Assert.AreNotEqual(a.Uid, b.Uid);
         foreach (var (reader, foreign) in new[] { (readerA, b), (readerB, a) })
         {
@@ -48,7 +51,7 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private async Task<KnowledgeProjectionResource> ReadNantesCorpusAsync(IServiceProvider native, RequestContext reader,
+    private async Task<KnowledgeProjectionResource> ReadNantesCorpusAsync(IServiceProvider native, RequestContext publisher, RequestContext reader,
         NantesCorpusChat model, CancellationToken token)
     {
         const string corpus = "nantes-classified-records";
@@ -56,7 +59,7 @@ public sealed partial class PackDeploymentStorageTests
         const string alertsSource = "nantes-metropole-alertes";
         var owner = ResourceScopeRef.Workspace(reader.WorkspaceId);
         var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
-        using var caller = scopes.Push(reader);
+        using var publisherScope = scopes.Push(publisher);
         var acquisitions = native.GetRequiredService<DataSourceAcquisitionService>();
         var documents = native.GetRequiredService<DataSourceDocumentAccessService>();
         var projections = native.GetRequiredService<KnowledgeProjectionService>();
@@ -90,6 +93,9 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(receipt.Reference, retained.Reference);
         Assert.AreEqual(receipt.Digest, retained.Digest);
 
+        using var readerScope = scopes.Push(reader);
+        Assert.IsFalse(await native.GetRequiredService<IAuthorizationService>().HasPermissionAsync(
+            reader, AuthorizationPermissions.ResourcesWrite, token));
         var resources = native.GetRequiredService<IResourceStore>();
         var agent = await resources.GetExactAsync<AgentResource>(new(owner, NantesNamespace, AgentResourceKinds.Agent,
             "nantes-corpus-classe"), token);

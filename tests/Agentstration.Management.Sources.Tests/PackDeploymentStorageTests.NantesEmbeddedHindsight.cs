@@ -236,27 +236,31 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private static async Task<(RequestContext A, RequestContext B)> CreateNantesReadersAsync(IServiceProvider native,
-        Guid tenantId, Guid workspaceA, Guid workspaceB, CancellationToken token, bool runCorpus = false)
+    private static Task<(RequestContext A, RequestContext B)> CreateNantesReadersAsync(IServiceProvider native,
+        Guid tenantId, Guid workspaceA, Guid workspaceB, CancellationToken token, bool runCorpus = false) =>
+        CreateNantesWorkspaceActorsAsync(native, tenantId, workspaceA, workspaceB, "reader", runCorpus
+            ? [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute]
+            : [AuthorizationPermissions.ResourcesRead], token);
+
+    private static async Task<(RequestContext A, RequestContext B)> CreateNantesWorkspaceActorsAsync(IServiceProvider native,
+        Guid tenantId, Guid workspaceA, Guid workspaceB, string roleName, IReadOnlyCollection<string> permissions, CancellationToken token)
     {
         var identities = native.GetRequiredService<IIdentityStore>();
         using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-        var role = new RoleDefinition(Guid.NewGuid(), "nantes-reader", "Nantes reader", runCorpus
-            ? [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute]
-            : [AuthorizationPermissions.ResourcesRead], false);
+        var role = new RoleDefinition(Guid.NewGuid(), $"nantes-{roleName}", $"Nantes {roleName}", permissions, false);
         await identities.AddRoleDefinitionAsync(role, token);
-        return (await CreateReaderAsync("Nantes A reader", workspaceA), await CreateReaderAsync("Nantes B reader", workspaceB));
+        return (await CreateActorAsync($"Nantes A {roleName}", workspaceA), await CreateActorAsync($"Nantes B {roleName}", workspaceB));
 
-        async Task<RequestContext> CreateReaderAsync(string name, Guid workspaceId)
+        async Task<RequestContext> CreateActorAsync(string name, Guid workspaceId)
         {
             var createdAt = DateTimeOffset.UnixEpoch;
-            var reader = new Principal(Guid.NewGuid(), PrincipalKind.Human, name, null, PrincipalStatus.Active, createdAt);
-            await identities.AddPrincipalAsync(reader, token);
-            await identities.AddMembershipAsync(new(Guid.NewGuid(), tenantId, reader.Id, MembershipStatus.Active, createdAt), token);
-            await identities.AddWorkspaceMembershipAsync(new(Guid.NewGuid(), workspaceId, reader.Id, MembershipStatus.Active, createdAt), token);
-            await identities.AddRoleAssignmentAsync(new(Guid.NewGuid(), tenantId, reader.Id, PrincipalType.User, role.Id,
+            var principal = new Principal(Guid.NewGuid(), PrincipalKind.Human, name, null, PrincipalStatus.Active, createdAt);
+            await identities.AddPrincipalAsync(principal, token);
+            await identities.AddMembershipAsync(new(Guid.NewGuid(), tenantId, principal.Id, MembershipStatus.Active, createdAt), token);
+            await identities.AddWorkspaceMembershipAsync(new(Guid.NewGuid(), workspaceId, principal.Id, MembershipStatus.Active, createdAt), token);
+            await identities.AddRoleAssignmentAsync(new(Guid.NewGuid(), tenantId, principal.Id, PrincipalType.User, role.Id,
                 AuthorizationScopes.Workspace(workspaceId)), token);
-            return new(reader.Id, tenantId, workspaceId);
+            return new(principal.Id, tenantId, workspaceId);
         }
     }
 
