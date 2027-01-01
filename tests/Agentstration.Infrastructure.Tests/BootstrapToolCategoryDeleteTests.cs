@@ -2,6 +2,8 @@ using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.SystemGraph;
+using Agentstration.Packs;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -109,6 +111,80 @@ public sealed class BootstrapToolCategoryDeleteTests
             worker.StartAsync(Request(selected, plan.Fingerprint), root.Actor, default));
         Assert.AreEqual("bootstrap_plan_blocked", refusal.Message);
         Assert.AreEqual(category.ETag, (await ReadCategoryAsync(host, target.Address))?.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(false, "unknown")]
+    [DataRow(true, "unknown")]
+    [DataRow(false, "consumer")]
+    [DataRow(false, "other-profile")]
+    [DataRow(false, "drift")]
+    [DataRow(false, "denied")]
+    [DataRow(false, "sibling")]
+    public async Task PackManagedDeletePreviewRequiresExactOwnershipAndCompleteImpact(bool postgres, string outcome)
+    {
+        using var root = new Fixture { Impact = outcome, PermitDelete = outcome != "denied" };
+        await using var host = root.Open(postgres);
+        if (postgres)
+        {
+            await using var database = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync();
+            await database.Database.MigrateAsync();
+        }
+        var (_, tool, foreign) = await root.SeedAsync(host);
+        var (managed, installed, pack) = await root.SeedManagedAsync(host, root.Owner, outcome == "other-profile");
+        StoredResource<ToolCategoryResource>? sibling = null;
+        if (outcome == "sibling")
+            (sibling, _, pack) = await root.SeedManagedAsync(host, foreign.Value.ScopeRef!.Value, false);
+        var target = Target(managed.Value);
+        var selection = root.Selection(target);
+        var options = selection.DeclarativePlanOptions!;
+        selection = selection with { DeclarativePlanOptions = options with { Delete = new(target) { PackDeployment = pack } } };
+        var context = host.GetRequiredService<CurrentRequestContext>();
+        var store = host.GetRequiredService<IResourceStore>();
+        var expectedETag = managed.ETag;
+        if (outcome == "drift")
+        {
+            using var system = context.PushSystem();
+            using var authority = host.GetRequiredService<IResourceGovernanceContext>().PushExact(managed.Value.Governance, target.Address);
+            expectedETag = (await store.PutExactAsync(root.Owner, managed.Value with
+            { Generation = 2, Definition = managed.Value.Definition with { DisplayName = "Changed" } }, managed.ETag, false, default)).ETag;
+        }
+
+        var (worker, _) = root.Worker(host);
+        if (outcome is "denied" or "drift" or "other-profile" or "sibling")
+        {
+            var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => worker.PreviewAsync(selection, root.Actor, default));
+            Assert.AreEqual(outcome switch
+            {
+                "denied" or "sibling" => "bootstrap_delete_authority_required",
+                "drift" => "bootstrap_delete_target_changed",
+                _ => "bootstrap_delete_in_use"
+            }, failure.Message);
+        }
+        else
+        {
+            var plan = (await worker.PreviewAsync(selection, root.Actor, default)).DeclarativePlan!;
+            var action = plan.Actions.Single();
+            Assert.IsFalse(plan.CanApprove);
+            Assert.AreEqual(outcome == "consumer" ? "bootstrap_delete_in_use" : "bootstrap_delete_impact_unknown", plan.Issues.Single().Code);
+            Assert.AreEqual(new BootstrapPackDeleteEvidence(pack, installed.Value.Definition.Active!.ApplicationId, installed.ETag),
+                action.Delete?.PackDeployment);
+            Assert.AreEqual(target, action.Delete!.Target);
+            Assert.IsFalse(action.Delete.ObservedGraph.GloballyComplete);
+            Assert.AreEqual(expectedETag, action.ExpectedRevision?.ETag);
+            var blocked = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+                worker.StartAsync(Request(selection, plan.Fingerprint), root.Actor, default));
+            Assert.AreEqual("bootstrap_plan_blocked", blocked.Message);
+        }
+
+        using var read = context.PushSystem();
+        Assert.AreEqual(expectedETag, (await store.GetExactAsync<ToolCategoryResource>(target.Address, default))?.ETag);
+        Assert.AreEqual(installed.ETag, (await store.GetExactAsync<PackDeploymentResource>(
+            new(root.Owner, installed.Value.Namespace, installed.Value.Kind, installed.Value.Name), default))?.ETag);
+        Assert.AreEqual(foreign.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(foreign.Value).Address, default))?.ETag);
+        if (sibling is not null)
+            Assert.AreEqual(sibling.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(sibling.Value).Address, default))?.ETag);
+        Assert.AreEqual(tool.ETag, (await store.GetExactAsync<ToolResource>(new(root.Owner, tool.Value.Namespace, tool.Value.Kind, tool.Value.Name), default))?.ETag);
     }
 
     [TestMethod]
@@ -284,12 +360,7 @@ public sealed class BootstrapToolCategoryDeleteTests
             var identities = host.GetRequiredService<IIdentityStore>();
             var platform = new Mock<IPlatformAuthorizationService>();
             platform.Setup(value => value.IsPlatformAdministratorAsync(Actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-            var authorization = new Mock<IAuthorizationService>();
-            if (!PermitDelete)
-                authorization.Setup(value => value.EnsurePermissionAsync(It.IsAny<RequestContext>(), AuthorizationPermissions.ResourcesDelete,
-                    It.IsAny<CancellationToken>())).ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.ResourcesDelete));
-            var operations = new ResourceScopeOperationService(context, context, authorization.Object, platform.Object,
-                identities, host.GetRequiredService<IResourceScopeResolver>());
+            var operations = Operations(host, platform.Object);
             var references = Mock.Of<IResourceReferenceResolver>(MockBehavior.Strict);
             var writer = new ToolCategoryService(store, references, operations);
 
@@ -318,8 +389,60 @@ public sealed class BootstrapToolCategoryDeleteTests
                     };
                 });
             return (new(null!, null!, null!, identities, platform.Object, context, store, Mock.Of<ISecurityAuditWriter>(), Clock, new(),
-                lifecycleImpact: impact.Object, planToolCategories: writer), writer);
+                packApplication: new(Deployments(host, operations), null!), lifecycleImpact: impact.Object, planToolCategories: writer,
+                packDeleteScopes: operations), writer);
         }
+
+        public async Task<(StoredResource<ToolCategoryResource>, StoredResource<PackDeploymentResource>, BootstrapPackDeleteSelection)> SeedManagedAsync(
+            IServiceProvider host, ResourceScopeRef owner, bool borrowed)
+        {
+            var contexts = host.GetRequiredService<CurrentRequestContext>();
+            var store = host.GetRequiredService<IResourceStore>();
+            var tracker = Deployments(host, Operations(host, Mock.Of<IPlatformAuthorizationService>()));
+            using var system = contexts.PushSystem();
+            var identity = new PackIdentity("fixture", "managed-delete");
+            var release = new PackDeploymentRelease("1.0.0", new string('a', 64));
+            var archive = new PackArchivePin(identity, release.Version, "sha256:" + release.ArchiveSha256);
+            var application = Guid.NewGuid();
+            var admitted = await tracker.BeginAsync(owner, identity, new(application, release, ["supplier", "consumer"]), null, default);
+            var supplier = admitted.Value.Definition.LatestAttempt.Profiles.Single(profile => profile.Profile == "supplier");
+            var consumer = admitted.Value.Definition.LatestAttempt.Profiles.Single(profile => profile.Profile == "consumer");
+            var address = new ScopedResourceAddress(owner, identity.Namespace, ToolResourceKinds.ToolCategory, "category");
+            var operation = new ResourceBootstrapApplication("supplier", "supplier", release.Version, application, owner, "category.yaml");
+            var managed = await tracker.ReconcileVerifiedProfileResourceAsync(archive, operation, address, null, null,
+                token => store.PutExactAsync(owner, new ToolCategoryResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    ScopeRef = owner,
+                    Kind = address.Kind,
+                    Metadata = new() { Name = address.Name, Namespace = address.Namespace },
+                    Generation = 1,
+                    Definition = new() { DisplayName = "Managed category" }
+                }, null, true, token), default);
+            var receipt = new PackDeployedResource(new(managed.Value.Uid, owner, address.Namespace, address.Kind, address.Name, 1, null, managed.ETag));
+            var recorded = await tracker.RecordEffectAsync(owner, identity, application,
+                new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed, receipt), admitted.ETag, default);
+            if (borrowed)
+                recorded = await tracker.RecordEffectAsync(owner, identity, application,
+                    new(Guid.NewGuid(), consumer.Uid, PackDeploymentEffectKind.Borrowed, receipt), recorded.ETag, default);
+            var active = await tracker.FinishAsync(owner, identity, application, PackDeploymentAttemptStatus.Succeeded, recorded.ETag, default);
+            return (managed, active, new(identity, active.Value.Uid, supplier.Uid));
+        }
+
+        private ResourceScopeOperationService Operations(IServiceProvider host, IPlatformAuthorizationService platform)
+        {
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            var authorization = new Mock<IAuthorizationService>();
+            if (!PermitDelete)
+                authorization.Setup(value => value.EnsurePermissionAsync(It.IsAny<RequestContext>(), AuthorizationPermissions.ResourcesDelete,
+                    It.IsAny<CancellationToken>())).ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.ResourcesDelete));
+            return new(context, context, authorization.Object, platform, host.GetRequiredService<IIdentityStore>(),
+                host.GetRequiredService<IResourceScopeResolver>());
+        }
+
+        private PackDeploymentService Deployments(IServiceProvider host, ResourceScopeOperationService operations) =>
+            new(host.GetRequiredService<IResourceStore>(), operations, new(host.GetRequiredService<IResourceScopeResolver>()),
+                host.GetRequiredService<IResourceGovernanceContext>(), Clock);
 
         public ResourceLifecycleService Lifecycle(IServiceProvider host)
         {

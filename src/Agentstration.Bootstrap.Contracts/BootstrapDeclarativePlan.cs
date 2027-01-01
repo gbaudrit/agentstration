@@ -82,10 +82,22 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
 
-public sealed record BootstrapDeleteRequest(ResourceLifecycleTarget Target);
+public sealed record BootstrapDeleteRequest(ResourceLifecycleTarget Target)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackDeleteSelection? PackDeployment { get; init; }
+}
+
+public sealed record BootstrapPackDeleteSelection(PackIdentity Identity, Guid DeploymentUid, Guid ProfileDeploymentUid);
 
 /// <summary>Exact family deletion supported by a specific native impact boundary.</summary>
-public sealed record BootstrapDeleteApproval(ResourceLifecycleTarget Target, string ImpactBasis, BootstrapUnlistImpact ObservedGraph);
+public sealed record BootstrapDeleteApproval(ResourceLifecycleTarget Target, string ImpactBasis, BootstrapUnlistImpact ObservedGraph)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackDeleteEvidence? PackDeployment { get; init; }
+}
+
+public sealed record BootstrapPackDeleteEvidence(BootstrapPackDeleteSelection Selection, Guid ActiveApplicationUid, string DeploymentETag);
 
 public sealed record BootstrapStoreProfilePublicationRequest(ScopedResourceAddress Definition, Guid DefinitionUid, string Version);
 

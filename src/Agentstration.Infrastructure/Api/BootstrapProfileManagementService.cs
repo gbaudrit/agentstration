@@ -62,7 +62,7 @@ public sealed partial class BootstrapProfileManagementService(
     StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
     BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null,
     SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null,
-    ToolCategoryService? planToolCategories = null) : IBootstrapProfileApiService
+    ToolCategoryService? planToolCategories = null, IResourceScopeOperations? packDeleteScopes = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

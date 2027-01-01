@@ -202,20 +202,30 @@ internal static class BootstrapDeclarativePlanBuilder
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
         IReadOnlyList<BootstrapDeclarativePlanIssue> issues) =>
         profiles.Count == 0 && target is { Scope: BootstrapProfileScope.Workspace, ExistingScope: { } owner }
-        && deletion.Target is { Version: null, Address.Kind: ToolResourceKinds.ToolCategory } requested
+        && deletion.Target is { Version: null } requested
         && requested.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(requested.Address.Name) && requested.Address.ScopeRef == owner
         && actions is [
         {
             Kind: BootstrapDeclarativeActionKind.Delete, Delete: { } approval, Manifest: null, Deferred: false, DependsOn: [],
-            ExpectedRevision: { Version: null, Generation: >= 1 } revision, ExpectedGovernance: { Origin.Kind: ResourceOriginKind.User, IsManaged: false },
+            ExpectedRevision: { Version: null, Generation: >= 1 } revision, ExpectedGovernance: { } governance,
             ExpectedPack: null, UnboundPublication: null, ProvisionalCatalogues: null, PackConsumers: null
         } action]
         && approval.Target == requested && action.Owner == owner && action.Resource == requested.Address.Address
         && revision.Uid == requested.Uid && !string.IsNullOrWhiteSpace(revision.ETag)
-        && approval.ImpactBasis == BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis
         && approval.ObservedGraph.Root == SystemGraphIds.Definition(requested.Uid) && !string.IsNullOrWhiteSpace(approval.ObservedGraph.Digest)
-        && (BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph) is not { } code
-            || issues.Any(issue => issue.BlocksApproval && issue.ActionId == action.Id && issue.Code == code));
+        && (deletion.PackDeployment is { } selection
+            ? governance is { Origin.Kind: ResourceOriginKind.Pack, IsManaged: true }
+                && approval.ImpactBasis == BootstrapProfileManagementService.PackDeleteImpactBasis
+                && approval.PackDeployment is { } evidence && evidence.Selection == selection && evidence.ActiveApplicationUid != Guid.Empty
+                && !string.IsNullOrWhiteSpace(evidence.DeploymentETag)
+                && HasBlockingIssue(issues, action.Id, BootstrapProfileManagementService.PackDeleteIssue(approval.ObservedGraph))
+            : requested.Address.Kind == ToolResourceKinds.ToolCategory && governance is { Origin.Kind: ResourceOriginKind.User, IsManaged: false }
+                && approval.PackDeployment is null && approval.ImpactBasis == BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis
+                && (BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph) is not { } code
+                    || HasBlockingIssue(issues, action.Id, code)));
+
+    private static bool HasBlockingIssue(IReadOnlyList<BootstrapDeclarativePlanIssue> issues, string actionId, string code) =>
+        issues.Any(issue => issue.BlocksApproval && issue.ActionId == actionId && issue.Code == code);
 
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {

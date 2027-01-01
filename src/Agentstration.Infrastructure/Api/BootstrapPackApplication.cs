@@ -56,11 +56,15 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
     }
 
     internal static bool MatchesOwner(BootstrapApprovedPackDeployment deployment, Guid profileUid, ResourceScopeRef workspace,
-        ResourceGovernance governance)
+        ResourceGovernance governance) =>
+        deployment.DeploymentUid is { } uid && MatchesOwner(deployment.Archive.Identity, deployment.Archive.Version, uid,
+            profileUid, workspace, governance);
+
+    private static bool MatchesOwner(PackIdentity identity, string version, Guid deploymentUid, Guid profileUid,
+        ResourceScopeRef workspace, ResourceGovernance governance)
     {
-        if (deployment.DeploymentUid is not { } uid) return false;
-        var expected = ResourceGovernance.Pack($"{workspace.Value}/{PackDeploymentResource.ResourceKind}/{uid:N}/{profileUid:N}",
-            deployment.Archive.Identity.ToString(), deployment.Archive.Version);
+        var expected = ResourceGovernance.Pack($"{workspace.Value}/{PackDeploymentResource.ResourceKind}/{deploymentUid:N}/{profileUid:N}",
+            identity.ToString(), version);
         return governance.ManagedBy?.Kind == expected.ManagedBy?.Kind && governance.ManagedBy?.Reference == expected.ManagedBy?.Reference
             && governance.Origin.Kind == expected.Origin.Kind
             && governance.Origin.Reference == expected.Origin.Reference;

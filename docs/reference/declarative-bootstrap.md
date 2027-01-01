@@ -223,6 +223,21 @@ If the worker cannot confirm the effect after interruption, the action needs
 reconciliation. An absent address alone cannot confirm that this application
 deleted the category.
 
+## Check the impact of deleting a Pack-managed definition
+
+Use the same standalone Workspace preview with the exact native definition in
+`declarativePlanOptions.delete.target`. Add `delete.packDeployment` with
+`identity` (publisher and name), `deploymentUid` and `profileDeploymentUid`.
+The preview checks Workspace delete permission, the active profile's exact
+managed receipt and the definition's current native generation and ETag.
+References recorded as borrowed by the deployment block removal. The plan pins
+the deployment ETag and active application alongside the native revision and
+authorized graph observation.
+
+The current SystemGraph reverse-impact observation is partial. Even an empty
+observation blocks approval of a Pack-managed deletion. A known consumer also
+blocks approval.
+
 ## Publish a retained Store profile
 
 Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.
