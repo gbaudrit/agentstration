@@ -38,9 +38,9 @@ public sealed partial class PackDeploymentService
 
         return scopes.WriteAsync(resource.Kind, native.ScopeRef, AuthorizationPermissions.ResourcesDelete, async token =>
         {
-            using var deploymentAuthority = governance.PushExact(Authority, deployment);
             using var resourceAuthority = governance.PushExact(expectedGovernance, resource);
-            await removals.CommitToolCategoryRemovalAsync(identity, receipt, expectedGovernance, token);
+            await removals.CommitToolCategoryRemovalAsync(identity, receipt, expectedGovernance,
+                () => governance.PushExact(Authority, deployment), token);
             return true;
         }, cancellationToken);
     }

@@ -37,7 +37,7 @@ public sealed record PackToolCategoryRemovalReceipt(Guid ApplicationUid, string 
 public interface IPackToolCategoryRemovalStore
 {
     Task CommitToolCategoryRemovalAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
-        ResourceGovernance expectedGovernance, CancellationToken cancellationToken);
+        ResourceGovernance expectedGovernance, Func<IDisposable> enterDeploymentAuthority, CancellationToken cancellationToken);
 }
 
 public sealed class PackToolCategoryInUseException()

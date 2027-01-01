@@ -10,7 +10,7 @@ namespace Agentstration.ResourceManagement.Storage.Sqlite;
 public sealed partial class SqliteResourceStore : IPackToolCategoryRemovalStore
 {
     public async Task CommitToolCategoryRemovalAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
-        ResourceGovernance expectedGovernance, CancellationToken cancellationToken)
+        ResourceGovernance expectedGovernance, Func<IDisposable> enterDeploymentAuthority, CancellationToken cancellationToken)
     {
         var native = receipt.Native;
         if (native.ScopeRef.Kind != ResourceScopeKind.Workspace || native.Kind != ToolResourceKinds.ToolCategory
@@ -24,7 +24,7 @@ public sealed partial class SqliteResourceStore : IPackToolCategoryRemovalStore
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var scope = await RequireScopeAsync(context, native.ScopeRef, cancellationToken);
-        var registry = await context.Documents
+        var registry = await context.Documents.Include(row => row.Scope)
             .Where(row => row.ScopeId == scope.Id && row.Kind == PackDeploymentResource.ResourceKind)
             .ToListAsync(cancellationToken);
         var deploymentRow = registry.SingleOrDefault(row => row.Name == deploymentAddress.Name
@@ -33,7 +33,8 @@ public sealed partial class SqliteResourceStore : IPackToolCategoryRemovalStore
         var deployment = Deserialize<PackDeploymentResource>(deploymentRow);
         if (deployment.Value.Governance != ResourceGovernance.Core("packs.deployment"))
             throw new ResourceConcurrencyException("The approved Pack deployment authority has changed.");
-        await EnsureManagedMutationAsync(deploymentAddress, deployment.Value.Governance, cancellationToken);
+        using (enterDeploymentAuthority())
+            await EnsureManagedMutationAsync(deploymentAddress, deployment.Value.Governance, cancellationToken);
         if (deployment.Value.Definition.ToolCategoryRemovals?.SingleOrDefault(item =>
                 item.ApplicationUid == receipt.ApplicationUid && item.ActionKey == receipt.ActionKey) is { } recorded)
         {
