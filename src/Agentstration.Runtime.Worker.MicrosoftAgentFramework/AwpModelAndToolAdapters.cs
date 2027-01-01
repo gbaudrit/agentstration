@@ -75,6 +75,10 @@ internal sealed class AwpModelChatClient(
                     yield return Update(text.StreamId, text.ModelId,
                         [new TextContent(text.Text)]);
                     break;
+                case AwpModelReasoningDelta reasoning:
+                    yield return Update(reasoning.StreamId, reasoning.ModelId,
+                        [new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData }]);
+                    break;
                 case AwpModelToolCallStarted started:
                     if (!calls.TryAdd(started.CallId, new(started.Name)))
                         throw InvalidStream("The AWP model stream contains a duplicate Tool call.");
@@ -143,6 +147,7 @@ internal sealed class AwpModelChatClient(
     private static AwpModelContent? ToContract(AIContent content) => content switch
     {
         TextContent text => new AwpModelTextContent(text.Text),
+        TextReasoningContent reasoning => new AwpModelReasoningContent(reasoning.Text, reasoning.ProtectedData),
         FunctionCallContent call => new AwpModelToolCallContent(call.CallId, call.Name,
             JsonSerializer.SerializeToElement(call.Arguments)),
         FunctionResultContent result => new AwpModelToolResultContent(result.CallId,
@@ -153,6 +158,7 @@ internal sealed class AwpModelChatClient(
     private static AIContent ToContent(AwpModelContent content) => content switch
     {
         AwpModelTextContent text => new TextContent(text.Text),
+        AwpModelReasoningContent reasoning => new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData },
         AwpModelToolCallContent call => new FunctionCallContent(call.CallId, call.Name,
             call.Arguments.Deserialize<Dictionary<string, object?>>() ?? new Dictionary<string, object?>()),
         AwpModelToolResultContent result => new FunctionResultContent(result.CallId,

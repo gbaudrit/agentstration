@@ -69,6 +69,11 @@ public sealed partial class OllamaReasoningPropagationTests
             {
                 Assert.AreEqual(Lookup, call.Name);
                 Assert.IsTrue(issued.Add(call.CallId));
+                if (reasoning == ReasoningMode.Disabled)
+                    Assert.IsFalse(contents.OfType<RuntimeGovernedModelReasoning>().Any());
+                else
+                    Assert.AreEqual("synthetic continuation",
+                        string.Concat(contents.OfType<RuntimeGovernedModelReasoning>().Select(item => item.Text)));
                 var key = call.Arguments.GetProperty("key").GetInt32();
                 effects.Add(key);
                 history.Add(new(RuntimeMessageRole.Tool,

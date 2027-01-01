@@ -95,6 +95,12 @@ internal sealed class AwpModelStreamResult(
                         streamId, writer.NextSequence, timeProvider.GetUtcNow(), delta),
                         terminal: false, cancellationToken);
                 break;
+            case RuntimeGovernedModelReasoning reasoning:
+                // Keep each fragment, including any associated opaque data, in its original position.
+                await writer.WriteAsync(new AwpModelReasoningDelta(
+                    streamId, writer.NextSequence, timeProvider.GetUtcNow(), reasoning.Text, reasoning.ProtectedData),
+                    terminal: false, cancellationToken);
+                break;
             case RuntimeGovernedModelToolCall call:
                 var arguments = call.Arguments.GetRawText();
                 if (arguments.Length > MaxToolArguments)

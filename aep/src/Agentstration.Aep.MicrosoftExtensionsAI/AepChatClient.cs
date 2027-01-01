@@ -132,6 +132,8 @@ public sealed class AepChatClient(
         foreach (var content in message.Contents)
         {
             if (content is TextContent text) contents.Add(AepContent.FromText(text.Text));
+            else if (content is TextReasoningContent reasoning)
+                contents.Add(AepContent.FromReasoning(reasoning.Text, reasoning.ProtectedData));
             else if (content is FunctionCallContent call)
             {
                 contents.Add(new AepContent
@@ -163,6 +165,8 @@ public sealed class AepChatClient(
         foreach (var content in source)
         {
             if (content.Kind == AepContentKind.Text && content.Text is not null) contents.Add(new TextContent(content.Text));
+            else if (content is { Kind: AepContentKind.Reasoning, Reasoning: { } reasoning })
+                contents.Add(new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData });
             else if (content.ToolCall is { } call)
             {
                 var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments, AepProtocol.JsonOptions) ?? [];

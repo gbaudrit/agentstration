@@ -44,9 +44,10 @@ public sealed partial class RuntimeWorkerOperationGateway(
     RuntimeFlowCollectionTraversal? collectionTraversal = null,
     ExecutionCausalEvidenceRecorder? usageEvidence = null,
     ToolRetryDefaults? toolRetries = null,
-    FlowContentOptions? flowContentOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
+    FlowContentOptions? flowContentOptions = null,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
-    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider);
+    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider, deferredPayloads);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -1046,6 +1047,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private static AIContent ToContent(RuntimeGovernedModelContent content) => content switch
     {
         RuntimeGovernedModelText text => new TextContent(text.Text),
+        RuntimeGovernedModelReasoning reasoning => new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData },
         RuntimeGovernedModelToolCall call => new FunctionCallContent(call.CallId, call.Name,
             call.Arguments.Deserialize<Dictionary<string, object?>>() ?? new Dictionary<string, object?>()),
         RuntimeGovernedModelToolResult result => new FunctionResultContent(result.CallId,
@@ -1056,6 +1058,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private static RuntimeGovernedModelContent? ToContent(AIContent content) => content switch
     {
         TextContent text => new RuntimeGovernedModelText(text.Text),
+        TextReasoningContent reasoning => new RuntimeGovernedModelReasoning(reasoning.Text, reasoning.ProtectedData),
         FunctionCallContent call => new RuntimeGovernedModelToolCall(call.CallId, call.Name,
             JsonSerializer.SerializeToElement(call.Arguments)),
         FunctionResultContent result => new RuntimeGovernedModelToolResult(result.CallId,

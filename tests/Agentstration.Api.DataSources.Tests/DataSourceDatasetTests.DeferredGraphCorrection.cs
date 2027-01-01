@@ -183,6 +183,7 @@ public sealed partial class DataSourceDatasetTests
 
     private sealed class GraphCorrectionModel(string behavior) : IChatClientResolver, IChatClient
     {
+        private const string Continuation = "synthetic continuation";
         private string? toolName;
         private bool Knowledge => behavior == "knowledge";
         private string[] ExpectedResults => Knowledge ? ["Value 42"] : ["first", "second"];
@@ -203,6 +204,13 @@ public sealed partial class DataSourceDatasetTests
             initialInstructions ??= options.Instructions;
             Assert.AreEqual(initialInstructions, options.Instructions);
             var history = messages.ToArray();
+            foreach (var message in history.Where(message => message.Contents.OfType<FunctionCallContent>().Any()))
+            {
+                Assert.IsEmpty(message.Text);
+                var reasoning = message.Contents.OfType<TextReasoningContent>().Single();
+                Assert.AreEqual(Continuation, reasoning.Text);
+                Assert.AreEqual("opaque-fixture", reasoning.ProtectedData);
+            }
             var results = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => JsonSerializer.SerializeToElement(result.Result))
                 .Select(result => Knowledge ? $"Value {DocumentValue(result)}" : result.GetProperty("message").GetString()).ToArray();
@@ -245,7 +253,8 @@ public sealed partial class DataSourceDatasetTests
             var arguments = Knowledge ? new Dictionary<string, object?> { ["query"] = new { }, ["pageSize"] = 10 }
                 : new Dictionary<string, object?> { ["message"] = value };
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent(value, toolName!, arguments)]))
+                [new TextReasoningContent(Continuation) { ProtectedData = "opaque-fixture" },
+                    new FunctionCallContent(value, toolName!, arguments)]))
             { FinishReason = ChatFinishReason.ToolCalls });
         }
 

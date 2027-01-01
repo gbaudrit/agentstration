@@ -9,10 +9,15 @@ namespace Agentstration.Runtime.Abstractions;
 
 [JsonPolymorphic]
 [JsonDerivedType(typeof(RuntimeGovernedModelText), "text")]
+[JsonDerivedType(typeof(RuntimeGovernedModelReasoning), "reasoning")]
 [JsonDerivedType(typeof(RuntimeGovernedModelToolCall), "toolCall")]
 [JsonDerivedType(typeof(RuntimeGovernedModelToolResult), "toolResult")]
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
+public sealed record RuntimeGovernedModelReasoning(string? Text, string? ProtectedData) : RuntimeGovernedModelContent
+{
+    public override string ToString() => nameof(RuntimeGovernedModelReasoning);
+}
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelMessage(RuntimeMessageRole Role, IReadOnlyList<RuntimeGovernedModelContent> Contents);
@@ -30,6 +35,7 @@ public sealed record RuntimeGovernedModelRequest(
     public ExecutionDelegationEvidence? Delegation { get; init; }
     public IReadOnlyList<string> PreparedContext { get; init; } = [];
     public DateTimeOffset? ReferenceTimeUtc { get; init; }
+    public RuntimeAssignmentId? AssignmentId { get; init; }
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public string? UpstreamAgentInstructions { get; init; }

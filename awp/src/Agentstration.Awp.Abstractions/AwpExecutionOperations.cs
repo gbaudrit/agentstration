@@ -136,11 +136,16 @@ public sealed record AwpExecutionMessage(string Role, string Content);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(AwpModelTextContent), "text")]
+[JsonDerivedType(typeof(AwpModelReasoningContent), "reasoning")]
 [JsonDerivedType(typeof(AwpModelToolCallContent), "toolCall")]
 [JsonDerivedType(typeof(AwpModelToolResultContent), "toolResult")]
 public abstract record AwpModelContent;
 
 public sealed record AwpModelTextContent(string Text) : AwpModelContent;
+public sealed record AwpModelReasoningContent(string? Text, string? ProtectedData) : AwpModelContent
+{
+    public override string ToString() => nameof(AwpModelReasoningContent);
+}
 public sealed record AwpModelToolCallContent(string CallId, string Name, JsonElement Arguments) : AwpModelContent;
 public sealed record AwpModelToolResultContent(string CallId, JsonElement Result) : AwpModelContent;
 public sealed record AwpModelMessage(string Role, IReadOnlyList<AwpModelContent> Contents);
@@ -201,6 +206,7 @@ public sealed record AwpInvokeModelResponse(
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(AwpModelStreamStarted), "model.response.started")]
 [JsonDerivedType(typeof(AwpModelTextDelta), "model.output_text.delta")]
+[JsonDerivedType(typeof(AwpModelReasoningDelta), "model.reasoning.delta")]
 [JsonDerivedType(typeof(AwpModelToolCallStarted), "model.tool_call.started")]
 [JsonDerivedType(typeof(AwpModelToolCallArgumentsDelta), "model.tool_call.arguments.delta")]
 [JsonDerivedType(typeof(AwpModelToolCallDone), "model.tool_call.done")]
@@ -218,6 +224,18 @@ public sealed record AwpModelStreamStarted(
     long SequenceNumber,
     DateTimeOffset SentAt)
     : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt);
+
+public sealed record AwpModelReasoningDelta(
+    Guid StreamId,
+    long SequenceNumber,
+    DateTimeOffset SentAt,
+    string? Text,
+    string? ProtectedData,
+    string? ModelId = null)
+    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt)
+{
+    public override string ToString() => nameof(AwpModelReasoningDelta);
+}
 
 public sealed record AwpModelTextDelta(
     Guid StreamId,

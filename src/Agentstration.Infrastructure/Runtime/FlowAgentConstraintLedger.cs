@@ -11,7 +11,8 @@ using Agentstration.Tools;
 namespace Agentstration.Infrastructure.Runtime;
 
 /// <summary>Changes to an occurrence are admitted as immutable, consecutive versions.</summary>
-public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states, TimeProvider clock)
+public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states, TimeProvider clock,
+    IRuntimeDeferredPayloadProtector? protection = null)
 {
     internal const string RuntimeType = "flow-agent-constraints";
     private const int MaximumCalls = 128;
@@ -53,11 +54,24 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
                 throw Error("agent_constraint_output_correction_tool_call");
             var payload = JsonSerializer.SerializeToElement(new ModelResponse(digest, response), Json);
             DemandBounded(payload.GetRawText());
+            if (response.Contents.Any(content => content is RuntimeGovernedModelReasoning))
+            {
+                if (protection is null || request.AssignmentId is not { } assignment)
+                    throw Error("agent_constraint_model_continuation_unavailable");
+                payload = JsonSerializer.SerializeToElement(protection.Protect(scope, assignment, key, payload));
+            }
             if (await states.TryCreateAsync(new(scope, run, RuntimeType, key, payload, clock.GetUtcNow(), step), ct))
                 return response;
             previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
         }
-        var recorded = previous?.Payload.Deserialize<ModelResponse>(Json);
+        var recordedPayload = previous?.Payload;
+        if (recordedPayload is { ValueKind: JsonValueKind.String } protectedPayload)
+        {
+            if (protection is null || request.AssignmentId is not { } assignment)
+                throw Error("agent_constraint_model_continuation_unavailable");
+            recordedPayload = protection.Unprotect(scope, assignment, key, protectedPayload.GetString()!);
+        }
+        var recorded = recordedPayload?.Deserialize<ModelResponse>(Json);
         if (recorded is null || recorded.RequestDigest != digest)
             throw Error("agent_constraint_model_request_changed");
         return recorded.Response;

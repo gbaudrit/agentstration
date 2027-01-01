@@ -230,6 +230,8 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         foreach (var content in message.Contents)
         {
             if (content.Kind == AepContentKind.Text && content.Text is not null) contents.Add(new TextContent(content.Text));
+            else if (content is { Kind: AepContentKind.Reasoning, Reasoning: { } reasoning })
+                contents.Add(new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData });
             else if (content.ToolCall is { } call)
             {
                 var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments, AepProtocol.JsonOptions) ?? [];
@@ -314,6 +316,8 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         foreach (var content in contents)
         {
             if (content is TextContent text) mapped.Add(AepContent.FromText(text.Text));
+            else if (content is TextReasoningContent reasoning)
+                mapped.Add(AepContent.FromReasoning(reasoning.Text, reasoning.ProtectedData));
             else if (content is FunctionCallContent call)
                 mapped.Add(new AepContent { Kind = AepContentKind.ToolCall, ToolCall = new(call.CallId, call.Name, JsonSerializer.SerializeToElement(call.Arguments, AepProtocol.JsonOptions)) });
             else if (content is FunctionResultContent result)
