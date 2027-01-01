@@ -177,6 +177,45 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
+    [DataRow("register")]
+    [DataRow("resolve")]
+    public async Task RuntimeReferenceTransportKeepsOnlyMetadataInDevelopment(string operation)
+    {
+        using var traces = new Traces();
+        var logs = new Logs();
+        var builder = Builder(logs, extra: new() { ["LogMetadata"] = "true", ["Categories:Api"] = "true" });
+        AddProbe(builder);
+        await using var app = builder.Build();
+        app.UseAgentstrationHttpDiagnostics();
+        var path = "/api/internal/runtime/v1/references/" + operation;
+        string? received = null;
+        app.MapPost(path, async context =>
+        {
+            using var reader = new StreamReader(context.Request.Body);
+            received = await reader.ReadToEndAsync(context.RequestAborted);
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(ResponseJson, context.RequestAborted);
+        });
+        await app.StartAsync();
+
+        using var incoming = app.GetTestClient();
+        using var incomingResponse = await incoming.PostAsync(path, Json(RequestJson));
+        Assert.AreEqual(RequestJson, received);
+        Assert.AreEqual(ResponseJson, await incomingResponse.Content.ReadAsStringAsync());
+        using var outgoing = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
+        using var outgoingResponse = await outgoing.PostAsync("http://localhost" + path, Json(RequestJson));
+        Assert.AreEqual(ResponseJson, await outgoingResponse.Content.ReadAsStringAsync());
+
+        StringAssert.Contains(logs.Text, "HTTP incoming");
+        StringAssert.Contains(logs.Text, "HTTP outgoing");
+        CollectionAssert.AreEquivalent(new[] { "http.incoming.diagnostics", "http.outgoing.diagnostics" },
+            traces.Items.Select(activity => activity.OperationName).ToArray());
+        Assert.IsTrue(traces.Items.All(activity => !activity.Events.Any()));
+        foreach (var value in new[] { "diagnostic-request", "diagnostic-response", "request-secret", "grant-secret", "response-secret" })
+            Assert.DoesNotContain(value, logs.Text + traces.Text);
+    }
+
+    [TestMethod]
     public async Task IncomingResponseFlushesBeforeEndpointFinishes()
     {
         var logs = new Logs();

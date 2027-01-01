@@ -33,14 +33,28 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var stored = await fixture.ExecutionStates.ListExactAsync(run.Scope, run.RootRunId, "runtime-references", null, default);
         Assert.HasCount(1, stored);
         Assert.DoesNotContain(value.Value, stored[0].Payload.GetRawText());
-        var reopened = new RuntimeReferenceRegistry(fixture.ExecutionStates, protector, fixture.Clock);
+        await using var reopenedStore = await database.OpenAsync();
+        var reopened = new RuntimeReferenceRegistry(reopenedStore.ExecutionStates, protector, fixture.Clock);
         var alias = first[4..^2];
         Assert.AreEqual(value.Value, await reopened.ResolveAsync(run, alias, default));
         Assert.IsNull(await reopened.ResolveAsync(run with { RootRunId = "foreign" }, alias, default));
         await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
             reopened.ResolveAsync(run with { PrincipalId = Guid.NewGuid() }, alias, default));
 
-        await reopened.DeleteAsync(run.Scope, run.RootRunId, default);
+        CollectionAssert.AreEqual(new[] { separate, first, separate },
+            (await reopened.RegisterAsync(run, [separateOrigin, value, separateOrigin], default)).ToArray());
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => reopened.RegisterAsync(run, [value], new(true)));
+
+        var deletedRun = run with { RootRunId = "deleted-run" };
+        var deletedHandle = (await reopened.RegisterAsync(deletedRun, [value], default)).Single();
+        await reopened.DeleteAsync(deletedRun.Scope, deletedRun.RootRunId, default);
+        Assert.IsNull(await reopened.ResolveAsync(deletedRun, deletedHandle[4..^2], default));
+
+        fixture.Clock.Advance(new ReferenceProcessingOptions().DurableLifetime + TimeSpan.FromSeconds(1));
+        Assert.IsNull(await reopened.ResolveAsync(run, alias, default));
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => reopened.RegisterAsync(run, [value], default));
+        await reopened.PurgeExpiredAsync(default);
+        Assert.IsEmpty(await reopenedStore.ExecutionStates.ListExactAsync(run.Scope, run.RootRunId, "runtime-references", null, default));
         Assert.IsNull(await reopened.ResolveAsync(run, alias, default));
     }
 

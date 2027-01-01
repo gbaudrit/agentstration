@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -205,6 +207,101 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.HasCount(0, (await catalog.Policies.ReadAsync(ResourceScopeRef.Instance, default)).Local.Rules);
     }
 
+    [TestMethod]
+    public async Task ReferenceCatalogPreservesIdentityAcrossSerializationScopesAndRestart()
+    {
+        using var directory = new TemporaryDirectory();
+        const string ruleId = "crm-client";
+        const string sample = "CLI-1234567890";
+        var definition = new ReferenceRuleDefinition(ruleId, "Client IDs", @"\bCLI-[0-9]{10}\b");
+        var decisions = new ReferenceRulePolicy(ruleId, false);
+        string revision;
+        Guid admin;
+        ResourceScopeRef tenantScope;
+        ResourceScopeRef workspaceScope;
+        ResourceScopeRef siblingScope;
+        var originalCulture = CultureInfo.CurrentCulture;
+        var originalUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+            await using (var catalog = await ReferenceBootstrapFixture.CreateAsync(directory.Path))
+            {
+                using var system = catalog.SystemScope();
+                (admin, tenantScope, workspaceScope) = (catalog.Admin, catalog.TenantScope, catalog.WorkspaceScope);
+                siblingScope = await catalog.AddSiblingWorkspaceAsync();
+                var initial = await catalog.Policies.ReadAsync(workspaceScope, default);
+                CollectionAssert.AreEqual(new[] { "builtin.url", "builtin.uuid" },
+                    initial.Rules.Select(entry => entry.Rule.Id).ToArray());
+                Assert.IsEmpty(initial.Local.Policies);
+                Assert.IsEmpty(initial.Local.Rules);
+                Assert.IsEmpty(initial.Local.Processors);
+                Assert.IsTrue(initial.Rules.All(entry => entry.Activation is { Enabled: true, Locked: false }));
+
+                var reserved = await Assert.ThrowsExactlyAsync<ReferencePolicyException>(() =>
+                    catalog.Policies.WriteAsync(workspaceScope, initial.Revision, initial.Local with
+                    {
+                        Rules = [definition with { Id = "builtin.url" }]
+                    }, default));
+                Assert.AreEqual("invalid_definition", reserved.Code);
+
+                var loaded = await catalog.Policies.WriteAsync(workspaceScope, initial.Revision, initial.Local with
+                {
+                    Rules = [definition],
+                    Policies = [decisions]
+                }, default);
+                var serialized = JsonSerializer.Serialize(loaded.Local);
+                var imported = JsonSerializer.Deserialize<ReferencePolicyLayer>(serialized);
+                Assert.IsNotNull(imported);
+                Assert.AreEqual(definition, imported.Rules.Single());
+                Assert.AreEqual(decisions, imported.Policies.Single());
+                var renamed = await catalog.Policies.WriteAsync(workspaceScope, loaded.Revision, imported with
+                {
+                    Rules = [imported.Rules.Single() with { DisplayName = "Identifiants clients" }]
+                }, default);
+                revision = renamed.Revision;
+
+                var sibling = await catalog.Policies.ReadAsync(siblingScope, default);
+                Assert.IsFalse(sibling.Rules.Any(entry => entry.Rule.Id == ruleId));
+                await catalog.Policies.WriteAsync(siblingScope, sibling.Revision, sibling.Local with
+                {
+                    Rules = [definition with { Pattern = @"\bCUSTOMER-[0-9]+\b" }]
+                }, default);
+                var tenant = await catalog.Policies.ReadAsync(tenantScope, default);
+                var conflict = await Assert.ThrowsExactlyAsync<ReferencePolicyException>(() =>
+                    catalog.Policies.WriteAsync(tenantScope, tenant.Revision, tenant.Local with { Rules = [definition] }, default));
+                Assert.AreEqual("duplicate_id", conflict.Code);
+            }
+
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("tr-TR");
+            await using var reopened = await ReferenceBootstrapFixture.CreateAsync(directory.Path,
+                (admin, tenantScope, workspaceScope), new("test-enrichment", 10, [ReferenceOrigin.ToolResults]));
+            var reloaded = await reopened.Policies.ReadAsync(workspaceScope, default);
+            CollectionAssert.AreEqual(new[] { "builtin.url", "builtin.uuid", ruleId },
+                reloaded.Rules.Select(entry => entry.Rule.Id).ToArray());
+            Assert.AreEqual(revision, reloaded.Revision);
+            CollectionAssert.AreEqual(new[] { "test-enrichment", ReferencePolicyEvaluator.References },
+                reloaded.Processors.Select(processor => processor.Id).ToArray());
+            Assert.AreEqual(decisions, reloaded.Local.Policies.Single());
+            var disabled = reloaded.Rules.Single(entry => entry.Rule.Id == ruleId);
+            Assert.AreEqual("Identifiants clients", disabled.Rule.DisplayName);
+            Assert.IsFalse(disabled.Activation.Enabled);
+            var simulator = new ReferenceSimulator(new ReferencePolicyEvaluator());
+            var request = new ReferenceSimulationRequest(workspaceScope, sample, ReferenceOrigin.ToolResults);
+            Assert.AreEqual(sample, simulator.Simulate(reloaded, request, default).Output);
+            var isolated = simulator.Simulate(reloaded, request with { RuleId = ruleId }, default);
+            Assert.AreEqual(ruleId, isolated.Matches.Single().RuleId);
+            var independent = await reopened.Policies.ReadAsync(siblingScope, default);
+            Assert.AreEqual(@"\bCUSTOMER-[0-9]+\b", independent.Local.Rules.Single().Pattern);
+            Assert.IsEmpty(independent.Local.Policies);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+            CultureInfo.CurrentUICulture = originalUiCulture;
+        }
+    }
+
     private sealed class ReferenceBootstrapFixture(
         ServiceProvider services, string directory, Guid admin, ResourceScopeRef tenantScope, ResourceScopeRef workspaceScope)
         : IAsyncDisposable
@@ -216,7 +313,9 @@ public sealed partial class DeclarativeBootstrapTests
         public RuntimeReferenceBootstrapInitialization Initialization => services.GetRequiredService<RuntimeReferenceBootstrapInitialization>();
         public DeclarativeBootstrapService Bootstrap { get; } = services.GetRequiredService<DeclarativeBootstrapService>();
 
-        public static async Task<ReferenceBootstrapFixture> CreateAsync(string directory)
+        public static async Task<ReferenceBootstrapFixture> CreateAsync(string directory,
+            (Guid Admin, ResourceScopeRef Tenant, ResourceScopeRef Workspace)? existing = null,
+            ReferenceProcessorDefinition? contribution = null)
         {
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -240,10 +339,14 @@ public sealed partial class DeclarativeBootstrapTests
                     new(configuration, new TestHostEnvironment(directory)),
                     provider.GetServices<IBootstrapResourceHandler>(),
                     NullLogger<DeclarativeBootstrapService>.Instance));
+            if (contribution is not null) serviceCollection.AddSingleton(contribution);
             var provider = serviceCollection.BuildServiceProvider();
             var identities = provider.GetRequiredService<IIdentityStore>();
             using var system = requests.PushSystem();
             await provider.GetRequiredService<IResourceStore>().InitializeAsync(default);
+            if (existing is { } saved)
+                return new(provider, directory, saved.Admin, saved.Tenant, saved.Workspace);
+
             var (admin, tenant, workspace) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
             var now = DateTimeOffset.UtcNow;
             await identities.AddPrincipalAsync(new(admin, PrincipalKind.Human, "Administrator", null, PrincipalStatus.Active, now), default);
@@ -251,6 +354,14 @@ public sealed partial class DeclarativeBootstrapTests
             await identities.AddTenantAsync(new(tenant, "crm", "CRM", TenantStatus.Active, now), default);
             await identities.AddWorkspaceAsync(new(workspace, tenant, "customers", "Customers", WorkspaceStatus.Active, now), default);
             return new(provider, directory, admin, ResourceScopeRef.Tenant(tenant), ResourceScopeRef.Workspace(workspace));
+        }
+
+        public async Task<ResourceScopeRef> AddSiblingWorkspaceAsync()
+        {
+            var id = Guid.NewGuid();
+            await services.GetRequiredService<IIdentityStore>().AddWorkspaceAsync(
+                new(id, TenantScope.TargetId!.Value, "suppliers", "Suppliers", WorkspaceStatus.Active, DateTimeOffset.UtcNow), default);
+            return ResourceScopeRef.Workspace(id);
         }
 
         public void Profile(string name, string scope, params string[] documents)

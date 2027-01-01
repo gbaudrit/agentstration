@@ -71,6 +71,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var run = new RuntimeReferenceRun(ResourceScopeRef.Workspace(Workspace.Value), fixture.RunId, fixture.AssignmentId, Guid.NewGuid(), false);
         var id = Guid.NewGuid().ToString("D");
         const string url = "https://example.test/today";
+        var otherId = Guid.NewGuid().ToString("D");
+        var fields = new { label = "news", nested = new { url }, count = 2,
+            repeat = url + " and " + url, literal = "[[d:/NAME_1]]", mixed = "[[d:/NAME_1]] " + url };
         var payload = JsonSerializer.SerializeToElement(new
         {
             query = new { queryUid = id },
@@ -81,8 +84,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 {
                     documents = new[]
                     {
-                        new { id, revision = id, value = new { label = "news", nested = new { url }, count = 2,
-                            repeat = url + " and " + url, literal = "[[d:/NAME_1]]", mixed = "[[d:/NAME_1]] " + url } }
+                        new { id, revision = id, value = fields },
+                        new { id = otherId, revision = id, value = fields }
                     },
                     groups = new[] { url }
                 }
@@ -124,7 +127,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         }
         Assert.IsTrue(JsonElement.DeepEquals(payload, await PresentAsync("other")));
         Assert.IsTrue(JsonElement.DeepEquals(payload, await PresentAsync("call", enable: false)));
-        var presented = await PresentAsync("call");
+        var presentations = await Task.WhenAll(PresentAsync("call"), PresentAsync("call"));
+        var presented = presentations[0];
+        Assert.IsTrue(JsonElement.DeepEquals(presented, presentations[1]));
         Assert.IsTrue(JsonElement.DeepEquals(presented, await PresentAsync("call")));
         Assert.AreEqual("p_abcdefghijklmnopqrstuv", presented.GetProperty("nextCursor").GetString());
         var result = presented.GetProperty("result");
@@ -145,6 +150,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.DoesNotContain(url, content.GetRawText());
         Assert.HasCount(2, new RuntimeReferenceStream().Read(content.GetProperty("repeat").GetString()!, true)
             .Where(item => item.Kind == RuntimeReferenceKind.Document).ToArray());
+        var secondDocument = result.GetProperty("page").GetProperty("documents")[1];
+        Assert.AreEqual(otherId, secondDocument.GetProperty("id").GetString());
+        var otherHandle = secondDocument.GetProperty("value").GetProperty("nested").GetProperty("url").GetString()!;
+        Assert.StartsWith("[[d:", otherHandle);
+        Assert.AreNotEqual(qualified, otherHandle);
+        Assert.AreEqual(url, await registry.ResolveDocumentAsync(run, otherHandle[4..^2], run.PrincipalId, null, default));
         var reference = qualified[4..^2];
         Assert.IsNull(await registry.ResolveAsync(run, reference[..32], default));
         Assert.IsNull(await registry.ResolveDocumentAsync(run, reference[..32] + "/label", run.PrincipalId, null, default));

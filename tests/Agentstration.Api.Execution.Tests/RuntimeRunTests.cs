@@ -24,6 +24,7 @@ using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -514,13 +515,22 @@ public sealed class RuntimeRunTests
         using var http = new HttpClient(factory.Server.CreateHandler());
         var client = new RuntimeReferenceHttpClient(http,
             factory.Services.GetRequiredService<IOptionsMonitor<RuntimeReferenceTransportOptions>>(), TimeProvider.System);
+        using var secondHttp = new HttpClient(factory.Server.CreateHandler());
+        var secondClient = new RuntimeReferenceHttpClient(secondHttp,
+            factory.Services.GetRequiredService<IOptionsMonitor<RuntimeReferenceTransportOptions>>(), TimeProvider.System);
         var authenticate = worker.ReferenceRegistrationAuthentication();
         var registered = await Task.WhenAll(client.RegisterAsync(request, authenticate, default),
-            client.RegisterAsync(request, authenticate, default));
+            secondClient.RegisterAsync(request, worker.ReferenceRegistrationAuthentication(), default));
         CollectionAssert.AreEqual(registered[0].Handles.ToArray(), registered[1].Handles.ToArray());
         Assert.HasCount(3, registered[0].Handles);
         Assert.AreNotEqual(registered[0].Handles[0], registered[0].Handles[1]);
         Assert.AreEqual(registered[0].Handles[0], registered[0].Handles[2]);
+
+        var apiDescriptions = factory.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(group => group.Items).ToArray();
+        Assert.IsNotEmpty(apiDescriptions);
+        Assert.IsFalse(apiDescriptions.Any(description =>
+            description.RelativePath?.StartsWith(RuntimeReferenceTransport.BasePath.TrimStart('/'), StringComparison.Ordinal) == true));
 
         var foreignRun = await RejectedAsync(request with { RunId = "foreign" });
         Assert.AreEqual(HttpStatusCode.Forbidden, foreignRun.StatusCode);
