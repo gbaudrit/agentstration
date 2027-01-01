@@ -250,6 +250,83 @@ public sealed partial class BootstrapProgressComponentTests
         Assert.AreEqual(0, client.Submissions);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReapprovalFromHistoryRequiresTheExactAepReplacementUnit(bool substituted)
+    {
+        using var culture = new TestCultureScope("en-US");
+        var uid = Guid.NewGuid();
+        var ns = new ResourceNamespace("fixture-extension");
+        var predecessor = new ResourceLifecycleTarget(Guid.NewGuid(), new(MaintenanceWorkspace, ns, "StorageType", "predecessor"));
+        var successor = predecessor.Address with { Name = "successor" };
+        var catalogue = new ResourceManifestCatalogIdentity($"aep.{ns.Value}", "types");
+        var installation = new BootstrapAepInstallationPin(ns.Value, "1.0.0", Guid.NewGuid(),
+            new(Guid.NewGuid(), 1, "registration"), new(Guid.NewGuid(), 1, "enrollment"));
+        var release = new BootstrapAepCataloguePin(installation, ns.Value, "1.0.0", new string('a', 64));
+        var oldPin = new BootstrapCatalogUnitPin(new(catalogue, new(predecessor.Address.Kind, ns, predecessor.Address.Name, "1.0.0")),
+            new string('a', 64), new string('b', 64), new string('c', 64)) { Aep = release };
+        var newPin = oldPin with
+        {
+            Reference = new(catalogue, new(successor.Kind, ns, successor.Name, "1.0.0")),
+            ContentDigest = new string('d', 64),
+            CanonicalDigest = new string('e', 64)
+        };
+        var create = new BootstrapDeclarativePlanAction("create-aep-type", BootstrapDeclarativeActionKind.Create,
+            successor.Address, successor.ScopeRef,
+            new(successor, newPin.ContentDigest, newPin, ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged),
+            null, null, [], []);
+        var withdraw = MaintenanceUnlist(predecessor);
+        withdraw = withdraw with { DependsOn = [create.Id], Unlist = withdraw.Unlist! with { AepPredecessor = oldPin, SuccessorActionId = create.Id } };
+        var previousPlan = MaintenancePlan(create, withdraw) with { MaximumEffects = 2 };
+        var selection = new BootstrapProfileSelection([], new(StubClient.TenantId, StubClient.WorkspaceId))
+        {
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, [], [newPin]),
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2) { Replace = new(predecessor) { AepPredecessor = oldPin } }
+        };
+        var application = new BootstrapApplicationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = BootstrapKinds.BootstrapApplication,
+            Metadata = new() { Name = uid.ToString("N") },
+            ScopeRef = MaintenanceWorkspace,
+            Definition = new()
+            {
+                Digest = previousPlan.Fingerprint,
+                Selection = selection,
+                Status = BootstrapApplicationStatus.Interrupted,
+                DeclarativeExecution = new(uid, previousPlan,
+                    [new(create.Id, "create-key", BootstrapDeclarativeStepState.AwaitingApproval, 1),
+                        new(withdraw.Id, "withdraw-key", BootstrapDeclarativeStepState.Pending, 0)])
+            }
+        };
+        var proposed = substituted ? create with
+        {
+            Manifest = create.Manifest! with { Catalog = newPin with { CanonicalDigest = new string('f', 64) } }
+        } : create;
+        var refreshed = previousPlan with { Fingerprint = new string('f', 64), Actions = [proposed, withdraw] };
+        var client = new StubClient { ApplicationOverride = application, AuthorizedPlan = refreshed, AcceptExactPlan = true };
+        using var context = Context(client, application: false);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"/settings/bootstrap?applicationId={uid:N}");
+        var page = context.Render<BootstrapProfiles>();
+
+        await page.FindAll("button").Single(button => button.TextContent.Trim() == "Preview the changed plan").ClickAsync(new());
+
+        Assert.AreEqual(newPin, client.LastSelection?.Composition?.UnitRoots.Single());
+        Assert.AreEqual(oldPin, client.LastSelection?.DeclarativePlanOptions?.Replace?.AepPredecessor);
+        var approval = page.WaitForElement("[data-testid='bootstrap-maintenance-approval-open']");
+        Assert.AreEqual(substituted, approval.HasAttribute("disabled"));
+        Assert.AreEqual(0, client.Submissions);
+        if (!substituted)
+        {
+            await approval.ClickAsync(new());
+            await page.Find("dialog button.button-primary").ClickAsync(new());
+            Assert.AreEqual(uid, client.SupersededApplicationId);
+            Assert.AreEqual(refreshed.Fingerprint, client.SubmittedExactDigest);
+            Assert.AreEqual(1, client.Submissions);
+        }
+    }
+
     private static ResourceLifecycleTarget MaintenanceTarget(string kind) =>
         new(Guid.NewGuid(), new(MaintenanceWorkspace, new("fixture-maintenance"), kind, "fixture"));
 

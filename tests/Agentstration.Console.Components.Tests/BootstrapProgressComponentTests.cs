@@ -1087,6 +1087,7 @@ public sealed partial class BootstrapProgressComponentTests
         public bool AcceptExactPlan { get; init; }
         public (HttpStatusCode Status, string Code)? RejectedApproval { get; init; }
         public Guid? SubmittedRequestId { get; private set; }
+        public Guid? SupersededApplicationId { get; private set; }
         public BootstrapAepCatalogueCancellation? CancelledAepStage { get; private set; }
         public BootstrapProfileSelection? SubmittedExactSelection { get; private set; }
         public string? SubmittedExactDigest { get; private set; }
@@ -1161,6 +1162,13 @@ public sealed partial class BootstrapProgressComponentTests
             submitted = application with { Metadata = application.Metadata with { Name = "submitted" }, Definition = new() { Profiles = selection.Profiles, Status = BootstrapApplicationStatus.Running } };
             return Task.FromResult(submitted);
         }
+        public Task<BootstrapApplicationResource> ApplyReplacementAsync(BootstrapProfileSelection selection, string expectedDigest, Guid supersedes,
+            Guid requestId, CancellationToken cancellationToken)
+        {
+            SupersededApplicationId = supersedes;
+            return ApplyAsync(selection, expectedDigest, cancellationToken, requestId);
+        }
+
         public Task<bool> CancelAepCatalogueAsync(BootstrapAepCatalogueCancellation request, CancellationToken cancellationToken)
         {
             CancelledAepStage = request;
