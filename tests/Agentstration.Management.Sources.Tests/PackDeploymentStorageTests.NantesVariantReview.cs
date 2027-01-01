@@ -1,6 +1,8 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Packs;
+using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,11 +21,13 @@ public sealed partial class PackDeploymentStorageTests
     {
         var management = native.GetRequiredService<BootstrapProfileManagementService>();
         var deployments = native.GetRequiredService<PackDeploymentService>();
+        var contexts = native.GetRequiredService<IRequestContextScopeFactory>();
         var ownerA = ResourceScopeRef.Workspace(actor.WorkspaceId);
-        var ownerB = ResourceScopeRef.Workspace(applicationB.CreatedWorkspace!.WorkspaceId!.Value);
+        var workspaceB = applicationB.CreatedWorkspace!.WorkspaceId!.Value;
+        var ownerB = ResourceScopeRef.Workspace(workspaceB);
         var archive = applicationA.ApprovedPlan.PackDeployments!.Single().Archive;
         var beforeA = await deployments.GetAsync(ownerA, archive.Identity, cancellationToken);
-        var beforeB = await deployments.GetAsync(ownerB, archive.Identity, cancellationToken);
+        var beforeB = await ReadSiblingAsync();
         Assert.IsNotNull(beforeA);
         Assert.IsNotNull(beforeB);
 
@@ -88,9 +92,15 @@ public sealed partial class PackDeploymentStorageTests
             }, actor.PrincipalId, cancellationToken));
         Assert.AreEqual("bootstrap_plan_blocked", failure.Message);
         var afterA = await deployments.GetAsync(ownerA, archive.Identity, cancellationToken);
-        var afterB = await deployments.GetAsync(ownerB, archive.Identity, cancellationToken);
+        var afterB = await ReadSiblingAsync();
         Assert.AreEqual(beforeA.ETag, afterA?.ETag);
         Assert.AreEqual(beforeB.ETag, afterB?.ETag);
         Assert.AreEqual("foundry", afterB?.Value.Definition.Active?.Variant);
+
+        async Task<StoredResource<PackDeploymentResource>?> ReadSiblingAsync()
+        {
+            using var sibling = contexts.Push(actor with { WorkspaceId = workspaceB });
+            return await deployments.GetAsync(ownerB, archive.Identity, cancellationToken);
+        }
     }
 }
