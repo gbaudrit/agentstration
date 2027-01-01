@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Aep.Client;
+using Agentstration.Aep.MicrosoftExtensionsAI;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -29,6 +31,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("required-then-repair", 1, 1, true)]
     [DataRow("restart-before-review", 1, 1, true)]
     [DataRow("restart", 1, 1, true)]
+    [DataRow("restart-native", 1, 1, true)]
     [DataRow("restart-accepted", 1, 1, true)]
     [DataRow("invalid", 0, 0, false)]
     [DataRow("invalid", 2, 2, false)]
@@ -44,7 +47,11 @@ public sealed partial class DataSourceDatasetTests
         using var probe = new DeferredKnowledgeProbe();
         using var model = new GraphCorrectionModel(behavior);
         var required = behavior == "required-then-repair";
-        await using var factory = DeferredFlowFactory(probe, model: model).WithWebHostBuilder(builder =>
+        await using var ollama = behavior == "restart-native" ? new GraphOllamaFixture(model) : null;
+        using var nativeHttp = ollama?.CreateClient();
+        using var nativeModel = nativeHttp is null ? null : new AepChatClient(
+            new AepClient(nativeHttp).CreateModelProvider("ollama"), "qwen3.5:4b");
+        await using var factory = DeferredFlowFactory(probe, model: nativeModel is null ? model : new GraphNativeResolver(nativeModel)).WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
                 services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions()));
@@ -120,6 +127,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(knowledge ? 1 : 2, model.ToolRequests);
         Assert.AreEqual(1, model.FirstCandidates);
         Assert.AreEqual(expectedCorrections, model.Corrections);
+        if (ollama is not null) Assert.AreEqual(4, ollama.RequestCount);
         Assert.AreEqual(required, model.ReceivedRequiredToolCorrection);
         if (!knowledge)
         {
@@ -209,7 +217,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsEmpty(message.Text);
                 var reasoning = message.Contents.OfType<TextReasoningContent>().Single();
                 Assert.AreEqual(Continuation, reasoning.Text);
-                Assert.AreEqual("opaque-fixture", reasoning.ProtectedData);
+                Assert.AreEqual(behavior == "restart-native" ? null : "opaque-fixture", reasoning.ProtectedData);
             }
             var results = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => JsonSerializer.SerializeToElement(result.Result))
@@ -260,7 +268,8 @@ public sealed partial class DataSourceDatasetTests
 
         private Task<ChatResponse> Valid() => Final(JsonSerializer.Serialize(new { message = Summary }));
 
-        private static Task<ChatResponse> Final(string text) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, text))
+        private static Task<ChatResponse> Final(string text) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+            [new TextReasoningContent(Continuation) { ProtectedData = "opaque-fixture" }, new TextContent(text)]))
         { FinishReason = ChatFinishReason.Stop });
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,

@@ -200,6 +200,31 @@ public sealed partial class OllamaReasoningPropagationTests
         Assert.AreEqual(0, capture.RequestCount);
     }
 
+    [TestMethod]
+    public async Task ContinuityKeepsReferenceWhilePreparedContextChanges()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 17, 14, 33, 19, TimeSpan.Zero));
+        using var capture = new NativeRequestHandler();
+        await using var extension = new OllamaExtensionFactory(capture);
+        using var http = extension.CreateClient();
+        using var gateway = CreateGateway(CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Disabled }), clock);
+        var request = WorkerRequest() with
+        {
+            ReferenceTimeUtc = clock.GetUtcNow(),
+            PreparedContext = ["synthetic context revision 1"]
+        };
+        await gateway.InvokeModelAsync(request, TestContext.CancellationToken);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await gateway.InvokeModelAsync(request with { PreparedContext = ["synthetic context revision 2"] },
+            TestContext.CancellationToken);
+        var earlier = capture.Requests[0].GetProperty("messages");
+        var later = capture.Requests[1].GetProperty("messages");
+        Assert.IsTrue(JsonElement.DeepEquals(earlier[0], later[0]));
+        Assert.AreEqual("synthetic context revision 1", earlier[1].GetProperty("content").GetString());
+        Assert.AreEqual("synthetic context revision 2", later[1].GetProperty("content").GetString());
+        Assert.IsTrue(JsonElement.DeepEquals(earlier[2], later[2]));
+    }
+
     private static void CheckFixtureMetrics(int round, RuntimeInferenceMetrics? metrics)
     {
         Assert.IsNotNull(metrics);
