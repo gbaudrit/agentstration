@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Flows;
+using Agentstration.Models;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Resources;
@@ -48,7 +49,9 @@ public sealed partial class BootstrapPackApplication
             && failed.Profiles.SequenceEqual(activeProfiles) ? failed : null;
         var evidence = new BootstrapPackUpgradeEvidence(previous, active.ApplicationId, activeProfiles)
         { RetainedPartialApplicationUid = partial?.ApplicationId };
-        var derived = await DescribeRetainedDerivedEffectsAsync(evidence, owner, tenantId, candidate.Variant, profiles, actions, cancellationToken);
+        var derivedApplicationId = active.DerivedEffectsApplicationId ?? active.ApplicationId;
+        var derived = await DescribeRetainedDerivedEffectsAsync(evidence, derivedApplicationId, owner, tenantId, candidate.Variant,
+            profiles, actions, cancellationToken);
         if (derived is null) return Block("bootstrap_pack_upgrade_impact_unknown");
         if (derived.Count > 0) evidence = evidence with { RetainedDerivedEffects = derived };
         if (!TryDescribeUpgradeInventory(active, candidate with { Upgrade = evidence }, owner, profiles, actions,
@@ -89,7 +92,7 @@ public sealed partial class BootstrapPackApplication
         }
         foreach (var action in execution.ApprovedPlan.Actions)
         {
-            var address = ActionAddress(action);
+            var address = action.RetainedPackVariantModel ?? ActionAddress(action);
             var creating = action.Kind == BootstrapDeclarativeActionKind.Create;
             var expectedState = creating ? BootstrapDeclarativeStepState.Committed : BootstrapDeclarativeStepState.Retained;
             if (!steps.TryGetValue(action.Id, out var step) || step.State != expectedState
@@ -193,6 +196,7 @@ public sealed partial class BootstrapPackApplication
         var inventory = Inventory(active).ToLookup(item => new UpgradeInventoryKey(item.ProfileUid, item.Kind, NativeAddress(item.Resource)));
         var compared = new HashSet<UpgradeInventoryKey>();
         var retained = new HashSet<UpgradeInventoryKey>();
+        var retainedModels = new HashSet<ScopedResourceAddress>();
         var addresses = new HashSet<ScopedResourceAddress>();
         foreach (var action in actions)
         {
@@ -204,8 +208,17 @@ public sealed partial class BootstrapPackApplication
                     Owner: not null, Resource: not null, Deferred: false, UnboundPublication: null
                 })
                 return false;
-            var address = ActionAddress(action);
+            var logical = ActionAddress(action);
+            var address = action.RetainedPackVariantModel ?? logical;
             if (!addresses.Add(address)) return false;
+            if (action.RetainedPackVariantModel is not null
+                && (creating || action.ExpectedPack is null || logical.Kind != ModelResourceKinds.ModelProfile
+                    || active.VariantModels?.SingleOrDefault(item => item.Declared == logical)?.Selected is not { } selected
+                    || action.ExpectedRevision is not { } exact || selected.ScopeRef != owner || selected.Kind != logical.Kind
+                    || selected.Namespace != logical.Namespace || selected.Name == logical.Name
+                    || address != new ScopedResourceAddress(selected.ScopeRef, selected.Namespace, selected.Kind, selected.Name)
+                    || selected.Uid != exact.Uid || selected.Generation != exact.Generation || selected.ETag != exact.ETag
+                    || selected.Version != exact.Version || !retainedModels.Add(logical))) return false;
             if (IsDerivedUpgradeAction(action))
             {
                 if (action is not { ExpectedPack: { } derivedPack, Manifest: { } derivedManifest, ExpectedRevision: null, ExpectedGovernance: null }
@@ -243,7 +256,7 @@ public sealed partial class BootstrapPackApplication
                 return false;
             if (action.Manifest is { } manifest)
             {
-                if (manifest.Target != address || address.ScopeRef != owner || address.Namespace != approval.Archive.Identity.Namespace
+                if (manifest.Target != logical || address.ScopeRef != owner || address.Namespace != approval.Archive.Identity.Namespace
                     || action.ExpectedPack is not { } pack || pack.Selection.Archive != approval.Archive
                     || profilePins[pack].ToArray() is not [var profile] || !suppliers.TryGetValue(profile.Profile, out var supplier)
                     || !creating && (!IsManagedRevision(address, action.ExpectedRevision!)
@@ -283,7 +296,7 @@ public sealed partial class BootstrapPackApplication
             }
         }
         changedAction = null;
-        return inventory.Sum(group => group.Count()) == retained.Count;
+        return inventory.Sum(group => group.Count()) == retained.Count && retainedModels.Count == (active.VariantModels?.Count ?? 0);
     }
 
     private static bool MatchesPreviousActivation(PackDeploymentActivation? active, BootstrapPackUpgradeEvidence upgrade, string? variant) =>

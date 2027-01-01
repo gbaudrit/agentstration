@@ -10,7 +10,7 @@ namespace Agentstration.Web.Hosting;
 public sealed partial class BootstrapPackApplication
 {
     private async Task<IReadOnlyList<BootstrapPackDerivedUpgradeEvidence>?> DescribeRetainedDerivedEffectsAsync(
-        BootstrapPackUpgradeEvidence upgrade, ResourceScopeRef owner, Guid? tenantId, string? variant,
+        BootstrapPackUpgradeEvidence upgrade, Guid sourceApplicationId, ResourceScopeRef owner, Guid? tenantId, string? variant,
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
         CancellationToken cancellationToken)
     {
@@ -18,14 +18,15 @@ public sealed partial class BootstrapPackApplication
         if (retained.Length == 0) return [];
         if (upgradeResources is not { } resources) return null;
 
-        var name = upgrade.ActiveApplicationUid.ToString("N");
+        var name = sourceApplicationId.ToString("N");
         var application = await resources.GetExactAsync<BootstrapApplicationResource>(
             new(owner, ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, name), cancellationToken);
         if (application is null && tenantId is { } tenant)
             application = await resources.GetExactAsync<BootstrapApplicationResource>(
                 new(ResourceScopeRef.Tenant(tenant), ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, name), cancellationToken);
         if (application?.Value.Definition is not { Status: BootstrapApplicationStatus.Succeeded, DeclarativeExecution: { } prior }
-            || prior.ApplicationId != upgrade.ActiveApplicationUid || prior.ApprovedPlan.Variant != variant
+            || prior.ApplicationId != sourceApplicationId
+            || sourceApplicationId == upgrade.ActiveApplicationUid && prior.ApprovedPlan.Variant != variant
             || (prior.ApprovedPlan.Target.ExistingScope ?? (prior.CreatedWorkspace?.WorkspaceId is { } created
                 ? ResourceScopeRef.Workspace(created) : null)) != owner
             || prior.ApprovedPlan.PackDeployments?.SingleOrDefault(deployment => deployment.Archive == upgrade.PreviousArchive) is not { } priorPack)
