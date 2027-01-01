@@ -101,6 +101,11 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(receipt.Reference, retained.Reference);
         Assert.AreEqual(receipt.Digest, retained.Digest);
 
+        var binding = new ScopedResourceAddress(owner, NantesNamespace, KnowledgeKinds.Binding, "nantes-metropole-knowledge-local");
+        var knowledge = await native.GetRequiredService<KnowledgeInstanceService>().ResolveManualAsync(binding,
+            idempotencyKey: null, adoptChanges: false, token);
+        Assert.AreEqual(owner, knowledge.ScopeRef);
+        Assert.AreEqual(ProvisioningState.Succeeded, knowledge.Status.ProvisioningState);
         using var readerScope = scopes.Push(reader);
         Assert.IsFalse(await native.GetRequiredService<IAuthorizationService>().HasPermissionAsync(
             reader, AuthorizationPermissions.ResourcesWrite, token));
