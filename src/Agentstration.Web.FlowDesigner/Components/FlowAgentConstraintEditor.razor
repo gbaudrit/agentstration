@@ -45,25 +45,19 @@
                     }
                 </ClearableSelect>
             </FormField>
-            <FormField Label="@T("AgentConstraint.Count")">
-                <ClearableText Type="number" min="0" max="128" Disabled="@ReadOnly" UpdateOnInput="false"
-                               Value="@rule.Count.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(rule, value, false)"
-                               data-testid="flow-agent-constraint-count" />
-            </FormField>
+            <FlowInspectorDraftField Step="@Step.Name" Field="@NumberField(rule, false)" Label="@T("AgentConstraint.Count")"
+                InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 0, 128)"
+                Numeric ReadOnly="ReadOnly" Value="@rule.Count.ToString(CultureInfo.InvariantCulture)"
+                ValueChanged="value => UpdateNumberAsync(rule, value, false)" TestId="flow-agent-constraint-count" />
             <FormField Label="@T("AgentConstraint.Correction")">
                 <ClearableText Multiline="true" maxlength="2000" Disabled="@ReadOnly" UpdateOnInput="false" Value="@rule.Correction"
                                ValueChanged="value => SaveAsync(rule with { Correction = string.IsNullOrWhiteSpace(value) ? null : value })"
                                data-testid="flow-agent-constraint-correction" />
             </FormField>
-            <FormField Label="@T("AgentConstraint.Retries")">
-                <ClearableText Type="number" min="0" max="10" Disabled="@ReadOnly" UpdateOnInput="false"
-                               Value="@rule.Retries.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(rule, value, true)"
-                               data-testid="flow-agent-constraint-retries" />
-            </FormField>
-            @if (invalidNumberFor == rule.Id)
-            {
-                <p class="validation-error" role="alert">@T("AgentConstraint.NumberInvalid")</p>
-            }
+            <FlowInspectorDraftField Step="@Step.Name" Field="@NumberField(rule, true)" Label="@T("AgentConstraint.Retries")"
+                InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 0, 10)"
+                Numeric ReadOnly="ReadOnly" Value="@rule.Retries.ToString(CultureInfo.InvariantCulture)"
+                ValueChanged="value => UpdateNumberAsync(rule, value, true)" TestId="flow-agent-constraint-retries" />
             @if (!ReadOnly)
             {
                 <button type="button" class="button button-secondary" @onclick="() => RemoveAsync(rule)">@T("AgentConstraint.Remove")</button>
@@ -83,15 +77,10 @@
                                ValueChanged="value => SaveAsync(output with { Correction = string.IsNullOrWhiteSpace(value) ? null : value })"
                                data-testid="flow-agent-output-correction" />
             </FormField>
-            <FormField Label="@T("AgentConstraint.Retries")">
-                <ClearableText Type="number" min="0" max="10" Disabled="@ReadOnly" UpdateOnInput="false"
-                               Value="@output.Retries.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(output, value, true)"
-                               data-testid="flow-agent-output-retries" />
-            </FormField>
-            @if (invalidNumberFor == output.Id)
-            {
-                <p class="validation-error" role="alert">@T("AgentConstraint.NumberInvalid")</p>
-            }
+            <FlowInspectorDraftField Step="@Step.Name" Field="@NumberField(output, true)" Label="@T("AgentConstraint.Retries")"
+                InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 0, 10)"
+                Numeric ReadOnly="ReadOnly" Value="@output.Retries.ToString(CultureInfo.InvariantCulture)"
+                ValueChanged="value => UpdateNumberAsync(output, value, true)" TestId="flow-agent-output-retries" />
             @if (!ReadOnly)
             {
                 <button type="button" class="button button-secondary" @onclick="() => RemoveAsync(output)">@T("AgentConstraint.Remove")</button>
@@ -113,7 +102,7 @@
     private readonly string headingId = $"agent-constraint-{Guid.NewGuid():N}";
     private IReadOnlyList<FlowAgentConstraintTool> tools = [];
     private (FlowResourceReference Agent, ResourceNamespace Namespace, bool ReadOnly)? loaded;
-    private string? invalidNumberFor;
+    [CascadingParameter] private FlowInspectorDrafts? InspectorDrafts { get; set; }
     private bool exposuresLoaded;
     private bool CanConfigure => Step.Agent.ResourceId != "unconfigured" && !Step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal);
     private bool HasToolRules => Step.Constraints?.Any(rule => rule is FlowToolCallsConstraint) == true;
@@ -123,7 +112,6 @@
         var request = (Step.Agent, Namespace, ReadOnly);
         if (request == loaded) return;
         loaded = request;
-        invalidNumberFor = null;
         exposuresLoaded = false;
         tools = [];
         if (!CanConfigure || ReadOnly) return;
@@ -172,6 +160,8 @@
     private Task RemoveAsync(FlowAgentConstraint rule)
     {
         if (ReadOnly) return Task.CompletedTask;
+        InspectorDrafts?.Set(Step.Name, NumberField(rule, false), null);
+        InspectorDrafts?.Set(Step.Name, NumberField(rule, true), null);
         var rest = Step.Constraints!.Where(item => item.Id != rule.Id).ToArray();
         return Changed.InvokeAsync(Step with { Constraints = rest.Length > 0 ? rest : null });
     }
@@ -183,14 +173,13 @@
         tools.SingleOrDefault(tool => tool.Id == value) is { } selected
             ? SaveAsync(rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation }) : Task.CompletedTask;
 
-    private Task UpdateNumberAsync(FlowAgentConstraint rule, string? value, bool retries)
+    private static string NumberField(FlowAgentConstraint rule, bool retries) =>
+        $"constraint:{rule.Id}:{(retries ? "retries" : "count")}";
+
+    private Task UpdateNumberAsync(FlowAgentConstraint rule, string value, bool retries)
     {
-        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0 || number > (retries ? 10 : 128))
-        {
-            invalidNumberFor = rule.Id;
-            return Task.CompletedTask;
-        }
-        invalidNumberFor = null;
+        if (ReadOnly) return Task.CompletedTask;
+        var number = int.Parse(value, CultureInfo.InvariantCulture);
         return SaveAsync(retries ? rule with { Retries = number } : ((FlowToolCallsConstraint)rule) with { Count = number });
     }
 }

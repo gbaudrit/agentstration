@@ -164,4 +164,69 @@
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
   <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Sélectionnez une liaison locale pour ce besoin de connaissances obligatoire.</value></data>
   <data name="Knowledge.NoTools" xml:space="preserve"><value>Cette configuration n’expose aucun Tool.</value></data>
+  <data name="Memory.Title" xml:space="preserve"><value>Mémoire</value></data>
+  <data name="Memory.Edit" xml:space="preserve"><value>Modifier la mémoire</value></data>
+  <data name="Memory.Empty" xml:space="preserve"><value>Cet agent n’a pas de mémoire privée.</value></data>
+  <data name="Memory.Private" xml:space="preserve"><value>Privée</value></data>
+  <data name="Memory.Identity" xml:space="preserve"><value>Identification</value></data>
+  <data name="Memory.Key" xml:space="preserve"><value>Clé de la mémoire</value></data>
+  <data name="Memory.Association" xml:space="preserve"><value>Connaissance associée</value></data>
+  <data name="Memory.Independent" xml:space="preserve"><value>Mémoire indépendante</value></data>
+  <data name="Memory.Privacy" xml:space="preserve"><value>Stockage et confidentialité</value></data>
+  <data name="Memory.ProfilesError" xml:space="preserve"><value>Les autres profils sont indisponibles. Le profil actuel est conservé.</value></data>
+  <data name="Memory.VersionError" xml:space="preserve"><value>Sélectionnez un profil et indiquez une version publiée disponible.</value></data>
+  <data name="Memory.Preview" xml:space="preserve"><value>Aperçu des Tools de mémoire</value></data>
+  <data name="Knowledge.Optional" xml:space="preserve"><value>Facultative</value></data>
+  <data name="Knowledge.Excluded" xml:space="preserve"><value>Non exposé à l’agent</value></data>
+  <data name="Knowledge.Offer" xml:space="preserve"><value>Aperçu des Tools de connaissance</value></data>
+  <data name="Knowledge.AgentTool" xml:space="preserve"><value>Nom du Tool pour l’agent</value></data>
+  <data name="Knowledge.EditBinding" xml:space="preserve"><value>Modifier la liaison</value></data>
+  <data name="Knowledge.Apply" xml:space="preserve"><value>Appliquer</value></data>
+  <data name="Knowledge.PrefixPreview" xml:space="preserve"><value>Aperçu avec ce préfixe</value></data>
+  <data name="Knowledge.Count" xml:space="preserve"><value>{0} Tools</value></data>
+  <data name="Knowledge.OneTool" xml:space="preserve"><value>{0} Tool</value></data>
+  <data name="Knowledge.Current" xml:space="preserve"><value>À jour</value></data>
+  <data name="Memory.Operations" xml:space="preserve"><value>Opérations de mémoire</value></data>
+  <data name="Memory.Linked" xml:space="preserve"><value>Associée à {0}</value></data>
+  <data name="Knowledge.Updating" xml:space="preserve"><value>Actualisation de l’aperçu des Tools…</value></data>
+  <data name="Knowledge.InvalidKey" xml:space="preserve"><value>Utilisez une clé unique de 64 caractères maximum commençant par une lettre. Seuls les lettres, chiffres, tirets et tirets bas sont admis.</value></data>
+  <data name="Knowledge.MemoryDependency" xml:space="preserve"><value>Réaffectez la mémoire privée associée avant de modifier ce préfixe ou de vider la liaison.</value></data>
+  <data name="Knowledge.Modify" xml:space="preserve"><value>Modifier</value></data>
+  <data name="Access.Title" xml:space="preserve"><value>Outils accessibles</value></data>
+  <data name="Access.Sets" xml:space="preserve"><value>Catalogue de ToolSets</value></data>
+  <data name="Access.Catalog" xml:space="preserve"><value>Catalogue d’outils individuels</value></data>
+  <data name="Access.Search" xml:space="preserve"><value>Rechercher un outil ou un nom d’appel</value></data>
+  <data name="Access.Origin" xml:space="preserve"><value>Origine</value></data>
+  <data name="Access.AllOrigins" xml:space="preserve"><value>Toutes les origines</value></data>
+  <data name="Access.Unique" xml:space="preserve"><value>Outils uniques · {0}</value></data>
+  <data name="Access.Name" xml:space="preserve"><value>Outil et nom d’appel</value></data>
+  <data name="Access.Source" xml:space="preserve"><value>Accès accordé par</value></data>
+  <data name="Access.Direct" xml:space="preserve"><value>Direct</value></data>
+  <data name="Access.Individual" xml:space="preserve"><value>Sélection individuelle</value></data>
+  <data name="Access.NoDescription" xml:space="preserve"><value>Aucune description disponible.</value></data>
+  <data name="Access.Empty" xml:space="preserve"><value>Aucun outil sélectionné. Choisissez un ToolSet ou des outils individuels dans les catalogues.</value></data>
+  <data name="Access.NoResults" xml:space="preserve"><value>Aucun résultat.</value></data>
+  <data name="Access.SetSearch" xml:space="preserve"><value>Rechercher un ToolSet ou un membre</value></data>
+  <data name="Access.AllSets" xml:space="preserve"><value>Tous les ToolSets</value></data>
+  <data name="Access.Enabled" xml:space="preserve"><value>Activés</value></data>
+  <data name="Access.Disabled" xml:space="preserve"><value>Désactivés</value></data>
+  <data name="Access.ActiveSets" xml:space="preserve"><value>ToolSets activés · {0}</value></data>
+  <data name="Access.SetHint" xml:space="preserve"><value>Activez un ToolSet pour accorder tous ses outils ou choisir les membres à inclure.</value></data>
+  <data name="Access.IncludedCount" xml:space="preserve"><value>{0} sur {1} outils</value></data>
+  <data name="Access.Pinned" xml:space="preserve"><value>Version figée · {0}</value></data>
+  <data name="Access.Included" xml:space="preserve"><value>Inclus</value></data>
+  <data name="Access.Excluded" xml:space="preserve"><value>Non inclus</value></data>
+  <data name="Access.ToolSearch" xml:space="preserve"><value>Rechercher un outil ou une catégorie</value></data>
+  <data name="Access.AllCategories" xml:space="preserve"><value>Toutes les catégories</value></data>
+  <data name="Access.Other" xml:space="preserve"><value>Sans catégorie</value></data>
+  <data name="Access.Summary" xml:space="preserve"><value>{0} uniques · {1} via ToolSet · {2} en direct</value></data>
+  <data name="Access.LockHint" xml:space="preserve"><value>Les outils hérités se gèrent dans leur ToolSet. Cocher une catégorie ajoute en direct les autres outils disponibles affichés.</value></data>
+  <data name="Access.CategoryCount" xml:space="preserve"><value>{0} / {1} accessibles</value></data>
+  <data name="Access.ViaSet" xml:space="preserve"><value>Via ToolSet</value></data>
+  <data name="Access.Unselected" xml:space="preserve"><value>Non sélectionné</value></data>
+  <data name="Access.Conflict" xml:space="preserve"><value>Un outil de même nom est déjà sélectionné.</value></data>
+  <data name="ToolCallPolicies" xml:space="preserve"><value>Règles d’appel des Tools</value></data>
+  <data name="ToolCallPolicy.Unspecified" xml:space="preserve"><value>Non défini</value></data>
+  <data name="ToolCallPolicy.Optional" xml:space="preserve"><value>Facultatif</value></data>
+  <data name="ToolCallPolicy.Required" xml:space="preserve"><value>Obligatoire</value></data>
 </root>

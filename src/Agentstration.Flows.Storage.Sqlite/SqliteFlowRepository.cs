@@ -55,6 +55,7 @@ internal sealed class FlowDocument
 public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
 {
     private const string DefinitionKind = "definition";
+    private const string MetadataKind = "metadata";
     private const string VersionKind = "version";
     private const string RunKind = "run";
     private const string DraftKind = "draft";
@@ -75,10 +76,12 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
+        FlowValidator.ValidateIdentity(definition);
         var document = Document(definition.ScopeRef, DefinitionKey(definition.ScopeRef, definition.Id), DefinitionKind, definition.Id, null, definition, now);
-        context.Documents.Add(document);
+        var metadata = Document(definition.ScopeRef, MetadataKey(definition), MetadataKind, definition.Id, null, definition.ResourceMetadata, now);
+        context.Documents.AddRange(document, metadata);
         await SaveCreateAsync(context, cancellationToken);
-        return new StoredFlow(definition, document.ETag, now);
+        return new StoredFlow(definition with { MetadataETag = metadata.ETag }, document.ETag, now);
     }
 
     public async Task<StoredFlow?> GetByUidAsync(Guid uid, CancellationToken cancellationToken)
@@ -91,7 +94,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         return matches.Length switch
         {
             0 => null,
-            1 => matches[0],
+            1 => await WithMetadataAsync(context, matches[0], cancellationToken),
             _ => throw new InvalidOperationException($"Flow UID '{uid:D}' is not unique.")
         };
     }
@@ -100,7 +103,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await context.Documents.AsNoTracking().SingleOrDefaultAsync(value => value.Key == DefinitionKey(scopeRef, id), cancellationToken);
-        return document is null ? null : ToFlow(document);
+        return document is null ? null : await WithMetadataAsync(context, ToFlow(document), cancellationToken);
     }
 
     public async Task<FlowPage> ListExactAsync(ResourceScopeRef scopeRef, int skip, int take, CancellationToken cancellationToken)
@@ -112,7 +115,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         var prefix = ScopePrefix(scopeRef);
         var documents = await context.Documents.AsNoTracking().Where(value => value.Key.StartsWith(prefix) && value.Kind == DefinitionKind)
             .OrderBy(value => value.Namespace).ThenBy(value => value.FlowId).Skip(skip).Take(take + 1).ToArrayAsync(cancellationToken);
-        return new FlowPage(documents.Take(take).Select(ToFlow).ToArray(), documents.Length > take);
+        return await ToFlowPageAsync(context, documents, take, cancellationToken);
     }
 
     public async Task<FlowPage> ListExactAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, int skip, int take, CancellationToken cancellationToken)
@@ -125,7 +128,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         var documents = await context.Documents.AsNoTracking()
             .Where(value => value.Key.StartsWith(prefix) && value.Kind == DefinitionKind && value.Namespace == @namespace.Value)
             .OrderBy(value => value.FlowId).Skip(skip).Take(take + 1).ToArrayAsync(cancellationToken);
-        return new FlowPage(documents.Take(take).Select(ToFlow).ToArray(), documents.Length > take);
+        return await ToFlowPageAsync(context, documents, take, cancellationToken);
     }
 
     public async Task<StoredFlow> UpdateAsync(FlowResource definition, string expectedETag, CancellationToken cancellationToken)
@@ -139,7 +142,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         document.ETag = NewETag();
         document.UpdatedAt = now;
         await SaveUpdateAsync(context, cancellationToken);
-        return new StoredFlow(definition, document.ETag, now);
+        return await WithMetadataAsync(context, new StoredFlow(definition, document.ETag, now), cancellationToken);
     }
 
     public async Task DeleteExactAsync(ResourceScopeRef scopeRef, FlowId id, string? expectedETag, CancellationToken cancellationToken)
@@ -149,8 +152,11 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
             ?? throw new FlowNotFoundException(id);
         if (expectedETag is not null && !string.Equals(definition.ETag, expectedETag, StringComparison.Ordinal))
             throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
-        var versions = await VersionDocuments(context, scopeRef, id).ToArrayAsync(cancellationToken);
-        context.Documents.RemoveRange(versions);
+        var metadataKey = MetadataKey(ToFlow(definition).Value);
+        var owned = await context.Documents.Where(row => row.Key == metadataKey ||
+            (row.ScopeRef == scopeRef.Value && row.Namespace == id.Namespace.Value && row.FlowId == id.Value
+                && (row.Kind == VersionKind || row.Kind == DraftKind))).ToArrayAsync(cancellationToken);
+        context.Documents.RemoveRange(owned);
         context.Documents.Remove(definition);
         await SaveUpdateAsync(context, cancellationToken);
     }

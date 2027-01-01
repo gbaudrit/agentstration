@@ -175,7 +175,7 @@ public sealed class ConsoleHostTests
         Assert.IsTrue(authority.Validations > 0);
         var authenticatedHtml = await authenticated.Content.ReadAsStringAsync();
         StringAssert.Contains(authenticatedHtml, "tool-details.css?v=20260918-1");
-        StringAssert.Contains(authenticatedHtml, "design-tokens.css?v=20260924-1");
+        StringAssert.Contains(authenticatedHtml, "design-tokens.css?v=20261228-1");
         StringAssert.Matches(
             authenticatedHtml,
             new Regex("Agentstration\\.Console\\.Web\\.[a-z0-9]+\\.styles\\.css", RegexOptions.CultureInvariant));

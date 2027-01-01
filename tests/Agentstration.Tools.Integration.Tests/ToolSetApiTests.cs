@@ -147,6 +147,7 @@ public sealed class ToolSetApiTests : ModelManagementApiTestBase
         await UnlistAsync(new(flow.Uid, new(owner, id.Namespace, ResourceLifecycleKinds.FlowVersion, id.Value), "2.0.0"));
 
         Assert.AreEqual("1.0.0", (await ToolVersionsAsync("true")).Single());
+        Assert.AreEqual("1.0.0", (await ToolVersionsAsync("true", exact: false)).Single());
         string[] history = ["1.0.0", "2.0.0"];
         CollectionAssert.AreEquivalent(history, await ToolVersionsAsync("false"));
         Assert.AreEqual("1.0.0", (await FlowVersionsAsync("true")).Single());
@@ -157,6 +158,7 @@ public sealed class ToolSetApiTests : ModelManagementApiTestBase
         await UnlistAsync(new(draft.Value.Uid, new(owner, draft.Value.Namespace, draft.Value.Kind, draft.Value.Name)));
         await UnlistAsync(new(flow.Uid, new(owner, id.Namespace, FlowResourceKinds.Flow, id.Value)));
         Assert.IsEmpty(await ToolVersionsAsync("true"));
+        Assert.IsEmpty(await ToolVersionsAsync("true", exact: false));
         Assert.IsEmpty(await FlowVersionsAsync("true"));
         Assert.HasCount(2, await ToolVersionsAsync("false"));
         Assert.HasCount(2, await FlowVersionsAsync("false"));
@@ -172,8 +174,9 @@ public sealed class ToolSetApiTests : ModelManagementApiTestBase
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         }
 
-        async Task<string[]> ToolVersionsAsync(string selectable) =>
-            (await client.GetFromJsonAsync<ValueResponse<ToolSetVersionResource>>($"{toolPath}?{ownerQuery}&selectable={selectable}"))!
+        async Task<string[]> ToolVersionsAsync(string selectable, bool exact = true) =>
+            (await client.GetFromJsonAsync<ValueResponse<ToolSetVersionResource>>(
+                $"{toolPath}?selectable={selectable}{(exact ? "&" + ownerQuery : "")}"))!
                 .Value.Select(value => value.Version).ToArray();
 
         async Task<string[]> FlowVersionsAsync(string selectable) =>

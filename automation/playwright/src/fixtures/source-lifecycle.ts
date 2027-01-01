@@ -38,7 +38,7 @@ export class SourceLifecycleFixtures {
     const headers: Record<string, string> = scopeRef ? { 'X-Agentstration-Context': scopeRef } : {};
     const query = scopeRef ? `?scopeRef=${encodeURIComponent(scopeRef)}` : '';
     const created = await this.page.request.post(`${consoleUrl}/api/flows/drafts`, {
-      headers, data: { name, displayName, scopeRef, template: 'Empty', tags: { 'flow.contract': contract } },
+      headers, data: { name, displayName, scopeRef, template: 'Empty', configuration: { 'flow.contract': contract } },
     });
     await expectApi(created, 201, `create Flow '${name}'`);
     const etag = created.headers()['etag'];

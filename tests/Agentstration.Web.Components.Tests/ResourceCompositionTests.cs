@@ -216,15 +216,14 @@ public sealed class ResourceCompositionTests
         Assert.IsTrue(await cut.InvokeAsync(edit.Validate));
         Assert.AreEqual("environment=production", model.Labels);
         Assert.IsFalse(edit.IsModified());
-        var keys = cut.FindAll("[data-testid='label-key']");
-        keys[1].Input("environment");
+        cut.FindAll("[data-testid='label-key']")[1].Input("environment");
         Assert.IsFalse(await cut.InvokeAsync(edit.Validate));
         Assert.AreEqual("environment=production", model.Labels, "An incomplete row must not corrupt the resource binding.");
         cut.FindAll("[data-testid='label-value']")[1].Input("staging");
         Assert.IsFalse(await cut.InvokeAsync(edit.Validate));
         Assert.HasCount(2, cut.FindAll(".label-row-error"));
         Assert.AreEqual("environment=production", model.Labels, "Duplicate keys must remain a local draft.");
-        keys[1].Input("team");
+        cut.FindAll("[data-testid='label-key']")[1].Input("team");
         Assert.IsTrue(await cut.InvokeAsync(edit.Validate));
         StringAssert.Contains(model.Labels, "team=staging");
         await cut.FindAll(".label-remove")[1].ClickAsync(new());

@@ -1,0 +1,108 @@
+.event-list-compact {
+    container-type: inline-size;
+}
+
+.event-list-compact > li {
+    display: grid;
+    grid-template-columns: 4rem .625rem minmax(0, 1fr) max-content;
+    grid-template-areas: "time marker copy level";
+    align-items: start;
+    gap: .75rem;
+    padding: .875rem 0;
+    border: 0;
+}
+
+.event-list-compact time {
+    grid-area: time;
+    font-variant-numeric: tabular-nums;
+    font-size: .8125rem;
+    line-height: 1.5rem;
+}
+
+.event-list-compact .event-marker {
+    grid-area: marker;
+    position: relative;
+    align-self: stretch;
+    width: auto;
+    height: auto;
+    margin: 0;
+    background: transparent;
+    color: var(--muted);
+}
+
+.event-list-compact .event-marker:is(.level-info, .level-information) { color: var(--primary); }
+.event-list-compact .event-marker.level-warning { color: var(--color-warning); }
+.event-list-compact .event-marker:is(.level-error, .level-critical) { color: var(--color-danger); }
+
+.event-list-compact li:not(:last-child) .event-marker::before {
+    content: "";
+    position: absolute;
+    inset: .75rem 50% -2.5rem auto;
+    width: 1px;
+    background: var(--border);
+}
+
+.event-list-compact .event-marker::after {
+    content: "";
+    position: absolute;
+    inset: .5rem auto auto 50%;
+    transform: translateX(-50%);
+    width: .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px var(--surface);
+}
+
+.event-copy {
+    grid-area: copy;
+    min-width: 0;
+    line-height: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.event-copy .event-list-resource {
+    display: inline-block;
+    max-width: 100%;
+}
+
+.event-copy a:is(:hover, :focus-visible) {
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+.event-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .125rem .75rem;
+    color: var(--muted);
+    font-size: .8125rem;
+    line-height: 1.25rem;
+}
+
+.event-meta code {
+    display: flex;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.event-meta ::deep .disclosure-trigger {
+    background: var(--surface-2);
+    color: var(--muted);
+    padding: 0 .375rem;
+    border-radius: var(--radius-sm);
+}
+
+.event-meta ::deep .disclosure-trigger:hover { color: var(--primary); }
+.event-list-compact ::deep .status-badge { grid-area: level; justify-self: end; }
+.event-list-compact ::deep .status-warning { color: color-mix(in srgb, var(--color-warning) 60%, var(--text)); }
+.event-list-compact ::deep .status-danger { color: var(--color-danger); }
+
+@container (max-width: 34rem) {
+    .event-list-compact > li {
+        grid-template-columns: .625rem 1fr auto;
+        grid-template-areas: "marker time level" "marker copy copy";
+        gap: .25rem .75rem;
+    }
+}

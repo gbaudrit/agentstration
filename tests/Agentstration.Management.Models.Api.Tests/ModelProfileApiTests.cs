@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
@@ -26,6 +25,24 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class ModelProfileApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    public async Task NewProfileHasNoOutputSettingsInItsDefinitionOrEffectiveOptions()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string name = "output-settings-absent";
+        using var created = await client.PostAsJsonAsync("/api/modelprofiles",
+            Request(name, "qwen3:8b") with { ScopeRef = ResourceScopeRef.Instance });
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+
+        var profile = await client.GetFromJsonAsync<JsonElement>($"/api/modelprofiles/{name}?scopeRef=%2Finstance");
+        Assert.IsFalse(profile.GetProperty("definition").TryGetProperty("output", out _));
+
+        var resolved = await client.GetFromJsonAsync<JsonElement>($"/api/modelprofiles/{name}/resolution?scopeRef=%2Finstance");
+        Assert.IsFalse(resolved.GetProperty("effectiveOptions").TryGetProperty("output", out _));
+    }
+
     [TestMethod]
     public async Task ProfileSearchFindsUnicodeDisplayNamesBeyondTheFirstStoragePage()
     {
@@ -68,6 +85,40 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
         var literalPercent = await client.GetFromJsonAsync<ModelProfileLookupPageResponse>("/api/modelprofiles/queries/lookup?search=%25");
         Assert.IsNotNull(literalPercent);
         Assert.IsEmpty(literalPercent.Value);
+    }
+
+    [TestMethod]
+    public async Task ProfileLookupPreservesExplicitAndRelativeProviderNamespaces()
+    {
+        await using var factory = Factory();
+        var context = await GetBootstrapContextAsync(factory);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        var owner = ResourceScopeRef.Instance;
+        using (scopes.PushInstance(context))
+        {
+            foreach (var name in new[] { "namespace-explicit", "namespace-relative" })
+            {
+                var profile = Profile(name, owner);
+                await store.PutExactAsync(owner, profile with
+                {
+                    Metadata = profile.Metadata with { Namespace = new("local.models") },
+                    Definition = profile.Definition with
+                    {
+                        Provider = new ResourceReference("ollama-local", owner,
+                            name == "namespace-explicit" ? new ResourceNamespace("shared.models") : null)
+                    }
+                }, null, true, default);
+            }
+        }
+
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, owner);
+        var lookup = await client.GetFromJsonAsync<ModelProfileLookupPageResponse>(
+            "/api/modelprofiles/queries/lookup?search=namespace-&provider=ollama-local&ownerKind=Instance");
+        Assert.IsNotNull(lookup);
+        Assert.AreEqual("shared.models", lookup.Value.Single(row => row.Name == "namespace-explicit").Properties.Provider.Namespace);
+        Assert.AreEqual("local.models", lookup.Value.Single(row => row.Name == "namespace-relative").Properties.Provider.Namespace);
     }
 
     [TestMethod]
@@ -609,6 +660,51 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task UsagePagesSearchBeyondTheWindowAndRejectAmbiguousUnpinnedProfiles()
+    {
+        await using var factory = Factory();
+        var context = await GetBootstrapContextAsync(factory);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        var profiles = factory.Services.GetRequiredService<ModelProfileManagementService>();
+        var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        const string name = "paged-unpinned";
+        ModelProfileResource ancestor;
+        using (scopes.PushInstance(context))
+            ancestor = (await store.PutExactAsync(ResourceScopeRef.Instance,
+                Profile(name, ResourceScopeRef.Instance), null, true, default)).Value;
+        ModelProfileResource local;
+        using (scopes.Push(context))
+        {
+            local = (await store.PutExactAsync(workspace, Profile(name, workspace), null, true, default)).Value;
+            for (var index = 0; index < 21; index++)
+                await store.PutExactAsync(workspace, Agent($"consumer-{index:D2}", workspace, new(name)), null, true, default);
+
+            var first = await profiles.GetUsagePageAsync(local, null, null, default);
+            Assert.HasCount(20, first.Value);
+            Assert.IsNotNull(first.NextCursor);
+            var second = await profiles.GetUsagePageAsync(local, null, first.NextCursor, default);
+            Assert.AreEqual("consumer-20", second.Value.Single().Name);
+            var search = await profiles.GetUsagePageAsync(local, "consumer-20", null, default);
+            Assert.AreEqual("consumer-20", search.Value.Single().Name);
+        }
+
+        using (scopes.PushInstance(context))
+            await policies.PutAsync(new ResourceAccessPolicy(
+                new(ancestor.Uid, ResourceScopeRef.Instance, ancestor.Namespace, ancestor.Kind, ancestor.Generation),
+                [new(workspace, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+        using (scopes.Push(context))
+        {
+            var ambiguous = await profiles.GetUsagePageAsync(local, "consumer-20", null, default);
+            Assert.IsEmpty(ambiguous.Value);
+            await PutAgentAsync(store, workspace, "pinned-consumer", local);
+            var pinned = await profiles.GetUsagePageAsync(local, "pinned-consumer", null, default);
+            Assert.AreEqual("pinned-consumer", pinned.Value.Single().Name);
+        }
+    }
+
+    [TestMethod]
     public async Task WorkspaceProfileUsagesExcludeHomonymsInSiblingWorkspaces()
     {
         await using var factory = Factory();
@@ -982,7 +1078,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Model = new ModelSelection { Name = "qwen3:8b" },
                 Generation = new ModelGenerationOptions { Temperature = 0.2, TopP = 0.8, TopK = 20, MaxOutputTokens = 4096 },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled, Effort = ReasoningEffort.Medium },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject },
                 ProviderOptions = new Dictionary<string, VersionedExtensionOptions>
                 {
                     ["ollama"] = new()
@@ -1033,7 +1128,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Provider = new ResourceReference("diagnostic-local", ResourceScopeRef.Instance),
                 Model = new ModelSelection { Name = "local-model" },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject }
             }, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, profileResponse.StatusCode);
 

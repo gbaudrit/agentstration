@@ -92,4 +92,19 @@
   <data name="DurationApprovalWait" xml:space="preserve">
     <value>dont {0} d’attente d’approbation</value>
   </data>
+  <data name="ModelOutputFormat" xml:space="preserve"><value>Format de réponse du modèle</value></data>
+  <data name="ModelOutputFormat.text" xml:space="preserve"><value>Génération de texte standard</value></data>
+  <data name="ModelOutputFormat.jsonObject" xml:space="preserve"><value>Objet JSON natif</value></data>
+  <data name="ModelOutputFormat.jsonSchema" xml:space="preserve"><value>JSON Schema natif</value></data>
+  <data name="ModelOutputFormat.portable" xml:space="preserve"><value>Validation portable du contrat</value></data>
+  <data name="ModelOutputFormat.toolsAvailable" xml:space="preserve"><value>Des outils étaient disponibles pour cet appel.</value></data>
+  <data name="ModelOutputFormat.capabilityUnavailable" xml:space="preserve"><value>La prise en charge native n’a pas pu être établie.</value></data>
+  <data name="ModelOutputFormat.streamingCompatibility" xml:space="preserve"><value>Aucun format natif compatible avec cette diffusion n’a été sélectionné.</value></data>
+  <data name="ModelOutputFormat.formatCompatibility" xml:space="preserve"><value>Le fournisseur ne dispose pas d’un format natif compatible avec ce contrat.</value></data>
+  <data name="ModelOutputFormat.Strict" xml:space="preserve"><value>Strict</value></data>
+  <data name="ModelOutputFormat.NotRecorded" xml:space="preserve"><value>Le format de réponse n’a pas été enregistré pour cet appel.</value></data>
+  <data name="ModelOutputContractOrigin" xml:space="preserve"><value>Origine du contrat</value></data>
+  <data name="ModelOutputContractDigest" xml:space="preserve"><value>Empreinte du contrat</value></data>
+  <data name="ModelOutputFormat.orchestrationTurn" xml:space="preserve"><value>L’orchestration peut utiliser cet appel pour un tour intermédiaire.</value></data>
+  <data name="OutputContractValidated" xml:space="preserve"><value>La réponse finale respecte son contrat.</value></data>
 </root>

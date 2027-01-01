@@ -217,7 +217,7 @@ public sealed record ApplyAutoLayoutCommand(bool Vertical) : IFlowEditorCommand
     }
 }
 
-internal static class FlowGraphAutoLayout
+internal static partial class FlowGraphAutoLayout
 {
     private const double ColumnSpacing = FlowDiagramNode.RenderedWidth + 64;
     private const double RowSpacing = FlowDiagramNode.RenderedHeight + 78;
@@ -267,7 +267,7 @@ internal static class FlowGraphAutoLayout
         return candidate;
     }
 
-    public static IReadOnlyDictionary<string, FlowNodePosition> Arrange(FlowGraphDefinition definition, bool vertical)
+    private static IReadOnlyDictionary<string, FlowNodePosition> ArrangeLayers(FlowGraphDefinition definition, bool vertical)
     {
         if (definition.Steps.Count == 0)
             return new Dictionary<string, FlowNodePosition>(StringComparer.Ordinal);
@@ -447,7 +447,7 @@ public sealed class FlowEditorStore
     public bool AcknowledgeSave(FlowDraftResponse response, FlowEditorSaveSnapshot snapshot)
     {
         if (!IsCurrent(snapshot)) return false;
-        State = State with { ETag = response.ETag, Resource = State.Resource! with { DraftRevision = response.Value.Revision } };
+        State = State with { ETag = response.ETag, Resource = State.Resource! with { DraftRevision = response.Value.Revision, Metadata = response.Metadata } };
         Changed();
         return true;
     }
@@ -464,10 +464,10 @@ public sealed class FlowEditorStore
         var dirty = editRevision != snapshot.EditRevision;
         State = State with
         {
-            Resource = !applySourceGraph ? State.Resource! with { DraftRevision = response.Value.Revision }
-                : new(response.Value.FlowId, response.Value.DisplayName, response.Value.Description, response.Value.Tags,
+            Resource = !applySourceGraph ? State.Resource! with { DraftRevision = response.Value.Revision, Metadata = response.Metadata }
+                : new(response.Value.FlowId, response.Value.DisplayName, response.Value.Description, response.Value.Configuration,
                     response.Value.Definition, response.Value.Revision)
-                { ScopeRef = response.Value.ScopeRef },
+                { ScopeRef = response.Value.ScopeRef, Metadata = response.Metadata },
             Diagram = applySourceGraph ? FlowDesignerDocument.From(response.Value.Definition, flowCallOutputs) : State.Diagram,
             ETag = response.ETag,
             LocalRevision = applySourceGraph ? State.LocalRevision + 1 : State.LocalRevision,

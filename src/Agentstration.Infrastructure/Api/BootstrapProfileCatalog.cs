@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -440,7 +441,14 @@ public sealed class BootstrapProfileCatalog(
         {
             using var stream = new MemoryStream(bytes, writable: false);
             using var reader = new StreamReader(stream);
-            return ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(reader.ReadToEnd());
+            var documents = ResourceManifestSerializer.FromYamlDocuments<JsonElement>(reader.ReadToEnd());
+            return documents.Select(document =>
+            {
+                var resource = ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(document.GetRawText());
+                if (resource.Kind == FlowResourceKinds.Flow)
+                    _ = FlowMetadataPatch.FromEnvelope(document.GetProperty("metadata"));
+                return resource;
+            }).ToArray();
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not DeclarativeBootstrapException)
         {

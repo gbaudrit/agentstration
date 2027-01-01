@@ -8,15 +8,22 @@
 @inject ISecretsClient Secrets
 @inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
 
-<FormSection Title="@Localizer["ConfigurationInputs"]" TestId="bootstrap-configuration-inputs"><ChildContent>
-    <p>@Localizer["ConfigurationInputsHelp"]</p>
+<FormSection Title="@Localizer["ConfigurationInputs"]" Class="bootstrap-inputs" TestId="bootstrap-configuration-inputs" Actions="@Actions"
+             Description="@(Inputs.Any(input => !input.Configured) || Selections.Count > 0 ? Localizer["ConfigurationInputsHelp"].Value : null)">
+    <ChildContent>
     @if (error) { <p class="inline-warning" role="alert">@Localizer["InputOptionsUnavailable"]</p> }
     <div class="bootstrap-input-list">
+        <div class="bootstrap-input-summary bootstrap-input-heading" aria-hidden="true">
+            <span>@Localizer["Resource"]</span><span>@Localizer["Configuration"]</span><span>@Localizer["Status"]</span>
+        </div>
     @foreach (var input in Inputs.DistinctBy(item => (item.Profile, item.Configuration)))
     {
         <div @key="Key(input)" class="bootstrap-configuration-input">
-            <p><strong>@input.Profile/@input.Resource</strong> · <code>@input.Configuration</code>
-                <StatusBadge Text="@Localizer[input.Configured ? "InputConfigured" : "InputMissing"]" Status="@(input.Configured ? UiStatus.Success : UiStatus.Warning)" /></p>
+            <div class="bootstrap-input-summary">
+                <span class="bootstrap-input-resource">@input.Profile/<strong>@input.Resource</strong></span>
+                <code>@input.Configuration</code>
+                <span><StatusBadge Text="@Localizer[input.Configured ? "InputConfigured" : "InputMissing"]" Status="@(input.Configured ? UiStatus.Success : UiStatus.Warning)" /></span>
+            </div>
             @if (!input.Configured || Selections.Any(item => item.Profile == input.Profile && item.Configuration == input.Configuration))
             {
                 <ValueBindingRequirementEditor Requirement="@Requirement(input)" AllowedSources="@Sources(input)" Options="@Options(input)"
@@ -29,6 +36,7 @@
 </ChildContent></FormSection>
 
 @code {
+    [Parameter] public RenderFragment? Actions { get; set; }
     [Parameter] public IReadOnlyList<BootstrapConfigurationInput> Inputs { get; set; } = [];
     [Parameter] public IReadOnlyList<BootstrapInputSelection> Selections { get; set; } = [];
     [Parameter] public EventCallback<BootstrapInputSelection> SelectionChanged { get; set; }

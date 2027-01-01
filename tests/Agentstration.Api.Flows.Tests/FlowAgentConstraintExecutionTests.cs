@@ -31,6 +31,95 @@ namespace Agentstration.Api.Tests;
 public sealed class FlowAgentConstraintExecutionTests
 {
     [TestMethod]
+    public async Task ValidatingToolHandoffsDoesNotCreateAnAgentRevision()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var ct = limit.Token;
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
+        });
+        using var client = factory.CreateClient();
+        var template = (await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct))!;
+        var services = factory.Services;
+        var actor = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(ct);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = scopes.PushInstance(new(actor.PrincipalId, workspace.TenantId, workspace.Id));
+        var owner = ResourceScopeRef.Instance;
+        var agents = services.GetRequiredService<AgentManagementService>();
+        var resource = (await agents.PutAgentAsync(new AgentResource
+        {
+            ApiVersion = template.ApiVersion,
+            Kind = template.Kind,
+            ScopeRef = owner,
+            Metadata = new() { Name = "draft-handoff-author" },
+            Definition = template.Definition with { Tools = [], OutputSchema = JsonSerializer.SerializeToElement(new { type = "string" }) }
+        }, null, true, ct)).Value;
+        var queries = services.GetRequiredService<IAgentResourceQueries>();
+        async Task<Guid?> RevisionAsync()
+        {
+            using var system = scopes.PushSystem();
+            return (await queries.FindRevisionAsync(resource.Uid, resource.Generation, ct))?.Value.Uid;
+        }
+
+        var resolver = services.GetRequiredService<IFlowAgentReferenceResolver>();
+        var reference = new FlowResourceReference(resource.Name, Version: resource.Generation, ScopeRef: owner);
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition { Name = "writer", Agent = reference },
+                new ToolFlowStepDefinition { Name = "publish", Tool = new("publish") },
+                new OutputFlowStepDefinition { Name = "end" }
+            ],
+            Transitions =
+            [
+                new("start", "input", "completed", "writer"), new("next", "writer", "success", "publish"),
+                new("fail", "writer", "error", "end"), new("finish", "publish", "success", "end"),
+                new("failed", "publish", "error", "end")
+            ]
+        };
+        var context = new FlowValidationContext(true, new(workspace.Id), new FlowId("preview")) { OwnerScopeRef = owner };
+        Assert.IsNull(await RevisionAsync());
+        foreach (var type in new[] { "integer", "string", "string" })
+        {
+            var result = await new FlowGraphValidator(new HandoffTool(type), constraintAgents: resolver).ValidateAsync(graph, context, ct);
+            if (type == "integer") Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
+            else Assert.IsTrue(result.IsValid);
+            Assert.IsNull(await RevisionAsync(), "Draft validation must not pin an Agent revision.");
+        }
+        var pinned = await resolver.ResolveAsync(owner, resource.Namespace, new(FlowTargetKind.Agent, resource.Name, ScopeRef: owner), ct);
+        Assert.IsNotNull(pinned.RevisionUid);
+        Assert.AreEqual(pinned.RevisionUid, await RevisionAsync());
+        var exact = reference with { ResourceUid = pinned.ResourceUid, RevisionUid = pinned.RevisionUid, DefinitionHash = pinned.DefinitionHash };
+        var schema = await resolver.PreviewOutputSchemaAsync(owner, resource.Namespace, exact, ct);
+        Assert.AreEqual("string", schema?.GetProperty("type").GetString());
+        var stale = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            resolver.PreviewOutputSchemaAsync(owner, resource.Namespace, exact with { RevisionUid = Guid.NewGuid() }, ct));
+        Assert.AreEqual("agent_constraint_revision_required", stale.Code);
+        var missing = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            resolver.PreviewOutputSchemaAsync(owner, resource.Namespace, reference with { Version = resource.Generation + 1 }, ct));
+        Assert.AreEqual("agent_version_not_found", missing.Code);
+        Assert.AreEqual(pinned.RevisionUid, await RevisionAsync());
+    }
+
+    private sealed class HandoffTool(string type) : IFlowResourceReferenceResolver
+    {
+        public Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+
+        public Task<ResolvedFlowTool?> ResolveToolAsync(WorkspaceId workspaceId, ResourceNamespace ownerNamespace,
+            FlowToolReference reference, CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowTool?>(new(
+                reference.ResourceId, ownerNamespace,
+                JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type } } }),
+                null, true, true, false));
+    }
+
+    [TestMethod]
     [DataRow(1, null, null, false, false, FlowRunStatus.Succeeded)]
     [DataRow(1, null, "review", false, false, FlowRunStatus.Succeeded)]
     [DataRow(1, null, "tool", false, false, FlowRunStatus.Succeeded)]

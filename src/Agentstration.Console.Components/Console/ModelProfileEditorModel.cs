@@ -31,9 +31,6 @@ public sealed class ModelProfileEditorModel
     public string? StopSequences { get; set; }
     public ReasoningMode ReasoningMode { get; set; } = ReasoningMode.Automatic;
     public ReasoningEffort? ReasoningEffort { get; set; }
-    public ModelOutputFormat OutputFormat { get; set; } = ModelOutputFormat.Text;
-    public string? JsonSchema { get; set; }
-    public bool StrictOutput { get; set; }
     public string? ProviderOptionsJson { get; set; }
 
     public CreateModelProfileRequest ToCreateRequest() => new(Name.Trim(), ToProperties(), ResourceNamespace.Parse(Namespace).Value, ScopeRef);
@@ -60,12 +57,6 @@ public sealed class ModelProfileEditorModel
                 StopSequences = ParseLines(StopSequences)
             },
             Reasoning = new ModelReasoningOptions { Mode = ReasoningMode, Effort = ReasoningEffort },
-            Output = new ModelOutputOptions
-            {
-                Format = OutputFormat,
-                JsonSchema = ParseJson(JsonSchema, OutputFormat == ModelOutputFormat.JsonSchema),
-                Strict = StrictOutput
-            },
             ProviderOptions = ParseProviderOptions(ProviderOptionsJson)
         };
     }
@@ -91,9 +82,6 @@ public sealed class ModelProfileEditorModel
         StopSequences = resource.Definition.Generation.StopSequences is { Count: > 0 } stops ? string.Join(Environment.NewLine, stops) : null,
         ReasoningMode = resource.Definition.Reasoning.Mode,
         ReasoningEffort = resource.Definition.Reasoning.Effort,
-        OutputFormat = resource.Definition.Output.Format,
-        JsonSchema = resource.Definition.Output.JsonSchema is { } schema ? JsonSerializer.Serialize(schema, IndentedJson) : null,
-        StrictOutput = resource.Definition.Output.Strict,
         ProviderOptionsJson = resource.Definition.ProviderOptions.Count > 0
             ? JsonSerializer.Serialize(resource.Definition.ProviderOptions, IndentedJson)
             : null
@@ -109,8 +97,6 @@ public sealed class ModelProfileEditorModel
     public IReadOnlyList<ModelProfileInputIssue> InputIssues()
     {
         var issues = new List<ModelProfileInputIssue>();
-        try { ParseJson(JsonSchema, OutputFormat == ModelOutputFormat.JsonSchema); }
-        catch (ArgumentException) { issues.Add(new(nameof(JsonSchema), ModelProfileInputIssueCode.JsonSchemaInvalid)); }
         try { ParseProviderOptions(ProviderOptionsJson); }
         catch (ArgumentException) { issues.Add(new(nameof(ProviderOptionsJson), ModelProfileInputIssueCode.ProviderOptionsInvalid)); }
         return issues;
@@ -120,17 +106,6 @@ public sealed class ModelProfileEditorModel
     {
         var values = value?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return values is { Length: > 0 } ? values : null;
-    }
-
-    private static JsonElement? ParseJson(string? value, bool required)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            if (required) throw new ArgumentException("A JSON schema is required for JSON schema output.");
-            return null;
-        }
-        try { return JsonDocument.Parse(value).RootElement.Clone(); }
-        catch (JsonException exception) { throw new ArgumentException("The JSON schema is not valid JSON.", exception); }
     }
 
     private static IReadOnlyDictionary<string, VersionedExtensionOptions> ParseProviderOptions(string? value)
@@ -145,7 +120,7 @@ public sealed class ModelProfileEditorModel
     }
 }
 
-public enum ModelProfileInputIssueCode { JsonSchemaInvalid, ProviderOptionsInvalid }
+public enum ModelProfileInputIssueCode { ProviderOptionsInvalid }
 public sealed record ModelProfileInputIssue(string Field, ModelProfileInputIssueCode Code);
 
 public static class ModelManagementUi

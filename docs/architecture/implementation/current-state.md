@@ -314,6 +314,18 @@ the selection without allocating space. Confirmation submits the reviewed
 request again for authorization. Borrowing uses the exact Store address and UID,
 preserves ownership and never calls `store.ensure`.
 
+On a saved Knowledge definition, **Definition > Configuration** pairs each
+unit with the selected local binding's target. Changes to the portable
+definition and changes to a binding have separate save actions. New units and
+operations must be published before a binding can activate them. A Data Source
+query keeps its stored Tool reference or uses the exposed default Query mapping.
+An unavailable pinned Tool is never replaced with a different Tool.
+
+**Definition > Tool offer** loads the proposal automatically. Administrators
+can review the source Tool, edit its offered name and description, and publish
+the entire selection once. **Versions and bindings** displays only the active
+publication for the exact selected version and binding generation.
+
 Before publication, `GET /api/knowledge-bindings/{name}/tool-offers/preview`
 returns the unit key, the reviewable operation name and its `qualifiedName`.
 For example, the `incidents` and `procedures` units can each offer `recall`.

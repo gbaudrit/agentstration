@@ -3,68 +3,213 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
-<FormSection Title="@T("BoundTools")" Description="@T("BoundToolsHelp")" TestId="agent-bound-tools">
-    <Actions>
-        <a class="button-secondary" href="@KnowledgeHref">@T("Title")</a>
-    </Actions>
-    <ChildContent>
-        @if (busy)
+<section class="panel agent-tools" data-testid="agent-tools">
+    <ResourcePageTabs Items="Tabs" Value="@tab" ValueChanged="ChangeTab" Label="@T("Tools")"
+        IdPrefix="agent-tools" PanelId="agent-tools-content">
+        <ItemContent Context="item">
+            <UiIcon Name="@(item.Key switch { "sets" => "layers", "individual" => "wrench", _ => "shield-check" })" />
+            @item.Label
+            <strong class="tab-count" aria-live="polite">@(item.Key switch { "sets" => VisibleVersions.Count, "individual" => Tools.Count, _ => rows.Count })</strong>
+        </ItemContent>
+    </ResourcePageTabs>
+    <div id="agent-tools-content" role="tabpanel" aria-labelledby="@($"agent-tools-{tab}")">
+        @if (tab == "sets")
         {
-            <LoadingState />
+            <AgentToolSetConfiguration Versions="Versions" RetainedVersions="RetainedVersions" Selected="Model.ToolSets" SelectedChanged="ToolSetsChanged"
+                Tools="Tools" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly" FocusVersion="focusVersion" />
         }
-        else if (error)
+        else if (tab == "individual")
         {
-            <p role="alert">@T("Error")</p>
-            <button type="button" class="button-secondary" @onclick="LoadAsync">@Shared["RetryResourceLoad"]</button>
-        }
-        else if (tools.Count == 0)
-        {
-            <p class="muted">@T("NoBoundTools")</p>
+            <AgentToolConfiguration Tools="Tools" Providers="Providers" Categories="Categories" Direct="Model.Tools"
+                Versions="VisibleVersions" Selected="Model.ToolSets" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly"
+                DirectChanged="ToolsChanged" OpenVersion="ShowVersion" InitialSearch="@individualSearch" />
         }
         else
         {
-            <CollectionView TItem="AgentKnowledgeToolPreview" Items="tools" Compact ShowViewSwitch="false"
-                IdentityLabel="@T("BoundToolName")" InformationLabels="@(new[] { Shared["Description"].Value })">
-                <Identity Context="tool"><code>@tool.Name</code></Identity>
-                <Information Context="tool"><CollectionValue Label="@Shared["Description"]">@tool.Description</CollectionValue></Information>
-            </CollectionView>
+            <div data-testid="agent-bound-tools">
+                <div class="catalog-bar">
+                    <SearchBox @bind-Value="query" Placeholder="@T("Access.Search")" />
+                    <ClearableSelect TValue="string" AllowClear="false" aria-label="@T("Access.Origin")" @bind-Value="origin">
+                        <option value="">@T("Access.AllOrigins")</option>
+                        @foreach (var key in Origins) { <option value="@key">@T(key)</option> }
+                    </ClearableSelect>
+                    <small aria-live="polite">@T("Access.Unique", rows.Count)</small>
+                </div>
+                @if (busy) { <LoadingState /> }
+                @if (error)
+                {
+                    <div class="catalog-hint" role="alert">@T("Knowledge.Error")
+                        <button type="button" class="button-secondary" @onclick="LoadAsync">@Shared["RetryResourceLoad"]</button>
+                    </div>
+                }
+                @if (Filtered is { Count: > 0 } visible)
+                {
+                    <div class="access-list">
+                        <div class="access-row column-titles">
+                            <span>@T("Access.Name")</span><span>@T("Access.Origin")</span><span>@T("Access.Source")</span>
+                        </div>
+                        @foreach (var row in visible)
+                        {
+                            var open = expanded.Contains(row.Name);
+                            <div class="access-row" @key="row">
+                                <button type="button" class="access-name" aria-expanded="@(open ? "true" : "false")" @onclick="() => Toggle(row.Name)">
+                                    <i class="tile @row.Tone"><UiIcon Name="@row.Icon" /></i>
+                                    <span><strong>@row.Title</strong>@if (row.Title != row.Name) { <code>@row.Name</code> }</span>
+                                </button>
+                                <div class="origins">
+                                    @if (row.Binding is not null) { <span class="chip @row.Tone">@T(row.Binding)</span> }
+                                    @if (row.Sources.Count > 0) { <span class="chip inherited">@T("ToolSet")</span> }
+                                    @if (row.Direct) { <span class="chip direct">@T("Access.Direct")</span> }
+                                    @if (row.Unavailable) { <StatusBadge Status="UiStatus.Warning" Text="@T("AssignedUnavailable")" /> }
+                                </div>
+                                <div class="access-source">
+                                    @if (row.Binding is not null)
+                                    {
+                                        @if (IsNew) { <span>@row.Source</span> }
+                                        else { <a href="@(SectionUrl + (row.Memory ? "#definition/memory" : "#definition/knowledge"))">@row.Source</a> }
+                                    }
+                                    @foreach (var version in row.Sources)
+                                    {
+                                        <button type="button" class="text-button" @onclick="() => ShowVersion(version)">@version.ToolSetName · @version.Version</button>
+                                    }
+                                    @if (row.Direct)
+                                    {
+                                        <button type="button" class="text-button" @onclick="() => ShowIndividual(row.Name)">@T("Access.Individual")</button>
+                                    }
+                                </div>
+                                <button type="button" class="text-button disclosure" aria-label="@row.Name" aria-expanded="@(open ? "true" : "false")" @onclick="() => Toggle(row.Name)">
+                                    <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" />
+                                </button>
+                            </div>
+                            @if (open)
+                            {
+                                <div class="description">@(!string.IsNullOrWhiteSpace(row.Description) ? row.Description : T("Access.NoDescription"))</div>
+                            }
+                        }
+                    </div>
+                }
+                else if (!busy && !error)
+                {
+                    <p class="muted">@T(rows.Count == 0 ? "Access.Empty" : "Access.NoResults")</p>
+                }
+            </div>
         }
-    </ChildContent>
-</FormSection>
+    </div>
+</section>
 
 @code {
-    [Parameter, EditorRequired] public AgentResourceRequest Request { get; set; } = null!;
+    [Parameter, EditorRequired] public AgentEditorModel Model { get; set; } = null!;
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
-    [Parameter, EditorRequired] public string KnowledgeHref { get; set; } = "";
-    private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<AgentKnowledgeToolPreview> tools = [];
+    [Parameter] public string SectionUrl { get; set; } = "";
+    [Parameter] public bool IsNew { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public IReadOnlyList<ToolResource> Tools { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolProviderResource> Providers { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolCategoryResource> Categories { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> RetainedVersions { get; set; } = [];
+    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => AgentToolAccess.IncludeRetained(Versions, RetainedVersions, Model.ToolSets, Model.Namespace);
+    [Parameter] public EventCallback<IReadOnlyList<ResourceReference>> ToolsChanged { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> ToolSetsChanged { get; set; }
+
+    private string T(string key, params object[] args) => Localizer[key, args];
+    private IReadOnlyList<ResourcePageTab> Tabs =>
+    [
+        new("access", T("Access.Title"), "agent-tools-access-tab"),
+        new("sets", T("Access.Sets"), "agent-tools-sets-tab"),
+        new("individual", T("Access.Catalog"), "agent-tools-individual-tab")
+    ];
+    private static readonly string[] Origins = ["Knowledge.Title", "Memory.Title", "ToolSet", "Access.Direct"];
+    private string tab = "access", query = "", origin = "", individualSearch = "";
+    private ToolSetVersionResource? focusVersion;
+    private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+    private IReadOnlyList<AgentKnowledgeToolPreview> bound = [];
+    private IReadOnlyList<AccessRow> rows = [];
+    private CancellationTokenSource? request;
+    private (object Knowledge, object Stores, object Direct, object Sets, string Namespace)? previous;
     private bool busy, error;
 
-    private string T(string key) => Localizer["Knowledge." + key].Value;
+    private void ChangeTab(string value)
+    {
+        tab = value;
+        focusVersion = null;
+        individualSearch = "";
+    }
+    private void ShowVersion(ToolSetVersionResource value) { tab = "sets"; focusVersion = value; }
+    private void ShowIndividual(string name) { tab = "individual"; individualSearch = name; }
+    private void Toggle(string name) { if (!expanded.Add(name)) expanded.Remove(name); }
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private sealed record AccessRow(string Name, string Title, string? Description, string? Binding,
+        string? Source, bool Direct, bool Unavailable, IReadOnlyList<ToolSetVersionResource> Sources)
+    {
+        public bool Memory => Binding == "Memory.Title";
+        public string Tone => Memory ? "memory" : Binding is not null ? "knowledge" : Sources.Count > 0 ? "inherited" : "direct";
+        public string Icon => Memory ? "database" : Binding is not null ? "book" : Sources.Count > 0 ? "layers" : "wrench";
+    }
+    private IReadOnlyList<AccessRow> Filtered => rows.Where(row =>
+        (origin.Length == 0 || origin == row.Binding || origin == "ToolSet" && row.Sources.Count > 0 || origin == "Access.Direct" && row.Direct)
+        && (Matches(row.Name) || Matches(row.Title) || Matches(row.Source) || row.Sources.Any(s => Matches(s.ToolSetName)))).ToArray();
+    private bool Matches(string? value) => value?.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase) == true;
+
+    private void RefreshRows()
+    {
+        var result = new List<AccessRow>();
+        foreach (var tool in bound)
+        {
+            var memory = Model.PrivateStores.FirstOrDefault(store => store.Operations.Any(op => store.ToolName(op.Operation) == tool.Name));
+            var knowledge = Model.Knowledge.Where(item => tool.Name.StartsWith(item.Key + "_", StringComparison.Ordinal))
+                .MaxBy(item => item.Key.Length);
+            var key = memory is null ? "Knowledge.Title" : "Memory.Title";
+            var source = memory?.Key ?? knowledge?.Binding?.Address.Name ?? knowledge?.Key ?? T(key);
+            result.Add(new(tool.Name, tool.Name, tool.Description, key, source, false, false, []));
+        }
+        var access = AgentToolAccess.Create(Tools, Model.Tools, VisibleVersions, Model.ToolSets, Model.Namespace);
+        foreach (var grant in access.Values.OrderByDescending(g => g.Sources.Count).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            result.Add(new(grant.Name, grant.Tool?.Definition.DisplayName ?? grant.Name, grant.Tool?.Definition.Description,
+                null, null, grant.Direct is not null, !grant.Available, grant.Sources));
+        }
+        rows = result;
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        var inputs = (Model.Knowledge, Model.PrivateStores, Model.Tools, Model.ToolSets, Model.Namespace);
+        if (previous == inputs) { RefreshRows(); return Task.CompletedTask; }
+        previous = inputs;
+        return LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
-        if (busy) return;
+        request?.Cancel();
+        request?.Dispose();
+        request = new();
+        var ct = request.Token;
+        bound = [];
+        error = busy = false;
+        RefreshRows();
+        if (!Model.Knowledge.Any(k => k.Operations is { Count: > 0 }) && !Model.PrivateStores.Any(s => s.Operations.Count > 0)) return;
         busy = true;
-        error = false;
         try
         {
-            var preview = await Client.PreviewAgentKnowledgeAsync(Request, Scope, cancellation.Token);
-            tools = preview.KnowledgeTools;
+            var preview = await Client.PreviewAgentKnowledgeAsync(Model.ToRequest() with { ScopeRef = Scope }, Scope, ct);
+            if (!ct.IsCancellationRequested) bound = preview.KnowledgeTools;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or InvalidOperationException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or InvalidOperationException or ArgumentException or OperationCanceledException)
         {
-            error = true;
+            if (!ct.IsCancellationRequested) error = true;
         }
-        finally { busy = false; }
+        finally
+        {
+            if (!ct.IsCancellationRequested) { busy = false; RefreshRows(); }
+        }
     }
 
     public void Dispose()
     {
-        cancellation.Cancel();
-        cancellation.Dispose();
+        request?.Cancel();
+        request?.Dispose();
     }
 }

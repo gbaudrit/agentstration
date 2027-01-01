@@ -16,7 +16,8 @@ public sealed class AgentFrameworkRuntimeFactory(
     IChatClientResolver chatClients,
     ILoggerFactory loggerFactory,
     GenAiObservabilityOptions observability,
-    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null) : IAgentRuntimeFactory
+    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
+    bool governedOutput = false) : IAgentRuntimeFactory
 {
     public const string TelemetrySourceName = "Agentstration.MAF";
 
@@ -29,7 +30,8 @@ public sealed class AgentFrameworkRuntimeFactory(
         AgentRuntimeContext context,
         ToolExecutionScope? executionScope,
         CancellationToken cancellationToken,
-        ModelTokenUsage? tokenUsage = null)
+        ModelTokenUsage? tokenUsage = null,
+        ResolvedDataContract? outputContract = null)
     {
         var presented = await PresentationAsync(definition, context, cancellationToken);
         var tools = presented.Tools
@@ -38,7 +40,8 @@ public sealed class AgentFrameworkRuntimeFactory(
         var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, definition.ModelProfileName, cancellationToken);
         var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, null);
-        chatOptions.Instructions = presented.Instructions;
+        var contract = governedOutput ? null : outputContract;
+        chatOptions.Instructions = presented.Instructions + (contract is null ? "" : DataContracts.Instruction(contract));
         chatOptions.Tools = tools;
         AIAgent agent = new ChatClientAgent(
             tokenUsage?.Track(chatClient) ?? chatClient,
@@ -68,7 +71,17 @@ public sealed class AgentFrameworkRuntimeFactory(
             context.ToolExecution,
             chatClients,
             observability.Enabled,
+            governedOutput,
             loggerFactory.CreateLogger<AgentFrameworkRuntime>());
+    }
+
+    internal static ResolvedDataContract? ResolveOutputContract(ExecutableAgentDefinition definition, InvocationDataContracts? invocation = null)
+    {
+        var origin = $"agent:{definition.AgentKey}@{definition.AgentVersion}/output";
+        return DataContracts.Declared(definition.OutputSchema, origin,
+                definition.OutputContract is { Mode: DataContractMode.Fixed } declaration ? declaration.MediaType : null)
+            ?? DataContracts.Resolve(definition.OutputContract, DataContracts.Declared(definition.InputSchema, origin + "/input") ?? invocation?.Input,
+                invocation?.ExpectedOutput, origin);
     }
 
     internal static AITool MapTool(IAgentTool tool, IToolExecutionPipeline pipeline, ToolExecutionContext template,
@@ -127,6 +140,7 @@ public sealed class AgentFrameworkRuntimeFactory(
         IToolExecutionPipeline toolExecution,
         IChatClientResolver chatClients,
         bool observabilityEnabled,
+        bool governedOutput,
         ILogger<AgentFrameworkRuntime> logger) : IAgentRuntime
     {
         public string AgentId { get; } = agentId;
@@ -150,9 +164,13 @@ public sealed class AgentFrameworkRuntimeFactory(
             ArgumentException.ThrowIfNullOrWhiteSpace(request.Input);
             var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, modelProfileId, cancellationToken);
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
+            var outputContract = governedOutput ? null : ResolveOutputContract(definition);
+            var effectiveInstructions = instructions + (outputContract is null ? "" : DataContracts.Instruction(outputContract));
             var tokenUsage = new ModelTokenUsage();
             var deferred = request.DeferredTool;
-            var history = deferred is null && request.ConstraintSession is null ? null : new InMemoryChatHistoryProvider();
+            var requiredTools = request.ReviewRequiredTools;
+            var history = deferred is null && request.ConstraintSession is null && requiredTools is null
+                ? null : new InMemoryChatHistoryProvider();
             var mappedTools = tools.Select(tool => deferred is not null && (tool.RequiresApproval || deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal))
                     ? AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? string.Empty, tool.InputSchema, tool.OutputSchema)
                     : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution),
@@ -164,7 +182,7 @@ public sealed class AgentFrameworkRuntimeFactory(
                     Name = AgentId,
                     Description = description,
                     ChatHistoryProvider = history,
-                    ChatOptions = new ChatOptions { Instructions = instructions, Tools = mappedTools }
+                    ChatOptions = new ChatOptions { Instructions = effectiveInstructions, Tools = mappedTools }
                 }), observabilityEnabled);
             if (logger.IsEnabled(LogLevel.Information))
             {
@@ -193,23 +211,31 @@ public sealed class AgentFrameworkRuntimeFactory(
                     ? RuntimeStreamingMode.Enabled : RuntimeStreamingMode.Disabled);
             ValidateCompatibility(model, effective);
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
+            if (!governedOutput)
+                ModelOutputFormatSelector.Apply(chatOptions, outputContract, model, effective.Streaming == RuntimeStreamingMode.Enabled, mappedTools.Count > 0);
             var runOptions = new ChatClientAgentRunOptions(chatOptions);
             if (deferred is not null)
             {
                 var (deferredResponse, suspension) = await RunDeferredTurnAsync(agent, history!, deferred,
-                    request.Input, runOptions, effective.Streaming, cancellationToken);
+                    request.Input, runOptions, effective.Streaming, requiredTools, cancellationToken);
+                if (suspension is null) ValidateOutput(outputContract, deferredResponse.Text, request.SessionId);
                 return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
                     effective, tokenUsage.Snapshot())
                 { Suspension = suspension };
             }
             var text = request.ConstraintSession is { } constraintSession
-                ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, cancellationToken)
-                : (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text;
+                ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, requiredTools, cancellationToken)
+                : requiredTools is null
+                    ? (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text
+                    : (await RunWithRequiredToolsAsync(agent, await agent.CreateSessionAsync(cancellationToken),
+                        [new(ChatRole.User, request.Input)], runOptions, effective.Streaming,
+                        requiredTools, hasPendingTools: null, cancellationToken)).Text;
+            ValidateOutput(outputContract, text, request.SessionId);
             return new AgentExecutionResult(text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
         }
 
         private static async Task<string> RunConstrainedTurnAsync(AIAgent agent, AgentConstraintSession review,
-            string input, ChatClientAgentRunOptions options, CancellationToken ct)
+            string input, ChatClientAgentRunOptions options, Func<CancellationToken, Task<string?>>? requiredTools, CancellationToken ct)
         {
             var verdict = review.State;
             if (verdict.Accepted) return verdict.Candidate!;
@@ -221,12 +247,28 @@ public sealed class AgentFrameworkRuntimeFactory(
             var prompt = verdict.Correction ?? input;
             while (true)
             {
-                var candidate = await agent.RunAsync([new ChatMessage(ChatRole.User, prompt)], session, options, ct);
+                var candidate = await RunWithRequiredToolsAsync(agent, session, [new(ChatRole.User, prompt)], options,
+                    RuntimeStreamingMode.Disabled, requiredTools, hasPendingTools: null, ct);
                 var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: ct);
                 verdict = await review.Review(candidate.Text, checkpoint, ct);
                 if (verdict.Accepted) return verdict.Candidate!;
                 if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
                 prompt = verdict.Correction ?? throw Unsatisfied("agent_constraint_correction_unavailable");
+            }
+        }
+
+        private static async Task<AgentResponse> RunWithRequiredToolsAsync(AIAgent agent, AgentSession session,
+            IReadOnlyList<ChatMessage> messages, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming,
+            Func<CancellationToken, Task<string?>>? review, Func<bool>? hasPendingTools, CancellationToken ct)
+        {
+            while (true)
+            {
+                var response = streaming == RuntimeStreamingMode.Enabled
+                    ? await agent.RunStreamingAsync(messages, session, options, ct).ToAgentResponseAsync(cancellationToken: ct)
+                    : await agent.RunAsync(messages, session, options, ct);
+                if (review is null || hasPendingTools?.Invoke() == true || await review(ct) is not { } correction)
+                    return response;
+                messages = [new(ChatRole.User, correction)];
             }
         }
 
@@ -238,7 +280,8 @@ public sealed class AgentFrameworkRuntimeFactory(
 
         private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension)> RunDeferredTurnAsync(
             AIAgent agent, InMemoryChatHistoryProvider history, AgentDeferredToolSession deferred,
-            string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming, CancellationToken cancellationToken)
+            string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming,
+            Func<CancellationToken, Task<string?>>? requiredTools, CancellationToken cancellationToken)
         {
             AgentSession session;
             IReadOnlyList<ChatMessage> messages;
@@ -258,9 +301,8 @@ public sealed class AgentFrameworkRuntimeFactory(
                 messages = [new ChatMessage(ChatRole.User, input)];
             }
 
-            var response = streaming == RuntimeStreamingMode.Enabled
-                ? await agent.RunStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken: cancellationToken)
-                : await agent.RunAsync(messages, session, options, cancellationToken);
+            var response = await RunWithRequiredToolsAsync(agent, session, messages, options, streaming, requiredTools,
+                () => UnansweredCalls(history.GetMessages(session)).Count > 0, cancellationToken);
             var calls = UnansweredCalls(history.GetMessages(session));
             if (calls.Count == 0) return (response, null);
             if (calls.Count > RuntimeDeferredToolProtocol.MaximumCalls)
@@ -308,9 +350,11 @@ public sealed class AgentFrameworkRuntimeFactory(
             yield return new ExecutionStarted(executionId);
             var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, modelProfileId, cancellationToken);
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
+            var outputContract = governedOutput ? null : ResolveOutputContract(definition);
+            var effectiveInstructions = instructions + (outputContract is null ? "" : DataContracts.Instruction(outputContract));
             var mappedTools = tools.Select(tool => MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution))).ToList();
             var tokenUsage = new ModelTokenUsage();
-            var agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(tokenUsage.Track(chatClient), instructions: instructions, name: AgentId, description: description, tools: mappedTools), observabilityEnabled);
+            var agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(tokenUsage.Track(chatClient), instructions: effectiveInstructions, name: AgentId, description: description, tools: mappedTools), observabilityEnabled);
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
             var streaming = ResolveStreamingMode(
                 request.Execution?.Streaming ?? request.Options?.Streaming ?? RuntimeStreamingMode.Automatic,
@@ -324,6 +368,8 @@ public sealed class AgentFrameworkRuntimeFactory(
                 chatOptions.StopSequences?.ToArray(),
                 streaming);
             ValidateCompatibility(model, effective);
+            if (!governedOutput)
+                ModelOutputFormatSelector.Apply(chatOptions, outputContract, model, effective.Streaming != RuntimeStreamingMode.Disabled, mappedTools.Count > 0);
             var output = new StringBuilder();
             if (effective.Streaming == RuntimeStreamingMode.Disabled)
             {
@@ -331,6 +377,7 @@ public sealed class AgentFrameworkRuntimeFactory(
                     request.Input,
                     options: new ChatClientAgentRunOptions(chatOptions),
                     cancellationToken: cancellationToken);
+                ValidateOutput(outputContract, response.Text, executionId);
                 if (!string.IsNullOrEmpty(response.Text)) yield return new ContentDelta(response.Text);
                 var usage = tokenUsage.Snapshot();
                 if (usage is not null) yield return new UsageUpdated(usage);
@@ -364,9 +411,16 @@ public sealed class AgentFrameworkRuntimeFactory(
                 output.Append(update.Text);
                 yield return new ContentDelta(update.Text);
             }
+            var finalText = output.ToString();
+            ValidateOutput(outputContract, finalText, executionId);
             var streamingUsage = tokenUsage.Snapshot();
             if (streamingUsage is not null) yield return new UsageUpdated(streamingUsage);
-            yield return new ExecutionCompleted(new AgentExecutionResult(output.ToString(), request.SessionId, model?.ContributionId, model?.ModelName, effective, streamingUsage));
+            yield return new ExecutionCompleted(new AgentExecutionResult(finalText, request.SessionId, model?.ContributionId, model?.ModelName, effective, streamingUsage));
+        }
+
+        private static void ValidateOutput(ResolvedDataContract? contract, string text, string? runId)
+        {
+            if (contract is not null) _ = DataContracts.ReadText(contract, text, "agent-output", runId, "agent");
         }
 
         private void ValidateCompatibility(ModelChatClientMetadata? model, ModelExecutionOptions execution)
@@ -379,7 +433,6 @@ public sealed class AgentFrameworkRuntimeFactory(
                 model.AdapterCapabilities);
             ExecutionCompatibilityValidator.Validate(
                 model.Reasoning ?? new ModelReasoningOptions(),
-                model.Output ?? new ModelOutputOptions(),
                 execution,
                 capabilities,
                 model.ContributionId,

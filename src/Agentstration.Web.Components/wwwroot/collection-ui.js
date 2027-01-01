@@ -33,7 +33,9 @@ export function attachActions(root) {
     if (!root?.isConnected || actions.has(root)) return;
     const trigger = root.querySelector('summary');
     const panel = root.querySelector('.collection-actions-panel');
-    if (!trigger || !panel) return;
+    if (!trigger || !panel || typeof panel.showPopover !== 'function') return;
+    // Keep static Razor Pages usable as native disclosures until enhancement.
+    if (!panel.hasAttribute('popover')) panel.setAttribute('popover', 'manual');
     const toggle = () => {
         trigger.setAttribute('aria-expanded', String(root.open));
         if (root.open) { panel.showPopover(); positionPanel(panel, trigger); }
@@ -56,6 +58,7 @@ export function attachActions(root) {
     const click = event => { if (event.target.closest('a, button')) close(true); };
     const outside = event => { if (!root.contains(event.target)) close(false); };
     const focusout = event => { if (!root.contains(event.relatedTarget)) close(false); };
+    if (root.open) toggle();
     root.addEventListener('keydown', keydown);
     root.addEventListener('toggle', toggle);
     root.addEventListener('click', click);

@@ -46,18 +46,17 @@ public sealed class ResourceReferenceResolver(
         }
 
         StoredResource<T>? match = null;
-        const int pageSize = 200;
-        for (var skip = 0; ; skip += pageSize)
+        // A visible identity can occur once per scope. Check every owner, including
+        // ancestors, so a local homonym cannot silently shadow another match.
+        foreach (var owner in visibleScopeRefs)
         {
-            var page = await store.ListVisibleAsync<T>(consumerScopeRef, kind, skip, pageSize, cancellationToken);
-            foreach (var candidate in page.Where(value =>
-                         value.Value.Namespace == @namespace
-                         && string.Equals(value.Value.Name, reference.Name, StringComparison.Ordinal)))
-            {
-                if (match is not null) throw new ResourceReferenceAmbiguousException(reference, kind);
-                match = candidate;
-            }
-            if (page.Count < pageSize) return match;
+            var candidate = await store.GetExactAsync<T>(
+                ScopedResourceAddress.Create(owner, @namespace, kind, reference.Name),
+                cancellationToken);
+            if (candidate is null) continue;
+            if (match is not null) throw new ResourceReferenceAmbiguousException(reference, kind);
+            match = candidate;
         }
+        return match;
     }
 }

@@ -157,6 +157,11 @@ public static partial class DataContracts
     public static bool IsJsonMediaType(string media) => media.Split(';', 2)[0].Trim() is { } type
         && (type.Equals("application/json", StringComparison.OrdinalIgnoreCase) || type.Equals("text/json", StringComparison.OrdinalIgnoreCase) || type.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
 
+    public static bool ExpectsJson(ResolvedDataContract contract) => contract.MediaType is { } media
+        ? IsJsonMediaType(media) || contract.Schema is not null && !media.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+        : contract.Schema is not { ValueKind: JsonValueKind.Object } schema
+            || !schema.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "string";
+
     public static JsonElement ReadUtf8(ResolvedDataContract contract, ReadOnlySpan<byte> content, string boundary,
         string? runId = null, string? stepName = null)
     {
@@ -170,12 +175,8 @@ public static partial class DataContracts
     public static JsonElement ReadText(ResolvedDataContract contract, string text, string boundary,
         string? runId = null, string? stepName = null)
     {
-        var plainText = contract.Schema is null && contract.MediaType is not null && !IsJsonMediaType(contract.MediaType)
-            || contract.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true && !IsJsonMediaType(contract.MediaType)
-            || contract.MediaType is null && contract.Schema is { ValueKind: JsonValueKind.Object } schema
-                && schema.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "string";
         JsonElement value;
-        if (plainText) value = JsonSerializer.SerializeToElement(text);
+        if (!ExpectsJson(contract)) value = JsonSerializer.SerializeToElement(text);
         else
         {
             try { value = JsonSerializer.Deserialize<JsonElement>(text); }

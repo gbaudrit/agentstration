@@ -53,8 +53,8 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClient = new AwpModelChatClient(session, material.Agent, turn);
         var toolPipeline = new AwpToolExecutionPipeline(session, material.Agent, turn);
         var factory = new AgentFrameworkRuntimeFactory(new AwpChatClientResolver(chatClient), loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
-        var responseContract = AgentDeclaredOutput(material.Agent, null);
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
+        var responseContract = AgentDeclaredOutput(material.Agent, material.RunId, null);
         var definition = new ExecutableAgentDefinition
         {
             AgentId = material.Agent.AgentId,
@@ -110,7 +110,11 @@ internal sealed partial class AwpAssignmentExecutor(
                 AgentGeneration = material.Agent.Generation,
                 PersistArguments = material.Execution.PersistToolArguments
             })
-        { DeferredTool = deferred }, cancellationToken);
+        {
+            DeferredTool = deferred,
+            ReviewRequiredTools = material.Agent.HasRequiredTools
+                ? token => session.ReviewRequiredToolsAsync(material.Agent.ParticipantId, turn, token) : null
+        }, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.Diagnostic, location,
             JsonSerializer.SerializeToElement(new
             {
@@ -124,7 +128,9 @@ internal sealed partial class AwpAssignmentExecutor(
             }), null, cancellationToken);
         if (result.Suspension is { } suspension)
         {
-            await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            // A required Tool can still be pending in the batch being checkpointed.
+            if (!material.Agent.HasRequiredTools)
+                await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
             var checkpointId = Guid.NewGuid().ToString("N");
             await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
                 RuntimeDeferredToolProtocol.CheckpointSchema, material.Digest, suspension.Session)
@@ -138,13 +144,14 @@ internal sealed partial class AwpAssignmentExecutor(
             return new AwpAssignmentExecutionResult(null) { SuspendedForTool = true };
         }
         WarnIfEmptyResponse(material.RunId, material.Agent.ParticipantId, result, chatClient);
+        EnsureFinalResponse(result, chatClient);
+        var value = AgentResultValue(material.Agent, result.Output ?? string.Empty,
+            responseContract, material.RunId, material.Agent.ParticipantId);
         if (!string.IsNullOrEmpty(result.Output))
             await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
                 JsonSerializer.SerializeToElement(new { content = result.Output }), null, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
-        EnsureFinalResponse(result, chatClient);
-        return new AwpAssignmentExecutionResult(AgentResultValue(material.Agent, result.Output ?? string.Empty,
-            responseContract, material.RunId, material.Agent.ParticipantId));
+        return new AwpAssignmentExecutionResult(value);
     }
 
     private async Task<AwpAssignmentExecutionResult> ExecuteFlowAsync(AwpAssignmentSession session,
@@ -205,7 +212,7 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClients = new AwpFlowChatClientResolver(session, material, coordinator);
         var toolExecution = new AwpFlowToolExecutionPipeline(session, coordinator);
         var factory = new AgentFrameworkRuntimeFactory(chatClients, loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
         var engine = new AgentFrameworkFlowOrchestrationEngine(
             new AwpFlowAgentResolver(material), new AwpToolCatalog(tools), factory,
             new AwpRuntimeExecutionStateStore(session, material), configuredToolExecution: toolExecution);
@@ -230,7 +237,8 @@ internal sealed partial class AwpAssignmentExecutor(
             WorkspaceId(session.Assignment.Scope) ?? default, material.RunId, orchestration,
             material.Input, session.Assignment.AssignmentId.Value.ToString("N"),
             RuntimeState: runtimeState, AnsweredInput: answered,
-            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId)), cancellationToken))
+            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId))
+        { ContractContext = Contracts(material) }, cancellationToken))
         {
             switch (executionEvent)
             {
@@ -301,12 +309,15 @@ internal sealed partial class AwpAssignmentExecutor(
         await session.AppendEventAsync(AwpExecutionEventKind.StepStarted,
             new(material.RunId, FlowStep: step), null, null, cancellationToken);
         var execution = await ExecuteFlowAgentAsync(session, material, agent, step, material.Input, cancellationToken);
-        var output = AgentResultValue(agent, execution.Output, AgentDeclaredOutput(agent, Contracts(material)) ?? Contracts(material)?.ExpectedOutput, material.RunId, "Agent");
+        var contract = FlowDataContracts.AgentOutput(null, "Agent", material.RunId, $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output",
+            agent.OutputSchema, agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions), Contracts(material), agent.InputSchema);
+        var output = AgentResultValue(agent, execution.Output, contract, material.RunId, "Agent");
         await session.AppendEventAsync(AwpExecutionEventKind.StepCompleted,
             new(material.RunId, FlowStep: step), JsonSerializer.SerializeToElement(new
             {
                 status = "succeeded",
                 output,
+                contracts = contract is null ? null : new InvocationDataContracts(ExpectedOutput: contract with { Validated = true }),
                 agentResourceId = agent.AgentName,
                 agentVersion = agent.Generation,
                 modelProfileResourceId = agent.ModelProfileName,
@@ -383,6 +394,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             var agentResourceId = await ResolveStringAsync(agentStep.Agent.ResourceId,
                                 context, cancellationToken);
                             executedAgent = material.Agents.SingleOrDefault(value => value.ParticipantId == agentStep.Name)
+                                ?? material.Agents.SingleOrDefault(value => value.ParticipantId == $"Agent:{agentResourceId}")
                                 ?? material.Agents.SingleOrDefault(value => value.AgentName == agentResourceId)
                                 ?? throw new AwpExecutionNotSupportedException("flow_agent_material_missing", $"Agent for step '{agentStep.Name}' is absent from the execution material.");
                             var agentInput = agentStep.InputMapping is null
@@ -485,25 +497,12 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case TransformFlowStepDefinition transform:
-                            output = transform.Mode.Equals("Expression", StringComparison.OrdinalIgnoreCase)
-                                ? await EvaluateExpressionAsync(transform.Expression!, context, cancellationToken)
-                                : transform.Mapping is null
-                                    ? JsonSerializer.SerializeToElement(new { })
-                                    : await ResolveJsonAsync(transform.Mapping.Value, context, cancellationToken);
-                            DataContracts.Validate(DataContracts.Declared(transform.Schema, $"flow:{material.RunId}/step:{transform.Name}/output"),
-                                output ?? JsonSerializer.SerializeToElement<object?>(null), "transform-output", material.RunId, transform.Name);
+                            try { output = await FlowTransformEvaluator.EvaluateAsync(transform, context, cancellationToken); }
+                            catch (FlowValidationException error) { throw new AwpExecutionNotSupportedException(error.Code, error.Message); }
                             break;
                         case ToolFlowStepDefinition:
                         case ToolRouteFlowStepDefinition:
-                            var mapping = stepDefinition switch
-                            {
-                                ToolFlowStepDefinition directTool => directTool.ArgumentsMapping,
-                                ToolRouteFlowStepDefinition routedTool => routedTool.ArgumentsMapping,
-                                _ => null
-                            };
-                            var arguments = mapping is null
-                                ? DefaultToolArguments(stepDefinition, transitionOutput ?? material.Input)
-                                : await ResolveJsonAsync(mapping.Value, context, cancellationToken);
+                            var arguments = await FlowTransformEvaluator.ToolArgumentsAsync(stepDefinition, context, cancellationToken);
                             try
                             {
                                 executedTool = await session.Client.InvokeFlowToolAsync(new(session.Context,
@@ -523,11 +522,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case FlowCallStepDefinition flowCall:
-                            var childInput = flowCall.InputMapping is null
-                                ? transitionOutput?.Clone() ?? material.Input.Clone()
-                                : await ResolveJsonAsync(flowCall.InputMapping.Value, context, cancellationToken);
-                            if (flowCall.CompositionParameters is { } literalParameters)
-                                childInput = JsonSerializer.SerializeToElement(new { value = childInput, parameters = literalParameters });
+                            var childInput = await FlowTransformEvaluator.ChildInputAsync(flowCall, context, cancellationToken);
                             var child = await ExecuteChildFlowAsync(session, step, childInput,
                                 "flowCall", null, cancellationToken);
                             childExecutions.Add(child);
@@ -544,9 +539,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case RepeatFlowStepDefinition repeat:
-                            var repeatInput = repeat.InputMapping is null
-                                ? transitionOutput?.Clone() ?? material.Input.Clone()
-                                : await ResolveJsonAsync(repeat.InputMapping.Value, context, cancellationToken);
+                            var repeatInput = await FlowTransformEvaluator.ChildInputAsync(repeat, context, cancellationToken);
                             output = null;
                             for (var iteration = 1; iteration <= repeat.MaximumIterations; iteration++)
                             {
@@ -619,7 +612,7 @@ internal sealed partial class AwpAssignmentExecutor(
                 catch (AwpClientException exception)
                 {
                     errorCode = exception.Code; errorDetails = FailureDetails(exception);
-                    errorMessage = $"Child Flow call at step '{stepDefinition.Name}' of run '{material.RunId}' failed: {exception.Message}";
+                    errorMessage = RuntimeFlowOperationReceipt.ChildFailureMessage(stepDefinition.Name, material.RunId, exception.Message);
                     output = JsonSerializer.SerializeToElement(new { error = errorMessage });
                     eventName = stepDefinition is FlowCallStepDefinition or RepeatFlowStepDefinition ? "failed" : "error";
                 }
@@ -1050,10 +1043,10 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClient = new AwpModelChatClient(session, agent, turn);
         var toolPipeline = new AwpToolExecutionPipeline(session, agent, turn);
         var factory = new AgentFrameworkRuntimeFactory(new AwpChatClientResolver(chatClient), loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
         DataContracts.Validate(DataContracts.Declared(agent.InputSchema, $"agent:{agent.AgentName}@{agent.Generation}/input"), input, "agent-input", material.RunId, agent.ParticipantId);
         var contracts = Contracts(material);
-        var responseContract = expected ?? AgentDeclaredOutput(agent, contracts);
+        var responseContract = expected ?? AgentDeclaredOutput(agent, material.RunId, contracts);
         var instructions = agent.Instructions;
         var runtime = await factory.CreateAsync(ToDefinition(agent) with { EffectiveInstructions = instructions }, agent.RevisionId,
             new AgentRuntimeContext(new AwpToolCatalog(agent.Tools), toolPipeline), cancellationToken);
@@ -1069,7 +1062,13 @@ internal sealed partial class AwpAssignmentExecutor(
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
             })
-        { DeferredTool = deferred, ConstraintSession = constraintSession }, cancellationToken);
+        {
+            DeferredTool = deferred,
+            ConstraintSession = constraintSession,
+            ReviewRequiredTools = agent.HasRequiredTools
+                || material.StepsWithRequiredTools?.Contains(step.StepDefinitionId, StringComparer.Ordinal) == true
+                ? token => session.ReviewRequiredToolsAsync(agent.ParticipantId, turn, token) : null
+        }, cancellationToken);
         if (result.Suspension is { } suspension && workflowCheckpoint is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
@@ -1263,81 +1262,15 @@ internal sealed partial class AwpAssignmentExecutor(
     private static async Task<bool> EvaluateConditionAsync(ConditionFlowStepDefinition condition,
         FlowExecutionContext context, CancellationToken cancellationToken)
     {
-        if (condition.Mode.Equals("Advanced", StringComparison.OrdinalIgnoreCase))
-            return (await EvaluateExpressionAsync(condition.Expression!, context, cancellationToken))?.ValueKind
-                == JsonValueKind.True;
-        var left = condition.Left?.StartsWith("${", StringComparison.Ordinal) == true
-            ? await EvaluateExpressionAsync(condition.Left, context, cancellationToken)
-            : JsonSerializer.SerializeToElement(condition.Left);
-        var leftText = left?.ToString() ?? string.Empty;
-        var right = condition.Right;
-        return condition.Operator.ToLowerInvariant() switch
-        {
-            "equals" => string.Equals(leftText, right, StringComparison.OrdinalIgnoreCase),
-            "not equals" => !string.Equals(leftText, right, StringComparison.OrdinalIgnoreCase),
-            "contains" => leftText.Contains(right ?? string.Empty, StringComparison.OrdinalIgnoreCase),
-            "starts with" => leftText.StartsWith(right ?? string.Empty, StringComparison.OrdinalIgnoreCase),
-            "ends with" => leftText.EndsWith(right ?? string.Empty, StringComparison.OrdinalIgnoreCase),
-            "greater than" => Compare(leftText, right) > 0,
-            "greater than or equal" => Compare(leftText, right) >= 0,
-            "less than" => Compare(leftText, right) < 0,
-            "less than or equal" => Compare(leftText, right) <= 0,
-            "is empty" => string.IsNullOrEmpty(leftText),
-            "is not empty" => !string.IsNullOrEmpty(leftText),
-            _ => throw new AwpExecutionNotSupportedException("condition_operator_unsupported",
-                $"Condition operator '{condition.Operator}' is not supported.")
-        };
-    }
-
-    private static int Compare(string left, string? right)
-    {
-        if (decimal.TryParse(left, System.Globalization.NumberStyles.Number,
-            System.Globalization.CultureInfo.InvariantCulture, out var leftNumber)
-            && decimal.TryParse(right, System.Globalization.NumberStyles.Number,
-                System.Globalization.CultureInfo.InvariantCulture, out var rightNumber))
-            return leftNumber.CompareTo(rightNumber);
-        return string.Compare(left, right, StringComparison.OrdinalIgnoreCase);
+        try { return await FlowConditionEvaluator.EvaluateAsync(condition, context, cancellationToken); }
+        catch (FlowValidationException exception) { throw new AwpExecutionNotSupportedException(exception.Code, exception.Message); }
     }
 
     private static async Task<JsonElement> ResolveJsonAsync(JsonElement value,
         FlowExecutionContext context, CancellationToken cancellationToken)
     {
-        if (value.ValueKind == JsonValueKind.String)
-        {
-            var text = value.GetString()!;
-            if (text.StartsWith("${steps.", StringComparison.Ordinal) && text.EndsWith('}')
-                && !text.Contains("==", StringComparison.Ordinal) && !text.Contains("!=", StringComparison.Ordinal)
-                && !text.Contains('<') && !text.Contains('>'))
-            {
-                var parser = new FlowExpressionParser();
-                var parsed = parser.Parse(text);
-                if (parsed.Expression is { } expression && !parser.Validate(expression, new(context.StepOutputs.Keys.ToArray())).IsValid)
-                    throw new DataContractException("data_contract_mapping_unavailable", new("output-mapping",
-                        $"flow:{context.Execution?.FlowRunId}/step:{context.Execution?.StepName}/mapping",
-                        expression.Body[..Math.Min(expression.Body.Length, 2048)], "step_output_reference",
-                        "available step output", "unavailable step output", context.Execution?.FlowRunId,
-                        context.Execution?.StepName, "data_contract_mapping_unavailable"));
-            }
-            return text.StartsWith("${", StringComparison.Ordinal) && text.EndsWith('}')
-                ? (await EvaluateExpressionAsync(text, context, cancellationToken))?.Clone()
-                    ?? JsonSerializer.SerializeToElement<object?>(null)
-                : value.Clone();
-        }
-        if (value.ValueKind == JsonValueKind.Object)
-        {
-            var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            foreach (var property in value.EnumerateObject())
-                result[property.Name] = await ResolveJsonAsync(property.Value, context, cancellationToken);
-            return JsonSerializer.SerializeToElement(result);
-        }
-        if (value.ValueKind == JsonValueKind.Array)
-        {
-            var result = new List<JsonElement>();
-            foreach (var item in value.EnumerateArray())
-                result.Add(await ResolveJsonAsync(item, context, cancellationToken));
-            return JsonSerializer.SerializeToElement(result);
-        }
-        return value.Clone();
+        try { return await FlowTransformEvaluator.ResolveJsonAsync(value, context, cancellationToken); }
+        catch (FlowValidationException error) { throw new AwpExecutionNotSupportedException(error.Code, error.Message); }
     }
 
     private static ExecutableAgentDefinition ToDefinition(AwpExecutionAgentMaterial agent) => new()

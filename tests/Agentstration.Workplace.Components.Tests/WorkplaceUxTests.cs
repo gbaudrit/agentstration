@@ -450,7 +450,9 @@ public sealed class WorkplaceUxTests
                 Message = "Result is ready.",
                 CreatedAt = now
             };
-            var notifications = context.Render<NotificationCenter>(parameters => parameters.Add(value => value.Notifications, [notification]));
+            var notifications = context.Render<NotificationCenter>(parameters => parameters
+                .Add(value => value.Notifications, [notification])
+                .Add(value => value.CanMarkRead, true));
             StringAssert.Contains(notifications.Markup, "Tout marquer comme lu");
             StringAssert.Contains(notifications.Markup, "Tâche terminée");
             StringAssert.Contains(notifications.Markup, "Votre résultat est prêt.");

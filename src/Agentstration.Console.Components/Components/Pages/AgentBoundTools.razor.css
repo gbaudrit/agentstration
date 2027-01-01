@@ -1,0 +1,128 @@
+.agent-tools {
+    container: agent-tools / inline-size;
+    min-width: 0;
+    --tool-line: 1px solid var(--border);
+    --tool-selected: color-mix(in srgb, var(--primary-soft) 64%, var(--surface));
+}
+.agent-tools ::deep .resource-tabs {
+    gap: var(--space-4);
+    margin-block-start: calc(-1 * var(--space-2));
+    overflow: visible;
+}
+.agent-tools ::deep .resource-tabs button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    white-space: normal;
+    min-width: 0;
+    padding: var(--space-3) var(--space-1);
+    font-weight: 600;
+}
+.agent-tools ::deep .resource-tabs button.active { color: var(--primary); }
+.tab-count {
+    min-width: 1.5rem;
+    padding: 2px 7px;
+    font-size: .8rem;
+    border-radius: 2rem;
+    background: var(--surface-2);
+    font-variant-numeric: tabular-nums;
+}
+.agent-tools ::deep .active .tab-count { background: var(--primary-soft); }
+.agent-tools ::deep .catalog-bar,
+.agent-tools ::deep .catalog-hint,
+.agent-tools ::deep .origins,
+.agent-tools ::deep .bulk,
+.agent-tools ::deep .chip,
+.access-name, .tile {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+.agent-tools ::deep .catalog-bar,
+.agent-tools ::deep .catalog-hint,
+.agent-tools ::deep .origins { flex-wrap: wrap; }
+.agent-tools ::deep .catalog-bar,
+.agent-tools ::deep .catalog-hint { margin-bottom: var(--space-4); gap: var(--space-3); }
+.agent-tools ::deep .catalog-bar > .search-box { flex: 1 1 17rem; min-width: 0; max-width: 30rem; }
+.agent-tools ::deep .catalog-bar > :not(.search-box, small, a) { width: auto; min-width: min(12rem, 100%); max-width: 100%; }
+.agent-tools ::deep .catalog-bar small { margin-inline-start: auto; }
+.agent-tools ::deep small,
+.agent-tools ::deep .catalog-hint { font-size: .86rem; color: var(--muted); }
+.agent-tools ::deep .catalog-hint { flex-wrap: nowrap; }
+.agent-tools ::deep .catalog-hint > .ui-icon { color: var(--primary); }
+.agent-tools ::deep .bulk,
+.agent-tools ::deep .disclosure, .access-name {
+    padding: 0;
+    text-align: start;
+    color: inherit;
+    border: 0;
+    background: transparent;
+    min-height: 2rem;
+    font: inherit;
+}
+.agent-tools ::deep .bulk i {
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 4px;
+    border: 1px solid var(--muted);
+    display: grid;
+    place-items: center;
+}
+.agent-tools ::deep .bulk[aria-checked]:not([aria-checked=false]) i { background: var(--primary); border-color: var(--primary); color: var(--surface); }
+.agent-tools ::deep .bulk i .ui-icon { width: .9rem; height: .9rem; }
+.agent-tools ::deep .disclosure { min-width: 2rem; color: var(--muted); justify-content: center; }
+.agent-tools ::deep .text-button { overflow-wrap: anywhere; white-space: normal; text-align: start; font-size: .87rem; }
+.agent-tools ::deep .chip, .tile {
+    background: color-mix(in srgb, var(--tone) 13%, var(--surface));
+    color: var(--tone);
+    justify-content: center;
+    border-radius: 6px;
+    font-style: normal;
+}
+.agent-tools ::deep .chip { font-size: .8rem; font-weight: 600; padding: 4px 9px; gap: 5px; }
+.agent-tools ::deep .chip .ui-icon { width: .9rem; height: .9rem; }
+.agent-tools ::deep .inherited { --tone: color-mix(in srgb, var(--color-success) 75%, var(--text)); }
+.agent-tools ::deep .direct { --tone: var(--primary); }
+.knowledge { --tone: color-mix(in srgb, #9862ee 72%, var(--text)); }
+.memory { --tone: color-mix(in srgb, var(--color-warning) 72%, var(--text)); }
+.tile { width: 2.2rem; height: 2.2rem; flex: none; }
+.access-list { border: var(--tool-line); border-radius: 9px; }
+.access-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(9rem, .55fr) minmax(0, 1fr) 2rem;
+    align-items: center;
+    padding: .85rem 1rem;
+    gap: var(--space-3);
+    overflow-wrap: anywhere;
+}
+.access-row + .access-row, .description, .description + .access-row { border-top: var(--tool-line); }
+.column-titles {
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--surface-2);
+    border-radius: 9px 9px 0 0;
+}
+.access-name { min-width: 0; gap: var(--space-3); cursor: pointer; }
+.access-name:hover strong { color: var(--primary); }
+.access-name code { display: block; color: var(--muted); font-size: .82rem; margin-top: 3px; white-space: normal; }
+.access-source { display: grid; justify-items: start; gap: 4px; font-size: .9rem; }
+.access-source .text-button { padding: 0; }
+.description { padding: 1rem; background: var(--surface-2); overflow-wrap: anywhere; line-height: 1.55; }
+@container agent-tools (max-width: 51rem) {
+    .agent-tools ::deep .resource-tabs { gap: var(--space-1); }
+    .agent-tools ::deep .resource-tabs button { flex: 1; flex-wrap: wrap; font-size: .88rem; overflow-wrap: anywhere; gap: 4px; }
+    .agent-tools ::deep .resource-tabs .ui-icon { display: none; }
+    .agent-tools ::deep .catalog-bar > .search-box { max-width: none; }
+}
+@container agent-tools (max-width: 41rem) {
+    .column-titles { display: none; }
+    .access-row:not(.column-titles) { grid-template-columns: minmax(0, 1fr) 2rem; padding: .75rem; gap: var(--space-2); }
+    .access-row:nth-child(2) { border: 0; }
+    .access-row .disclosure { grid-column: 2; grid-row: 1; }
+    .access-row .origins, .access-source { grid-column: 1 / -1; margin-inline-start: 2.9rem; }
+    .agent-tools ::deep .catalog-bar small { margin: 0; }
+}

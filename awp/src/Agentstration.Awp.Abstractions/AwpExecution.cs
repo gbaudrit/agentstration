@@ -114,7 +114,25 @@ public sealed record AwpExecutionFailure(
 public sealed record AwpCompleteAssignmentRequest(
     AwpAssignmentCommandContext Context,
     AwpEventId CommandId,
-    JsonElement? Output = null);
+    [property: JsonConverter(typeof(AwpCompletionOutputConverter))] JsonElement? Output = null);
+
+internal sealed class AwpCompletionOutputConverter : JsonConverter<JsonElement?>
+{
+    // An explicit JSON null is a supplied business result. An omitted output has no value.
+    public override bool HandleNull => true;
+
+    public override JsonElement? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        return document.RootElement.Clone();
+    }
+
+    public override void Write(Utf8JsonWriter writer, JsonElement? value, JsonSerializerOptions options)
+    {
+        if (value is { } result) result.WriteTo(writer);
+        else writer.WriteNullValue();
+    }
+}
 
 public sealed record AwpFailAssignmentRequest(
     AwpAssignmentCommandContext Context,

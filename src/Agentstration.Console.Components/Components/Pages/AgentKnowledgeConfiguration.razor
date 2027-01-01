@@ -1,130 +1,182 @@
 @using Agentstration.Knowledge.Contracts
 @using Agentstration.Runtime.Abstractions
+@using System.Text.Json
 @implements IDisposable
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Sources
 
-<FormSection Title="@T("Title")" TestId="agent-knowledge-configuration">
-    @if (error) { <p role="alert">@T("Error")</p> }
-    @if (busy && !loaded) { <p role="status">@T("Loading")</p> }
-    @if (error && !loaded)
-    {
-        <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Load")</button>
-    }
-    @for (var index = 0; index < Model.Knowledge.Count; index++)
-    {
-        var position = index;
-        var requirement = Model.Knowledge[position];
-        var binding = available.SingleOrDefault(item => item.Uid == requirement.Binding?.Uid);
-        var offer = binding?.ToolOfferPublications.SingleOrDefault(item => item.Digest == requirement.ToolOfferDigest);
-        <FormSection Title="@(requirement.Key.Length == 0 ? T("Requirement") : requirement.Key)">
-            <FormGrid>
-                <FormField Label="@T("Prefix")">
-                    <ClearableText Value="@requirement.Key" ValueChanged="value => ChangeAsync(position, requirement with { Key = value })" Disabled="@(ReadOnly || busy)" />
-                </FormField>
-                <FormField Label="@T("Binding")" Help="@(binding is null ? null : $"{binding.Namespace}/{binding.Name}")">
-                    <ClearableSelect TValue="Guid?" Value="@(requirement.Binding?.Uid)" ValueChanged="value => ChooseAsync(position, requirement, value)"
-                        Disabled="@(ReadOnly || busy || !loaded)">
-                        <option value="">@T("Unbound")</option>
-                        @foreach (var value in available) { <option value="@value.Uid">@value.Namespace/@value.Name</option> }
-                    </ClearableSelect>
-                </FormField>
-                <ResourceActivationToggle Label="@T("Required")" Enabled="requirement.Required" Disabled="@(ReadOnly || busy)"
-                    EnabledChanged="value => ChangeAsync(position, requirement with { Required = value })" />
-            </FormGrid>
-            @if (requirement.Required && requirement.Binding is null)
+<div class="agent-assignment-panel">
+<FormSection Title="@(Memory ? Localizer["Memory.Title"] : T("Title"))" TestId="@(Memory ? "agent-memory-configuration" : "agent-knowledge-configuration")">
+    <Actions>
+        @if (!Memory && !ReadOnly && loaded)
+        {
+            <button type="button" class="button-primary" @onclick="() => Edit(-1, new(string.Empty, false, null))"><UiIcon Name="plus" /> @T("Add")</button>
+        }
+    </Actions>
+    <ChildContent>
+        @if (error)
+        {
+            <p role="alert">@T("Error")</p>
+            <button type="button" class="button-secondary" @onclick="ReloadAsync">@Shared["RetryResourceLoad"]</button>
+        }
+        else if (busy) { <p role="status">@T("Updating")</p> }
+        else if (MissingBinding) { <p role="alert">@T("BindingRequired")</p> }
+        else if (Memory ? Model.PrivateStores.Count == 0 : Model.Knowledge.Count == 0)
+        {
+            <p class="muted" role="status">@(Memory ? Localizer["Memory.Empty"] : T("Empty"))</p>
+        }
+        @if (Memory)
+        {
+            @foreach (var memory in Model.PrivateStores)
             {
-                <p role="alert">@T("BindingRequired")</p>
-            }
-            @if (offer is not null)
-            {
-                @foreach (var group in offer.Operations.GroupBy(operation => operation.UnitKey, StringComparer.Ordinal))
-                {
-                    var operations = group.ToArray();
-                    var selected = operations.Where(operation => IsSelected(requirement, operation)).ToArray();
-                    <FormSection @key="group.Key" Title="@group.Key">
+                var policy = memory.Target.Policy;
+                var target = memory.Target.Profile?.Address ?? memory.Target.Existing!.Address;
+                <section @key="memory.BindingUid" class="assignment">
+                    <div class="assignment-heading">
+                        <UiIcon Name="lock" />
+                        <div class="assignment-copy">
+                            <h3>@memory.Key <span class="tag">@Localizer["Memory.Private"]</span>
+                                <span class="target-name" title="@($"{target.Namespace}/{target.Name}")">@target.Namespace/@target.Name</span>
+                            </h3>
+                            <div class="metadata">
+                                @if (memory.KnowledgeKey is not null) { <span>@Localizer["Memory.Linked", memory.KnowledgeKey]</span> }
+                                <span>@Sources["Bindings." + (policy.ContextScope?.ToString() ?? "Durable")]</span>
+                                <span>@Sources["Bindings." + policy.Isolation]</span>
+                            </div>
+                        </div>
                         @if (!ReadOnly)
                         {
-                            <FormField Label="@T("Operations")">
-                                <ClearableSelect TValue="string" Value="@string.Empty" Disabled="@busy"
-                                    ValueChanged="value => SelectOfferAsync(position, requirement, operations, value)">
-                                    <option value="">@T("ChooseOperation")</option>
-                                    @foreach (var operation in operations.Where(operation => !IsSelected(requirement, operation)))
-                                    {
-                                        <option value="@operation.Name">@operation.Name</option>
-                                    }
-                                </ClearableSelect>
-                            </FormField>
+                            <button type="button" class="button-secondary" @onclick="() => editingMemory = memory"><UiIcon Name="pencil" /> @T("Modify")</button>
                         }
-                        @foreach (var choice in selected.Where(item => item.Contract.Snapshot is not null))
-                        {
-                            var operation = requirement.Operations!.Single(item => Matches(item, choice));
-                            <KnowledgeSnapshotOffer @key="choice.Name" Offer="choice.Contract.Snapshot!" Alias="@choice.Name"
-                                Pinned="operation.PinKnowledgeRelease" Disabled="@(ReadOnly || busy)"
-                                PinnedChanged="value => SelectToolAsync(position, requirement, operation with { PinKnowledgeRelease = value }, true)" />
-                        }
-                        @if (selected.Length > 0)
-                        {
-                            <CollectionView TItem="KnowledgeUnitToolOffer" Items="selected" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
-                                <Identity Context="operation"><code>@operation.Name</code></Identity>
-                                <Information Context="operation">@string.Empty</Information>
-                                <Actions Context="operation">
-                                    @if (!ReadOnly)
-                                    {
-                                        <button type="button" class="button-secondary" disabled="@busy"
-                                            @onclick="() => SelectToolAsync(position, requirement, Selection(operation), false)">@T("RemoveOperation")</button>
-                                    }
-                                </Actions>
-                            </CollectionView>
-                        }
-                    </FormSection>
-                }
+                    </div>
+                    @PreviewHeader(memory.Operations.Select(operation => memory.ToolName(operation.Operation)))
+                    @foreach (var operation in memory.Operations)
+                    {
+                        var label = Sources["Definitions.Operation." + operation.Operation];
+                        <div class="operation" @key="operation.Operation">
+                            <div class="selection">
+                                @if (!label.ResourceNotFound) { <strong>@label</strong> }
+                                <code class="tag">@operation.Operation</code>
+                            </div>
+                            @ToolDetails(memory.ToolName(operation.Operation), true)
+                        </div>
+                    }
+                </section>
             }
-            @if (binding is not null)
+            @if (!ReadOnly && editingMemory is not null)
             {
-                @foreach (var provider in binding.ContextProviderPublications.Where(item => item.BindingGeneration == binding.Generation)
-                    .GroupBy(item => item.Definition.Name, StringComparer.Ordinal)
-                    .SelectMany(group => group.Where(item => requirement.ContextProviders?.Contains(item.Digest) == true)
-                        .Append(group.MaxBy(item => item.PublishedAt)!).DistinctBy(item => item.Digest)))
-                {
-                    <ResourceActivationToggle Label="@($"{provider.Definition.Name} · {T("MandatoryContext")}{(provider.Source.RequiresApproval ? $" · {T("Approval")}" : "")}")"
-                        Enabled="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" Disabled="@(ReadOnly || busy)"
-                        EnabledChanged="value => SelectProviderAsync(position, requirement, provider, value)" />
-                }
+                <AgentMemoryDrawer Memory="editingMemory" Model="Model"
+                    OnClose="() => editingMemory = null" OnApply="ApplyMemoryAsync" />
             }
-            @if (!ReadOnly)
-            {
-                <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveAsync(position)">@T("Remove")</button></FormActions>
-            }
-        </FormSection>
-    }
-    @if (loaded)
-    {
-        <FormActions>
-            @if (!ReadOnly) { <button type="button" class="button-secondary" disabled="@busy" @onclick="AddAsync">@T("Add")</button> }
-            <button type="button" class="button-secondary" disabled="@(busy || Model.Knowledge.Any(item => item.Required && item.Binding is null))" @onclick="PreviewAsync">@T("Preview")</button>
-        </FormActions>
-    }
-    @if (preview is not null)
-    {
-        @if (preview.ExistingTools.Count == 0 && preview.KnowledgeTools.Count == 0)
-        {
-            <p role="status">@T("NoTools")</p>
         }
         else
         {
-            <ul>
-                @foreach (var name in preview.ExistingTools) { <li><code>@name</code></li> }
-                @foreach (var tool in preview.KnowledgeTools)
-                {
-                    <li><details><summary><code>@tool.Name</code> @tool.Description</summary><pre>@tool.InputSchema.GetRawText()</pre></details></li>
-                }
-            </ul>
+            @for (var index = 0; index < Model.Knowledge.Count; index++)
+            {
+                var position = index;
+                var requirement = Model.Knowledge[position];
+                var binding = Binding(requirement);
+                var offer = Offer(requirement);
+                <section class="assignment">
+                    <div class="assignment-heading">
+                        <UiIcon Name="link" />
+                        <div class="assignment-copy">
+                            <h3>@(binding?.Name ?? requirement.Binding?.Address.Name ?? T("Unbound"))
+                                <span class="tag @(requirement.Required ? null : "optional")">@(requirement.Required ? T("Required") : T("Optional"))</span>
+                            </h3>
+                            <div class="metadata">
+                                @if (requirement.Binding is { } exact) { <span>@exact.Address.Namespace/@exact.Address.Name</span> }
+                                <span>@T("Prefix") · <code>@requirement.Key</code></span>
+                            </div>
+                        </div>
+                        @if (!ReadOnly)
+                        {
+                            <div class="assignment-actions">
+                                <button type="button" class="button-secondary" disabled="@(!loaded)" @onclick="() => Edit(position, requirement)"><UiIcon Name="pencil" /> @T("Modify")</button>
+                                <button type="button" class="icon-button" disabled="@HasMemory(requirement)" aria-label="@T("Remove")" title="@T("Remove")" @onclick="() => RemoveAsync(position)"><UiIcon Name="trash" /></button>
+                            </div>
+                        }
+                    </div>
+                    @if (offer is null && preview is not null)
+                    {
+                        <p role="status" class="muted">@T("NoTools")</p>
+                    }
+                    else if (offer is not null)
+                    {
+                        @PreviewHeader(offer.Operations.Where(choice => IsSelected(requirement, choice)).Select(choice => Alias(requirement, choice)))
+                        @foreach (var choice in offer.Operations)
+                        {
+                            var selected = requirement.Operations?.SingleOrDefault(item => Matches(item, choice));
+                            <div class="operation @(selected is null ? "inactive" : null)" @key="(choice.UnitUid, choice.Name)">
+                                <div class="selection">
+                                    <strong>@choice.UnitKey</strong><code class="tag">@choice.Name</code>
+                                    <ResourceActivationToggle ShowLabel="false" AccessibleLabel="@($"{choice.UnitKey} · {choice.Name}")" Enabled="@(selected is not null)"
+                                        Disabled="@(ReadOnly || !loaded)" EnabledChanged="value => SelectToolAsync(position, requirement, Selection(choice), value)" />
+                                </div>
+                                @ToolDetails(Alias(requirement, choice), selected is not null)
+                            </div>
+                            @if (selected is not null && choice.Contract.Snapshot is { } snapshot)
+                            {
+                                <KnowledgeSnapshotOffer Offer="snapshot" Alias="@choice.Name" Pinned="selected.PinKnowledgeRelease" Disabled="@ReadOnly"
+                                    PinnedChanged="value => SelectToolAsync(position, requirement, selected with { PinKnowledgeRelease = value }, true)" />
+                            }
+                        }
+                    }
+                    @if (binding is not null)
+                    {
+                        @foreach (var provider in binding.ContextProviderPublications.Where(item => item.BindingGeneration == binding.Generation)
+                            .GroupBy(item => item.Definition.Name, StringComparer.Ordinal)
+                            .SelectMany(group => group.Where(item => requirement.ContextProviders?.Contains(item.Digest) == true)
+                                .Append(group.MaxBy(item => item.PublishedAt)!).DistinctBy(item => item.Digest)))
+                        {
+                            <ResourceActivationToggle Label="@($"{provider.Definition.Name} · {T("MandatoryContext")}{(provider.Source.RequiresApproval ? $" · {T("Approval")}" : "")}")"
+                                Enabled="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" Disabled="@(ReadOnly)"
+                                EnabledChanged="value => SelectProviderAsync(position, requirement, provider, value)" />
+                        }
+                    }
+                </section>
+            }
+            <EditingDrawer IsOpen="@(draft is not null && !ReadOnly)" Title="@(editing < 0 ? T("Add") : T("EditBinding"))" Subtitle="@draft?.Binding?.Address.Name" OnClose="Cancel">
+                <ChildContent>
+                    @if (draft is { } item)
+                    {
+                        <div class="draft-fields">
+                            <FormField Label="@T("Binding")" Required="@item.Required">
+                                <ClearableSelect TValue="Guid?" Value="@(item.Binding?.Uid)" ValueChanged="Choose">
+                                    <option value="">@T("Unbound")</option>
+                                    @foreach (var value in available) { <option value="@value.Uid">@value.Namespace/@value.Name</option> }
+                                </ClearableSelect>
+                            </FormField>
+                            <ResourceActivationToggle Label="@T("Required")" Enabled="item.Required" EnabledChanged="value => UpdateDraft(item with { Required = value })" />
+                            <FormField Label="@T("Prefix")" Required>
+                                <ClearableText Value="@item.Key" ValueChanged="value => UpdateDraft(item with { Key = value ?? string.Empty })" />
+                            </FormField>
+                            <div class="names">
+                                <strong>@T("PrefixPreview")</strong>
+                                @foreach (var choice in Offer(item)?.Operations.Where(choice => IsSelected(item, choice)) ?? [])
+                                {
+                                    <code>@Alias(item, choice)</code>
+                                }
+                                @if (item.Operations is not { Count: > 0 }) { <span>@T("NoTools")</span> }
+                            </div>
+                            @if (validation is not null) { <p class="field-error" role="alert">@validation</p> }
+                        </div>
+                    }
+                </ChildContent>
+                <Actions>
+                    <button type="button" class="button-secondary" @onclick="Cancel">@Shared["Cancel"]</button>
+                    <button type="button" class="button-primary" @onclick="ApplyAsync">@T("Apply")</button>
+                </Actions>
+            </EditingDrawer>
         }
-    }
+    </ChildContent>
 </FormSection>
+</div>
 
 @code {
+    [Parameter] public bool Memory { get; set; }
     [Parameter, EditorRequired] public AgentEditorModel Model { get; set; } = null!;
     [Parameter] public ResourceScopeRef Scope { get; set; }
     [Parameter] public EventCallback Changed { get; set; }
@@ -135,31 +187,136 @@
     private bool loaded, busy, error;
     private KnowledgeDefinitionsApiClient? Client => Services.GetService(typeof(KnowledgeDefinitionsApiClient)) as KnowledgeDefinitionsApiClient;
     private string T(string key) => Localizer["Knowledge." + key].Value;
+    private AgentPrivateStoreRequirement? editingMemory;
+    private RuntimeKnowledgeRequirement? draft;
+    private int editing;
+    private string? validation;
+    private CancellationTokenSource? request;
+    private (AgentEditorModel Model, ResourceScopeRef Scope, bool Memory)? current;
+    private object? lastKnowledge, lastStores;
+    private bool MissingBinding => Model.Knowledge.Any(item => item.Required && item.Binding is null);
+    private static readonly JsonSerializerOptions SchemaOptions = new() { WriteIndented = true };
+    private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+    private KnowledgeBindingResource? Binding(RuntimeKnowledgeRequirement item) =>
+        available.SingleOrDefault(value => value.Uid == item.Binding?.Uid);
+    private KnowledgeToolOfferPublication? Offer(RuntimeKnowledgeRequirement item) =>
+        Binding(item)?.ToolOfferPublications.SingleOrDefault(value => value.Digest == item.ToolOfferDigest);
+    private bool HasMemory(RuntimeKnowledgeRequirement item) => Model.PrivateStores.Any(memory => memory.KnowledgeKey == item.Key);
+    private static string Alias(RuntimeKnowledgeRequirement item, KnowledgeUnitToolOffer choice) =>
+        $"{item.Key}_{KnowledgeToolNames.Qualify(choice.UnitKey, choice.Name)}";
 
-    protected override Task OnInitializedAsync() => LoadAsync();
-
-    private Task LoadAsync() => ExecuteAsync(async (client, ct) =>
-    {
-        var result = new List<KnowledgeBindingResource>();
-        for (var skip = 0; ; skip += 100)
+    private RenderFragment PreviewHeader(IEnumerable<string> names) => @<text>
+        @if (preview is not null)
         {
-            var page = await client.ListBindingsAsync(skip, 100, ct);
-            result.AddRange(page.Value);
-            if (page.NextLink is null || page.Value.Count == 0) break;
+            var selected = names.ToHashSet(StringComparer.Ordinal);
+            var count = preview.KnowledgeTools.Count(tool => selected.Contains(tool.Name));
+            <div class="tool-total" role="status">
+                <strong>@(Memory ? Localizer["Memory.Preview"] : T("Offer"))</strong>
+                <span class="tag total">@Localizer[count == 1 ? "Knowledge.OneTool" : "Knowledge.Count", count]</span>
+                @if (count == 0) { <span class="muted">@T("NoTools")</span> }
+                else if (count == selected.Count) { <span class="current"><UiIcon Name="circle-check" />@T("Current")</span> }
+            </div>
         }
-        available = result;
-        loaded = true;
-    });
+        <div class="operation captions">
+            <strong>@(Memory ? Localizer["Memory.Operations"] : T("Operations"))</strong>
+            <strong>@T("AgentTool")</strong>
+        </div>
+    </text>;
 
-    private Task ChooseAsync(int index, RuntimeKnowledgeRequirement requirement, Guid? uid)
+    private RenderFragment ToolDetails(string name, bool enabled) => @<text>
+        <span class="connector" aria-hidden="true"><UiIcon Name="link" /></span>
+        @if (!enabled) { <div class="result excluded">@T("Excluded")</div> }
+        else if (preview?.KnowledgeTools.FirstOrDefault(tool => tool.Name == name) is { } tool)
+        {
+            var open = expanded.Contains(name);
+            <details class="tool-disclosure" @key="name" open="@open">
+                <summary class="result" @onclick:preventDefault @onclick="() => ToggleDetails(name)">
+                    <UiIcon Name="circle-check" /><code>@tool.Name</code>
+                    <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" />
+                </summary>
+                @if (open)
+                {
+                    <div class="tool-details">
+                        @if (!string.IsNullOrWhiteSpace(tool.Description)) { <p>@tool.Description</p> }
+                        <details>
+                            <summary><UiIcon Name="chevron-right" />@Sources["Bindings.CallerSchema"]</summary>
+                            <pre tabindex="0" aria-label="@Sources["Bindings.CallerSchema"]">@JsonSerializer.Serialize(tool.InputSchema, SchemaOptions)</pre>
+                        </details>
+                    </div>
+                }
+            </details>
+        }
+        else { <div class="result muted">@(busy ? T("Updating") : "—")</div> }
+    </text>;
+
+    private void ToggleDetails(string name)
     {
+        if (!expanded.Remove(name)) expanded.Add(name);
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReadOnly) { Cancel(); editingMemory = null; }
+        if (current != (Model, Scope, Memory))
+        {
+            current = (Model, Scope, Memory);
+            expanded.Clear();
+            Cancel();
+            editingMemory = null;
+            available = [];
+            loaded = Memory;
+            return ReloadAsync();
+        }
+        return lastKnowledge != Model.Knowledge || lastStores != Model.PrivateStores ? ReloadAsync() : Task.CompletedTask;
+    }
+
+    private void Edit(int index, RuntimeKnowledgeRequirement item)
+    {
+        editing = index;
+        UpdateDraft(item);
+    }
+
+    private void UpdateDraft(RuntimeKnowledgeRequirement item)
+    {
+        draft = item;
+        validation = null;
+    }
+
+    private void Cancel() => draft = null;
+
+    private void Choose(Guid? uid)
+    {
+        if (draft is null || uid == draft.Binding?.Uid) return;
         var chosen = available.SingleOrDefault(item => item.Uid == uid);
-        return ChangeAsync(index, requirement with
+        UpdateDraft(draft with
         {
             Binding = chosen is null ? null : new(new(chosen.ScopeRef!.Value, chosen.Namespace, chosen.Kind, chosen.Name), chosen.Uid),
             Version = chosen is null ? null : new(chosen.Definition.Version.Address, chosen.Definition.Version.Uid, chosen.Definition.Version.Digest),
             ToolOfferDigest = chosen?.ActiveToolOffer, Operations = [], ContextProviders = []
         });
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (ReadOnly || draft is not { } item) return;
+        if (item.Required && item.Binding is null) { validation = T("BindingRequired"); return; }
+        if (!KnowledgeToolNames.ValidName(item.Key) || Model.Knowledge.Where((_, index) => index != editing)
+            .Any(other => string.Equals(other.Key, item.Key, StringComparison.OrdinalIgnoreCase)))
+        { validation = T("InvalidKey"); return; }
+        if (editing >= 0 && HasMemory(Model.Knowledge[editing]) &&
+            (item.Key != Model.Knowledge[editing].Key || item.Binding is null))
+        { validation = T("MemoryDependency"); return; }
+        Cancel();
+        if (editing < 0) await SetAsync([.. Model.Knowledge, item]);
+        else await ChangeAsync(editing, item);
+    }
+
+    private async Task ApplyMemoryAsync(AgentPrivateStoreRequirement memory)
+    {
+        if (ReadOnly || editingMemory?.BindingUid != memory.BindingUid) return;
+        Model.PrivateStores = Model.PrivateStores.Select(item => item.BindingUid == memory.BindingUid ? memory : item).ToArray();
+        editingMemory = null;
+        await NotifyAsync();
     }
 
     private static RuntimeKnowledgeOperationSelection Selection(KnowledgeUnitToolOffer operation) =>
@@ -170,11 +327,6 @@
 
     private static bool IsSelected(RuntimeKnowledgeRequirement requirement, KnowledgeUnitToolOffer operation) =>
         requirement.Operations?.Any(item => Matches(item, operation)) == true;
-
-    private Task SelectOfferAsync(int index, RuntimeKnowledgeRequirement requirement,
-        IReadOnlyList<KnowledgeUnitToolOffer> operations, string value) =>
-        operations.SingleOrDefault(operation => operation.Name == value) is { } selected
-            ? SelectToolAsync(index, requirement, Selection(selected), true) : Task.CompletedTask;
 
     private Task SelectToolAsync(int index, RuntimeKnowledgeRequirement requirement, RuntimeKnowledgeOperationSelection selected, bool include)
     {
@@ -201,33 +353,59 @@
     private Task ChangeAsync(int index, RuntimeKnowledgeRequirement requirement) =>
         SetAsync(Model.Knowledge.Select((value, position) => position == index ? requirement : value).ToArray());
 
-    private Task AddAsync() => SetAsync([.. Model.Knowledge, new("", false, null)]);
     private Task RemoveAsync(int index) => SetAsync(Model.Knowledge.Where((_, position) => position != index).ToArray());
     private async Task SetAsync(IReadOnlyList<RuntimeKnowledgeRequirement> requirements)
     {
         if (ReadOnly) return;
         Model.Knowledge = requirements;
-        if (loaded) error = false;
-        preview = null;
-        await Changed.InvokeAsync();
+        await NotifyAsync();
     }
 
-    private Task PreviewAsync() => ExecuteAsync(async (client, ct) =>
+    private async Task NotifyAsync()
     {
-        preview = null;
-        preview = await client.PreviewAgentKnowledgeAsync(Model.ToRequest(), Scope, ct);
-    });
+        var refresh = ReloadAsync();
+        await Changed.InvokeAsync();
+        await refresh;
+    }
 
-    private async Task ExecuteAsync(Func<KnowledgeDefinitionsApiClient, CancellationToken, Task> action)
+    private async Task ReloadAsync()
     {
-        if (Client is not { } client) return;
+        lastKnowledge = Model.Knowledge;
+        lastStores = Model.PrivateStores;
+        request?.Cancel();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+        request = pending;
+        var ct = pending.Token;
+        preview = null;
         busy = true;
         error = false;
-        try { await action(client, cancellation.Token); }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException)
-        { error = true; }
-        finally { busy = false; }
+        try
+        {
+            if (Client is not { } client) { error = true; return; }
+            if (!loaded)
+            {
+                var result = new List<KnowledgeBindingResource>();
+                for (var skip = 0; ; skip += 100)
+                {
+                    var page = await client.ListBindingsAsync(skip, 100, ct);
+                    ct.ThrowIfCancellationRequested();
+                    result.AddRange(page.Value);
+                    if (page.NextLink is null || page.Value.Count == 0) break;
+                }
+                available = result;
+                loaded = true;
+            }
+            if (MissingBinding || (Memory ? Model.PrivateStores.Count == 0 : Model.Knowledge.Count == 0)) return;
+            var next = await client.PreviewAgentKnowledgeAsync(Model.ToRequest(), Scope, ct);
+            if (!ct.IsCancellationRequested) preview = next;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or OperationCanceledException)
+        { if (!ct.IsCancellationRequested) error = true; }
+        finally
+        {
+            if (request == pending) { request = null; busy = false; }
+        }
     }
 
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }

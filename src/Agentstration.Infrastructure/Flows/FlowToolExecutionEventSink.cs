@@ -77,6 +77,7 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             ProviderNamespace = context.ToolProviderNamespace?.Value,
             context.ExternalToolId,
             context.FlowStepId,
+            context.ContextPreparationId,
             context.AgentId,
             context.AgentName,
             context.AgentVersion,

@@ -1,4 +1,4 @@
-# ADR-0365 — Prepare typed bindings against native unit definitions
+# ADR-0387 — Prepare typed bindings against native unit definitions
 
 ## Status
 

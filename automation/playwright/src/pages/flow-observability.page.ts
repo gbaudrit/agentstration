@@ -86,13 +86,20 @@ export class FlowObservabilityPage {
     await expect(link).toHaveAttribute('href', /scopeRef=/);
     const toggle = tree.getByTestId(TestIds.flowObservability.causalOutputToggle).first();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await this.expectCausalityToFit();
     await toggle.click();
     await expect(this.page.getByTestId(TestIds.flowObservability.output)).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await this.expectCausalityToFit();
     await link.click();
     await expect(this.page.getByTestId(TestIds.flowObservability.runDetails)).toBeVisible();
     await selectResourceSection(this.page, 'overview');
     await expect(this.page.getByTestId(TestIds.flowObservability.runTokenUsage)).toBeVisible();
+  }
+
+  private async expectCausalityToFit(): Promise<void> {
+    await expect.poll(() => this.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      { message: 'Flow causality must not introduce horizontal document scrolling' }).toBeLessThanOrEqual(0);
   }
 
   public async openManualRunDialog(consoleUrl: string, expectWide: boolean): Promise<void> {

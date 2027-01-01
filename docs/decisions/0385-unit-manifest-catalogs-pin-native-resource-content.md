@@ -1,4 +1,4 @@
-# ADR-0363 — Unit manifest catalogs pin native resource content
+# ADR-0385 — Unit manifest catalogs pin native resource content
 
 ## Status
 

@@ -21,6 +21,9 @@ namespace Agentstration.Application.Tests;
 [TestClass]
 public sealed class ExecutionComparisonApiTests
 {
+    private const string ComparisonPath = "/api/execution-comparisons/query";
+    private const string LinksPath = "/api/execution-comparisons/links/query";
+
     private static BootstrapApiOnlyWebApplicationFactory factory = null!;
 
     [ClassInitialize]
@@ -110,6 +113,10 @@ public sealed class ExecutionComparisonApiTests
         Assert.AreEqual(11L, parent.Inclusive.ProviderTotal.Value);
         Assert.AreEqual(7L, parent.Preparation.Attributed.ProviderTotal.Value);
         Assert.HasCount(2, parent.Dependencies.Items);
+        using var shared = await client.PostAsJsonAsync(LinksPath, new ExecutionLinkQuery(references[0]));
+        var sharedLinks = (await shared.Content.ReadFromJsonAsync<ExecutionLinkPage>())!;
+        CollectionAssert.AreEquivalent(new[] { "KnowledgePreparation", "ToolFlow" }, sharedLinks.Items.Select(edge => edge.Kind).ToArray());
+        Assert.IsTrue(sharedLinks.Items.All(edge => edge.Child == references[1] && edge.ParentStep is null));
         Assert.IsTrue(parent.Dependencies.Items.All(edge => edge.Parent == references[0] && edge.Child == references[1]
             && edge.Direct.ProviderTotal.Value == 7));
         Assert.AreEqual(7L, parent.InclusiveCalls.Items.Single().CumulativeProviderTotal);
@@ -512,6 +519,16 @@ public sealed class ExecutionComparisonApiTests
         var active = visible with { RunId = "active" };
         var missing = visible with { RunId = "missing" };
         var inaccessible = new ExecutionComparisonReference("AgentRun", foreignScope.Value, "secret-run");
+        using var foreignLinks = await client.PostAsJsonAsync(LinksPath, new ExecutionLinkQuery(inaccessible));
+        Assert.AreEqual(HttpStatusCode.NotFound, foreignLinks.StatusCode);
+        Assert.DoesNotContain("secret-run", await foreignLinks.Content.ReadAsStringAsync());
+        foreach (var invalid in new ExecutionLinkQuery[]
+            { new(visible, 0), new(visible, PageSize: 51), new(visible, Kind: "0"), new(visible, Identifier: new string('a', 65)),
+                new(visible, ParentStep: " ") })
+        {
+            using var invalidLinks = await client.PostAsJsonAsync(LinksPath, invalid);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalidLinks.StatusCode);
+        }
         await Expect([visible, missing], 0, HttpStatusCode.NotFound, "execution_not_found");
         await Expect([visible, inaccessible], 0, HttpStatusCode.NotFound, "execution_not_found");
         await Expect([active, inaccessible], 0, HttpStatusCode.NotFound, "execution_not_found");
@@ -640,11 +657,79 @@ public sealed class ExecutionComparisonApiTests
     }
 
     [TestMethod]
+    public async Task ExecutionComparisonPagesAndFiltersAllVerifiedLinksWithoutChangingSummaryLimits()
+    {
+        await using var factory = new FlowApiTestFactory();
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var children = Enumerable.Range(1, 81).Select(index => $"child-{index:D2}").ToArray();
+        var root = ComparisonFlow(caller, "nantes", [Step("read-actualites", children[..78]), Step("read-alertes", children[78..]),
+            Step("ambiguous", [children[0]])]);
+        await flows.CreateRunAsync(root, default);
+        foreach (var child in children)
+        {
+            var run = ComparisonFlow(caller, child, child == children[0] ? [Step("nested", ["grandchild"])] : []);
+            await flows.CreateRunAsync(run with { ParentFlowRunId = root.Id, RootFlowRunId = root.Id, NestingDepth = 1 }, default);
+        }
+        await flows.CreateRunAsync(ComparisonFlow(caller, "grandchild", []) with
+        { ParentFlowRunId = children[0], RootFlowRunId = root.Id, NestingDepth = 2 }, default);
+        var query = new ExecutionLinkQuery(new("FlowRun", scope.Value, root.Id), PageSize: 50);
+        var first = await ReadAsync(query);
+        Assert.AreEqual(82, first.Total);
+        Assert.HasCount(50, first.Items);
+        Assert.IsTrue(first.HasMore);
+        Assert.IsNull(first.Items[0].ParentStep);
+        CollectionAssert.AreEqual(new[] { "nested", "read-actualites", "read-alertes" }, first.ParentSteps.ToArray());
+        var last = await ReadAsync(query with { Page = 2 });
+        Assert.IsFalse(last.HasMore);
+        Assert.HasCount(32, last.Items);
+        Assert.AreEqual("nested", last.Items[^1].ParentStep);
+        Assert.AreEqual(children[0], last.Items[^1].Parent.RunId);
+        CollectionAssert.AreEqual(children.Append("grandchild").ToArray(), first.Items.Concat(last.Items).Select(edge => edge.Child.RunId).ToArray());
+        var filtered = await ReadAsync(query with { Identifier = "CHILD-8", ParentStep = "read-alertes", Kind = "ChildFlow" });
+        Assert.AreEqual(2, filtered.FilteredTotal);
+        Assert.AreEqual(82, filtered.Total);
+        Assert.AreEqual("child-80", filtered.Items[0].Child.RunId);
+        Assert.AreEqual(3, (await ReadAsync(query with { ParentStep = "read-alertes" })).FilteredTotal);
+        Assert.AreEqual(0, (await ReadAsync(query with { Kind = "ToolFlow", ParentStep = "nested" })).FilteredTotal);
+        CollectionAssert.AreEqual(first.Items.Select(item => item.Child).ToArray(), (await ReadAsync(query)).Items.Select(item => item.Child).ToArray());
+        using var summary = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(
+            [query.Run, query.Run with { RunId = "grandchild" }], 0));
+        var comparison = (await summary.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        Assert.IsTrue(comparison.Runs[0].DependencyReadLimitReached);
+        Assert.HasCount(50, comparison.Runs[0].Dependencies.Items);
+
+        await flows.CreateRunAsync(ComparisonFlow(caller, "unresolved", [Step("hidden", ["missing"])]), default);
+        var incomplete = await ReadAsync(query with { Run = query.Run with { RunId = "unresolved" } });
+        Assert.IsTrue(incomplete.Incomplete);
+        Assert.IsNull(incomplete.Total);
+        Assert.IsNull(incomplete.FilteredTotal);
+        Assert.IsEmpty(incomplete.Items);
+        Assert.IsEmpty(incomplete.ParentSteps);
+
+        static FlowStepRun Step(string name, string[] ids) =>
+            new() { StepName = name, StepType = "flowCall", Status = FlowStepRunStatus.Succeeded, ChildFlowRunIds = ids };
+
+        async Task<ExecutionLinkPage> ReadAsync(ExecutionLinkQuery request)
+        {
+            using var response = await client.PostAsJsonAsync(LinksPath, request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore);
+            return (await response.Content.ReadFromJsonAsync<ExecutionLinkPage>())!;
+        }
+    }
+
+    [TestMethod]
     public async Task ExecutionComparisonIsDocumentedInVersionedOpenApi()
     {
         using var client = factory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var operation = document.RootElement.GetProperty("paths").GetProperty(ComparisonPath).GetProperty("post");
+        var links = document.RootElement.GetProperty("paths").GetProperty(LinksPath).GetProperty("post");
+        Assert.AreEqual("QueryExecutionLinks", links.GetProperty("operationId").GetString());
+        Assert.IsTrue(links.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _));
         Assert.AreEqual("QueryExecutionComparison", operation.GetProperty("operationId").GetString());
         Assert.AreEqual("api-version", operation.GetProperty("parameters")[0].GetProperty("name").GetString());
         Assert.IsTrue(operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _));

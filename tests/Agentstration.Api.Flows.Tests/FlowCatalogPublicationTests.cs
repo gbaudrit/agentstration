@@ -236,7 +236,7 @@ public sealed class FlowCatalogPublicationTests
         var resources = host.GetRequiredService<IResourceStore>();
         var context = host.GetRequiredService<CurrentRequestContext>();
         var references = new FlowAgentReferenceResolver(new ResourceReferenceResolver(resources, host.GetRequiredService<IResourceScopeResolver>()),
-            null!, null!, context, null!, host.GetRequiredService<IAgentResourceQueries>());
+            null!, null!, host.GetRequiredService<IAgentResourceQueries>(), context, null!);
         var flows = new FlowService(repository, TimeProvider.System, [], new FixtureSchemaResolver(),
             agentReferences: references, governanceContext: governance);
         return new(new(catalog, host.GetRequiredService<InstallationMetadata>(), context,

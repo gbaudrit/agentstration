@@ -16,6 +16,8 @@ public sealed record FlowDesignerAgent(string Name, string DisplayName, Resource
 {
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
     public Agentstration.Schemas.DataContractDefinition? OutputContract { get; init; }
+    public IReadOnlyCollection<string> AuthorizedToolIds { get; init; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaVersionReference? InputSchemaReference { get; init; }
@@ -39,6 +41,7 @@ public sealed record FlowDesignerTool(
     ResourceScopeRef ScopeRef)
 {
     public SchemaVersionReference? InputSchemaReference { get; init; }
+    public string? UpstreamAgentInstructions { get; init; }
 }
 public sealed record FlowDesignerSchemaVersion(
     string Name,

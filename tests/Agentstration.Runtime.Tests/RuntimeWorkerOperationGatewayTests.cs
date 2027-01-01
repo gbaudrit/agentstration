@@ -138,6 +138,140 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    [DataRow(null, "Tool default", false)]
+    [DataRow("Flow custom text", "Flow custom text", false)]
+    [DataRow("Flow custom text", null, true)]
+    public async Task DirectToolHandoffSuppliesEffectiveInstructionsToTheModel(string? personalization, string? expected, bool conditional)
+    {
+        var tenant = Guid.NewGuid();
+        var workspace = new WorkspaceId(Guid.NewGuid());
+        var principal = Guid.NewGuid();
+        var scopes = new RecordingRequestContextScopes();
+        var resolver = new ContextAssertingChatClientResolver(scopes, tenant, workspace.Value, principal);
+        var gateway = new RuntimeWorkerOperationGateway(resolver, null!, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var schema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "agent",
+            Steps =
+            [
+                new AgentFlowStepDefinition { Name = "agent", Agent = new("agent") },
+                new ToolFlowStepDefinition
+                {
+                    Name = "tool",
+                    Tool = new("tool") { InputSchema = schema, UpstreamAgentInstructions = "Tool default" },
+                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}"),
+                    UpstreamAgentInstructionsOverride = personalization
+                }
+            ],
+            Transitions = [new("handoff", "agent", "success", "tool", conditional ? "true" : null)]
+        };
+        var contract = FlowDataContracts.AgentOutput(graph, "agent", "run", "agent:fixture", null, null, null);
+        var instructions = RuntimeExecutionMaterialResolver.UpstreamAgentInstructions(graph);
+        await gateway.InvokeModelAsync(new(Agent() with
+        { Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) },
+            [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
+            new RuntimeExecutionOptions(), tenant, workspace, principal)
+        { UpstreamAgentInstructions = instructions.GetValueOrDefault("agent") }, default);
+
+        var prompt = resolver.LastOptions?.Instructions ?? string.Empty;
+        if (expected is not null)
+        {
+            StringAssert.Contains(prompt, expected);
+            StringAssert.Contains(prompt, "Output data contract for this invocation");
+        }
+        else
+            Assert.DoesNotContain("Instructions for preparing the next Flow Tool's input", prompt);
+        if (personalization is not null) Assert.DoesNotContain("Tool default", prompt);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RoutedAgentReceivesOnlyTheExecutingStepsToolContractAndGuidance(bool secondIsStatic)
+    {
+        var scope = new FlowRunScope(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
+        var scopes = new RecordingRequestContextScopes();
+        var resolver = new ContextAssertingChatClientResolver(scopes, scope.TenantId, scope.WorkspaceId.Value, scope.PrincipalId);
+        var gateway = new RuntimeWorkerOperationGateway(resolver, null!, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var first = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+        var second = JsonSerializer.SerializeToElement(new { type = "object", properties = new { count = new { type = "integer" } } });
+        var selected = new FlowResourceReference("${steps.router.output.selectedAgent}");
+        var mapping = JsonSerializer.SerializeToElement("${transition.output}");
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "router",
+            Steps =
+            [
+                new RouterFlowStepDefinition { Name = "router", Candidates = [new("sql", new("sql-expert"))] },
+                new AgentFlowStepDefinition { Name = "dynamic-agent", Agent = selected },
+                new ToolFlowStepDefinition { Name = "publish", ArgumentsMapping = mapping,
+                    Tool = new("publish") { InputSchema = first, UpstreamAgentInstructions = "Prepare the title." } },
+                new AgentFlowStepDefinition { Name = "same-agent", Agent = secondIsStatic ? new("sql-expert") : selected },
+                new ToolFlowStepDefinition { Name = "report", ArgumentsMapping = mapping,
+                    Tool = new("report") { InputSchema = second, UpstreamAgentInstructions = "Report the count." } }
+            ],
+            Transitions =
+            [
+                new("route", "router", "selected", "dynamic-agent"),
+                new("first", "dynamic-agent", "success", "publish"),
+                new("next", "publish", "success", "same-agent"),
+                new("second", "same-agent", "success", "report")
+            ]
+        };
+        var run = new FlowRun
+        {
+            Id = "run",
+            Scope = scope,
+            FlowId = new("routed"),
+            FlowVersion = "1.0.0",
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            Input = JsonSerializer.SerializeToElement("SQL"),
+            DefinitionSnapshot = new(scope.ScopeRef, new("routed"), "1.0.0", null,
+                new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")), new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, graph),
+            Steps = [new() { StepName = "router", StepType = "router", Status = FlowStepRunStatus.Succeeded,
+                Output = JsonSerializer.SerializeToElement(new { selectedRoute = "sql", selectedAgent = "sql-expert" }) }]
+        };
+        var agent = Agent() with { AgentName = "sql-expert" };
+        var agents = RuntimeExecutionMaterialResolver.ExecutionAgentReferences(run.DefinitionSnapshot)
+            .Select(reference => agent with { ParticipantId = reference.ParticipantId }).ToArray();
+        var participants = RuntimeExecutionMaterialResolver.ContextParticipants(run, agents);
+        var guidance = RuntimeExecutionMaterialResolver.UpstreamAgentInstructions(graph);
+        foreach (var (step, expected, other, instructions, excluded) in new[]
+        {
+            ("dynamic-agent", first, second, "Prepare the title.", "Report the count."),
+            ("same-agent", second, first, "Report the count.", "Prepare the title.")
+        })
+        {
+            var participant = secondIsStatic && step == "same-agent" ? step : "Agent:sql-expert";
+            Assert.IsTrue(participants.ContainsKey(step), $"Missing participant for {step}");
+            Assert.AreEqual(participant, participants[step].Single());
+            var material = RuntimeExecutionMaterialResolver.WithFlowInstructions(run,
+                agents.Single(value => value.ParticipantId == participant), participants);
+            Assert.AreEqual(participant, material.ParticipantId);
+            var contract = material.RoutedModelOutputContracts?.GetValueOrDefault(step)?.Contract ?? material.ModelOutputContract?.Contract;
+            Assert.IsNotNull(contract?.Schema);
+            Assert.IsTrue(JsonElement.DeepEquals(expected, contract.Schema.Value));
+            Assert.IsFalse(JsonElement.DeepEquals(other, contract.Schema.Value));
+            var request = new RuntimeGovernedModelRequest(material,
+                [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
+                new RuntimeExecutionOptions(), scope.TenantId, scope.WorkspaceId, scope.PrincipalId)
+            { StepName = step, UpstreamAgentInstructions = guidance[step] };
+            if (step == "dynamic-agent")
+                await gateway.InvokeModelAsync(request, default);
+            else
+                await foreach (var _ in gateway.StreamModelAsync(request, default)) { }
+            var prompt = resolver.LastOptions?.Instructions ?? string.Empty;
+            StringAssert.Contains(prompt, instructions);
+            StringAssert.Contains(prompt, expected.GetRawText());
+            Assert.DoesNotContain(other.GetRawText(), prompt);
+            Assert.DoesNotContain(excluded, prompt);
+        }
+    }
+
+    [TestMethod]
     public async Task ModelStreamingKeepsAssignedWorkspaceContextUntilEnumerationCompletes()
     {
         var tenantId = Guid.NewGuid();

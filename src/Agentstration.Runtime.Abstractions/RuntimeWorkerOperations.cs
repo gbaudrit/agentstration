@@ -31,6 +31,7 @@ public sealed record RuntimeGovernedModelRequest(
     public IReadOnlyList<string> PreparedContext { get; init; } = [];
     public string? RunId { get; init; }
     public string? StepName { get; init; }
+    public string? UpstreamAgentInstructions { get; init; }
     public Guid? TurnId { get; init; }
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }
@@ -52,11 +53,15 @@ public sealed record RuntimeModelCall(
     public string? ParticipantId { get; init; }
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
+    public ModelOutputSelection? OutputFormat { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 }
+
+public sealed record ModelOutputSelection(string Format, string? Reason = null,
+    string? ContractOrigin = null, string? ContractDigest = null, string? MediaType = null, bool Strict = false);
 
 public static class RuntimeToolCallIdentity
 {
@@ -128,6 +133,25 @@ public sealed record RuntimeGovernedArtifact(
     long Length,
     byte[] Content);
 
+public sealed record RuntimeFlowChildAdmission(string Step, string Purpose, int? Iteration, JsonElement Input);
+
+// Evidence is scoped to the authority-issued step execution. Never retain the
+// Tool payload or the admission diagnostic in a second execution journal.
+public sealed record RuntimeFlowOperationReceipt(string InputDigest, string OutputDigest, string? ErrorCode)
+{
+    public const string RuntimeType = "awp-flow-operation";
+    public static string Key(Guid executionId, string purpose, int? iteration) => $"{executionId:N}/{purpose}/{iteration}";
+
+    public static string ChildFailureMessage(string step, string runId, string diagnostic) =>
+        $"Child Flow call at step '{step}' of run '{runId}' failed: {diagnostic}";
+
+    public static RuntimeFlowOperationReceipt Create(JsonElement input, JsonElement? output, string? errorCode = null) =>
+        new(Digest(input), Digest(output), errorCode);
+
+    private static string Digest(JsonElement? value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+}
+
 public sealed record RuntimeGovernedFlowToolRoute(
     string ToolSetName,
     ResourceNamespace ToolSetNamespace,
@@ -179,8 +203,11 @@ public sealed class RuntimeGovernedOperationException(string code, string messag
 {
     public string Code { get; } = code;
     public bool IsPublicDiagnostic { get; init; }
+    public string? RequiredToolId { get; init; }
     public DataContractFailure? ContractFailure { get; init; }
 }
+
+public sealed record RequiredToolCorrection(string Prompt, DateTimeOffset AvailableAt);
 
 public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session)
 {
@@ -192,6 +219,21 @@ public interface IRuntimeWorkerOperationGateway
     Task<FlowAgentConstraintReview?> ReviewAgentConstraintsAsync(ResourceScopeRef scope, string runId, string step, Guid reviewId,
         string? candidate, JsonElement? session, CancellationToken ct) =>
         throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
+
+    Task<bool> IsWaitingForInputAsync(ResourceScopeRef scope, string runId, string stateId, CancellationToken cancellationToken)
+        => Task.FromResult(false);
+
+    Task ValidateFlowCompletionPathAsync(RuntimeWorkerAssignment assignment, RuntimeRootFlowExecutionMaterial flow,
+        IReadOnlyDictionary<string, RuntimeAssignmentExecutionEvent> completed, RuntimeAssignmentExecutionEvent? terminal,
+        RuntimeFlowChildAdmission? admission, CancellationToken cancellationToken) =>
+        throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "The completed path through the Flow could not be verified.");
+
+    Task ValidateRequiredToolCallsAsync(ResourceScopeRef scopeRef, string runId, Guid? stepExecutionId,
+        string? stepName, string agentRevisionId, IReadOnlyCollection<Guid> turnAttempts,
+        IReadOnlyList<string> toolIds, CancellationToken cancellationToken) =>
+        Task.FromException(new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "Required Tool calls could not be verified."));
 
     Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
         string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments,

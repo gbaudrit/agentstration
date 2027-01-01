@@ -36,7 +36,6 @@
                                         @onclick="() => view = option">@T($"View.{option}")</button>
                             }
                         </div>
-                        <p class="comparison-view-note">@T($"ViewHelp.{view}")</p>
                     </div>
                 }
                 else
@@ -108,9 +107,50 @@
         }
         @if (Selection.Runs.Count > 0)
         {
-            <div class="comparison-table-frame" role="region" aria-label="@T("Title")" tabindex="0">
-                <table class="comparison-table">
-                    <thead>
+            @if (!comparing && comparisonError is null && result is { } guide)
+            {
+                var guideScale = ChartScale(guide);
+                <details class="comparison-guidance">
+                    <summary>
+                        <UiIcon Name="info-circle" />
+                        <span>@T("DifferencesFrom", (char)('A' + guide.BaselineIndex))</span>
+                        <strong>@T("MeasurementGuide") <UiIcon Name="chevron-right" /></strong>
+                    </summary>
+                    <div class="guide-content">
+                        <ul>
+                            <li>@T($"ViewHelp.{view}")</li>
+                            @if (guide.Runs.Any(row => Usage(row).ObservedModelCalls > 0) &&
+                                 guide.Runs.Any(row => UsageDeltas(row)?.ModelBasis is "different" or "different_observed" or "unverified"))
+                            {
+                                <li>@T("ModelWarning")</li>
+                            }
+                            @if (guide.Runs.Any(row => UsageDeltas(row)?.TokenizerBasis == "unverified"))
+                            {
+                                <li>@T("TokenizerWarning")</li>
+                            }
+                            @if (guide.Overlaps.Count != 0 && view != UsageView.Direct)
+                            {
+                                <li>@T("OverlapWarning")</li>
+                            }
+                            @if (guide.Runs.Any(row => row.HasIncompleteCausalEvidence) && view != UsageView.Direct)
+                            {
+                                <li>@T("CoverageWarning")</li>
+                            }
+                            <li>@T("PartialExplanation")</li>
+                            <li>@T("ChartHelp")</li>
+                        </ul>
+                        <div class="comparison-legend">
+                            <span><i class="input"></i>@T("Input")</span>
+                            <span><i class="output"></i>@T("Output")</span>
+                            <span><i class="cumulative"></i>@T("Cumulative")</span>
+                            @if (guideScale is > 0) { <span>@T("Scale", guideScale)</span> }
+                        </div>
+                    </div>
+                </details>
+            }
+            <div class="comparison-table-frame comparison-table">
+                <DataGrid TItem="ExecutionComparison" Items="Matrix" RowTemplateIncludesBodyGroups="true" ScrollLabel="@T("Title")">
+                    <Header>
                         <tr>
                             <th scope="col">@T("Metric")</th>
                             @for (var index = 0; index < Selection.Runs.Count; index++)
@@ -139,18 +179,19 @@
                                         {
                                             var editAction = T(option.Label is null ? "AddLabel" : "EditLabel");
                                             <div class="comparison-heading-label">
-                                                <a class="comparison-heading-title" href="@DetailsHref(option.Reference)" aria-label="@T("Inspect", columnLabel)">@ColumnTitle(option)</a>
+                                                <a class="resource-name-link comparison-heading-title @(option.Label is null ? "comparison-heading-definition" : null)"
+                                                   href="@DetailsHref(option.Reference)" aria-label="@T("Inspect", columnLabel)">@(option.Label ?? option.Name)</a>
                                                 <button type="button" class="comparison-label-action" aria-label="@editAction" title="@editAction"
                                                         @onclick="() => EditLabel(option)"><UiIcon Name="pencil" /></button>
                                             </div>
                                         }
                                         <button type="button" class="comparison-remove" aria-label="@T("Remove", columnLabel)"
                                                 @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
-                                        <div class="comparison-heading-identity">
+                                        @if (option.Label is not null || editingLabel == option.Reference)
+                                        {
                                             <span class="comparison-heading-definition">@option.Name</span>
-                                            <span class="comparison-heading-version">@VersionLabel(option)</span>
-                                        </div>
-                                        <small class="comparison-heading-meta">@T(option.Reference.Kind) · @OptionDate(option)</small>
+                                        }
+                                        <small class="comparison-heading-meta">@T(option.Reference.Kind) · <span class="comparison-heading-version">@VersionLabel(option)</span> · @OptionDate(option)</small>
                                         <div class="comparison-heading-actions">
                                             @{ var isBaseline = option.Reference == Selection.Baseline; }
                                             <button type="button" class="@(isBaseline ? "comparison-baseline" : "comparison-set-baseline")"
@@ -162,9 +203,12 @@
                                 </th>
                             }
                         </tr>
-                    </thead>
-                    @if (result is { } comparison)
-                    {
+                    </Header>
+                    <Row Context="comparison">
+                        @{
+                            var baseline = comparison.Runs[comparison.BaselineIndex];
+                            var baselineUsage = Usage(baseline);
+                        }
                         <tbody>
                             @TokenRow("Input", data => data.Input, deltas => deltas.Input)
                             @TokenRow("Output", data => data.Output, deltas => deltas.Output)
@@ -172,7 +216,8 @@
                             <tr><th scope="row">@T("ModelCalls")</th>
                                 @foreach (var row in comparison.Runs)
                                 {
-                                    <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls)</td>
+                                    <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls,
+                                            baselineUsage.ObservedModelCalls, baselineUsage.ModelCallCoverage)</td>
                                 }
                             </tr>
                             <tr>
@@ -184,7 +229,8 @@
                                 </th>
                                 @foreach (var row in comparison.Runs)
                                 {
-                                    <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls)</td>
+                                    <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls,
+                                            baseline.DirectTools.ObservedCalls, baseline.DirectTools.Coverage)</td>
                                 }
                             </tr>
                         </tbody>
@@ -195,7 +241,8 @@
                                     <th scope="row">@T("ToolAttempts")</th>
                                     @foreach (var row in comparison.Runs)
                                     {
-                                        <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts)</td>
+                                        <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts,
+                                                baseline.DirectTools.ObservedAttempts, baseline.DirectTools.Coverage)</td>
                                     }
                                 </tr>
                                 var toolRows = ToolRows(comparison).ToArray();
@@ -229,6 +276,7 @@
                                                 <td>
                                                     <details class="comparison-tool-details">
                                                         <summary>
+                                                            <UiIcon Name="chevron-right" />
                                                             @T("ObservedToolCalls", item.ObservedCalls)
                                                             @if (item.FollowingModelTotalTokens is { } total)
                                                             {
@@ -300,13 +348,13 @@
                             }
                         </tbody>
                         <tbody>
-                            <tr><th scope="row">@T("Duration")</th>
+                            <tr class="comparison-duration"><th scope="row">@T("Duration")</th>
                                 @foreach (var row in comparison.Runs)
                                 {
                                     <td>
                                         @if (row.DurationMilliseconds is { } elapsed)
                                         {
-                                            @T("Seconds", (elapsed / 1000).ToString("0.#######"))
+                                            <span title="@T("Seconds", (elapsed / 1000).ToString("0.#######"))">@T("Seconds", (elapsed / 1000).ToString(elapsed is > 0 and < 10 ? "0.#######" : "0.##"))</span>
                                         }
                                         else
                                         {
@@ -348,8 +396,8 @@
                                 }
                             </tr>
                         </tbody>
-                    }
-                </table>
+                    </Row>
+                </DataGrid>
             </div>
         }
         @if (comparing)
@@ -372,39 +420,24 @@
         }
         else
         {
-            @if (comparison.Runs.Any(row => Usage(row).ObservedModelCalls > 0) &&
-                 comparison.Runs.Any(row => UsageDeltas(row)?.ModelBasis is "different" or "different_observed" or "unverified"))
-            {
-                <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("ModelWarning")</p>
-            }
-            @if (comparison.Runs.Any(row => UsageDeltas(row)?.TokenizerBasis == "unverified"))
-            {
-                <p class="comparison-note">@T("TokenizerWarning")</p>
-            }
-            @if (comparison.Overlaps.Count != 0 && view != UsageView.Direct)
-            {
-                <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("OverlapWarning")</p>
-            }
-            @if (comparison.Runs.Any(row => row.HasIncompleteCausalEvidence) && view != UsageView.Direct)
-            {
-                <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("CoverageWarning")</p>
-            }
             var scale = ChartScale(comparison);
             <section class="comparison-analysis" aria-label="@T("Analysis")">
-                <h2>@T("Analysis") · @T($"View.{view}")</h2>
-                <div class="comparison-legend">
-                    <span><i class="input"></i>@T("Input")</span>
-                    <span><i class="output"></i>@T("Output")</span>
-                    <span><i class="cumulative"></i>@T("Cumulative")</span>
-                    @if (scale is > 0) { <span>@T("Scale", scale)</span> }
+                <div class="comparison-toolbar">
+                    <h2>@T("Analysis") <span class="run-count">@T("RunCount", comparison.Runs.Count)</span></h2>
+                    <div class="comparison-toolbar-actions">
+                        <button class="button-secondary expand-all" type="button" disabled="@(expandedRuns.Count == comparison.Runs.Count)"
+                                @onclick="() => expandedRuns.UnionWith(comparison.Runs.Select(run => run.Reference))">@T("ExpandAll")</button>
+                        <button class="button-secondary collapse-all" type="button" disabled="@(expandedRuns.Count == 0)"
+                                @onclick="expandedRuns.Clear">@T("CollapseAll")</button>
+                    </div>
                 </div>
-                <p>@T("ChartHelp")</p>
                 @for (var index = 0; index < comparison.Runs.Count; index++)
                 {
                     var row = comparison.Runs[index];
                     var option = Selection.Runs[index];
                     <ExecutionComparisonSeries @key="row.Reference" Run="row" Usage="Usage(row)" Calls="Calls(row)" Scale="scale"
-                        Label="@($"{(char)('A' + index)} · {option.Label ?? option.Name}")" IsBaseline="@(index == comparison.BaselineIndex)"
+                        Index="index" Label="@(option.Label ?? option.Name)" Expanded="@expandedRuns.Contains(row.Reference)"
+                        Toggle="() => ToggleRun(row.Reference)" IsBaseline="@(index == comparison.BaselineIndex)"
                         DetailsHref="DetailsHref" />
                 }
             </section>
@@ -416,14 +449,17 @@
     private RenderFragment TokenRow(string label, Func<ExecutionComparisonTokens, ComparedTokenMetric> select,
         Func<ComparedUsageDeltas, ExecutionMetricDelta> selectDelta, bool highlight = false) => @<tr class="@(highlight ? "comparison-total" : null)">
         <th scope="row">@T(label)</th>
-        @foreach (var row in result!.Runs)
+        @{ var baseline = select(Usage(result!.Runs[result.BaselineIndex])); }
+        @foreach (var row in result.Runs)
         {
             var metric = select(Usage(row));
-            <td>@Number(metric.Value, metric.Coverage, UsageDeltas(row) is { } deltas ? selectDelta(deltas) : null)</td>
+            <td>@Number(metric.Value, metric.Coverage, UsageDeltas(row) is { } deltas ? selectDelta(deltas) : null,
+                        baseline.Value, baseline.Coverage)</td>
         }
     </tr>;
 
-    private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta) => @<text>
+    private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta,
+        long? baseline, string baselineCoverage) => @<text>
         @if (value is null || coverage == "Unavailable")
         {
             <span class="comparison-quality">@T("Unmeasured")</span>
@@ -433,16 +469,31 @@
             <span class="comparison-number">@value.Value.ToString("N0")</span>
             @if (coverage == "Partial")
             {
-                <small class="comparison-quality">@T("Partial")</small>
+                <small class="comparison-quality partial" title="@T("PartialExplanation")">@T("Partial")</small>
             }
-            @Delta(delta)
+            @if (delta?.Reason == "partial_coverage" && baseline is not null && baselineCoverage != "Unavailable"
+                && (coverage == "Partial" || baselineCoverage == "Partial"))
+            {
+                @Delta(ObservedDelta(value.Value, baseline.Value))
+            }
+            else if (coverage == "Complete")
+            {
+                @Delta(delta)
+            }
         }
     </text>;
 
     private RenderFragment Delta(ExecutionMetricDelta? delta, bool duration = false) => @<text>
-        @if (delta?.Absolute is not null)
+        @if (delta?.Absolute is { } amount)
         {
-            <small class="comparison-delta" title="@(delta.Reason == "zero_baseline" ? T("ZeroBaselineExplanation") : null)">@FormatDelta(delta, duration)</small>
+            var direction = amount switch { > 0 => "increase", < 0 => "decrease", _ => "unchanged" };
+            var hint = delta.Reason switch
+            {
+                "zero_baseline" => T("ZeroBaselineExplanation"),
+                "partial_coverage" => T("PartialExplanation"),
+                _ => duration ? FormatDelta(delta, duration) : null
+            };
+            <small class="comparison-delta @direction" title="@hint">@FormatDelta(delta, duration, compact: true)</small>
             @if (delta.Reason == "zero_baseline")
             {
                 <small class="comparison-quality">&#32;@T("ZeroBaseline")</small>

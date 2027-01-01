@@ -1,4 +1,4 @@
-# ADR-0364 — Pack profile indexes pin explicit archive content
+# ADR-0386 — Pack profile indexes pin explicit archive content
 
 ## Status
 

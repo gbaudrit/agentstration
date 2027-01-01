@@ -185,9 +185,12 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var resolved = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operating.AccessScopeRef, cancellationToken);
         var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
         agent = await ResolveKnowledgeAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
-        var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
-            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema, agent.OutputContract, null, agent.InputSchema);
-        agent = agent with { Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null) };
+        var directOutput = ResolveOutputContract(agent, null, agent.ParticipantId, assignment.TargetRunId, null);
+        agent = agent with
+        {
+            Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null),
+            ModelOutputContract = new(directOutput)
+        };
         var material = new RuntimeDirectAgentExecutionMaterial(
             assignment.ExecutionMaterialId,
             assignment.ExecutionMaterialVersion,
@@ -309,21 +312,13 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             resolvedAgents.Add(material);
         }
 
+        var participants = ContextParticipants(run, resolvedAgents);
         // Check every participant's ability to resume before provisioning the first information binding.
         for (var index = 0; index < resolvedAgents.Count; index++)
         {
             var material = resolvedAgents[index];
             material = await ResolveKnowledgeAsync(assignment, run.Id, operating.AccessScopeRef, material, run.VerifiedOrigin, cancellationToken);
-            ResolvedDataContract? responseContract = null;
-            try
-            {
-                responseContract = FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, material.ParticipantId, run.Id,
-                $"agent:{material.AgentNamespace}/{material.AgentName}@{material.Generation}/output", material.OutputSchema, material.OutputContract, run.ContractContext, material.InputSchema);
-            }
-            catch (DataContractException exception) when (exception.Code == "data_contract_unresolved")
-            { /* Resolve/fail at the selected Agent step, not while loading inactive branches. */ }
-            material = material with { Instructions = FlowDataContracts.AgentInstructions(material.Instructions, material.InputSchema, responseContract, run.ContractContext) };
-            resolvedAgents[index] = material;
+            resolvedAgents[index] = WithFlowInstructions(run, material, participants);
         }
 
         if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool =>
@@ -373,7 +368,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             VerifiedOrigin = run.VerifiedOrigin,
             LogicalScopeRef = run.Scope.LogicalScopeRef,
             CompletedGraphSteps = CompletedGraphSteps(assignment, run),
-            ContextParticipants = ContextParticipants(run, resolvedAgents),
+            ContextParticipants = participants,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
             DeferredWorkflowDeadline = deferredWorkflow
@@ -381,12 +376,81 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue),
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
+            UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
+            RequiresGraphEvidence = run.DefinitionSnapshot.Graph is { } graph
+                && (run.Id != assignment.TargetRunId || graph.Steps.Any(step =>
+                    step is FlowCallStepDefinition or RepeatFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition)),
+            StepRequiredToolCalls = (run.DefinitionSnapshot.Graph?.Steps.OfType<AgentFlowStepDefinition>() ?? [])
+                .Where(step => step.RequiredToolCalls is { Count: > 0 })
+                .ToDictionary(step => step.Name, step => step.RequiredToolCalls!, StringComparer.Ordinal),
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
             HasSecretInputs = run.SecretInputs.Count > 0
         };
     }
+
+    internal static RuntimeExecutionAgentMaterial WithFlowInstructions(FlowRun run, RuntimeExecutionAgentMaterial material,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> participants)
+    {
+        var graph = run.DefinitionSnapshot.Graph;
+        var context = run.ContractContext;
+        if (graph is null && run.DefinitionSnapshot.Definition is OrchestrationFlowDefinition && context is not null)
+            context = context with { FinalResultMapped = true };
+
+        (string Instructions, RuntimeModelOutputContract Output) Resolve(string stepName)
+        {
+            RuntimeModelOutputContract output;
+            try
+            {
+                output = new(ResolveOutputContract(material, graph, stepName, run.Id, context));
+            }
+            catch (DataContractException exception) when (exception.Code == "data_contract_unresolved")
+            {
+                output = new(null, exception.Failure);
+            }
+            return (FlowDataContracts.AgentInstructions(material.Instructions, material.InputSchema, output.Contract, context), output);
+        }
+
+        if (graph is not null && material.ParticipantId.StartsWith("Agent:", StringComparison.Ordinal))
+        {
+            var steps = participants.Where(pair => pair.Value.Contains(material.ParticipantId, StringComparer.Ordinal))
+                .ToDictionary(pair => pair.Key, pair => Resolve(pair.Key), StringComparer.Ordinal);
+            return material with
+            {
+                RoutedStepInstructions = steps.ToDictionary(pair => pair.Key, pair => pair.Value.Instructions, StringComparer.Ordinal),
+                RoutedModelOutputContracts = steps.ToDictionary(pair => pair.Key, pair => pair.Value.Output, StringComparer.Ordinal)
+            };
+        }
+
+        var resolved = Resolve(material.ParticipantId);
+        return material with
+        {
+            Instructions = resolved.Instructions,
+            ModelOutputContract = resolved.Output,
+            IsOrchestrationParticipant = graph is null && run.DefinitionSnapshot.Definition is OrchestrationFlowDefinition
+        };
+    }
+
+    private static ResolvedDataContract? ResolveOutputContract(RuntimeExecutionAgentMaterial agent,
+        FlowGraphDefinition? graph, string step, string runId, InvocationDataContracts? context)
+    {
+        var value = FlowDataContracts.AgentOutput(graph, step, runId,
+            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema,
+            agent.OutputContract, context, agent.InputSchema);
+        if (value is null || value.SchemaEvidence is not null) return value;
+        if (agent.PublishedOutputSchema is { } output && value.DeclaredMode == DataContractMode.Fixed)
+            return value with { SchemaEvidence = output };
+        if (agent.PublishedInputSchema is { } input && value.DeclaredMode == DataContractMode.Dynamic && agent.OutputContract?.Source == "input")
+            return value with { SchemaEvidence = input };
+        return value;
+    }
+
+    internal static IReadOnlyDictionary<string, string> UpstreamAgentInstructions(FlowGraphDefinition? graph) =>
+        graph is null ? new Dictionary<string, string>(StringComparer.Ordinal) : graph.Steps.OfType<AgentFlowStepDefinition>()
+            .Select(step => (step.Name, Instructions: FlowDataContracts.UpstreamAgentInstructions(graph, step.Name)))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Instructions))
+            .ToDictionary(item => item.Name, item => item.Instructions!, StringComparer.Ordinal);
 
     private static bool BelongsToAssignment(RuntimeWorkerAssignment assignment, FlowRun run) =>
         string.Equals(run.Id, assignment.TargetRunId, StringComparison.Ordinal)
@@ -439,9 +503,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 FlowTargetKind.Agent, target.ResourceId,
                 target.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture), target.Namespace, target.ScopeRef,
                 target.ResourceUid, target.RevisionUid, target.DefinitionHash)));
-        return staticAgents.Concat(routedAgents)
-            .GroupBy(value => new { value.Item2.Id, value.Item2.Version, value.Item2.Namespace, value.Item2.ScopeRef })
-            .Select(group => group.First());
+        return staticAgents.Concat(routedAgents);
     }
 
     private static IReadOnlyList<(string Name, string DisplayName, string Type)> ExecutionSteps(FlowVersion version)
@@ -631,6 +693,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             InputSchema = resolved.Definition.InputSchema,
             OutputSchema = resolved.Definition.OutputSchema,
             OutputContract = resolved.Definition.OutputContract,
+            PublishedInputSchema = resolved.Definition.PublishedInputSchema,
+            PublishedOutputSchema = resolved.Definition.PublishedOutputSchema,
+            ToolCallPolicies = resolved.Definition.ToolCallPolicies,
             RuntimeProfileName = resolved.RuntimeProfileName,
             RuntimeProfileNamespace = resolved.RuntimeProfileNamespace
         };

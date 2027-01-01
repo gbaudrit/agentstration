@@ -1,66 +1,113 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
 
-<section class="panel form-section agent-tools-panel" data-testid="agent-toolset-configuration">
-    <div class="panel-header"><div><p class="eyebrow">@T("ToolSetConfiguration")</p><h2>@T("GovernedToolSets")</h2><p>@T("ToolSetConfigurationHelp")</p></div><a class="button-secondary" href="/tools/sets">@T("ManageToolSets")</a></div>
-    @if (VisibleVersions.Count == 0)
+<div data-testid="agent-toolset-configuration">
+    <div class="catalog-bar">
+        <SearchBox @bind-Value="query" Placeholder="@T("Access.SetSearch")" />
+        <ClearableSelect TValue="string" AllowClear="false" aria-label="@T("Access.Sets")" @bind-Value="filter">
+            <option value="">@T("Access.AllSets")</option>
+            <option value="on">@T("Access.Enabled")</option>
+            <option value="off">@T("Access.Disabled")</option>
+        </ClearableSelect>
+        <small aria-live="polite">@T("Access.ActiveSets", Selected.Count)</small>
+        <a class="text-button" href="/tools/sets">@T("ManageToolSets")</a>
+    </div>
+    <div class="catalog-hint"><UiIcon Name="info-circle" />@T("Access.SetHint")</div>
+    @if (Filtered is not { Count: > 0 } visible)
     {
-        <p class="muted">@T("NoPublishedToolSets")</p>
+        <p class="muted">@T(VisibleVersions.Count == 0 ? "NoPublishedToolSets" : "Access.NoResults")</p>
     }
     else
     {
-        <div class="agent-toolset-grid">
-        @foreach (var version in VisibleVersions.OrderBy(value => value.ToolSetName, StringComparer.CurrentCultureIgnoreCase).ThenByDescending(value => value.PublishedAt))
+        @foreach (var version in visible)
         {
             var assignment = Assignment(version);
-            <article class="agent-toolset-card @(assignment is not null ? "selected" : null)" data-toolset="@version.ToolSetName" data-version="@version.Version" data-scope="@version.ScopeRef?.Value">
-                <header class="agent-toolset-header">
-                    <CollectionIdentity DisplayName="@version.ToolSetName" HeadingLevel="3" Namespace="@version.Namespace.Value" Name="@version.ToolSetName" Href="@ToolSetUrl(version)" IconName="layers"><Versions><CollectionVersion Label="@T("Version")" Value="@(version.Version)" /></Versions><IconBadges><ResourceScopeBadge ScopeRef="version.ScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(version.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity>
-
+            var active = assignment is not null;
+            var count = !active ? 0 : assignment!.Members.Count == 0 ? version.Members.Count : assignment.Members.Count;
+            var open = toggled.TryGetValue(FullInputId(version), out var show) ? show : active;
+            var all = count == version.Members.Count;
+            <article @key="FullInputId(version)" class="agent-toolset-card @(active ? "selected" : null)" data-toolset="@version.ToolSetName" data-version="@version.Version" data-scope="@version.ScopeRef?.Value">
+                <header>
+                    <CollectionIdentity DisplayName="@version.ToolSetName" HeadingLevel="3" Namespace="@version.Namespace.Value" Name="@version.ToolSetName" Href="@ToolSetUrl(version)" IconName="layers">
+                        <NameSuffix><code class="tag">@version.Version</code></NameSuffix>
+                        <IconBadges><ResourceScopeBadge ScopeRef="version.ScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(version.ScopeRef, Services))" IconOnly /></IconBadges>
+                    </CollectionIdentity>
+                    <small>@(active ? T("Access.IncludedCount", count, version.Members.Count) : T("ToolCount", version.Members.Count))</small>
+                    <ResourceActivationToggle Enabled="active" EnabledChanged="value => ToggleFullAsync(version, value)" Disabled="ReadOnly" ShowStateLabel
+                        AccessibleLabel="@($"{version.ToolSetName} {version.Version}")" />
+                    <button class="text-button disclosure" type="button" aria-label="@T("ToolSetMembers")" aria-expanded="@(open ? "true" : "false")" @onclick="() => toggled[FullInputId(version)] = !open">
+                        <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" />
+                    </button>
                 </header>
-                <div class="agent-toolset-assignment">
-                    <FormCheckbox id="@FullInputId(version)" Value="@(assignment is not null)" ValueChanged="changed => ToggleFullAsync(version, (bool)(new ChangeEventArgs { Value = changed }).Value!)" />
-                    <label for="@FullInputId(version)"><strong>@T(assignment?.Members.Count == 0 ? "AllMembers" : "SelectedMembers")</strong><small>@T("PinnedVersionHelp", version.Version)</small></label>
-                </div>
-                @if (assignment is not null)
+                @if (open)
                 {
-                    <div class="agent-toolset-members" aria-label="@T("ToolSetMembers")">
-                        <p>@T("ChooseToolSetMembers")</p>
-                        <div class="agent-toolset-member-grid">
-                        @foreach (var member in version.Members)
-                        {
-                            var selected = assignment.Members.Count == 0 || assignment.Members.Contains(member.ToolName, StringComparer.Ordinal);
-                            <label class="agent-toolset-member" for="@MemberInputId(version, member)">
-                                <FormCheckbox id="@MemberInputId(version, member)" Value="@selected" ValueChanged="changed => ToggleMemberAsync(version, member.ToolName, (bool)(new ChangeEventArgs { Value = changed }).Value!)" />
-                                <span><strong>@member.ToolName</strong><small><code>@member.Capability · @member.Route</code><span>@member.ProviderName</span></small></span>
-                            </label>
-                        }
-                        </div>
+                    <div class="member-heading">
+                        <button type="button" class="bulk" role="checkbox" aria-checked="@(all ? "true" : count == 0 ? "false" : "mixed")"
+                            disabled="@(ReadOnly || !active)" @onclick="() => ToggleFullAsync(version, !all)">
+                            <i aria-hidden="true">@if (count > 0) { <UiIcon Name="@(all ? "check" : "minus")" /> }</i>@T("AllMembers")
+                        </button>
+                        <small><UiIcon Name="lock" />@T("Access.Pinned", version.Version)<HelpTooltip OpenToLeft Text="@T("PinnedVersionHelp", version.Version)" /></small>
                     </div>
+                    @foreach (var member in version.Members)
+                    {
+                        var id = AgentToolAccess.MemberId(member);
+                        var included = active && (assignment!.Members.Count == 0 || assignment.Members.Contains(id, StringComparer.Ordinal));
+                        var tool = toolsByUid.GetValueOrDefault(member.ToolUid);
+                        <label class="member" @key="id">
+                            <FormCheckbox id="@MemberInputId(version, member)" Value="included" disabled="@(ReadOnly || !active)" ValueChanged="value => ToggleMemberAsync(version, id, value)" />
+                            <span><strong>@(tool?.Definition.DisplayName ?? id)</strong><code>@id</code></span>
+                            <small>@member.Capability · @member.Route</small>
+                            @if (included) { <span class="chip inherited">@T("Access.Included")</span> }
+                            else { <small>@T("Access.Excluded")</small> }
+                        </label>
+                    }
                 }
-            <CollectionActions ResourceName="@version.ToolSetName"><a href="@ToolSetUrl(version)">@T("InspectToolSet")</a></CollectionActions>
             </article>
         }
-        </div>
     }
-</section>
+</div>
 
 @code {
+    [Parameter] public IReadOnlyList<ToolResource> Tools { get; set; } = [];
+    [Parameter] public string OwnerNamespace { get; set; } = ResourceNamespace.DefaultValue;
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public ToolSetVersionResource? FocusVersion { get; set; }
+    private readonly Dictionary<string, bool> toggled = new(StringComparer.Ordinal);
+    private string query = "", filter = "";
+    private ToolSetVersionResource? previousFocus;
+    private Dictionary<Guid, ToolResource> toolsByUid = [];
+
+    protected override void OnParametersSet()
+    {
+        toolsByUid = Tools.DistinctBy(t => t.Uid).ToDictionary(t => t.Uid);
+        if (FocusVersion is { } focus && previousFocus != focus)
+        {
+            query = focus.ToolSetName;
+            toggled[FullInputId(focus)] = true;
+        }
+        previousFocus = FocusVersion;
+    }
+
+    private IReadOnlyList<ToolSetVersionResource> Filtered => VisibleVersions
+        .Where(v => (filter.Length == 0 || (filter == "on") == (Assignment(v) is not null))
+            && (Matches(v.ToolSetName) || Matches(v.Version) || v.Members.Any(m => Matches(m.ToolName) || Matches(m.Capability)
+                || toolsByUid.TryGetValue(m.ToolUid, out var tool) && Matches(tool.Definition.DisplayName))))
+        .OrderBy(v => v.ToolSetName, StringComparer.CurrentCultureIgnoreCase).ThenByDescending(v => v.PublishedAt).ToArray();
+    private bool Matches(string value) => value.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase);
+
     [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolSetVersionResource> RetainedVersions { get; set; } = [];
-    [Parameter] public ResourceNamespace AgentNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<AgentToolSetSelection> Selected { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> SelectedChanged { get; set; }
-    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => Versions.Concat(RetainedVersions.Where(version => Assignment(version) is not null))
-        .DistinctBy(version => (version.ScopeRef, version.Namespace, version.ToolSetName, version.Version)).ToArray();
+    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => AgentToolAccess.IncludeRetained(Versions, RetainedVersions, Selected, OwnerNamespace);
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
-    private AgentToolSetSelection? Assignment(ToolSetVersionResource version) => Selected.SingleOrDefault(value =>
-        string.Equals(value.ToolSet.Name, version.ToolSetName, StringComparison.Ordinal)
-        && (value.ToolSet.Namespace ?? AgentNamespace) == version.Namespace
-        && (value.ToolSet.ScopeRef is null || value.ToolSet.ScopeRef == version.ScopeRef)
-        && string.Equals(value.Version, version.Version, StringComparison.Ordinal));
+    private AgentToolSetSelection? Assignment(ToolSetVersionResource version) =>
+        Selected.FirstOrDefault(selection => AgentToolAccess.Resolve(selection, VisibleVersions, OwnerNamespace) == version);
+
     private async Task ToggleFullAsync(ToolSetVersionResource version, bool selected)
     {
+        if (ReadOnly) return;
+        toggled[FullInputId(version)] = selected;
         var values = WithoutToolSet(version);
         if (selected) values.Add(Create(version, []));
         await SelectedChanged.InvokeAsync(values);
@@ -68,19 +115,20 @@
     private async Task ToggleMemberAsync(ToolSetVersionResource version, string member, bool selected)
     {
         var current = Assignment(version);
-        var members = current?.Members.Count == 0
-            ? version.Members.Select(value => value.ToolName).ToList()
-            : current?.Members.ToList() ?? [];
+        if (ReadOnly || current is null) return;
+        var members = current.Members.Count == 0
+            ? version.Members.Select(AgentToolAccess.MemberId).ToList()
+            : current.Members.ToList();
         if (selected && !members.Contains(member, StringComparer.Ordinal)) members.Add(member);
         if (!selected) members.RemoveAll(value => string.Equals(value, member, StringComparison.Ordinal));
         var values = WithoutToolSet(version);
-        if (members.Count > 0) values.Add(Create(version, members));
+        if (members.Count > 0) values.Add(Create(version, members.Count == version.Members.Count ? [] : members));
         await SelectedChanged.InvokeAsync(values);
     }
     private List<AgentToolSetSelection> WithoutToolSet(ToolSetVersionResource version) => Selected.Where(value =>
         !string.Equals(value.ToolSet.Name, version.ToolSetName, StringComparison.Ordinal)
-        || (value.ToolSet.Namespace ?? AgentNamespace) != version.Namespace
-        || value.ToolSet.ScopeRef is { } owner && owner != version.ScopeRef).ToList();
+        || !string.Equals(value.ToolSet.Namespace?.Value ?? OwnerNamespace, version.Namespace.Value, StringComparison.OrdinalIgnoreCase)
+        || (value.ToolSet.ScopeRef is not null && value.ToolSet.ScopeRef != version.ScopeRef)).ToList();
     private static AgentToolSetSelection Create(ToolSetVersionResource version, IReadOnlyList<string> members) => new()
     {
         ToolSet = new ResourceReference(version.ToolSetName, version.ScopeRef, version.Namespace), Version = version.Version, Members = members
@@ -94,5 +142,5 @@
         return query.Count == 0 ? path : $"{path}?{string.Join('&', query)}";
     }
     private static string FullInputId(ToolSetVersionResource version) => $"agent-toolset-{version.Uid:N}-{version.Version}";
-    private static string MemberInputId(ToolSetVersionResource version, PublishedToolSetMember member) => $"{FullInputId(version)}-{member.ToolName}";
+    private static string MemberInputId(ToolSetVersionResource version, PublishedToolSetMember member) => $"{FullInputId(version)}-{member.ToolUid:N}";
 }

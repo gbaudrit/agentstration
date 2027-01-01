@@ -72,7 +72,7 @@ internal sealed partial class AwpAssignmentExecutor
             var result = await ExecuteFlowAgentAsync(session, material, agent, step, input, cancellationToken,
                 deferred: deferred, workflowCheckpoint: new(pins, index, input));
             if (result.Suspension is not null) return new AwpAssignmentExecutionResult(null) { SuspendedForTool = true };
-            input = AgentResultValue(agent, result.Output, AgentDeclaredOutput(agent, Contracts(material)), material.RunId, agent.ParticipantId);
+            input = AgentResultValue(agent, result.Output, AgentDeclaredOutput(agent, material.RunId, Contracts(material)), material.RunId, agent.ParticipantId);
             await session.AppendEventAsync(AwpExecutionEventKind.StepCompleted, new(material.RunId, FlowStep: step), JsonSerializer.SerializeToElement(new
             {
                 status = "succeeded",

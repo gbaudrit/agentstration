@@ -70,9 +70,10 @@ else
     {
         ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(KnowledgeSourceEditorModel.Name), nameof(KnowledgeSourceEditorModel.DisplayName), nameof(KnowledgeSourceEditorModel.Namespace), nameof(KnowledgeSourceEditorModel.Description), nameof(KnowledgeSourceEditorModel.Tags)] },
         ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.KnowledgeVersion), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
-        ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputMode), nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.StructuredOutput), nameof(KnowledgeSourceEditorModel.OutputPrefix), nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
+        ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputMode), nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.StructuredOutput), nameof(KnowledgeSourceEditorModel.OutputPrefix)] },
+        ["definition/freshness"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
     };
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("Tab.Storage"), "database")];
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("Tab.Storage"), "database"), new("definition/freshness", T("Tab.Freshness"), "clock")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> OwnPresentations => DefinitionPresentations(!CanEdit);
     private IReadOnlyDictionary<string,string> FieldLabels => new Dictionary<string,string> { [nameof(model.Name)] = T("SettingName"), [nameof(model.DisplayName)] = T("DisplayName"), [nameof(model.Namespace)] = T("Namespace"), [nameof(model.ProjectionFlowKey)] = T("ProjectionFlow"), [nameof(model.LifecycleEnabled)] = T("LifecycleTitle"), [nameof(model.Description)] = T("SourceDescription") };
     private bool ConfigurationValid => (!model.Enabled || automaticParametersValid) && LifecycleValid && OutputStorageValid && bindings.All(value => value.ConfigurationValid && !value.TargetsLoadFailed && FallbackValid(value));
@@ -357,7 +358,7 @@ else
         }));
         var options = versions.Select(value => new FlowOption(value.Flow.ScopeRef!.Value, value.Flow.Namespace, value.Flow.Id,
             value.Flow.DisplayName ?? value.Flow.Name, value.Version.Version,
-            value.Version.Metadata.GetValueOrDefault("flow.contract"), value.Version.Graph?.InputSchema?.Clone())).ToArray();
+            value.Version.Configuration.GetValueOrDefault("flow.contract"), value.Version.Graph?.InputSchema?.Clone())).ToArray();
         if (revision != loadRevision || disposed) return;
         projectionFlows = options.Where(value => value.Contract == KnowledgeFlowContracts.Projection).ToArray();
         retrievalFlows = options.Where(value => value.Contract == KnowledgeFlowContracts.Retrieval).ToArray();
@@ -477,7 +478,7 @@ else
             FieldsTestId="knowledge-source-definition-fields" Busy="busy" Disabled="@(!interactive)" ReadOnly="@(!CanEdit)"
             Sections="presentations" SectionState="@(IsNew ? null : SectionState ?? ownSections)" SectionContent="@(IsNew || Embedded && SectionState is null ? null : DefinitionContent)" SectionRequested="ShowSection"
             OnValidSubmit="RequestSaveAsync" InvalidInputChanged="InvalidChanged" @oninput="MarkDirty" @onchange="MarkDirty">
-            <ChildContent>@if (!IsNew && Embedded && SectionState is null) { @IdentityContent @ConfigurationContent @StorageContent } @if (IsNew) { <CreationWizard @ref="wizard" Steps="CreationSteps" CanFinish="ConfigurationValid" Disabled="@(!interactive)" Busy="busy" OnFinish="FinishCreationAsync" OnStepReady="StepReady" FinishLabel="@T("Save")" FinishTestId="knowledge-source-save" /> }</ChildContent>
+            <ChildContent>@if (!IsNew && Embedded && SectionState is null) { @IdentityContent @ConfigurationContent @StorageContent @FreshnessContent } @if (IsNew) { <CreationWizard @ref="wizard" Steps="CreationSteps" CanFinish="ConfigurationValid" Disabled="@(!interactive)" Busy="busy" OnFinish="FinishCreationAsync" OnStepReady="StepReady" FinishLabel="@T("Save")" FinishTestId="knowledge-source-save" /> }</ChildContent>
         </ResourceDefinitionForm>
     </div>;
     private RenderFragment IdentityContent => @<ResourceIdentityEditor ResourceKind="@KnowledgeResourceKinds.Projection" IsNew="IsNew" NamespaceEditable="IsNew" ReadOnly="@(!CanEdit)"
@@ -487,7 +488,7 @@ else
     </ResourceIdentityEditor>;
     private RenderFragment ConfigurationContent => @<FormSection Title="@T("Configuration")"><FormGrid>
         @if (IsNew || Embedded && SectionState is null) { <label class="resource-enabled-toggle" data-testid="knowledge-source-editor-enabled-option"><FormCheckbox role="switch" @bind-Value="model.Enabled" /><span>@T("Enabled")</span></label> }
-            @if (IsNew) { <div class="form-span-2">@StorageContent</div> }
+            @if (IsNew) { <div class="form-span-2">@StorageContent @FreshnessContent</div> }
             <FormField Label="@T("ProjectionFlow")" Required="true"><ClearableSelect TValue="string" @bind-Value="model.ProjectionFlowKey" required data-testid="knowledge-source-projection-flow"><option value="">@T("SelectProjectionFlow")</option>@foreach (var flow in projectionFlows) { <option value="@FlowKey(flow)">@FlowLabel(flow)</option> }</ClearableSelect></FormField>
             @if (savedSource is { ScopeRef: not null } projection)
             {
@@ -543,10 +544,26 @@ else
         OwnerNamespace="@(model.NamespaceValid ? ResourceNamespace.Parse(model.Namespace) : ResourceNamespace.Default)" ReadOnly="@(!CanEdit)" StructuredStorages="StructuredStorages"
         EditingChanged="@(value => structuredEditing = value)" OnChanged="MarkDirty" />;
 
+    private RenderFragment FreshnessContent => @<div class="resource-editor-view">
+    <SourceLifecycleEditor Title="@T("LifecycleTitle")"
+                           @bind-Enabled="model.LifecycleEnabled" @bind-Enabled:after="MarkDirty"
+                           @bind-TimeToLiveText="model.ProjectionTtl" @bind-TimeToLiveText:after="MarkDirty"
+                           @bind-KeepHistory="model.KeepHistory" @bind-KeepHistory:after="MarkDirty"
+                           @bind-HistoryRetentionText="model.HistoryRetention" @bind-HistoryRetentionText:after="MarkDirty" />
+    @if (model.LifecycleEnabled)
+    {
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value="model.AllowExpiredFallback" @bind-Value:after="MarkDirty" data-testid="knowledge-expired-fallback" />
+            <span>@T("AllowExpiredFallback")</span>
+        </label>
+    }
+    </div>;
+
     private RenderFragment<string> DefinitionContent => path => path switch
     {
         "definition/identity" => IdentityContent,
         "definition/storage" => StorageContent,
+        "definition/freshness" => FreshnessContent,
         _ => ConfigurationContent
     };
 }

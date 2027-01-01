@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Parameters;
@@ -59,7 +60,7 @@ public sealed partial class PackManagementService
         foreach (var requirement in archive.Manifest.Definition.Bindings)
         {
             var uses = archive.Resources
-                .Where(resource => BindingNames(resource.Manifest).Contains(requirement.Name, StringComparer.Ordinal))
+                .Where(resource => BindingNames(resource).Contains(requirement.Name, StringComparer.Ordinal))
                 .Select(resource => new PackBindingUsage(resource.Kind, resource.Name, resource.Path))
                 .ToArray();
             targets.TryGetValue(requirement.Name, out var target);
@@ -136,11 +137,14 @@ public sealed partial class PackManagementService
     {
         var node = JsonNode.Parse(resource.Manifest.GetRawText())
             ?? throw new PackValidationException("pack_resource_invalid", $"Resource '{resource.Path}' is empty.");
-        var resolved = ResolveNode(node, targets);
+        var resolved = ResolveNode(node, targets, resource.Kind == FlowResourceKinds.Flow);
         return resource with { Manifest = JsonSerializer.SerializeToElement(resolved) };
     }
 
-    private static JsonNode? ResolveNode(JsonNode? node, IReadOnlyDictionary<string, ResourceReference?> targets)
+    // Flow metadata and definition.metadata are string maps. A key named "binding" is literal
+    // there, even when its value matches a declared placeholder in the graph.
+    private static JsonNode? ResolveNode(JsonNode? node, IReadOnlyDictionary<string, ResourceReference?> targets,
+        bool skipFlowMetadata = false)
     {
         if (node is JsonObject bindingObject
             && bindingObject.Count is 1 or 2
@@ -185,7 +189,8 @@ public sealed partial class PackManagementService
         {
             foreach (var property in objectNode.ToArray())
             {
-                var resolved = ResolveNode(property.Value, targets);
+                if (skipFlowMetadata && property.Key == "metadata") continue;
+                var resolved = ResolveNode(property.Value, targets, skipFlowMetadata && property.Key == "definition");
                 if (!ReferenceEquals(resolved, property.Value)) objectNode[property.Key] = resolved;
             }
         }
@@ -200,14 +205,14 @@ public sealed partial class PackManagementService
         return node;
     }
 
-    private static IReadOnlyList<string> BindingNames(JsonElement manifest)
+    private static IReadOnlyList<string> BindingNames(PackResourceDocument resource)
     {
         var names = new List<string>();
-        Visit(manifest, names);
+        Visit(resource.Manifest, names, resource.Kind == FlowResourceKinds.Flow);
         return names;
     }
 
-    private static void Visit(JsonElement element, List<string> names)
+    private static void Visit(JsonElement element, List<string> names, bool skipFlowMetadata = false)
     {
         if (element.ValueKind == JsonValueKind.Object)
         {
@@ -220,7 +225,11 @@ public sealed partial class PackManagementService
                 names.Add(binding.Value.GetString()!);
                 return;
             }
-            foreach (var property in properties) Visit(property.Value, names);
+            foreach (var property in properties)
+            {
+                if (skipFlowMetadata && property.NameEquals("metadata")) continue;
+                Visit(property.Value, names, skipFlowMetadata && property.NameEquals("definition"));
+            }
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {

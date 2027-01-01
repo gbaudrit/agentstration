@@ -414,7 +414,7 @@
                         var point = version.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().SingleOrDefault(value => value.Point == TemplatePoint);
                         templateInput = point?.InputSchema.Clone(); templateOutput = point?.OutputSchema.Clone();
                     }
-                    if (flow.Metadata.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
+                    if (flow.Configuration.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
                     var reference = new FlowCallReference(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef);
                     if (Project(reference, version, $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {flow.Namespace}/{flow.Name}") is { } choice)
                         options.Add(choice);

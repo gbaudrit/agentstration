@@ -56,7 +56,7 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         var page = contextScope is { } scope
             ? await ApiResponse.ReadAsync<FlowPageResponse>(httpClient, path, scope, cancellationToken)
             : await ApiResponse.ReadAsync<FlowPageResponse>(httpClient, path, cancellationToken);
-        var items = page.Value.Select(item => new FlowSummary(item.Id, item.DisplayName ?? item.Name, item.FlowKind.ToString(), item.ActiveVersion ?? item.Version, item.Enabled ? "Active" : "Disabled", 0, 0, item.UpdatedAt) { Namespace = item.Namespace, ScopeRef = item.ScopeRef, IsManaged = item.Governance.IsManaged, ActiveVersion = item.ActiveVersion, PublishedVersion = item.PublishedVersion }).ToArray();
+        var items = page.Value.Select(item => new FlowSummary(item.Id, item.DisplayName ?? item.Name, item.FlowKind.ToString(), item.ActiveVersion ?? item.Version, item.Enabled ? "Active" : "Disabled", 0, 0, item.UpdatedAt) { Namespace = item.Namespace, ScopeRef = item.ScopeRef, IsManaged = item.Governance.IsManaged, ActiveVersion = item.ActiveVersion, PublishedVersion = item.PublishedVersion, Metadata = item.Metadata, MetadataETag = item.MetadataETag }).ToArray();
         return new(items, !string.IsNullOrWhiteSpace(page.NextLink));
     }
 
@@ -107,6 +107,21 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         message.Headers.TryAddWithoutValidation("If-Match", etag);
         using var response = await httpClient.SendAsync(message, cancellationToken);
         return await ReadFlowAsync(response, cancellationToken);
+    }
+
+    public async Task<FlowResponse> UpdateFlowMetadataAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef scopeRef,
+        FlowMetadataPatch patch, string metadataETag, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(metadataETag);
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"{FlowPath(@namespace, flowId)}/metadata{ScopeQuery(scopeRef)}")
+        {
+            Content = JsonContent.Create(patch, options: JsonOptions)
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", metadataETag);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<FlowResponse>(JsonOptions, cancellationToken)
+            ?? throw new AgentstrationApiException("Empty Flow metadata response.", Guid.NewGuid().ToString("N"));
     }
 
     public async Task<FlowVersionResponse> CreateFlowVersionAsync(string flowId, CreateFlowVersionRequest request, CancellationToken cancellationToken)

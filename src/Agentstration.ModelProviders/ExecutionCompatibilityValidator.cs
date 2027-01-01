@@ -21,7 +21,6 @@ public static class ExecutionCompatibilityValidator
 {
     public static void Validate(
         ModelReasoningOptions reasoning,
-        ModelOutputOptions output,
         ModelExecutionOptions execution,
         EffectiveCapabilities capabilities,
         string provider,
@@ -30,7 +29,6 @@ public static class ExecutionCompatibilityValidator
         bool toolsRequested = false)
     {
         ArgumentNullException.ThrowIfNull(reasoning);
-        ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(execution);
         ArgumentNullException.ThrowIfNull(capabilities);
         var issues = new List<ExecutionCapabilityIssue>();
@@ -42,10 +40,6 @@ public static class ExecutionCompatibilityValidator
                 && !capabilities.Reasoning.SupportedEfforts.Contains(effort.ToString()))
                 Add("reasoning.effort", capabilities.Reasoning.Support, $"Reasoning effort '{effort}' is not supported by the effective execution chain.", issues);
         }
-        if (output.Format != ModelOutputFormat.Text)
-            Require("structuredOutput", capabilities.StructuredOutput.Support, "Structured output was requested but is not supported by the effective execution chain.", issues);
-        if (output.Strict && capabilities.StructuredOutput.Support is CapabilitySupport.Unsupported or CapabilitySupport.Partial)
-            Add("structuredOutput.strict", capabilities.StructuredOutput.Support, "Strict structured output requires full effective support.", issues);
         if (toolsRequested) Require("tools", capabilities.Tools.Support, "Tool calling was requested but is not supported by the effective execution chain.", issues);
         if (execution.Streaming != RuntimeStreamingMode.Disabled)
             Require("streaming", capabilities.Streaming.Support, "Streaming was requested but is not supported by the effective execution chain.", issues);

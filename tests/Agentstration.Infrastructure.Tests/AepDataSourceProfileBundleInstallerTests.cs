@@ -30,6 +30,8 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         Assert.HasCount(2, result.Resources);
         Assert.HasCount(1, flow.Applied);
         Assert.HasCount(1, profile.Applied);
+        Assert.AreEqual("unrelated", flow.Applied[0].Metadata.Tags["binding"]);
+        Assert.AreEqual("web.crawl", flow.Applied[0].Metadata.Annotations["binding"]);
         var binding = profile.Applied[0].Definition.GetProperty("toolBindings")[0].GetProperty("tool");
         Assert.AreEqual("crawl", binding.GetProperty("Name").GetString());
         Assert.AreEqual("extensions", binding.GetProperty("Namespace").GetString());
@@ -160,7 +162,10 @@ public sealed class AepDataSourceProfileBundleInstallerTests
     private const string FlowManifest = """
         apiVersion: agentstration.io/v1
         kind: Flow
-        metadata: { name: crawl4ai-web-acquisition }
+        metadata:
+          name: crawl4ai-web-acquisition
+          tags: { binding: unrelated }
+          annotations: { binding: web.crawl }
         definition: { displayName: Crawl4AI acquisition }
         """;
 

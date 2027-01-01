@@ -50,7 +50,10 @@
   <data name="CatalogConfiguration" xml:space="preserve"><value>Configuration du catalogue</value></data>
   <data name="CloseConfiguration" xml:space="preserve"><value>Fermer</value></data>
   <data name="BackToSelection" xml:space="preserve"><value>Retour à la préparation</value></data>
-  <data name="PlanOrderHelp" xml:space="preserve"><value>Chaque profil possède sa propre cible. Les profils Instance sont appliqués avant les profils Tenant, puis Workspace. Vous pouvez réordonner les profils au sein du même niveau.</value></data>
+  <data name="ApplicationOrder" xml:space="preserve"><value>Ordre d’application</value></data>
+  <data name="MoveProfileUp" xml:space="preserve"><value>Monter le profil {0}</value></data>
+  <data name="MoveProfileDown" xml:space="preserve"><value>Descendre le profil {0}</value></data>
+  <data name="PlanOrderHelp" xml:space="preserve"><value>Les profils s’appliquent dans l’ordre Instance, Tenant, puis Workspace. Vous pouvez les réordonner au sein d’un même niveau.</value></data>
   <data name="PlanTargets" xml:space="preserve"><value>Profils et cibles</value></data>
   <data name="ValidationDeferred" xml:space="preserve"><value>La validation de ce profil sera complétée après la mise à disposition de sa cible et des ressources précédentes. L’exécution s’arrête au premier échec ; les ressources déjà créées sont conservées.</value></data>
   <data name="PlanTargetInvalid" xml:space="preserve"><value>Choisissez une cible valide pour chaque profil sélectionné. Une cible prévue doit être créée par un profil précédent.</value></data>

@@ -198,4 +198,5 @@
   <data name="ContentContract.RefreshSchemas" xml:space="preserve"><value>Actualiser les Schemas publiés</value></data>
   <data name="ContentContract.MediaTypeHelp" xml:space="preserve"><value>Utilisez le mediaType de la réponse sans son charset, par exemple application/rss+xml. Il décrit le contenu natif de l’enveloppe JSON.</value></data>
   <data name="ContentContract.AdoptedBadge" xml:space="preserve"><value>Adopté</value></data>
+  <data name="Discovery.Response" xml:space="preserve"><value>Réponse</value></data>
 </root>

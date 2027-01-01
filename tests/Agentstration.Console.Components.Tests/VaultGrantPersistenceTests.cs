@@ -185,6 +185,9 @@ public sealed class VaultGrantPersistenceTests
         ConfigureVaultNavigation(context);
         var editor = context.Render<VaultEditor>(parameters => parameters.Add(component => component.Name, "shared"));
         await editor.InvokeAsync(() => editor.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        var provider = editor.FindAll("select").Single(select => select.QuerySelector("option[value=local]") is not null);
+        Assert.IsTrue(provider.HasAttribute("disabled"));
+        Assert.IsNull(provider.Closest(".clearable-field")!.QuerySelector(".field-clear"));
         editor.WaitForElement("[data-testid='vault-display-name']").Closest(".form-field")!.QuerySelector(".field-clear")!.Click();
         Assert.HasCount(1, editor.FindAll(".unsaved-changes-bar"));
         editor.Find("form").Submit();
@@ -210,6 +213,12 @@ public sealed class VaultGrantPersistenceTests
         Assert.AreEqual("identity", wizard.CurrentStepId);
         cut.Find("[data-testid=vault-display-name]").Change("My vault");
         cut.Find("[data-testid=vault-name]").Change("my-vault");
+        var provider = cut.FindAll("select").Single(select => select.QuerySelector("option[value=local]") is not null);
+        Assert.HasCount(1, provider.QuerySelectorAll("option[value='']:not([disabled])"));
+        provider.Change(string.Empty);
+        Assert.IsNotEmpty(cut.Find($"[id='{provider.Id}-messages']").TextContent.Trim());
+        cut.Find($"select[id='{provider.Id}']").Change("local");
+        Assert.IsEmpty(cut.Find($"[id='{provider.Id}-messages']").TextContent.Trim());
         await cut.InvokeAsync(() => wizard.GoToStepAsync("grants"));
         await cut.InvokeAsync(() => wizard.GoToStepAsync("identity"));
         Assert.AreEqual("My vault", cut.Find("[data-testid=vault-display-name]").GetAttribute("value"));

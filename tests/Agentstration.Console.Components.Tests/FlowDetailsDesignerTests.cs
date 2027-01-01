@@ -65,7 +65,7 @@ public sealed partial class FlowDetailsDesignerTests
         using var locale = new TestCultureScope(culture);
         using var context = FlowContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub { Metadata = new Dictionary<string, string> { ["team"] = "data", [FlowMetadataKeys.Contract] = "fixture/v1" } });
+        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub { Tags = new Dictionary<string, string> { ["team"] = "data" }, Metadata = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "fixture/v1" } });
         AddConsoleContext(context);
 
         var page = context.Render<FlowDetails>(parameters => parameters.Add(component => component.FlowId, "sample"));
@@ -75,7 +75,8 @@ public sealed partial class FlowDetailsDesignerTests
         Assert.HasCount(1, page.FindAll(".resource-header-badges .resource-metadata > .resource-metadata-badge"));
         Assert.IsEmpty(page.FindAll(".resource-header-copy > .resource-metadata"));
         Assert.Contains("team : data", page.Find(".resource-details-main .resource-identity-summary .labels-summary").TextContent);
-        Assert.Contains("flow.contract : fixture/v1", page.Find(".resource-identity-popover .labels-summary").TextContent);
+        Assert.Contains("team : data", page.Find(".resource-identity-popover .labels-summary").TextContent);
+        Assert.DoesNotContain("flow.contract", page.Find(".resource-identity-popover .labels-summary").TextContent);
         Assert.IsFalse(page.Find(".resource-metadata").TextContent.Contains("1.0.0", StringComparison.Ordinal));
         SelectFlowSection(context, "definition/configuration");
         Assert.AreEqual("Version 1.0.0", page.Find(".resource-header-badges .resource-version-badge").TextContent);
@@ -497,7 +498,9 @@ public sealed partial class FlowDetailsDesignerTests
         rendered.WaitForAssertion(() => Assert.AreEqual("Reviewed Flow", client.LastDraftUpdate?.DisplayName));
         Assert.AreEqual("Coordinates reviewers.", client.LastDraftUpdate?.Description);
         Assert.AreSame(client.OriginalGraph, client.LastDraftUpdate?.Definition);
-        Assert.AreEqual("platform", client.LastDraftUpdate?.Tags?["owner"]);
+        Assert.AreEqual("fixture/v1", client.LastDraftUpdate?.Configuration?[FlowMetadataKeys.Contract]);
+        Assert.IsNull(client.LastDraftUpdate?.ExpectedMetadataETag);
+        Assert.IsNull(client.LastMetadataPatch);
         Assert.AreEqual("\"etag-1\"", client.LastDraftETag);
         StringAssert.Contains(rendered.Find(".flow-definition-success[role=status]").TextContent, strings["DefinitionSaved"].Value);
     }
@@ -902,6 +905,13 @@ public sealed partial class FlowDetailsDesignerTests
         public bool Unpublished { get; init; }
         public ResourceScopeRef ScopeRef => scopeRef;
         public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
+        public IReadOnlyDictionary<string, string> Tags { get; init; } = new Dictionary<string, string> { ["owner"] = "platform" };
+        public FlowMetadataPatch? LastMetadataPatch { get; private set; }
+        public List<string> Writes { get; } = [];
+        public Action? AfterConfiguration { get; set; }
+        public System.Net.HttpStatusCode? MetadataFailure { get; set; }
+        private ResourceMetadata? savedMetadata;
+        private string metadataETag = "\"metadata-1\"";
         public ResourceNamespace RequestedNamespace { get; private set; }
         public int SnapshotReads { get; private set; }
         public FlowResourceSnapshot? SnapshotOverride { get; set; }
@@ -914,7 +924,7 @@ public sealed partial class FlowDetailsDesignerTests
         public UpdateFlowDraftRequest? LastDraftUpdate { get; private set; }
         public string? LastDraftETag { get; private set; }
         public int DraftLoadCount { get; private set; }
-        public bool SimulateDraftConflict { get; init; }
+        public bool SimulateDraftConflict { get; set; }
         public CreateFlowRunRequest? LastRunRequest { get; private set; }
         public IReadOnlyList<FlowSummary> FlowSummaries { get; init; } = [];
         public Func<int, int, Task<FlowSummaryPage>>? PageLoader { get; init; }
@@ -926,6 +936,8 @@ public sealed partial class FlowDetailsDesignerTests
             RequestedNamespace = @namespace;
             return Task.FromResult(new FlowResponse(flowId, "Sample", null, "1.0.0", true, Unpublished ? null : "1.0.0", definition, Metadata, Now, Now, Graph)
             {
+                Metadata = savedMetadata ?? new() { Name = flowId, Namespace = @namespace, Tags = Tags },
+                MetadataETag = metadataETag,
                 Uid = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
                 Namespace = @namespace,
                 ScopeRef = scopeRef,
@@ -955,7 +967,7 @@ public sealed partial class FlowDetailsDesignerTests
         {
             LastDefinitionUpdate = request; LastDefinitionETag = etag;
             var current = await GetFlowAsync(resourceNamespace, flowId, cancellationToken);
-            return new(current with { Enabled = request.Enabled, Definition = request.Definition, Metadata = request.Metadata!, DisplayName = request.DisplayName, Description = request.Description, Version = request.Version }, "\"activation-etag\"");
+            return new(current with { Enabled = request.Enabled, Definition = request.Definition, Configuration = request.Configuration!, DisplayName = request.DisplayName, Description = request.Description, Version = request.Version }, "\"activation-etag\"");
         }
         public Task<FlowResourceSnapshot> CreateFlowAsync(CreateFlowRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<FlowResourceSnapshot> UpdateFlowAsync(string flowId, UpdateFlowRequest request, string etag, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -1013,15 +1025,17 @@ public sealed partial class FlowDetailsDesignerTests
                 ScopeRef = scopeRef,
                 DisplayName = "Draft Flow",
                 Description = "Existing description",
-                Tags = new Dictionary<string, string> { ["owner"] = "platform" },
+                Configuration = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = "fixture/v1" },
                 Definition = Graph,
                 CreatedAt = Now,
                 UpdatedAt = Now
-            }, "\"etag-1\"");
+            }, "\"etag-1\"")
+            { Metadata = savedMetadata ?? new() { Name = flowId, Tags = Tags }, MetadataETag = metadataETag };
             return Task.FromResult(storedDraft);
         }
         public Task<FlowDraftResponse> SaveDraftAsync(string flowId, UpdateFlowDraftRequest request, string etag, CancellationToken cancellationToken)
         {
+            Writes.Add("configuration");
             LastDraftUpdate = request;
             LastDraftETag = etag;
             if (SimulateDraftConflict)
@@ -1031,11 +1045,28 @@ public sealed partial class FlowDetailsDesignerTests
             {
                 DisplayName = request.DisplayName,
                 Description = request.Description,
-                Tags = request.Tags ?? new Dictionary<string, string>(),
+                Configuration = request.Configuration ?? new Dictionary<string, string>(),
                 Definition = request.Definition,
                 Revision = current.Value.Revision + 1
-            }, "\"etag-2\"");
+            }, "\"etag-2\"")
+            { Metadata = storedDraft!.Metadata, MetadataETag = storedDraft.MetadataETag };
+            AfterConfiguration?.Invoke();
             return Task.FromResult(storedDraft);
+        }
+        public async Task<FlowResponse> UpdateFlowMetadataAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef owner,
+            FlowMetadataPatch patch, string etag, CancellationToken cancellationToken)
+        {
+            Writes.Add("metadata");
+            LastMetadataPatch = patch;
+            if (owner != scopeRef || flowId != "sample" || !@namespace.IsDefault || etag != metadataETag)
+                throw new InvalidOperationException("Unexpected metadata address or revision.");
+            if (MetadataFailure is { } status)
+                throw new AgentstrationApiException("Write rejected", "metadata", status, "flow_metadata_conflict");
+            var current = await GetFlowAsync(@namespace, flowId, cancellationToken);
+            savedMetadata = patch.Apply(current.Metadata);
+            metadataETag = "\"metadata-2\"";
+            if (storedDraft is not null) storedDraft = storedDraft with { Metadata = savedMetadata, MetadataETag = metadataETag };
+            return current with { Metadata = savedMetadata, MetadataETag = metadataETag };
         }
         public Task<FlowValidationResponse> ValidateDraftAsync(string flowId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<FlowSourceResponse> GetDraftSourceAsync(string flowId, string format, CancellationToken cancellationToken) => throw new NotSupportedException();

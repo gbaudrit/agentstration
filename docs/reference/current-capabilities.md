@@ -312,7 +312,7 @@ Invoke-RestMethod http://localhost:5100/api/modelprofiles/reasoning-default/usag
 Invoke-RestMethod http://localhost:5100/api/agents/sql-expert/model
 ```
 
-Model profiles separate portable `generation`, `reasoning`, and `output` intent from provider-keyed `providerOptions`. V1 has no legacy `options` shape: reset/reseed the local control-plane database after upgrading from an earlier development snapshot. Runtime behavior is represented independently by `RuntimeProfileResource`; streaming is an execution/runtime option, not a model-profile property. The MAF adapter maps these canonical values to `ChatOptions` and normalized Agentstration execution events, while the Ollama adapter owns `think`, `keepAlive`, engine options, and the chat-versus-generate compatibility check.
+Model profiles separate portable `generation` and `reasoning` intent from provider-keyed `providerOptions`. The effective Agent output contract determines the requested response format. V1 has no legacy `options` shape: reset/reseed the local control-plane database after upgrading from an earlier development snapshot. Runtime behavior is represented independently by `RuntimeProfileResource`; streaming is an execution/runtime option, not a model-profile property. The MAF adapter maps these canonical values to `ChatOptions` and normalized Agentstration execution events, while the Ollama adapter owns `think`, `keepAlive`, engine options, and the chat-versus-generate compatibility check.
 
 The seeded `reasoning-default` profile references the stable `ollama-local` provider resource and `qwen3:1.7b`. Profiles remain valid when Ollama or a selected model is temporarily unavailable; only structurally invalid profiles are rejected. An in-use profile cannot be deleted. Agent definitions continue to persist only the model-profile resource ID.
 
@@ -354,6 +354,14 @@ Invoke-RestMethod "http://localhost:5100/api/runtime/runs/$($run.id)"
 ```
 
 Run history and ordered events are stored independently in `.agentstration/runtime-plane.db`. The console exposes Quick Run, advanced context/parameters, SSE progress, cancellation, retry, trace and raw inspection from each agent page.
+
+When a direct Agent's final response is invalid JSON or violates its output schema, the Run fails and `GET /api/runtime/runs/{runId}` returns the stable `status.errorCode`. For newly completed durable Runs, `status.contractFailure` carries the bounded `agent-output` diagnostic with the failure rule and the reported value kind when available. Worker-supplied messages, schema paths, origins and response values are omitted. Transient Runs omit the structured detail.
+
+The effective Agent output contract determines whether a model call uses ordinary text, native JSON Schema, native JSON object mode or portable generation. Output format, schema and strict mode are no longer Model Profile settings. The Run inspection **Tokens** view shows the format selected for each recorded call, fallback reason, contract origin and digest where available. The final Run or Flow step reports validation separately. A successful direct Run whose output was validated reports `status.validatedOutputContract` with the contract's origin, digest and media type.
+
+#### Reseed development data for the Model Profile change
+
+Start with an empty `Data:Directory` for SQLite or a fresh development database and data directory for PostgreSQL, then run the updated Bootstrap profiles and Packs. The manifests omit `definition.output` and declare structured outputs on the affected Agents. The Nantes classifier uses its Agent output contract. [Storage configuration](../getting-started/configuration.md#postgresql-storage-profile)
 
 Agent management and Agent Runner always call the canonical Management and Runtime APIs, even when the remaining console dashboard uses simulated projections. Saving an agent activates its current generation; **Reconcile runtime** retries that idempotent activation manually. A successful replacement is made ready before superseded instances are deprovisioned. A Run resolves the current persisted Model Profile, invokes the deployment model through Microsoft Agent Framework and the selected provider, and records the provider, model, temperature, and maximum output tokens actually used. Advanced overrides accept only `temperature` and `maxOutputTokens`; provider, endpoint, and model overrides are rejected.
 

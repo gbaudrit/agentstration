@@ -82,13 +82,13 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (37, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (38, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
-            [typeof(IResourceManifestDefinitionValidator)] = (8, ServiceLifetime.Singleton),
+            [typeof(IResourceManifestDefinitionValidator)] = (9, ServiceLifetime.Singleton),
             [typeof(IResourceIdentityContributor)] = (identityContributors.Length, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
@@ -124,6 +124,7 @@ public sealed class RegistrationContractTests
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
         var bootstrapHandlers = services.Where(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)).ToArray();
+        Assert.HasCount(1, bootstrapHandlers.Where(descriptor => descriptor.ImplementationType == typeof(ToolDefinitionBootstrapResourceHandler)).ToArray());
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(ProjectionBootstrapResourceHandler)));
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreProducerBootstrapResourceHandler)));
         Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreToolActivationBootstrapHandler)));
@@ -153,7 +154,8 @@ public sealed class RegistrationContractTests
             typeof(Agentstration.DataSources.DataSourceProfileManifestDefinitionValidator),
             typeof(Agentstration.Storage.StorageTypeManifestDefinitionValidator),
             typeof(Agentstration.Storage.StorageManifestDefinitionValidator),
-            typeof(Agentstration.Infrastructure.Storage.StoreProfileManifestDefinitionValidator)
+            typeof(Agentstration.Infrastructure.Storage.StoreProfileManifestDefinitionValidator),
+            typeof(ToolSetManifestDefinitionValidator)
         }, services.Where(descriptor => descriptor.ServiceType == typeof(IResourceManifestDefinitionValidator))
             .Select(descriptor => descriptor.ImplementationType).ToArray());
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));

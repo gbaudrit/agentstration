@@ -631,14 +631,22 @@ else
     </label>);
     private IReadOnlyList<CollectionColumn<BootstrapProfileSummary>> ProfileColumns =>
     [
-        new("scope", T("Target"), profile => @<span>@ScopeLabel(profile.Scope)</span>)
+        new("scope", T("Target"), profile => @<ResourceScopeBadge Kind="@TargetScopeKind(profile.Scope)" ShowName="false" />)
         {
             Filters = [new("scope", T("Target"), CollectionFilterKind.Choice) { Options = Enum.GetValues<BootstrapProfileScope>().Select(scope => new CollectionFilterOption(scope.ToString(), ScopeLabel(scope))).ToArray() }]
         },
-        new("version", T("ProfileVersion"), profile => @<span>@profile.Version</span>),
-        new("resources", T("Resources"), profile => @<span>@profile.ResourceCount</span>),
-        new("description", T("Details"), profile => @<span>@profile.Description</span>)
+        new("version", T("ProfileVersion"), profile => @<span class="bootstrap-version">@profile.Version</span>),
+        new("resources", T("Resources"), profile => @<span class="bootstrap-count">@profile.ResourceCount</span>),
+        new("description", T("Details"), profile => @<span class="bootstrap-description">@profile.Description</span>)
     ];
+
+    private static ResourceScopeKind TargetScopeKind(BootstrapProfileScope scope) => scope switch
+    {
+        BootstrapProfileScope.Instance => ResourceScopeKind.Instance,
+        BootstrapProfileScope.Tenant => ResourceScopeKind.Tenant,
+        BootstrapProfileScope.Workspace => ResourceScopeKind.Workspace,
+        _ => throw new ArgumentOutOfRangeException(nameof(scope))
+    };
 
     private readonly CancellationTokenSource lifetime = new();
     private BootstrapManagementView? view;

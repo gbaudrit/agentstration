@@ -42,7 +42,7 @@
   <data name="DefinitionIdentityTitle"><value>Informations du Flow</value></data>
   <data name="DefinitionIdentityHelp"><value>Modifiez les informations du Flow ici. Ouvrez le Designer pour changer ses étapes et ses liens.</value></data>
   <data name="DefinitionIdentitySection"><value>Identité et description</value></data>
-  <data name="DefinitionDraftHelp"><value>Les changements enregistrés ici restent dans le brouillon jusqu’à leur publication.</value></data>
+  <data name="DefinitionDraftHelp"><value>La configuration reste en brouillon jusqu’à la publication. Les étiquettes et annotations s’appliquent à toutes les versions dès leur enregistrement.</value></data>
   <data name="DefinitionPublishedHelp"><value>Ce Flow hérité est publié et en lecture seule dans cet espace de travail.</value></data>
   <data name="DefinitionIdentityFixedHelp"><value>Fixé à la création du Flow.</value></data>
   <data name="DefinitionDraftUnavailable"><value>Aucun brouillon modifiable n’est disponible pour ce Flow. Ouvrez le Designer pour consulter sa définition.</value></data>
@@ -99,4 +99,19 @@
   <data name="OpenFlowEditor" xml:space="preserve"><value>Ouvrir l’éditeur du Flow</value></data>
   <data name="RefreshDraftConflict"><value>Le Flow enregistré ou son brouillon de métadonnées a changé ailleurs. Vos saisies sont conservées ; abandonnez-les pour charger la version plus récente.</value></data>
   <data name="HistoryUnavailable"><value>Les versions publiées ou les exécutions récentes n’ont pas pu être chargées. Actualisez pour réessayer.</value></data>
+  <data name="Annotations"><value>Annotations descriptives</value></data>
+  <data name="AnnotationsHelp"><value>Les étiquettes et annotations s’appliquent immédiatement à toutes les versions de ce Flow, sans publication.</value></data>
+  <data name="AnnotationKey"><value>Clé de l’annotation</value></data>
+  <data name="AnnotationValue"><value>Valeur de l’annotation</value></data>
+  <data name="AddAnnotation"><value>Ajouter une annotation</value></data>
+  <data name="NoAnnotations"><value>Aucune annotation.</value></data>
+  <data name="RemoveAnnotation"><value>Retirer l’annotation {0}</value></data>
+  <data name="InvalidMetadata"><value>Utilisez une clé unique et non réservée pour chaque entrée.</value></data>
+  <data name="MetadataSaved"><value>Étiquettes et annotations enregistrées pour toutes les versions.</value></data>
+  <data name="MetadataConflict"><value>Les étiquettes ou annotations ont été modifiées ailleurs. Vos saisies sont conservées. Actualisez pour vérifier les dernières valeurs.</value></data>
+  <data name="MetadataFailed"><value>Échec de l’enregistrement des étiquettes et annotations. Vos saisies sont conservées.</value></data>
+  <data name="MetadataDenied"><value>Vous ne pouvez plus modifier ce Flow. Vos modifications n’ont pas été renvoyées.</value></data>
+  <data name="ConfigurationSaved"><value>Configuration enregistrée. Les étiquettes et annotations restent à enregistrer.</value></data>
+  <data name="RetryMetadata"><value>Réessayer uniquement les étiquettes et annotations</value></data>
+  <data name="MixedSaved"><value>Configuration enregistrée. Étiquettes et annotations enregistrées pour toutes les versions.</value></data>
 </root>

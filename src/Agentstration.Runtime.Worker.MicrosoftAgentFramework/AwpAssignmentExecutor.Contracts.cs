@@ -11,11 +11,10 @@ internal sealed partial class AwpAssignmentExecutor
         material.ContractContext?.Deserialize<InvocationDataContracts>(JsonOptions);
 
     private static ResolvedDataContract? AgentDeclaredOutput(AwpExecutionAgentMaterial agent,
-        InvocationDataContracts? context) => DataContracts.Declared(agent.OutputSchema,
-            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output",
-            agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions) is { Mode: DataContractMode.Fixed } definition ? definition.MediaType : null)
-        ?? DataContracts.Resolve(agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions),
-            DataContracts.Declared(agent.InputSchema, $"agent:{agent.AgentName}@{agent.Generation}/input") ?? context?.Input, context?.ExpectedOutput, $"agent:{agent.AgentName}@{agent.Generation}/output");
+        string runId, InvocationDataContracts? context) => FlowDataContracts.AgentOutput(null, agent.ParticipantId, runId,
+            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema,
+            agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions),
+            context is null ? null : context with { FinalResultMapped = true }, agent.InputSchema);
 
     private static ResolvedDataContract? ExpectedAgentOutput(FlowGraphDefinition graph, AgentFlowStepDefinition step,
         AwpRootFlowExecutionMaterial material, AwpExecutionAgentMaterial? executable = null)
@@ -26,17 +25,6 @@ internal sealed partial class AwpAssignmentExecutor
         return FlowDataContracts.AgentOutput(graph, step.Name, material.RunId,
             $"agent:{effectiveAgent.AgentNamespace}/{effectiveAgent.AgentName}@{effectiveAgent.Generation}/output",
             effectiveAgent.OutputSchema, effectiveAgent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions), Contracts(material), effectiveAgent.InputSchema);
-    }
-
-    private static JsonElement DefaultToolArguments(FlowStepDefinition step, JsonElement payload)
-    {
-        if (step is ToolFlowStepDefinition { Tool.InputSchema: { } schema }
-            && schema.TryGetProperty("properties", out var properties))
-        {
-            var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
-            if (business.Length == 1) return JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement> { [business[0].Name] = payload });
-        }
-        return JsonSerializer.SerializeToElement(new { });
     }
 
     private static bool IsIdentity(JsonElement? mapping) => mapping is null || mapping is { ValueKind: JsonValueKind.String }

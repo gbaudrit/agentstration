@@ -79,6 +79,8 @@ public sealed record ToolResourceProperties
     public ToolDiscoveryState? Discovery { get; init; }
     public ToolSchema? Schema { get; init; }
     public ToolExecutionPolicy Execution { get; init; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructions { get; init; }
 }
 
 public sealed record ToolResource : Resource

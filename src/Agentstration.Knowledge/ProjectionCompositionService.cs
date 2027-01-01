@@ -423,13 +423,14 @@ public sealed class ProjectionCompositionService(
         CancellationToken cancellationToken)
     {
         var issues = new List<string>();
+        var issueDetails = new List<KnowledgeProposalIssue>();
         if (resource.Definition.Output is { } output && publications is not null)
         {
             try { await publications.ValidateAsync(new(output.Storage, new(executionScope, resource.Address), output.Rule), cancellationToken); }
             catch (StorageException exception)
             {
                 if (rejectInvalidBindings) throw new KnowledgeSourceValidationException(exception.Code, exception.Message);
-                issues.Add(exception.Code);
+                AddIssue(exception.Code, new(exception.Code));
             }
         }
         var composition = resource.Composition;
@@ -471,7 +472,10 @@ public sealed class ProjectionCompositionService(
                 string.Equals(value.BindingName, binding.Name, StringComparison.Ordinal));
             if (dependency is null)
                 readiness = new(binding.Name, null, null, false,
-                    $"Binding '{binding.Name}' has no exact Data Source dependency pin.", null);
+                    $"Binding '{binding.Name}' has no exact Data Source dependency pin.", null)
+                {
+                    IssueDetail = new("knowledge_contribution_unresolved")
+                };
             else
             {
                 try
@@ -490,7 +494,15 @@ public sealed class ProjectionCompositionService(
                         or ResourceReferenceOutsideScopeException or ResourceReferenceAmbiguousException)
                 {
                     readiness = new(binding.Name, dependency.DataSourceScopeRef, dependency.DataSourceUid,
-                        false, exception.Message, null);
+                        false, exception.Message, null)
+                    {
+                        IssueDetail = new(exception switch
+                        {
+                            KnowledgeSourceValidationException validation => validation.Code,
+                            KnowledgeProjectionException error => error.Code,
+                            _ => "knowledge_source_dependency_stale"
+                        })
+                    };
                 }
             }
             dataSources.Add(readiness);
@@ -499,18 +511,26 @@ public sealed class ProjectionCompositionService(
                 if (rejectInvalidBindings)
                     throw new KnowledgeSourceValidationException("knowledge_source_dependency_stale",
                         readiness.Issue ?? $"Binding '{binding.Name}' is not ready.");
-                issues.Add(readiness.Issue ?? $"Binding '{binding.Name}' is not ready.");
+                AddIssue(readiness.Issue ?? $"Binding '{binding.Name}' is not ready.",
+                    readiness.IssueDetail ?? new("knowledge_source_dependency_stale"));
             }
         }
-        if (!resource.Definition.Enabled) issues.Add("KnowledgeSource is disabled.");
+        if (!resource.Definition.Enabled) AddIssue("KnowledgeSource is disabled.", new("knowledge_projection_source_disabled"));
         return new(resource.Definition.Enabled && issues.Count == 0 && projection is not null
                 && dataSources.Where((_, index) => resource.Definition.DataSources[index].Required).All(value => value.Ready),
-            resource.Definition.Enabled, retrieval, issues, projection, dataSources);
+            resource.Definition.Enabled, retrieval, issues, projection, dataSources)
+        { IssueDetails = issueDetails };
+
+        void AddIssue(string message, KnowledgeProposalIssue detail)
+        {
+            issues.Add(message);
+            issueDetails.Add(detail);
+        }
 
         void AddOrThrow(string code, string message)
         {
             if (rejectInvalidBindings) throw new KnowledgeSourceValidationException(code, message);
-            issues.Add(message);
+            AddIssue(message, new(code));
             projection = null;
         }
     }

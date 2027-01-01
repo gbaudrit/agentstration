@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Schemas;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -113,6 +114,62 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
         Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
         Assert.AreEqual(failure, run.Status.ContractFailure);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DirectRunFailureDiscardsFreeFormWorkerDiagnostics(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        const string omitted = "worker_submitted_response";
+        const string code = "data_contract_violation";
+        var failure = new DataContractFailure("agent-output", "flow:" + omitted, "$." + omitted,
+            "json_schema_instance_type", omitted, omitted, fixture.RunId, "agent", code)
+        {
+            Limit = new("characters", 8, Maximum: 4, Setting: omitted)
+        };
+
+        var completed = await fixture.Service.CompleteAsync(claim.Ownership,
+            new(RuntimeAssignmentTerminalOutcome.Failed, Guid.NewGuid(), Error: omitted, ErrorCode: code,
+                ErrorDetails: JsonSerializer.Serialize(failure)), default);
+
+        var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
+        Assert.AreEqual(code, run.Status.ErrorCode);
+        Assert.AreEqual(new DataContractFailure("agent-output", "agent:output", "$", "json_schema_instance_type",
+            "value matching the Agent output contract", "invalid", fixture.RunId, "agent", code), run.Status.ContractFailure);
+        Assert.DoesNotContain(omitted, JsonSerializer.Serialize(run.Status));
+        Assert.DoesNotContain(omitted, JsonSerializer.Serialize(completed.Assignment.CurrentAttempt));
+    }
+
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    public async Task InvalidAgentJsonDiagnosticIsProjectedOnlyToItsOwnRun(bool postgres, bool matchingRun)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        const string code = "data_contract_json_invalid";
+        var failure = DataContracts.Failure(code, "agent-output", "agent:default/agent@1/output", "$",
+            "json_syntax", "valid JSON", "invalid JSON text", matchingRun ? fixture.RunId : "another-run", "agent").Failure;
+
+        await fixture.Service.CompleteAsync(claim.Ownership,
+            new(RuntimeAssignmentTerminalOutcome.Failed, Guid.NewGuid(), ErrorCode: code,
+                ErrorDetails: JsonSerializer.Serialize(failure)), default);
+
+        var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
+        Assert.AreEqual(code, run.Status.ErrorCode);
+        var expected = matchingRun ? failure with { Origin = "agent:output" } : null;
+        Assert.AreEqual(expected, run.Status.ContractFailure);
     }
 
     [TestMethod]
@@ -334,9 +391,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task DeferredResultSurvivesAConcurrentSiblingApproval(bool postgres)
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task DeferredResultOrRetrySurvivesAConcurrentSiblingApproval(bool postgres, bool retry)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
@@ -349,6 +408,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
         var first = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "first",
             Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
+        first = first with { ReplaySafe = retry, TechnicalRetry = new() { MaximumRetries = 1 } };
         var second = first with
         {
             Id = Guid.NewGuid(),
@@ -368,6 +428,22 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var decision = new RuntimeDeferredToolDecision(true, Guid.NewGuid(), now);
         Assert.IsTrue(await fixture.Assignments.TryResolveDeferredApprovalAsync(invocationSnapshot, second.Id, decision, default));
         Assert.AreNotEqual(invocationSnapshot.ETag, (await ReadAsync()).ETag);
+        if (retry)
+        {
+            var scheduled = claimed.ScheduleRetry(now);
+            Assert.IsNotNull(scheduled);
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, scheduled,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            var state = await ReadAsync();
+            Assert.AreEqual(decision, state.Value.DeferredBatch!.Calls[1].Approval?.Decision);
+            var secondAttempt = scheduled with { AttemptNumber = 2, ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(state, secondAttempt,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, scheduled,
+                RuntimeAssignmentState.WaitingForTool, now, default));
+            return;
+        }
+
         var completion = claimed with { ProtectedResult = "result-one", LeaseExpiresAt = null };
 
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, completion,

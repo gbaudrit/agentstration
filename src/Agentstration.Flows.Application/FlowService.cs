@@ -6,8 +6,16 @@ using Agentstration.Security.Contracts;
 
 namespace Agentstration.Flows.Application;
 
-public sealed record CreateFlowCommand(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null);
-public sealed record UpdateFlowCommand(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null);
+public sealed record CreateFlowCommand(string Name, string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null)
+{
+    public FlowMetadataPatch? DescriptiveMetadata { get; init; }
+}
+
+public sealed record UpdateFlowCommand(string? Description, string Version, bool Enabled, FlowDefinition Definition, IReadOnlyDictionary<string, string>? Metadata = null, FlowGraphDefinition? Graph = null, string? DisplayName = null)
+{
+    public FlowMetadataPatch? DescriptiveMetadata { get; init; }
+    public string? ExpectedMetadataETag { get; init; }
+}
 
 public interface IFlowDeletionGuard
 {
@@ -35,6 +43,11 @@ public interface IFlowAgentReferenceResolver
     Task<FlowTargetReference> ResolveCatalogPublicationAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken) =>
         throw new FlowValidationException("flow_catalog_target_unresolved", "Read-only resolution of the exact Agent revision is unavailable.");
+
+    /// <summary>Inspect the declared schema without creating an execution revision.</summary>
+    Task<JsonElement?> PreviewOutputSchemaAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct) =>
+        Task.FromResult(authored.OutputSchema ?? authored.OutputContract?.Schema);
 
     Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
         Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
@@ -188,6 +201,8 @@ public sealed partial class FlowService(
             Governance = ResourceGovernanceEnforcement.PrepareCreate(ResourceGovernance.User, effectiveGovernanceContext.CurrentFor(address),
                 effectiveGovernanceContext.GetBootstrapApplication(address))
         };
+        if (command.DescriptiveMetadata is { } patch)
+            resource = resource with { ResourceMetadata = patch.Apply(resource.ResourceMetadata) };
         FlowValidator.Validate(resource);
         return resource;
     }
@@ -302,6 +317,10 @@ public sealed partial class FlowService(
         var current = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
         await EnsureManagerAsync(current.Value, cancellationToken);
         if (!string.Equals(current.ETag, expectedETag, StringComparison.Ordinal)) throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
+        if (command.ExpectedMetadataETag is not null || command.DescriptiveMetadata is { IsEmpty: false })
+            RequireMetadataRevision(current.Value, command.ExpectedMetadataETag);
+        var descriptive = command.DescriptiveMetadata is { IsEmpty: false } patch
+            ? patch.Apply(current.Value.ResourceMetadata) : null;
         var published = await repository.GetVersionExactAsync(scopeRef, id, command.Version, cancellationToken);
         if (published is not null
             && (JsonSerializer.Serialize(current.Value.Definition, JsonOptions) != JsonSerializer.Serialize(command.Definition, JsonOptions)
@@ -313,7 +332,7 @@ public sealed partial class FlowService(
             Version = command.Version,
             Enabled = command.Enabled,
             Definition = command.Definition,
-            Metadata = Copy(command.Metadata),
+            Metadata = Copy(command.Metadata ?? current.Value.Metadata),
             Graph = command.Graph,
             DisplayName = command.DisplayName ?? current.Value.DisplayName,
             UpdatedAt = timeProvider.GetUtcNow(),
@@ -323,7 +342,12 @@ public sealed partial class FlowService(
                 effectiveGovernanceContext.CurrentFor(FlowAddress(current.Value)))
         };
         FlowValidator.Validate(updated);
-        var stored = await repository.UpdateAsync(updated, expectedETag, cancellationToken);
+        // An import of an unchanged definition must not advance the functional revision.
+        var metadataOnly = descriptive is not null && SameConfiguration(current.Value, updated);
+        var stored = metadataOnly ? current : await repository.UpdateAsync(updated, expectedETag, cancellationToken);
+        if (descriptive is not null)
+            stored = await repository.UpdateMetadataAsync(stored.Value with { ResourceMetadata = descriptive },
+                command.ExpectedMetadataETag!, cancellationToken);
         await AuditReconciliationAsync(updated.Governance, cancellationToken);
         return stored;
     }
@@ -424,6 +448,21 @@ public sealed partial class FlowService(
         if (graph.Steps.OfType<ToolFlowStepDefinition>().Any(step => step.FunctionBinding is not null
             || step.FunctionParameters is not null || step.FunctionSchemaSnapshots is not null || step.FunctionOutputSchema is not null))
             throw new FlowValidationException("function_binding_reserved", "Compiled function bindings are server-owned; author a Transform step instead.");
+        foreach (var tool in graph.Steps.OfType<ToolFlowStepDefinition>())
+            if (tool.UpstreamAgentInstructionsOverride?.Length > FlowDataContracts.MaximumUpstreamAgentInstructionsLength)
+                throw new FlowValidationException("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
+
+        foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
+        {
+            ValidateToolCallRequirements(agent);
+            if (FlowDataContracts.HandoffAgent(graph, agent) is { } reference
+                && (reference.OutputSchema ?? reference.OutputContract?.Schema) is { } output
+                && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
+                && FlowDataContracts.ToolHandoffTarget(tool, agent.Name, tool.Tool.InputSchema) is { } input
+                && FlowGraphValidator.ToolHandoffIssue(agent, tool, output, input) is { } issue)
+                throw new FlowValidationException(issue.Code, issue.Message);
+        }
+
         var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
             ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
             : new FlowContentAnalysis(graph, new Dictionary<string, SequenceStepContract>());
@@ -467,12 +506,29 @@ public sealed partial class FlowService(
         return (graph, schemaBindings);
     }
 
+    internal static void ValidateToolCallRequirements(AgentFlowStepDefinition step)
+    {
+        if (step.RequiredToolCalls is not { Count: > 0 } required) return;
+        if (step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
+            throw new FlowValidationException("flow_required_tool_dynamic_agent", "Required Tool calls need an exact Agent target.");
+        var authorized = step.Agent.AuthorizedToolIds?.ToHashSet(StringComparer.Ordinal);
+        foreach (var id in required)
+        {
+            if (authorized?.Contains(id) != true)
+                throw new FlowValidationException("flow_required_tool_unauthorized", $"Tool '{id}' is not authorized for Agent step '{step.Name}'.");
+            if (step.Agent.ToolCallPolicies?.ContainsKey(id) == true)
+                throw new FlowValidationException("flow_required_tool_policy_fixed", $"Agent step '{step.Name}' already declares a policy for Tool '{id}'.");
+        }
+    }
+
     private async Task<FlowDefinition> PinAgentsAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowDefinition definition, CancellationToken cancellationToken)
     {
         if (agentReferences is null) return definition;
         async Task<FlowTargetReference> Resolve(FlowTargetReference reference) => reference.Kind == FlowTargetKind.Agent
-            ? await agentReferences.ResolveAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken)
+            ? (await agentReferences.ResolveAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken))
+                with
+            { AuthorizedToolIds = null, ToolCallPolicies = null }
             : reference;
         return definition switch
         {
@@ -519,7 +575,9 @@ public sealed partial class FlowService(
                 DefinitionHash = resolved.DefinitionHash,
                 InputSchema = resolved.InputSchema,
                 OutputSchema = resolved.OutputSchema,
-                OutputContract = resolved.OutputContract
+                OutputContract = resolved.OutputContract,
+                AuthorizedToolIds = resolved.AuthorizedToolIds,
+                ToolCallPolicies = resolved.ToolCallPolicies
             };
         }
         async Task<FlowCallReference> ResolveCall(FlowCallReference reference)

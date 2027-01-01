@@ -508,11 +508,11 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)
 
-363. [ADR-0363 — Unit manifest catalogs pin native resource content](0363-unit-manifest-catalogs-pin-native-resource-content.md)
+363. [ADR-0363 — Query verified execution links separately](0363-query-verified-execution-links-separately.md)
 
-364. [ADR-0364 — Pack profile indexes pin explicit archive content](0364-pack-profile-indexes-pin-explicit-archive-content.md)
+364. [ADR-0364 — Required Tool calls use governed execution evidence](0364-required-tool-calls-use-governed-execution-evidence.md)
 
-365. [ADR-0365 — Prepare typed bindings against native unit definitions](0365-prepare-typed-bindings-against-native-unit-definitions.md)
+365. [ADR-0365 — Model response format follows the invocation contract](0365-model-response-format-follows-the-invocation-contract.md)
 
 366. [ADR-0366: Versioned Bootstrap compositions select profile revisions and unit roots](0366-versioned-bootstrap-compositions-select-profile-revisions-and-unit-roots.md)
 
@@ -529,3 +529,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 383. [ADR-0383 — Administrators pin AEP declarative provisioning](0383-administrators-pin-aep-declarative-provisioning.md)
 
 384. [ADR-0384 — Resource listing is independent of publication](0384-resource-listing-is-independent-of-publication.md)
+
+385. [ADR-0385 — Unit manifest catalogs pin native resource content](0385-unit-manifest-catalogs-pin-native-resource-content.md)
+
+386. [ADR-0386 — Pack profile indexes pin explicit archive content](0386-pack-profile-indexes-pin-explicit-archive-content.md)
+
+387. [ADR-0387 — Prepare typed bindings against native unit definitions](0387-prepare-typed-bindings-against-native-unit-definitions.md)

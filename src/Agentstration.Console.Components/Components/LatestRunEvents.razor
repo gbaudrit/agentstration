@@ -3,7 +3,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedUiStrings> Localizer
 
 <article class="panel" data-testid="latest-run-events" aria-busy="@(loading ? "true" : "false")">
-    <div class="panel-header"><h2>@T("LatestRunEvents")</h2><a href="/run-events">@T("OpenRunActivity") →</a></div>
+    <div class="panel-header"><h2>@T("LatestRunEvents")</h2><a href="/run-events">@T("OpenRunActivity")</a></div>
     @if (loading)
     {
         <LoadingState Message="@T("LoadingRunEvents")" />
@@ -14,7 +14,7 @@
     }
     else
     {
-        <EventList Items="events" EmptyTitle="@T("NoRunEvents")" EmptyMessage="@T("NoRunEventsMessage")" />
+        <EventList Items="events" Compact EmptyTitle="@T("NoRunEvents")" EmptyMessage="@T("NoRunEventsMessage")" />
     }
 </article>
 

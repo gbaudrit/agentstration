@@ -66,6 +66,10 @@ public sealed class ManagementApiClient(HttpClient httpClient) : IManagementApiC
                 ModelProfileNamespace = modelProfile.Namespace,
                 ModelProfileScopeRef = agent.Definition.ModelProfile.ScopeRef,
                 DeploymentId = deployment?.Metadata.Name,
+                ToolCallPolicies = agent.Definition.ToolCallPolicies,
+                ToolSets = agent.Definition.ToolSets,
+                DirectToolIds = agent.Definition.Tools.Select(tool => Agentstration.Tools.ToolResourceIdentity.CatalogId(
+                    tool.Namespace ?? agent.Namespace, tool.Name)).ToArray(),
                 OutputContract = agent.Definition.OutputContract,
                 InputSchema = agent.Definition.InputSchema?.Clone(),
                 OutputSchema = (agent.Definition.OutputSchema ?? (agent.Definition.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? agent.Definition.OutputContract.Schema : null))?.Clone(),

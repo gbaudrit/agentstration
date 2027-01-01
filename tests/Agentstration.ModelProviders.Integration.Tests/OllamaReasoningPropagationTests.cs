@@ -178,27 +178,29 @@ public sealed class OllamaReasoningPropagationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task WorkerJsonObjectProfileReachesTheNativeOllamaRequest(bool streaming)
+    public async Task WorkerOutputContractReachesTheNativeOllamaRequest(bool streaming)
     {
         using var capture = new NativeRequestHandler();
         await using var extension = new OllamaExtensionFactory(capture);
         using var http = extension.CreateClient();
-        var resolver = CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Disabled },
-            output: new ModelOutputOptions { Format = ModelOutputFormat.JsonObject });
+        var resolver = CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Disabled }, discoverCapabilities: true);
         var gateway = CreateGateway(resolver);
+        var request = WorkerRequest();
+        var schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}""");
+        var output = Agentstration.Schemas.DataContracts.Declared(schema, "test");
+        var structured = request with { Agent = request.Agent with { ModelOutputContract = new(output) } };
         if (streaming)
         {
-            await foreach (var _ in gateway.StreamModelAsync(WorkerRequest(), default)) { }
+            await foreach (var _ in gateway.StreamModelAsync(structured, default)) { }
         }
         else
         {
-            await gateway.InvokeModelAsync(WorkerRequest(), default);
+            await gateway.InvokeModelAsync(structured, default);
         }
         Assert.AreEqual("json", capture.LastRequest.GetProperty("format").GetString());
         Assert.IsFalse(capture.LastRequest.GetProperty("think").GetBoolean());
 
-        using var client = await resolver.ResolveAsync("profile");
-        await InvokeAsync(client, new ChatOptions { ResponseFormat = ChatResponseFormat.Text }, streaming);
+        await gateway.InvokeModelAsync(request, default);
         Assert.IsFalse(capture.LastRequest.TryGetProperty("format", out var format) && format.ValueKind != JsonValueKind.Null);
     }
 
@@ -247,7 +249,7 @@ public sealed class OllamaReasoningPropagationTests
     }
 
     private static ChatClientResolver CreateResolver(HttpClient http, ModelReasoningOptions reasoning, string? nativeThink = null,
-        bool includeNativeOptions = true, ModelOutputOptions? output = null, string model = "qwen3.5:4b")
+        bool includeNativeOptions = true, bool discoverCapabilities = false, string model = "qwen3.5:4b")
     {
         var values = new Dictionary<string, object> { ["contextSize"] = 16384 };
         if (nativeThink is not null) values["think"] = JsonSerializer.Deserialize<JsonElement>(nativeThink);
@@ -258,10 +260,11 @@ public sealed class OllamaReasoningPropagationTests
             SchemaDigest = OllamaOptionContracts.ModelProfile.Versions.Single().SchemaDigest,
             Values = JsonSerializer.SerializeToElement(values)
         };
+        var provider = new AepModelProvider(new FixedHttpClientFactory(http));
         return new ChatClientResolver(
-            new ProfileStore(reasoning, output), new DeploymentStore(includeNativeOptions ? nativeOptions : null, model), new ProviderStore(http.BaseAddress!),
-            new ModelProviderResolver([new AepModelProvider(new FixedHttpClientFactory(http))]),
-            new GenAiObservabilityOptions { Enabled = false }, NullLoggerFactory.Instance, NullLogger<ChatClientResolver>.Instance);
+            new ProfileStore(reasoning), new DeploymentStore(includeNativeOptions ? nativeOptions : null, model), new ProviderStore(http.BaseAddress!),
+            new ModelProviderResolver([provider]), new GenAiObservabilityOptions { Enabled = false },
+            NullLoggerFactory.Instance, NullLogger<ChatClientResolver>.Instance, discoverCapabilities ? [provider] : null);
     }
 
     private static RuntimeWorkerOperationGateway CreateGateway(IChatClientResolver resolver, TimeProvider? clock = null) => new(
@@ -397,7 +400,7 @@ public sealed class OllamaReasoningPropagationTests
         [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [], new RuntimeExecutionOptions(),
         Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
 
-    private sealed class ProfileStore(ModelReasoningOptions reasoning, ModelOutputOptions? output) : IModelProfileStore
+    private sealed class ProfileStore(ModelReasoningOptions reasoning) : IModelProfileStore
     {
         public ValueTask<ModelProfileConfiguration> GetRequiredAsync(string name, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(new ModelProfileConfiguration
@@ -405,7 +408,6 @@ public sealed class OllamaReasoningPropagationTests
                 Name = name,
                 DeploymentName = name,
                 Reasoning = reasoning,
-                Output = output ?? new(),
                 Generation = new() { Temperature = 0.1, MaxOutputTokens = 8192 }
             });
     }
@@ -467,6 +469,10 @@ public sealed class OllamaReasoningPropagationTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath == "/api/tags")
+                return Json("""{"models":[{"name":"qwen3.5:4b","model":"qwen3.5:4b","size":1}]}""");
+            if (request.RequestUri.AbsolutePath == "/api/show")
+                return Json("""{"capabilities":["completion","tools","thinking"]}""");
             Assert.AreEqual("/api/chat", request.RequestUri!.AbsolutePath);
             Assert.AreEqual(HttpMethod.Post, request.Method);
             LastRequest = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancellationToken));
@@ -487,5 +493,10 @@ public sealed class OllamaReasoningPropagationTests
                 Content = new StringContent(reply ?? response, Encoding.UTF8, "application/x-ndjson")
             };
         }
+
+        private static HttpResponseMessage Json(string content) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(content, Encoding.UTF8, "application/json")
+        };
     }
 }

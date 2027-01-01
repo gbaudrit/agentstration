@@ -63,14 +63,17 @@ public sealed partial class FlowTests
             Assert.AreEqual(revision, draft.Value.Revision);
         }
         Assert.IsNull(await fixture.Repository.GetDraftExactAsync(otherWorkspace, tenant, id, default));
-        await fixture.Service.CreateExactAsync(owner, new CreateFlowCommand(id.Value, null, "1.0.0", true,
+        var created = await fixture.Service.CreateExactAsync(owner, new CreateFlowCommand(id.Value, null, "1.0.0", true,
             new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "assistant"))), id.Namespace, default);
+        var patch = new FlowMetadataPatch(Tags: new Dictionary<string, string> { ["team"] = "accounts" });
+        await fixture.Service.UpdateMetadataExactAsync(owner, id, patch, created.Value.MetadataETag, default);
         commands.Reset();
         var page = await fixture.Service.ListExactAsync(owner, id.Namespace, 0, 1, default);
         Assert.HasCount(1, page.Items);
         Assert.AreEqual(id, page.Items[0].Value.Id);
         Assert.IsNull(page.Items[0].Value.ActiveVersion);
-        Assert.HasCount(1, commands.CommandTexts);
+        Assert.AreEqual("accounts", page.Items[0].Value.ResourceMetadata.Tags["team"]);
+        Assert.HasCount(2, commands.CommandTexts, "A publication list uses one query for the page and one for its descriptive metadata.");
         Assert.IsFalse(commands.CommandTexts.Any(command => command.Contains("Draft", StringComparison.OrdinalIgnoreCase)),
             "A publication list must not resolve draft counters.");
     }

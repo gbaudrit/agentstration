@@ -30,6 +30,15 @@ public sealed partial class FlowTests
 
     internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    private sealed class FlowApiTestFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:ApiOnly", "true");
+        }
+    }
+
     private sealed class FlowFixture : IAsyncDisposable
     {
         private readonly string _directory;

@@ -365,7 +365,6 @@ public sealed class ModelProfileManagementService(
             {
                 ExecutionCompatibilityValidator.Validate(
                     profile.Definition.Reasoning,
-                    profile.Definition.Output,
                     new ModelExecutionOptions(Streaming: RuntimeStreamingMode.Disabled),
                     effective,
                     provider.ContributionId,
@@ -403,15 +402,7 @@ public sealed class ModelProfileManagementService(
     public async ValueTask<ModelProfileConfiguration> GetRequiredAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default)
     {
         var profile = await GetAsync(@namespace, name, cancellationToken) ?? throw new ModelProfileNotFoundException($"{@namespace}/{name}");
-        return new()
-        {
-            Name = profile.Value.Metadata.Name,
-            DeploymentName = profile.Value.Metadata.Name,
-            Generation = profile.Value.Definition.Generation,
-            Reasoning = profile.Value.Definition.Reasoning,
-            Output = profile.Value.Definition.Output,
-            ProviderOptions = profile.Value.Definition.ProviderOptions
-        };
+        return ToConfiguration(profile.Value);
     }
 
     public async ValueTask<ModelProfileConfiguration> GetRequiredAsync(ResourceScopeRef scopeRef,
@@ -615,6 +606,8 @@ public sealed class ModelProfileManagementService(
             throw Invalid($"{path}.schemaDigest", "A sha256 schema digest is required.");
         if (options.Values.ValueKind != System.Text.Json.JsonValueKind.Object)
             throw Invalid($"{path}.values", "Extension option values must be a JSON object.");
+        if (ModelProviderNativeOptionRules.HasOutputOverride(providerType, options.Values))
+            throw Invalid($"{path}.values", "Response format options are controlled by the effective Agent output contract.");
     }
 
     private static ModelProfileConfiguration ToConfiguration(ModelProfileResource profile) => new()
@@ -623,7 +616,6 @@ public sealed class ModelProfileManagementService(
         DeploymentName = profile.Metadata.Name,
         Generation = profile.Definition.Generation,
         Reasoning = profile.Definition.Reasoning,
-        Output = profile.Definition.Output,
         ProviderOptions = profile.Definition.ProviderOptions
     };
 

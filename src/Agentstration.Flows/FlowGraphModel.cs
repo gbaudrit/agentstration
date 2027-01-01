@@ -22,6 +22,8 @@ public sealed record FlowResourceReference(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? InputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? OutputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractDefinition? OutputContract { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyCollection<string>? AuthorizedToolIds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
 }
 public sealed record FlowNodePosition(double X, double Y);
 public sealed record FlowViewportMetadata(double X, double Y, double Zoom = 1);
@@ -121,6 +123,7 @@ public sealed record AgentFlowStepDefinition : FlowStepDefinition
     public JsonElement? InputMapping { get; init; }
     public FlowResourceReference? ModelProfileOverride { get; init; }
     public string? AdditionalInstructions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<string>? RequiredToolCalls { get; init; }
     public int? TimeoutSeconds { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<FlowAgentConstraint>? Constraints { get; init; }
 }
@@ -222,6 +225,8 @@ public sealed record FlowToolReference(
     public JsonElement? InputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? OutputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructions { get; init; }
     public ResourceNamespace ResolveNamespace(ResourceNamespace ownerNamespace) => Namespace ?? ownerNamespace;
 }
 
@@ -229,6 +234,8 @@ public sealed record ToolFlowStepDefinition : FlowStepDefinition
 {
     public required FlowToolReference Tool { get; init; }
     public JsonElement? ArgumentsMapping { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructionsOverride { get; init; }
     public Agentstration.Functions.Contracts.ResolvedTransformationFunction? FunctionBinding { get; init; }
     public JsonElement? FunctionParameters { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -319,7 +326,7 @@ public sealed record FlowDraft
     public required FlowId FlowId { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
-    public IReadOnlyDictionary<string, string> Tags { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Configuration { get; init; } = new Dictionary<string, string>();
     public required FlowGraphDefinition Definition { get; init; }
     public long Revision { get; init; } = 1;
     public required DateTimeOffset CreatedAt { get; init; }

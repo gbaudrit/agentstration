@@ -58,7 +58,7 @@ else
         Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)" ScopeRef="selectedScope" ScopeRefChanged="value => selectedScope = value" ScopeTargets="scopeTargets"
         DescriptionExpression="@(() => model.Description)" DescriptionReadOnly="true" Labels="@model.Tags" LabelsExpression="@(() => model.Tags)" LabelsReadOnly="true"
         IsNew="IsNew" ReadOnly="@(!CanManage)" DisplayNameTestId="vault-display-name" TechnicalNameTestId="vault-name">
-        <AdditionalPanels><FormSection Title="@T("Provider")"><FormField Label="@T("Provider")" Required="true"><ChildContent><ClearableSelect TValue="string" @bind-Value="model.ProviderType" Disabled="@(!IsNew)"><option value="local">@T("Provider.local")</option></ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.ProviderType" /></Validation></FormField></FormSection></AdditionalPanels>
+        <AdditionalPanels><FormSection Title="@T("Provider")"><FormField Label="@T("Provider")" Required="true"><ChildContent><ClearableSelect IncludeEmptyOption="@IsNew" TValue="string" @bind-Value="model.ProviderType" Disabled="@(!IsNew)"><option value="local">@T("Provider.local")</option></ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.ProviderType" /></Validation></FormField></FormSection></AdditionalPanels>
     </ResourceIdentityEditor>;
     private RenderFragment Grants => @<div class="resource-editor-view"><DescendantUseGrantEditor OwnerScopeRef="selectedScope" Targets="scopeTargets" Grants="model.UseGrants" OnChanged="GrantsChanged" /></div>;
     private RenderFragment MasterKey => @<div class="resource-editor-view"><FormSection Title="@T("MasterKey")" Eyebrow="@T("Bootstrap")"><p>@T("MasterKeyHelp")</p>

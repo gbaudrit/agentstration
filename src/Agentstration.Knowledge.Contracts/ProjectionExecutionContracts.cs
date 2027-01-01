@@ -149,7 +149,18 @@ public sealed record KnowledgeSourceReadiness(
     ResolvedKnowledgeFlowBinding? Retrieval,
     IReadOnlyList<string> Issues,
     ResolvedKnowledgeFlowBinding? Projection = null,
-    IReadOnlyList<KnowledgeDataSourceBindingReadiness>? DataSources = null);
+    IReadOnlyList<KnowledgeDataSourceBindingReadiness>? DataSources = null)
+{
+    [JsonIgnore]
+    public IReadOnlyList<KnowledgeProposalIssue> IssueDetails { get; init; } = [];
+
+    // Keep diagnostic positions, including repeated messages. Only codes travel over the readiness API.
+    public IReadOnlyList<string?> IssueCodes
+    {
+        get => IssueDetails.Count == 0 ? field : Issues.Select((_, index) => IssueDetails.ElementAtOrDefault(index)?.Code).ToArray();
+        init => field = value ?? [];
+    } = [];
+}
 
 public sealed record KnowledgeDataSourceBindingReadiness(
     string Name,
@@ -157,7 +168,18 @@ public sealed record KnowledgeDataSourceBindingReadiness(
     Guid? DataSourceUid,
     bool Ready,
     string? Issue,
-    ResolvedKnowledgeFlowBinding? Transformation);
+    ResolvedKnowledgeFlowBinding? Transformation)
+{
+    [JsonIgnore]
+    public KnowledgeProposalIssue? IssueDetail { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IssueCode
+    {
+        get => IssueDetail?.Code ?? field;
+        init;
+    }
+}
 
 public sealed record KnowledgeSourceToolOperationExposure
 {

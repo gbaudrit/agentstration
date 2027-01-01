@@ -513,6 +513,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
         var publishingResult = nextState == RuntimeAssignmentState.Pending;
+        var rescheduling = nextState == RuntimeAssignmentState.WaitingForTool && work.ExecutionId is null;
+        var expectedExecution = expected.Value.DeferredBatch?.Next?.ExecutionId;
         var batchId = expected.Value.DeferredBatch?.Id;
         // A sibling decision can update the document while this attempt is executing.
         // On publication the batch and the current call fence the saved result.
@@ -522,10 +524,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
             var assignment = Deserialize(document).Value;
             var now = timeProvider?.GetUtcNow() is { } currentTime && currentTime > observedAt ? currentTime : observedAt;
-            if ((!publishingResult && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
+            if ((!publishingResult && !rescheduling && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
                 || assignment.DeferredBatch is not { Next: { } current } batch || batch.Id != batchId || current.Id != work.Id
                 || !current.CanUpdate(work, nextState, publishingResult ? now : observedAt)
-                || (!publishingResult && !current.IsEligibleForAttempt(now))
+                || (rescheduling && (expectedExecution is null || current.ExecutionId != expectedExecution
+                    || current.LeaseExpiresAt <= now || assignment.GetRunDeadline(now) <= work.AvailableAt))
+                || (!publishingResult && !rescheduling && !current.IsEligibleForAttempt(now))
                 || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
             var updated = batch.Replace(work);
@@ -549,7 +553,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
             catch (DbUpdateException exception) when (publishingResult && SqliteRuntimeRunStore.IsEventCollision(exception))
             { continue; }
-            catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
+            catch (RuntimeRunConcurrencyException) when (publishingResult || rescheduling) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }
             return true;
         }
@@ -678,9 +682,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         if (existing.State is RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment already has a different terminal outcome.");
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, completedAt);
+        if (command.ValidatedExecution is { } fence && fence != RuntimeAssignmentExecutionFence.From(assignment))
+            throw new RuntimeRunConcurrencyException("Assignment execution changed during completion validation.");
         var run = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
             ? await RequiredRunAsync(context, assignment, cancellationToken)
             : null;
+        if (run is not null) command = command.SanitizeRunContractFailure(assignment.TargetRunId, JsonOptions);
         var cancelled = assignment.CancellationRequestedAt is not null || run?.State == nameof(RuntimeRunState.Cancelled)
             || await OwnerCancelledAsync(context, assignment, completedAt, cancellationToken);
         var assignmentState = cancelled ? RuntimeAssignmentState.Cancelled : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
@@ -712,7 +719,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 cancellationToken,
                 cancelled ? null : command.ErrorCode,
                 cancelled || assignment.TransientPayloads ? null
-                    : RuntimeToolInputFailure.FromAssignmentFailure(command.ErrorCode, command.ErrorDetails));
+                    : command.GetRunContractFailure(assignment.TargetRunId),
+                runState == RuntimeRunState.Succeeded && !assignment.TransientPayloads ? command.ValidatedOutputContract : null);
             await AppendRunStateEventAsync(context, assignment, command.EventId, runState, completedAt,
                 cancelled ? "Run cancelled" : command.Error ?? "Run completed", cancellationToken);
         }
@@ -952,7 +960,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         string? error,
         CancellationToken cancellationToken,
         string? errorCode = null,
-        Agentstration.Schemas.DataContractFailure? contractFailure = null)
+        Agentstration.Schemas.DataContractFailure? contractFailure = null,
+        RuntimeOutputValidation? validatedOutputContract = null)
     {
         var document = await RequiredRunAsync(context, assignment, cancellationToken);
         var run = JsonSerializer.Deserialize<RuntimeRun>(document.Payload, JsonOptions)
@@ -969,6 +978,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             Error = error,
             ErrorCode = errorCode,
             ContractFailure = contractFailure,
+            ValidatedOutputContract = validatedOutputContract,
             InputTokens = usage?.InputTokens ?? run.Status.InputTokens,
             OutputTokens = usage?.OutputTokens ?? run.Status.OutputTokens,
             TotalTokens = usage?.TotalTokens ?? run.Status.TotalTokens

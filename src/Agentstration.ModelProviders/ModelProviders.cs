@@ -83,7 +83,6 @@ public sealed record ModelProfileConfiguration
     public required string DeploymentName { get; init; }
     public ModelGenerationOptions Generation { get; init; } = new();
     public ModelReasoningOptions Reasoning { get; init; } = new();
-    public ModelOutputOptions Output { get; init; } = new();
     public IReadOnlyDictionary<string, VersionedExtensionOptions> ProviderOptions { get; init; } = new Dictionary<string, VersionedExtensionOptions>();
 }
 
@@ -95,35 +94,25 @@ public sealed record ModelChatClientMetadata(
     string ModelName,
     ModelGenerationOptions? Generation = null,
     ModelReasoningOptions? Reasoning = null,
-    ModelOutputOptions? Output = null,
     IReadOnlyDictionary<string, VersionedExtensionOptions>? ProviderOptions = null,
     AgentRuntimeCapabilities? ProviderCapabilities = null,
     AgentRuntimeCapabilities? ModelCapabilities = null,
-    AgentRuntimeCapabilities? AdapterCapabilities = null)
-{
-    public void ApplyOutputOptions(ChatOptions options)
-    {
-        options.ResponseFormat = Output?.Format switch
-        {
-            null => null,
-            ModelOutputFormat.Text => ChatResponseFormat.Text,
-            ModelOutputFormat.JsonObject => ChatResponseFormat.Json,
-            ModelOutputFormat.JsonSchema when Output.JsonSchema is { } schema => ChatResponseFormat.ForJsonSchema(schema, "agentstration_output"),
-            ModelOutputFormat.JsonSchema => throw new InvalidOperationException("A JSON schema is required for JsonSchema output."),
-            _ => throw new InvalidOperationException($"Unsupported model output format '{Output.Format}'.")
-        };
-        if (Output is { Format: ModelOutputFormat.JsonSchema, Strict: true })
-        {
-            options.AdditionalProperties ??= [];
-            options.AdditionalProperties.TryAdd("json_schema_strict", true);
-        }
-    }
-}
+    AgentRuntimeCapabilities? AdapterCapabilities = null,
+    ModelSpecification? Specification = null);
 
 public sealed record ResolvedModelProviderCapabilities(
     AgentRuntimeCapabilities Provider,
     AgentRuntimeCapabilities Model,
-    AgentRuntimeCapabilities Adapter);
+    AgentRuntimeCapabilities Adapter,
+    ModelSpecification? Specification = null);
+
+public static class ModelProviderNativeOptionRules
+{
+    public static bool HasOutputOverride(string contribution, JsonElement values) => values.ValueKind == JsonValueKind.Object
+        && values.EnumerateObject().Any(option => option.Name.ToLowerInvariant() is ("responseformat" or "response_format" or
+            "json_schema_strict" or "jsonschemastrict" or "json_schema" or "jsonschema")
+            || string.Equals(contribution, "ollama", StringComparison.OrdinalIgnoreCase) && option.NameEquals("format"));
+}
 
 public sealed record DiscoveredModel(
     string Name,

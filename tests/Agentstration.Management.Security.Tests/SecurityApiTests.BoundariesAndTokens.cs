@@ -7,6 +7,7 @@ using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Work;
 using Agentstration.Work.Contracts;
 using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Hosting;
@@ -18,6 +19,47 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class SecurityApiTests
 {
+    [TestMethod]
+    public async Task WorkplaceNotificationPageReportsTheCurrentWorkspaceUpdatePermission()
+    {
+        await using var factory = Factory("Local");
+        using var administrator = UnredirectedClient(factory);
+        await BootstrapAsync(administrator, "notification-owner");
+        var context = (await administrator.GetFromJsonAsync<ConsoleContextView>("/api/identity/context"))!.Context;
+        await CreateAccountAsync(administrator, context.WorkspaceId, "notification-viewer", BuiltInIdentityRoles.Viewer);
+        await CreateAccountAsync(administrator, context.WorkspaceId, "notification-member", BuiltInIdentityRoles.Member);
+        var notification = new WorkNotification
+        {
+            Id = WorkNotificationId.New(),
+            WorkspaceId = new WorkspaceId(context.WorkspaceId),
+            Kind = WorkNotificationKind.TaskCompleted,
+            Title = "Test notification",
+            Message = "A work result is available.",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        await factory.Services.GetRequiredService<IWorkplaceRepository>().CreateNotificationAsync(notification, default);
+
+        using var viewer = UnredirectedClient(factory);
+        await LoginAsync(viewer, "notification-viewer", LocalPassword);
+        using var member = UnredirectedClient(factory);
+        await LoginAsync(member, "notification-member", LocalPassword);
+        var endpoint = $"/api/workspaces/{context.WorkspaceId:D}/notifications";
+        var readOnly = await viewer.GetFromJsonAsync<WorkNotificationPageResponse>(endpoint);
+        var writable = await member.GetFromJsonAsync<WorkNotificationPageResponse>(endpoint);
+        Assert.IsNotNull(readOnly);
+        Assert.IsNotNull(writable);
+        Assert.IsFalse(readOnly.CanMarkRead);
+        Assert.IsTrue(writable.CanMarkRead);
+        Assert.AreEqual(notification.Id, readOnly.Value.Single().Id);
+        Assert.AreEqual(notification.Id, writable.Value.Single().Id);
+
+        using var marked = await member.PostAsync($"{endpoint}/{notification.Id.Value:D}/read", null);
+        Assert.AreEqual(HttpStatusCode.OK, marked.StatusCode);
+        var updated = await viewer.GetFromJsonAsync<WorkNotificationPageResponse>(endpoint);
+        Assert.IsNotNull(updated);
+        Assert.IsNotNull(updated.Value.Single().ReadAt);
+    }
+
     [TestMethod]
     public async Task HttpMcpAndSignalRBoundariesEnforceTheRoleAndPatMatrix()
     {

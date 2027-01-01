@@ -30,6 +30,7 @@ public sealed record AgentExecutionRequest(
 {
     public AgentDeferredToolSession? DeferredTool { get; init; }
     public AgentConstraintSession? ConstraintSession { get; init; }
+    public Func<CancellationToken, Task<string?>>? ReviewRequiredTools { get; init; }
 }
 
 public sealed record AgentConstraintSession(FlowAgentConstraintReview State,
@@ -147,6 +148,8 @@ public sealed record ExecutableAgentDefinition
     public required string RuntimeProfileName { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
@@ -158,6 +161,8 @@ public sealed record ExecutableAgentDefinition
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public DataContractDefinition? OutputContract { get; init; }
+    public SchemaContractEvidence? PublishedInputSchema { get; init; }
+    public SchemaContractEvidence? PublishedOutputSchema { get; init; }
 }
 
 public sealed record ResolvedRuntimeAgent(
@@ -370,6 +375,7 @@ public sealed record ToolExecutionContext
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public bool UsesAuthorityAttemptBudget { get; init; }
+    public Guid? AgentTurnAttemptId { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }

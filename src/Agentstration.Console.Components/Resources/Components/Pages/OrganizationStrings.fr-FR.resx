@@ -17,6 +17,10 @@
 <data name="LoadingAccess"><value>Chargement des attributions d’accès…</value></data>
 <data name="Principal"><value>Principal</value></data>
 <data name="Role"><value>Rôle</value></data>
+<data name="BuiltInRole.Owner"><value>Propriétaire (Owner)</value></data>
+<data name="BuiltInRole.Admin"><value>Administrateur (Admin)</value></data>
+<data name="BuiltInRole.Member"><value>Membre (Member)</value></data>
+<data name="BuiltInRole.Viewer"><value>Lecteur (Viewer)</value></data>
 <data name="Scope"><value>Portée</value></data>
 <data name="Inheritance"><value>Héritage</value></data>
 <data name="Inherited"><value>Hérité</value></data>

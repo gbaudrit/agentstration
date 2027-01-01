@@ -65,8 +65,17 @@ internal static class ToolSetEndpoints
             return Results.Ok(new ValueResponse<ToolSetVersionResource>(history.Select(value => value.Value).ToArray()));
         }
 
-        var parent = scope is { } owner ? await service.GetExactAsync(owner, ns, name, token)
-            : await service.GetAsync(ns, name, token);
+        if (scope is null)
+        {
+            var visibleParents = (await service.ListAsync(token)).Where(value => value.Value.Namespace == ns && value.Value.Name == name).ToArray();
+            var listedParents = (await lifecycle.FilterListedAsync(visibleParents, token)).Select(value => value.Value.Uid).ToHashSet();
+            var visibleVersions = (await service.ListVersionsAsync(ns, name, token))
+                .Where(value => listedParents.Contains(value.Value.ToolSetUid)).ToArray();
+            var listedVersions = await lifecycle.FilterListedAsync(visibleVersions, token);
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>(listedVersions.Select(value => value.Value).ToArray()));
+        }
+
+        var parent = await service.GetExactAsync(scope.Value, ns, name, token);
         if (parent?.Value.ScopeRef is not { } parentScope
             || (await lifecycle.FindUnlistedAsync([parent.Value.Uid], token)).Contains(parent.Value.Uid))
             return Results.Ok(new ValueResponse<ToolSetVersionResource>([]));

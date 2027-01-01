@@ -79,6 +79,9 @@ public static class AwpRuntimeWorkerEndpoints
         awp.MapPost("/assignments/artifacts/get", GetArtifactAsync)
             .Produces<AwpEnvelope<AwpArtifactResponse>>()
             .WithSummary("Read an assignment Artifact through its opaque identity");
+        awp.MapPost("/assignments/required-tools/review", ReviewRequiredToolsAsync)
+            .Produces<AwpEnvelope<AwpReviewRequiredToolsResponse>>()
+            .WithSummary("Review required Tool evidence and reserve a bounded Agent correction");
         awp.MapPost("/assignments/agent-constraints/review", ReviewAgentConstraintsAsync)
             .Produces<AwpEnvelope<AwpReviewAgentConstraintsResponse>>()
             .WithSummary("Restore or review the Agent step's durable constraint state");
@@ -317,7 +320,7 @@ public static class AwpRuntimeWorkerEndpoints
         AwpEnvelope<AwpCompleteAssignmentRequest> envelope,
         ClaimsPrincipal principal,
         RuntimeWorkerDispatchService dispatch,
-        RuntimeWorkerAssignmentService assignments,
+        RuntimeWorkerExecutionService execution,
         TimeProvider timeProvider,
         CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
     {
@@ -325,10 +328,11 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The completion request is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var result = await assignments.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
+        var result = await execution.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Succeeded, request.CommandId.Value,
             request.Output is { ValueKind: System.Text.Json.JsonValueKind.String } output
-                ? output.GetString() : request.Output?.GetRawText()), cancellationToken);
+                ? output.GetString() : request.Output?.GetRawText())
+        { ModelResult = request.Output }, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpTerminalResponse(now, ToContract(result.RunState),
             result.Assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0));
@@ -555,6 +559,19 @@ public static class AwpRuntimeWorkerEndpoints
         return Envelope(envelope.MessageId, now, ToContract(now, artifact));
     }, principal);
 
+    private static async Task<IResult> ReviewRequiredToolsAsync(AwpEnvelope<AwpReviewRequiredToolsRequest> envelope,
+        ClaimsPrincipal principal, RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
+        TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
+    {
+        ValidateEnvelope(envelope.ProtocolVersion, envelope.MessageId);
+        var request = envelope.Payload ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "A required Tool review request is required.");
+        ValidateCommand(identity, request.Context, dispatch);
+        var correction = await execution.ReviewRequiredToolsAsync(ToProof(request.Context), request.ParticipantId,
+            request.TurnId.Value, request.TurnAttemptId.Value, envelope.MessageId, cancellationToken);
+        return Envelope(envelope.MessageId, timeProvider.GetUtcNow(), new AwpReviewRequiredToolsResponse(correction?.Prompt)
+        { AvailableAt = correction?.AvailableAt });
+    }, principal);
+
     private static async Task<IResult> ReviewAgentConstraintsAsync(AwpEnvelope<AwpReviewAgentConstraintsRequest> envelope,
         ClaimsPrincipal principal, RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
         TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
@@ -668,6 +685,10 @@ public static class AwpRuntimeWorkerEndpoints
         {
             return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.Failure);
         }
+        catch (Agentstration.Models.ModelProfileValidationException exception)
+        {
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message);
+        }
         catch (RuntimeGovernedOperationException exception)
         {
             return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.ContractFailure);
@@ -710,6 +731,10 @@ public static class AwpRuntimeWorkerEndpoints
         catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
         {
             return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
+        }
+        catch (RuntimeGovernedOperationException exception)
+        {
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.ContractFailure);
         }
     }
 
@@ -865,6 +890,7 @@ public static class AwpRuntimeWorkerEndpoints
             checked((int)Math.Ceiling(flow.OrchestrationTimeout.TotalMilliseconds)))
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
+            StepsWithRequiredTools = flow.StepRequiredToolCalls.Count == 0 ? null : flow.StepRequiredToolCalls.Keys.Order(StringComparer.Ordinal).ToArray(),
             Origin = ToContract(flow.VerifiedOrigin),
             FlowScopeRef = flow.FlowScopeRef,
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
@@ -913,6 +939,7 @@ public static class AwpRuntimeWorkerEndpoints
         }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
+        HasRequiredTools = agent.ToolCallPolicies?.Values.Contains(true) == true,
         DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
         OutputSchema = agent.OutputSchema,

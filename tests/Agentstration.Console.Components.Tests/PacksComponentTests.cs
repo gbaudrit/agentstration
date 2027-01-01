@@ -123,6 +123,56 @@ public sealed class PacksComponentTests
     }
 
     [TestMethod]
+    public async Task PackInstallRejectsAQueuedClickAndRemainsAvailableAfterFailure()
+    {
+        using var context = CreateContext();
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakePacksClient
+        {
+            PreviewResult = new(new() { Publisher = "agentstration", Name = "starter", Version = "1.1.0" }, [], true),
+            WaitForInstall = () => response.Task
+        };
+        context.Services.AddSingleton<IPacksClient>(client);
+        var page = context.Render<PacksPage>();
+        await page.FindAll("button").First(button => button.TextContent.Contains("Install local Pack", StringComparison.Ordinal)).ClickAsync(new());
+        page.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(
+            InputFileContent.CreateFromBinary([1, 2, 3], "starter-1.1.0.pack.zip", contentType: "application/zip"));
+        await page.WaitForElement(".pack-reinstall-option input").ChangeAsync(new() { Value = true });
+
+        const string submit = ".pack-dialog .dialog-actions .button-primary";
+        var install = page.Find(submit);
+        Assert.IsFalse(install.HasAttribute("disabled"));
+        var firstClick = Task.CompletedTask;
+        var queuedClick = Task.CompletedTask;
+        await page.InvokeAsync(() =>
+        {
+            firstClick = install.ClickAsync(new());
+            queuedClick = install.ClickAsync(new());
+        });
+        try
+        {
+            Assert.AreEqual(1, client.InstallRequests);
+            Assert.IsTrue(page.Find(submit).HasAttribute("disabled"));
+        }
+        finally
+        {
+            response.SetException(new AgentstrationApiException("The installation could not be completed.", "test-install-failed"));
+            await Task.WhenAll(firstClick, queuedClick);
+        }
+
+        StringAssert.Contains(page.Find(".pack-dialog [role=alert]").TextContent, "The installation could not be completed.");
+        Assert.AreEqual(1, client.InstallRequests);
+        Assert.IsFalse(page.Find(submit).HasAttribute("disabled"));
+        Assert.IsTrue(page.Find(".pack-reinstall-option input").HasAttribute("checked"));
+
+        client.WaitForInstall = null;
+        await page.Find(submit).ClickAsync(new());
+        Assert.AreEqual(2, client.InstallRequests);
+        Assert.AreEqual(true, client.LastReplaceExisting);
+        Assert.IsEmpty(page.FindAll(".pack-dialog"));
+    }
+
+    [TestMethod]
     public async Task NewArchiveInstallationRequiresAnExplicitScopedStorage()
     {
         using var context = CreateContext();
@@ -281,6 +331,8 @@ public sealed class PacksComponentTests
         public PreviewPackCompositionCommand? LastCompositionPreview { get; private set; }
         public bool? LastReplaceExisting { get; private set; }
         public IReadOnlyList<PackBindingSelection> LastBindings { get; private set; } = [];
+        public Func<Task>? WaitForInstall { get; set; }
+        public int InstallRequests { get; private set; }
 
         private readonly InstalledPackResource pack = new()
         {
@@ -314,11 +366,13 @@ public sealed class PacksComponentTests
         public Task<ResourceSnapshot<InstalledPackResource>> GetPackAtScopeAsync(ResourceScopeRef owner, string publisher, string name, CancellationToken token) => GetPackAsync(publisher, name, token);
         public Task<PackInstallationPreview> PreviewAsync(byte[] archive, string fileName, CancellationToken cancellationToken) =>
             Task.FromResult(PreviewResult ?? throw new NotSupportedException());
-        public Task<ResourceSnapshot<InstalledPackResource>> InstallAsync(byte[] archive, string fileName, bool replaceExisting, bool removeDashboardReferences, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken)
+        public async Task<ResourceSnapshot<InstalledPackResource>> InstallAsync(byte[] archive, string fileName, bool replaceExisting, bool removeDashboardReferences, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken)
         {
             LastReplaceExisting = replaceExisting;
             LastBindings = bindings;
-            return Task.FromResult(new ResourceSnapshot<InstalledPackResource>(pack, "\"etag-2\""));
+            InstallRequests++;
+            if (WaitForInstall is not null) await WaitForInstall();
+            return new ResourceSnapshot<InstalledPackResource>(pack, "\"etag-2\"");
         }
         public Task UninstallAsync(string publisher, string name, string etag, bool removeDashboardReferences, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<InstalledPackResource>> AttachSourceAsync(string publisher, string name, byte[] archive, string fileName, string etag, CancellationToken cancellationToken) => throw new NotSupportedException();
