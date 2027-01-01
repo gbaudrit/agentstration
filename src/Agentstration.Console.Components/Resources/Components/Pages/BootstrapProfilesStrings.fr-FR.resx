@@ -168,6 +168,15 @@
   <data name="PlanPackActiveModelBinding"><value>Modèle déclaré par la variante active</value></data>
   <data name="PlanPackRequestedModelBinding"><value>Modèle déclaré par la variante demandée</value></data>
   <data name="PlanPackNoModelBinding"><value>Aucune liaison de modèle déclarée</value></data>
+  <data name="PlanPackRoleCompatible"><value>Compatible avec ce rôle</value></data>
+  <data name="PlanPackRoleUnverified"><value>Compatibilité avec le rôle non vérifiée</value></data>
+  <data name="PlanPackModelCapabilities"><value>Outils {0}, sortie structurée {1}</value></data>
+  <data name="PlanPackRemoteModel"><value>Traitement distant</value></data>
+  <data name="PlanPackAffectedResource"><value>Ressource affectée</value></data>
+  <data name="PlanPackSuccessorRevision"><value>Révision proposée</value></data>
+  <data name="PlanPackReferenceUpdate"><value>Référence actuelle</value></data>
+  <data name="PlanPackReferenceUpdateRequired"><value>Mise à jour nécessaire après publication</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_evidence_unavailable"><value>Les données natives nécessaires à la comparaison des variantes sont indisponibles.</value></data>
   <data name="PlanPackNoVariant"><value>Aucune variante</value></data>
   <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changer la variante active du Pack exige une reconfiguration.</value></data>
   <data name="PlanPreviousPackArchive"><value>Archive actuelle</value></data>

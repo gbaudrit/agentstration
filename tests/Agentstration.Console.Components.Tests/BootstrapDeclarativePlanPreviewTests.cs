@@ -309,6 +309,38 @@ public sealed class BootstrapDeclarativePlanPreviewTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Remote processing", "Role compatibility unverified", "Update required after publication")]
+    [DataRow("fr-FR", "Traitement distant", "Compatibilité avec le rôle non vérifiée", "Mise à jour nécessaire après publication")]
+    public void RendersResolvedPackModelsAndAffectedRevisions(string culture, string processing, string support, string referenceUpdate)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var (original, _) = BuildPlan();
+        var archive = new PackArchivePin(new("fixture", "pack"), "1.0.0", "sha256:pack");
+        var flow = new ScopedResourceAddress(ResourceScopeRef.Workspace(Guid.NewGuid()), archive.Identity.Namespace, "Flow", "pack-classifier");
+        var current = new BootstrapCompositionDependencyRevision(Guid.NewGuid(), null, "flow-etag", "1.0.0");
+        var binding = new BootstrapPackVariantModelBinding(new("classifier"), null, "model-config", null, null, "Json");
+        var model = new BootstrapPackVariantResolvedModel("remote-model", "Json", "Ready", "remote", "Supported", "Unknown", false,
+            "contribution", true, null, null, null, null);
+        var deployment = new BootstrapApprovedPackDeployment(archive, "cloud", ["schema"], Guid.NewGuid(), "pack-etag")
+        {
+            VariantComparison = new(Guid.NewGuid(), "local", "cloud")
+            {
+                ModelChanges = [new("schema", BootstrapModelRole.JsonClassification, binding, binding) { RequestedModel = model }],
+                AffectedConsumers = [new(flow, current, new(flow, current), [])
+                { ProposedPublicationVersion = "1.0.1", RequiresReferenceUpdate = true }]
+            }
+        };
+        var cut = context.Render<BootstrapDeclarativePlanPreview>(parameters => parameters.Add(value => value.Plan,
+            original with { Actions = [], Profiles = [], PackDeployments = [deployment] }));
+
+        var section = cut.Find(".plan-pack-variant-changes").TextContent;
+        foreach (var fact in new[] { "remote-model", processing, support, "pack-classifier", "1.0.1", referenceUpdate })
+            Assert.Contains(fact, section);
+    }
+
+    [TestMethod]
     public void RendersTheStoreActivationContractForApproval()
     {
         using var locale = new TestCultureScope("en-US");

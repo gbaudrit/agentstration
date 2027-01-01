@@ -168,6 +168,15 @@
   <data name="PlanPackActiveModelBinding"><value>Model declared by the active variant</value></data>
   <data name="PlanPackRequestedModelBinding"><value>Model declared by the requested variant</value></data>
   <data name="PlanPackNoModelBinding"><value>No declared model binding</value></data>
+  <data name="PlanPackRoleCompatible"><value>Compatible for this role</value></data>
+  <data name="PlanPackRoleUnverified"><value>Role compatibility unverified</value></data>
+  <data name="PlanPackModelCapabilities"><value>Tools {0}, structured output {1}</value></data>
+  <data name="PlanPackRemoteModel"><value>Remote processing</value></data>
+  <data name="PlanPackAffectedResource"><value>Affected resource</value></data>
+  <data name="PlanPackSuccessorRevision"><value>Proposed revision</value></data>
+  <data name="PlanPackReferenceUpdate"><value>Current reference</value></data>
+  <data name="PlanPackReferenceUpdateRequired"><value>Update required after publication</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_evidence_unavailable"><value>The native evidence for the variant comparison is unavailable.</value></data>
   <data name="PlanPackNoVariant"><value>No variant</value></data>
   <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changing the active Pack variant requires a reconfiguration.</value></data>
   <data name="PlanPreviousPackArchive"><value>Current archive</value></data>

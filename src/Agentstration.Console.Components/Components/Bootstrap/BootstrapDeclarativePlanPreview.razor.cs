@@ -210,14 +210,34 @@ public partial class BootstrapDeclarativePlanPreview
         foreach (var change in comparison.ModelChanges ?? [])
         {
             yield return Fact($"PlanPackModelRole.{change.Role}", change.Profile);
-            yield return Fact("PlanPackActiveModelBinding", ModelBinding(change.Active), change.Active is not null);
-            yield return Fact("PlanPackRequestedModelBinding", ModelBinding(change.Requested), change.Requested is not null);
+            yield return Fact("PlanPackActiveModelBinding", ModelBinding(change.Active, change.ActiveModel), false);
+            yield return Fact("PlanPackRequestedModelBinding", ModelBinding(change.Requested, change.RequestedModel), false);
+        }
+        foreach (var consumer in comparison.AffectedConsumers ?? [])
+        {
+            var version = consumer.Publication?.Revision.Version ?? consumer.Current.Version;
+            yield return Fact("PlanPackAffectedResource", version is null ? consumer.Address.ToString() : $"{consumer.Address} · {version}");
+            if (consumer.ProposedPublicationVersion is { } proposed)
+                yield return Fact("PlanPackSuccessorRevision", proposed);
+            if (consumer.RequiresReferenceUpdate)
+                yield return Fact("PlanPackReferenceUpdate", T("PlanPackReferenceUpdateRequired"), false);
         }
     }
 
-    private string ModelBinding(BootstrapPackVariantModelBinding? binding) => binding is null ? T("PlanPackNoModelBinding")
-        : string.Join(" · ", new[] { ResourceName(binding.ModelProfile), binding.Provider is { } provider ? ResourceName(provider) : null,
-            binding.FixedModel ?? binding.Configuration, binding.DefaultModel, binding.OutputFormat }.Where(value => value is not null));
+    private string ModelBinding(BootstrapPackVariantModelBinding? binding, BootstrapPackVariantResolvedModel? resolved)
+    {
+        if (binding is null) return T("PlanPackNoModelBinding");
+        return string.Join(" · ", new[]
+        {
+            ResourceName(binding.ModelProfile), binding.Provider is { } provider ? ResourceName(provider) : null,
+            resolved?.Model ?? binding.FixedModel ?? binding.Configuration, resolved is null ? binding.DefaultModel : null,
+            resolved?.OutputFormat ?? binding.OutputFormat,
+            resolved is null ? null : T(resolved.SupportsRole ? "PlanPackRoleCompatible" : "PlanPackRoleUnverified"),
+            resolved is { Tools: not null } or { StructuredOutput: not null }
+                ? T("PlanPackModelCapabilities", resolved.Tools ?? "—", resolved.StructuredOutput ?? "—") : null,
+            resolved?.Processing == "remote" ? T("PlanPackRemoteModel") : null
+        }.Where(value => value is not null));
+    }
 
     private static string ResourceName(ResourceReference resource) => $"{resource.Namespace ?? ResourceNamespace.Default}/{resource.Name}";
 
