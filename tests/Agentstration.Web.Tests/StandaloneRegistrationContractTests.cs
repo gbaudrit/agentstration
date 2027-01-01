@@ -36,7 +36,8 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class StandaloneRegistrationContractTests
 {
-    private static readonly string[] ManifestKinds = ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType", "StorageType", "Storage", "StoreProfileDefinition"];
+    private static readonly string[] ManifestKinds =
+        ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType", "DataSourceProfile", "StorageType", "Storage", "StoreProfileDefinition"];
     private static readonly Type[] IdentityContributors =
         [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
 
