@@ -289,6 +289,7 @@ public sealed partial class PackDeploymentStorageTests
             var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
+            (RequestContext A, RequestContext B)? corpusReaders = null;
             if (hindsight is not null)
             {
                 Assert.IsNotNull(appliedA);
@@ -302,11 +303,7 @@ public sealed partial class PackDeploymentStorageTests
                     var readers = await CreateNantesReadersAsync(native, actor.TenantId, actor.WorkspaceId, workspaceB, token, exerciseCorpus);
                     await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, readers.A, workspaceB, token);
                     await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, readers.B, actor.WorkspaceId, token);
-                    if (app is not null)
-                    {
-                        await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
-                        await AssertNantesCorporaAsync(native, readers.A, readers.B, token);
-                    }
+                    corpusReaders = readers;
                     TestContext.WriteLine("Each Nantes reader opened only its own Agent, Store and Pack deployment; neither could read the sibling Workspace.");
                 }
             }
@@ -327,6 +324,11 @@ public sealed partial class PackDeploymentStorageTests
                 var deployments = native.GetRequiredService<PackDeploymentService>();
                 await AssertNantesStoreReceiptAsync(appliedA, store, deployments, scopes, actor, token);
                 await AssertNantesStoreReceiptAsync(appliedB, store, deployments, scopes, actor, token);
+            }
+            if (app is not null && corpusReaders is { } readersForCorpus)
+            {
+                await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
+                await AssertNantesCorporaAsync(native, readersForCorpus.A, readersForCorpus.B, token);
             }
         }
         finally { root.Delete(recursive: true); }

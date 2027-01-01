@@ -16,6 +16,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Security.Contracts;
 using Agentstration.Stores;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,6 +66,8 @@ public sealed partial class PackDeploymentStorageTests
         var documents = native.GetRequiredService<DataSourceDocumentAccessService>();
         var projections = native.GetRequiredService<KnowledgeProjectionService>();
         var stores = native.GetRequiredService<StoreService>();
+        var deployedStore = (await stores.GetAsync(owner, NantesNamespace, corpus, token)).Value;
+        Assert.AreEqual(ResourceManagementAuthorityKind.PackInstallation, deployedStore.Governance.ManagedBy?.Kind);
         var news = await AcquireAsync(rss, "news");
         var alerts = await AcquireAsync(alertsSource, "alerts");
         var originals = new Dictionary<(string Source, string Id), (string Revision, JsonElement Value)>();
@@ -72,10 +75,12 @@ public sealed partial class PackDeploymentStorageTests
         await ReadOriginalsAsync(alerts, "alertes");
         var completed = await ProjectAsync(news, alerts, "initial-corpus");
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.State, $"{completed.ErrorCode}: {completed.ErrorMessage}");
-        Assert.IsFalse(completed.ProducerPublicationPending);
+        await AssertPromotedAsync(completed.ProducerPublicationPending, corpus);
         CollectionAssert.AreEquivalent(new[] { news.Uid, alerts.Uid }, completed.Inputs.Select(input => input.AcquisitionUid).ToArray());
         Assert.AreEqual(originals.Count, model.Classified.Count);
-        var receipt = (await stores.GetAsync(owner, NantesNamespace, corpus, token)).Value.Producers.Single().Publication;
+        var publishedStore = (await stores.GetAsync(owner, NantesNamespace, corpus, token)).Value;
+        AssertSameStore(publishedStore);
+        var receipt = publishedStore.Producers.Single().Publication;
         Assert.IsNotNull(receipt);
         Assert.AreEqual(completed.Uid, receipt.ExecutionUid);
 
@@ -88,7 +93,9 @@ public sealed partial class PackDeploymentStorageTests
         Assert.IsNull(rejected.SnapshotName);
         Assert.IsTrue(rejected.Inputs.Any(input => input.AcquisitionUid == replacement.Uid));
         Assert.IsTrue(model.RejectedResponses > 0);
-        var retained = (await stores.GetAsync(owner, NantesNamespace, corpus, token)).Value.Producers.Single().Publication;
+        var retainedStore = (await stores.GetAsync(owner, NantesNamespace, corpus, token)).Value;
+        AssertSameStore(retainedStore);
+        var retained = retainedStore.Producers.Single().Publication;
         Assert.IsNotNull(retained);
         Assert.AreEqual(receipt.ExecutionUid, retained.ExecutionUid);
         Assert.AreEqual(receipt.Reference, retained.Reference);
@@ -161,6 +168,12 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquisition.State,
                 $"{name}: {acquisition.ErrorCode}: {acquisition.ErrorMessage}");
             Assert.IsNotNull(acquisition.StructuredReceipt);
+            if (acquisition.ProducerPublicationPending)
+            {
+                using (scopes.PushSystem()) await acquisitions.RecoverPendingAsync(token);
+                acquisition = (await acquisitions.GetAsync(NantesNamespace, acquisition.Name, token)).Value;
+            }
+            await AssertPromotedAsync(acquisition.ProducerPublicationPending, name);
             return acquisition;
         }
 
@@ -187,7 +200,34 @@ public sealed partial class PackDeploymentStorageTests
                 }
             }, token)).Value;
             using (scopes.PushSystem()) await projections.RecoverPendingAsync(token);
-            return (await projections.GetAsync(accepted.Name, NantesNamespace, token)).Value;
+            var result = (await projections.GetAsync(accepted.Name, NantesNamespace, token)).Value;
+            if (result.ProducerPublicationPending)
+            {
+                using (scopes.PushSystem()) await projections.RecoverPendingAsync(token);
+                result = (await projections.GetAsync(accepted.Name, NantesNamespace, token)).Value;
+            }
+            return result;
+        }
+
+        async Task AssertPromotedAsync(bool pending, string producer)
+        {
+            if (!pending) return;
+            var events = await native.GetRequiredService<ISecurityAuditStore>().ListLatestAsync(200, token);
+            var reasons = events
+                .Where(entry => entry.WorkspaceId == publisher.WorkspaceId && entry.ActorPrincipalId == publisher.PrincipalId
+                    && entry.Action == SecurityAuditActions.ManagedResourceMutationDenied)
+                .Select(entry => entry.ReasonCode)
+                .Distinct(StringComparer.Ordinal);
+            Assert.Fail($"{producer} did not promote the Store publication after recovery. Denied mutations: {string.Join(", ", reasons)}.");
+        }
+
+        void AssertSameStore(StoreResource current)
+        {
+            Assert.AreEqual(deployedStore.Uid, current.Uid);
+            Assert.AreEqual(deployedStore.Generation, current.Generation);
+            Assert.AreEqual(deployedStore.Governance, current.Governance);
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(deployedStore.Definition),
+                JsonSerializer.SerializeToElement(current.Definition)));
         }
     }
 
