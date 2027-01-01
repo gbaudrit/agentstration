@@ -29,7 +29,7 @@ public sealed partial class PackDeploymentStorageTests
     }
 
     private async Task AssertNantesOrderedRemovalAsync(IServiceProvider native, RequestContext actor, TestClock clock,
-        BootstrapDeclarativeExecution a, BootstrapDeclarativeExecution b, CancellationToken token)
+        BootstrapDeclarativeExecution a, BootstrapDeclarativeExecution b, bool expectSiblingDrafts, CancellationToken token)
     {
         var store = native.GetRequiredService<IResourceStore>();
         var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
@@ -51,14 +51,16 @@ public sealed partial class PackDeploymentStorageTests
         var profile = await ReadAsync<StoreProfileDefinitionResource>(draft);
         var content = await ReadAsync<StoreResource>(retainedStore);
         var connection = await ReadAsync<ConnectedServiceResource>(external);
-        var storageB = await ReadAsync<StorageResource>(storage with { ScopeRef = ownerB });
-        var profileB = await ReadAsync<StoreProfileDefinitionResource>(draft with { ScopeRef = ownerB });
+        var storageB = await ReadOptionalAsync<StorageResource>(storage with { ScopeRef = ownerB });
+        var profileB = await ReadOptionalAsync<StoreProfileDefinitionResource>(draft with { ScopeRef = ownerB });
         var flowA = await PublicationAsync(ownerA);
         var flowB = await PublicationAsync(ownerB);
         Assert.IsNotNull(flowA);
         Assert.IsNotNull(flowB);
         Assert.AreEqual(warehouse.Value.Uid, profile.Value.Definition.Storage.StorageUid);
-        Assert.AreEqual(storageB.Value.Uid, profileB.Value.Definition.Storage.StorageUid);
+        Assert.AreEqual(expectSiblingDrafts, storageB is not null);
+        Assert.AreEqual(expectSiblingDrafts, profileB is not null);
+        Assert.AreEqual(storageB?.Value.Uid, profileB?.Value.Definition.Storage.StorageUid);
         var supplier = beforeA.Value.Definition.Active!.Profiles.Single(item => item.Deployment.Profile == "qualification-marker").Deployment.Uid;
 
         var storageTarget = new ResourceLifecycleTarget(warehouse.Value.Uid, storage);
@@ -109,8 +111,8 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(beforeA.ETag, removals[1].DeploymentETag);
         Assert.AreEqual(final.ETag, removals[1].ResultingDeploymentETag);
         Assert.AreEqual(beforeB.ETag, (await DeploymentAsync(ownerB)).ETag);
-        Assert.AreEqual(storageB.ETag, (await ReadAsync<StorageResource>(storage with { ScopeRef = ownerB })).ETag);
-        Assert.AreEqual(profileB.ETag, (await ReadAsync<StoreProfileDefinitionResource>(draft with { ScopeRef = ownerB })).ETag);
+        Assert.AreEqual(storageB?.ETag, (await ReadOptionalAsync<StorageResource>(storage with { ScopeRef = ownerB }))?.ETag);
+        Assert.AreEqual(profileB?.ETag, (await ReadOptionalAsync<StoreProfileDefinitionResource>(draft with { ScopeRef = ownerB }))?.ETag);
         Assert.AreEqual(content.ETag, (await ReadAsync<StoreResource>(retainedStore)).ETag);
         Assert.AreEqual(connection.ETag, (await ReadAsync<ConnectedServiceResource>(external)).ETag);
         Assert.AreEqual(flowA.ETag, (await PublicationAsync(ownerA))?.ETag);
@@ -132,10 +134,13 @@ public sealed partial class PackDeploymentStorageTests
                 }
             };
 
-        async Task<StoredResource<T>> ReadAsync<T>(ScopedResourceAddress address) where T : Resource
+        async Task<StoredResource<T>> ReadAsync<T>(ScopedResourceAddress address) where T : Resource =>
+            await ReadOptionalAsync<T>(address) ?? throw new AssertFailedException($"Missing resource {address}.");
+
+        async Task<StoredResource<T>?> ReadOptionalAsync<T>(ScopedResourceAddress address) where T : Resource
         {
             using var system = scopes.PushSystem();
-            return await store.GetExactAsync<T>(address, token) ?? throw new AssertFailedException($"Missing resource {address}.");
+            return await store.GetExactAsync<T>(address, token);
         }
 
         async Task<StoredResource<PackDeploymentResource>> DeploymentAsync(ResourceScopeRef owner)

@@ -59,7 +59,8 @@ public sealed partial class PackDeploymentStorageTests
 
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
         bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false,
-        string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false, PackArchiveFixture? removalArchive = null)
+        string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false, PackArchiveFixture? removalArchive = null,
+        string? lifecycleArchive = null)
     {
         var path = removalArchive?.Path ?? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -211,11 +212,11 @@ public sealed partial class PackDeploymentStorageTests
             var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
             await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
             await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"),
-                includeLocalStorage: removalArchive is not null, token);
+                includeLocalStorage: removalArchive is not null || lifecycleArchive is not null, token);
             if (useOfflineDiscovery)
                 await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, a.Profiles.Single(), token);
             TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
-            var maintenanceComposition = upgradeArchive is null && removalArchive is null ? null : Composition(nantes) with
+            var maintenanceComposition = upgradeArchive is null && removalArchive is null && lifecycleArchive is null ? null : Composition(nantes) with
             { Profiles = [nantes, Select(retained, "qualification-marker")] };
             var existing = new BootstrapProfileSelection([], Target: destination, Inputs: MaintenanceInputs("qwen3:1.7b"))
             {
@@ -302,7 +303,7 @@ public sealed partial class PackDeploymentStorageTests
             {
                 Assert.IsNotNull(appliedA);
                 Assert.IsNotNull(appliedB);
-                await AssertNantesOrderedRemovalAsync(native, actor, clock, appliedA, appliedB, token);
+                await AssertNantesOrderedRemovalAsync(native, actor, clock, appliedA, appliedB, expectSiblingDrafts: true, token);
                 return;
             }
             if (upgradeArchive is not null)
@@ -354,7 +355,11 @@ public sealed partial class PackDeploymentStorageTests
             if (app is not null && corpusReaders is { } readersForCorpus)
             {
                 await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
-                await AssertNantesCorporaAsync(native, readersForCorpus.A, readersForCorpus.B, token);
+                if (lifecycleArchive is not null)
+                    await AssertNantesLifecycleAsync(native, actor, clock, existing, appliedA!, appliedB!, readersForCorpus,
+                        lifecycleArchive, token);
+                else
+                    await AssertNantesCorporaAsync(native, readersForCorpus.A, readersForCorpus.B, token);
             }
             if (reviewVariant)
                 await AssertNantesVariantSuccessorsAsync(native, actor, existing, appliedA!, appliedB!, clock, token);

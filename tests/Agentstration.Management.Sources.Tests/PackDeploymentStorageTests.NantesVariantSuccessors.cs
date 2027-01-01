@@ -18,7 +18,7 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private async Task AssertNantesVariantSuccessorsAsync(IServiceProvider native, RequestContext actor, BootstrapProfileSelection current,
+    private async Task<BootstrapDeclarativeExecution> AssertNantesVariantSuccessorsAsync(IServiceProvider native, RequestContext actor, BootstrapProfileSelection current,
         BootstrapDeclarativeExecution applicationA, BootstrapDeclarativeExecution applicationB, TestClock clock, CancellationToken token)
     {
         var management = native.GetRequiredService<BootstrapProfileManagementService>();
@@ -141,6 +141,7 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(oldFlow.Value.DefinitionHash, readable?.Value.DefinitionSnapshot.DefinitionHash);
         Assert.IsNull(await runs.GetAsync(priorRun.Value.Id, FlowRunScope.Workspace(actor.TenantId, new(workspaceB), actor.PrincipalId), token));
         TestContext.WriteLine("Nantes A switched the fixed archive using 2 immutable successor ModelProfiles, 3 Agent revisions, 2 Workflow publications and a qualified Projection binding. B and the old run receipts were preserved.");
+        return result;
 
         async Task<StoredResource<PackDeploymentResource>?> SiblingAsync()
         {
