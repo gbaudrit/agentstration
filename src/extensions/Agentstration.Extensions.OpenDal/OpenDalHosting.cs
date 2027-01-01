@@ -28,6 +28,7 @@ public static class OpenDalHosting
             options.McpServers.Add(new("content", "/mcp"));
             foreach (var contribution in OpenDalStorageTypes.Contributions) options.StorageTypes.Add(contribution);
         });
+        services.AddDeclarativeCatalogue(OpenDalCatalogue.Types());
         services.AddAepEnrollmentAuthentication(configuration);
         services.AddSingleton(services => new AscAepBindings(
             services.GetRequiredService<IAscAepBindingFactory>(), services.GetRequiredService<IHttpContextAccessor>(),

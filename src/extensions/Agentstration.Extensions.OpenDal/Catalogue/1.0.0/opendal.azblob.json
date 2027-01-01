@@ -1,0 +1,129 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StorageType",
+  "metadata": {
+    "name": "opendal.azblob",
+    "namespace": "agentstration.extensions.opendal"
+  },
+  "definition": {
+    "displayName": "OpenDAL Azure Blob",
+    "description": "Azure Blob objects through the same native OpenDAL adapter; explicit connection bindings are required.",
+    "preferredVersion": "1.0.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:5d7f9401a9a200eb7854f1344a5e6e391f0999a3231970b28a69cd944c1c92e9",
+        "configurationSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "container"
+          ],
+          "properties": {
+            "container": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "root": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "envelopeSchemaDigest": "sha256:534a6b671789af7f1cb5eac1833ae986e0ec48e606fae2451e397fdb7667f514",
+        "envelopeSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "list": {
+              "type": "boolean"
+            },
+            "stat": {
+              "type": "boolean"
+            },
+            "read": {
+              "type": "boolean"
+            },
+            "write": {
+              "type": "boolean"
+            },
+            "maximumReadBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            "maximumWriteBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            "maximumPageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "keyFrom": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "keyBefore": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "requiresConnectedService": true,
+        "requirements": [
+          {
+            "id": "endpoint",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "account",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "account-key",
+            "required": true,
+            "type": "string",
+            "protection": "secured"
+          }
+        ],
+        "capabilities": {
+          "list": true,
+          "stat": true,
+          "read": true,
+          "write": true,
+          "delete": false,
+          "stableVersions": false,
+          "durableRetention": false
+        },
+        "limits": {
+          "maximumPageSize": 100,
+          "maximumReadBytes": 65536,
+          "maximumWriteBytes": 65536
+        },
+        "asc": {
+          "profile": "asc.content/1",
+          "mcpServer": "content",
+          "toolPrefix": "asc",
+          "providerId": "opendal.azblob",
+          "providerVersion": "1.0.0",
+          "bindingPath": "/aep/storage/bindings",
+          "contract": "agentstration.storage.contracts.mcp.v1",
+          "revision": "1.0",
+          "mcpProtocolVersion": "2026-07-28"
+        }
+      }
+    ]
+  }
+}

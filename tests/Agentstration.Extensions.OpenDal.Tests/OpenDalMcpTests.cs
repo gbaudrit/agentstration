@@ -19,7 +19,7 @@ using ModelContextProtocol.Client;
 namespace Agentstration.Extensions.OpenDal.Tests;
 
 [TestClass]
-public sealed class OpenDalMcpTests
+public sealed partial class OpenDalMcpTests
 {
     // Public disposable loopback test credentials, never production credentials.
     private const string Credential = "public-disposable-opendal-fixture-token-1039";
