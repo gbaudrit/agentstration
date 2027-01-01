@@ -274,7 +274,8 @@ public sealed partial class PackDeploymentStorageTests
                         [new FunctionCallContent("corpus-query", query, new Dictionary<string, object?>
                         {
                             ["query"] = EmptyCorpusInput, ["limit"] = 10
-                        })])) { FinishReason = ChatFinishReason.ToolCalls });
+                        })]))
+                    { FinishReason = ChatFinishReason.ToolCalls });
                 CorpusResult = JsonSerializer.SerializeToElement(result.Result);
                 return Reply("Corpus consulté.");
             }
