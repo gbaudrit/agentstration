@@ -239,14 +239,15 @@ public sealed partial class PackDeploymentStorageTests
     private sealed class NantesCorpusFixture(ICurrentRequestContext context) : IChatClientResolver, IHttpContentFetcher
     {
         internal const int SourceRecordCount = 2;
-        private readonly ConcurrentDictionary<Guid, NantesCorpusChat> workspaces = new();
+        private readonly ConcurrentDictionary<Guid, (NantesCorpusChat Chat, IReadOnlySet<string> ModelNames)> workspaces = new();
         private Uri? openApiEndpoint;
         private AepManifest? openApiManifest;
 
-        internal NantesCorpusChat AddWorkspace(Guid id, string label)
+        internal NantesCorpusChat AddWorkspace(Guid id, string label, IReadOnlyList<string>? modelNames = null)
         {
             var model = new NantesCorpusChat(label);
-            Assert.IsTrue(workspaces.TryAdd(id, model));
+            var allowed = (modelNames ?? ["nantes-json-classifier", "nantes-tool-chat"]).ToHashSet(StringComparer.Ordinal);
+            Assert.IsTrue(workspaces.TryAdd(id, (model, allowed)));
             return model;
         }
 
@@ -261,15 +262,16 @@ public sealed partial class PackDeploymentStorageTests
         {
             Assert.AreEqual(NantesNamespace, @namespace);
             Assert.AreEqual(ResourceScopeKind.Workspace, scope.Kind);
-            Assert.IsTrue(modelProfileName is "nantes-json-classifier" or "nantes-tool-chat", modelProfileName);
-            return ValueTask.FromResult<IChatClient>(workspaces[scope.TargetId!.Value]);
+            var workspace = workspaces[scope.TargetId!.Value];
+            Assert.IsTrue(workspace.ModelNames.Contains(modelProfileName), modelProfileName);
+            return ValueTask.FromResult<IChatClient>(workspace.Chat);
         }
 
         public Task<HttpFetchResult> FetchAsync(HttpFetchRequest request, CancellationToken cancellationToken)
         {
             Assert.AreEqual("news.google.com", request.Url.Host);
             Assert.AreEqual("/rss/search", request.Url.AbsolutePath);
-            var label = workspaces[context.Current.WorkspaceId].Label;
+            var label = workspaces[context.Current.WorkspaceId].Chat.Label;
             var feed = RssTransformationTestData.Feed(SourceRecordCount).Replace("Item ", $"{label} Item ", StringComparison.Ordinal);
             return Task.FromResult(new HttpFetchResult(request.Url, "nantes.rss", "application/rss+xml", Encoding.UTF8.GetBytes(feed)));
         }
@@ -289,7 +291,7 @@ public sealed partial class PackDeploymentStorageTests
             Assert.AreEqual("getRecords", input.Definition.GetProperty("operationId").GetString());
             Assert.AreEqual("244400404_alertes-notifications-nantes-metropole",
                 input.Parameters.GetProperty("path").GetProperty("dataset_id").GetString());
-            var label = workspaces[context.Current.WorkspaceId].Label;
+            var label = workspaces[context.Current.WorkspaceId].Chat.Label;
             var result = RssTransformationTestData.NantesAlerts(SourceRecordCount, label + " ");
             return new(HttpStatusCode.OK)
             {

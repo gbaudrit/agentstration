@@ -60,6 +60,10 @@ public sealed partial class PackDeploymentStorageTests
         var management = native.GetRequiredService<BootstrapProfileManagementService>();
         var active = await deployments.GetAsync(ownerA, archive.Identity, token);
         Assert.IsNotNull(active);
+        var reboundModels = active.Value.Definition.Active?.VariantModels;
+        Assert.IsNotNull(reboundModels);
+        Assert.HasCount(2, reboundModels);
+        var reboundNames = reboundModels.Select(model => model.Selected.Name).ToArray();
         var selected = initial with
         {
             Variant = "foundry",
@@ -96,10 +100,12 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual("foundry", afterUpgrade?.Value.Definition.Active?.Variant);
         Assert.AreEqual(next.Archive.Version, afterUpgrade?.Value.Definition.Active?.Release.Version);
         Assert.HasCount(2, afterUpgrade!.Value.Definition.Active!.Profiles);
+        CollectionAssert.AreEquivalent(reboundNames,
+            (afterUpgrade.Value.Definition.Active.VariantModels ?? []).Select(model => model.Selected.Name).ToArray());
         Assert.AreEqual(beforeB, await SiblingAsync(), "B after A's approved archive upgrade.");
 
         var projectionA = await ReadNantesCorpusAsync(native, publishers.A, readers.A,
-            fixture.AddWorkspace(readers.A.WorkspaceId, "A"), token);
+            fixture.AddWorkspace(readers.A.WorkspaceId, "A", reboundNames), token);
         var corpusA = await SnapshotNantesStoreAsync(native, readers.A, projectionA, token);
         await AssertNantesOrderedRemovalAsync(native, actor, clock, applied, applicationB, expectSiblingDrafts: false, token);
         Assert.AreEqual(corpusA, await SnapshotNantesStoreAsync(native, readers.A, projectionA, token));
