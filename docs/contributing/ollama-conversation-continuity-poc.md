@@ -168,6 +168,8 @@ Carry cache and duration measurements as optional per-inference evidence. Aggreg
 
 ## Validation record
 
+Validated with .NET SDK 10.0.300 and .NET runtime 10.0.8 on Debian 13 x64.
+
 | Check | Result |
 | --- | --- |
 | Baseline and isolated variants | Seven focused native-wire test cases passed in each of V0 through V4. The seventh case is the direct OllamaSharp control. V5 passed the complete ModelProviders integration project, including malformed correlation, unknown metrics and independent prepared-context change. |
@@ -177,7 +179,7 @@ Carry cache and duration measurements as optional per-inference evidence. Aggreg
 | Deferred Graph | 25 passed, including explicit Tool execution without a model turn, repeated suspension, replacement before and after the correction decision, terminal cleanup and the Graph-to-native case. |
 | Release solution build | Succeeded with zero warnings and zero errors. |
 | Fast functional lane | 5,809 passed. |
-| Integration functional lane | Running on the final Release binaries. |
+| Integration functional lane | 1,716 passed, 142 opt-in cases skipped, zero failures across 43 test modules. The skipped cases require PostgreSQL, Ollama, Foundry, llama.cpp or LocalAI. |
 | Standalone extension | `dotnet publish --configuration Release` succeeded and the published V5 extension returned HTTP 200 on `/health`. |
 | REF loopback fixture | Both deterministic reference trials validated, and a second invocation reproduced the committed JSONL. |
 | Live Ollama | Unavailable. The local binary and installed model directory were absent. Both `/api/version` and `/api/tags` on port 11434 refused the connection. |
