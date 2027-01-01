@@ -13,6 +13,7 @@ public sealed record PackDeploymentInventoryRow(
     PackDeploymentRelease? ActiveRelease, PackDeploymentAttemptSummary? LatestAttempt)
 {
     public string? ActiveVariant { get; init; }
+    public Guid? ActiveApplicationId { get; init; }
 }
 
 public sealed record PackDeploymentAttemptSummary(

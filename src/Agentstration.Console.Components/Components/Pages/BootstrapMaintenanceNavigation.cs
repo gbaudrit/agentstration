@@ -17,6 +17,10 @@ internal static class BootstrapMaintenanceNavigation
     internal static bool SupportsLifecycleTarget(ResourceLifecycleTarget target) => target.Version is null
         || target.Address.Kind is ResourceLifecycleKinds.FlowVersion or SchemaResourceKinds.SchemaVersion;
 
+    internal static bool CanSelectPackDefinition(ResourceScopeRef owner, PackDeploymentNativeReference resource) =>
+        resource.Owner == owner && resource.Uid != Guid.Empty && resource.Version is null
+        && resource.Kind is "ToolCategory" or "Schema" or "Storage" or "StoreProfileDefinition";
+
     internal static string ForLifecycle(ResourceLifecycleTarget target) => QueryHelpers.AddQueryString(Path, new Dictionary<string, string?>
     {
         ["maintenance"] = "resource",
@@ -34,12 +38,30 @@ internal static class BootstrapMaintenanceNavigation
         ["maintenanceNamespace"] = address.Namespace.Value
     });
 
-    internal static string ForArchive(ResourceScopeRef owner, PackArchivePin archive) => QueryHelpers.AddQueryString(Path, new Dictionary<string, string?>
+    internal static string ForArchive(ResourceScopeRef owner, PackArchivePin archive, Guid? installation = null, Guid? profile = null) =>
+        QueryHelpers.AddQueryString(Path, new Dictionary<string, string?>
     {
         ["maintenance"] = "pack",
         ["maintenanceScope"] = owner.Value,
-        ["maintenanceArchive"] = JsonSerializer.Serialize(archive, Json)
+        ["maintenanceArchive"] = JsonSerializer.Serialize(archive, Json),
+        ["maintenanceInstallation"] = installation?.ToString("D"),
+        ["maintenanceUid"] = profile?.ToString("D")
     });
+
+    internal static string ForUpgradeCatalogue(PackDeploymentInventoryRow row) => QueryHelpers.AddQueryString(
+        PackProfileNavigation.ForRetained(row.Identity, returnUrl: PackDeploymentPresentation.DetailsPath(row)),
+        "installationUid", row.InstallationUid.ToString("D"));
+
+    internal static string ForDeployment(PackDeploymentInventoryRow row, string operation) => QueryHelpers.AddQueryString(Path,
+        new Dictionary<string, string?>
+        {
+            ["maintenance"] = operation,
+            ["maintenanceScope"] = row.Target.Value,
+            ["maintenancePublisher"] = row.Identity.Publisher,
+            ["maintenanceName"] = row.Identity.Name,
+            ["maintenanceInstallation"] = row.InstallationUid.ToString("D"),
+            ["maintenanceUid"] = row.Deployment.Uid.ToString("D")
+        });
 
     internal static PackArchivePin? ReadArchive(string? value)
     {

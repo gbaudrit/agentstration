@@ -25,4 +25,12 @@
   <data name="ApproveDeletionText" xml:space="preserve"><value>Permanently delete {0} (UID {1}) using the reviewed plan.</value></data>
   <data name="ApproveMaintenance" xml:space="preserve"><value>Approve maintenance plan</value></data>
   <data name="ApproveMaintenanceText" xml:space="preserve"><value>Apply the reviewed maintenance plan to {0}.</value></data>
+  <data name="ReviewVariant" xml:space="preserve"><value>Review model variant change</value></data>
+  <data name="CurrentVariant" xml:space="preserve"><value>Active variant: {0}</value></data>
+  <data name="RequestedVariant" xml:space="preserve"><value>New variant</value></data>
+  <data name="PreviewVariant" xml:space="preserve"><value>Compare variants</value></data>
+  <data name="ReviewPackDeletion" xml:space="preserve"><value>Review removal of managed definitions</value></data>
+  <data name="ApprovePackDeletionText" xml:space="preserve"><value>Permanently delete these {0} definitions in {1} using the reviewed plan.</value></data>
+  <data name="RemovalHistory" xml:space="preserve"><value>Removal history</value></data>
+  <data name="SeeRemoval" xml:space="preserve"><value>View removal {0}</value></data>
 </root>

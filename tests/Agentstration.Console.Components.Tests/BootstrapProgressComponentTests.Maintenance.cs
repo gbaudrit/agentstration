@@ -234,7 +234,8 @@ public sealed partial class BootstrapProgressComponentTests
         });
         using var context = Context(client, application: false);
         context.Services.AddSingleton<IPacksClient>(new PacksApiClient(http));
-        context.Services.GetRequiredService<NavigationManager>().NavigateTo(BootstrapMaintenanceNavigation.ForArchive(MaintenanceWorkspace, successor));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(BootstrapMaintenanceNavigation.ForArchive(MaintenanceWorkspace, successor,
+            leading.InstallationUid, leading.Deployment.Uid));
         var page = context.Render<BootstrapProfiles>();
 
         var preview = page.WaitForElement("[data-testid='bootstrap-maintenance-upgrade-preview']");
@@ -250,6 +251,151 @@ public sealed partial class BootstrapProgressComponentTests
         Assert.IsTrue(client.LastSelection?.Composition?.Profiles.All(profile => profile.Pack?.Imported?.CatalogueUid == catalogue) == true);
         Assert.IsFalse(page.WaitForElement("[data-testid='bootstrap-maintenance-approval-open']").HasAttribute("disabled"));
         Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task PackVariantNeedsTheComparedActiveJournalBeforeItCanBeApproved(bool substitutedScope, bool bundled)
+    {
+        var summary = NantesProfile("nantes");
+        var identity = new PackIdentity("agentstration", "nantes");
+        var current = new PackDeploymentRelease("1.0.0", new string('a', 64));
+        var archive = new PackArchivePin(identity, current.Version, $"sha256:{current.ArchiveSha256}");
+        var installation = Guid.NewGuid();
+        var active = Guid.NewGuid();
+        var row = new PackDeploymentInventoryRow(installation, identity, MaintenanceWorkspace, new(Guid.NewGuid(), summary.Name), current,
+            new(Guid.NewGuid(), current, PackDeploymentAttemptStatus.Failed, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch))
+        { ActiveVariant = "ollama", ActiveApplicationId = active };
+        var archiveProfile = new PackProfileSelection(archive, new(identity.Namespace, summary.Name, summary.Version, "fr-FR"), "nantes/fr-FR/profile.json");
+        var origin = bundled ? new BootstrapPackProfilePin(archiveProfile)
+        { Bundle = new("host", "1.0.0", new string('d', 64), "10-pack.yaml") }
+            : new(archiveProfile, new(MaintenanceWorkspace, Guid.NewGuid(), Guid.NewGuid()));
+        var pin = new BootstrapPinnedProfile(summary.Version, summary.Digest) { Pack = origin };
+        var deployment = new BootstrapApprovedPackDeployment(archive, "foundry", [summary.Name], installation, "deployment")
+        {
+            VariantComparison = new(active, "ollama", "foundry")
+            {
+                ModelChanges = [new(summary.Name, BootstrapModelRole.ToolChat, null, null)]
+            }
+        };
+        var comparison = MaintenancePlan() with
+        {
+            Variant = "foundry",
+            PackDeployments = [deployment],
+            Profiles = [new(summary.Name, summary.Version, summary.Digest, summary.Digest, null, []) { Pack = pin.Pack }],
+            Issues = [new("pack_deployment_variant_reconfiguration_required")]
+        };
+        var observed = new ScopedBootstrapApplication(active, active,
+            substitutedScope ? ResourceScopeRef.Workspace(Guid.NewGuid()) : MaintenanceWorkspace, BootstrapApplicationSource.Manual,
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, BootstrapApplicationStatus.Succeeded,
+            [new(summary.Name, summary.Version, summary.Scope, summary.Digest, DateTimeOffset.UnixEpoch, null)
+            { Composition = comparison.Profiles.Single() }], [], [])
+        { Declaration = new(comparison.Fingerprint, comparison.ActorPrincipalId, comparison.Mode, comparison.Target, "ollama", []) };
+        var client = new StubClient
+        {
+            MixedCatalog = true, PackSummary = summary, AuthorizedPlan = comparison, AcceptExactPlan = true, ScopedApplicationOverride = observed
+        };
+        using var http = MaintenanceHttp(request =>
+        {
+            Assert.AreEqual(MaintenanceWorkspace.Value, request.Headers.GetValues("X-Agentstration-Context").Single());
+            return request.RequestUri!.AbsolutePath switch
+            {
+                "/api/pack-deployments" => MaintenanceResponse(new PackDeploymentInventoryPage([row], null)),
+                _ => MaintenanceResponse(new PackDeploymentInventoryDetails(row, [], [], []))
+            };
+        });
+        using var context = Context(client, application: false);
+        context.Services.AddSingleton<IPacksClient>(new PacksApiClient(http));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(BootstrapMaintenanceNavigation.ForDeployment(row, "pack-variant"));
+        var page = context.Render<BootstrapProfiles>();
+        if (substitutedScope)
+        {
+            page.WaitForElement("[role='alert']");
+            Assert.AreEqual((active, MaintenanceWorkspace), client.ScopedApplicationRequest);
+            Assert.AreEqual(0, client.Previews);
+            Assert.IsEmpty(page.FindAll("[data-testid='bootstrap-maintenance-variant-select']"));
+            return;
+        }
+        page.WaitForElement("[data-testid='bootstrap-maintenance-variant-select']").Change("foundry");
+        Assert.AreEqual((active, MaintenanceWorkspace), client.ScopedApplicationRequest);
+        await page.Find("[data-testid='bootstrap-maintenance-variant-preview']").ClickAsync(new());
+        Assert.AreEqual("foundry", client.LastSelection?.Variant);
+        Assert.AreEqual(pin, client.LastSelection?.Composition?.Profiles.Single());
+        Assert.IsNull(client.LastSelection?.DeclarativePlanOptions?.PackVariantSwitch);
+        Assert.IsEmpty(page.FindAll("[data-testid='bootstrap-maintenance-approval-open']"));
+
+        client.AuthorizedPlan = comparison with
+        {
+            Issues = [],
+            PackDeployments = [deployment with { VariantTransition = new(active, []) }]
+        };
+        await page.Find("[data-testid='bootstrap-maintenance-variant-review']").ClickAsync(new());
+        Assert.AreEqual(new BootstrapPackVariantSwitchRequest(installation, active, archive),
+            client.LastSelection?.DeclarativePlanOptions?.PackVariantSwitch);
+        Assert.AreEqual(bundled ? 3 : 2, client.Previews);
+        var approve = page.WaitForElement("[data-testid='bootstrap-maintenance-approval-open']");
+        Assert.IsFalse(approve.HasAttribute("disabled"));
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PackRemovalConfirmsOnlyTheExactApprovedDefinitions(bool changedSupplier)
+    {
+        var identity = new PackIdentity("fixtures", "notes");
+        var row = new PackDeploymentInventoryRow(Guid.NewGuid(), identity, MaintenanceWorkspace, new(Guid.NewGuid(), "marker"),
+            new("1.0.0", new string('a', 64)), null);
+        var storage = new PackDeploymentNativeReference(MaintenanceWorkspace, identity.Namespace, "Storage", "draft-storage", Guid.NewGuid(), 1, null);
+        var draft = storage with { Kind = "StoreProfileDefinition", Name = "store-draft", Uid = Guid.NewGuid() };
+        var external = storage with { Owner = ResourceScopeRef.Instance, Uid = Guid.NewGuid() };
+        var immutable = draft with { Version = "1.0.0", Uid = Guid.NewGuid() };
+        var supplier = new BootstrapPackDeleteSelection(identity, row.InstallationUid, row.Deployment.Uid);
+        var active = Guid.NewGuid();
+        var plan = MaintenancePlan(Delete(draft, changedSupplier ? supplier with { ProfileDeploymentUid = Guid.NewGuid() } : supplier),
+            Delete(storage, supplier)) with { MaximumEffects = 2 };
+        var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactPlan = true };
+        using var http = MaintenanceHttp(request =>
+        {
+            Assert.AreEqual(MaintenanceWorkspace.Value, request.Headers.GetValues("X-Agentstration-Context").Single());
+            Assert.EndsWith($"/profiles/{row.Deployment.Uid:D}", request.RequestUri!.AbsolutePath);
+            return MaintenanceResponse(new PackDeploymentInventoryDetails(row, [immutable, draft, storage], [external], []));
+        });
+        using var context = Context(client, application: false);
+        context.Services.AddSingleton<IPacksClient>(new PacksApiClient(http));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(BootstrapMaintenanceNavigation.ForDeployment(row, "pack-delete"));
+        var page = context.Render<BootstrapProfiles>();
+        page.WaitForElement($"[data-pack-delete-uid='{draft.Uid:D}']").Change(true);
+        page.Find($"[data-pack-delete-uid='{storage.Uid:D}']").Change(true);
+        Assert.HasCount(2, page.FindAll("[data-pack-delete-uid]"));
+        await page.Find("[data-testid='bootstrap-maintenance-pack-delete-preview']").ClickAsync(new());
+        var requested = client.LastSelection?.DeclarativePlanOptions?.Delete;
+        Assert.AreEqual(supplier, requested?.PackDeployment);
+        Assert.AreEqual(storage.Uid, requested?.Target.Uid);
+        Assert.AreEqual(new BootstrapPackDeleteTarget(Target(draft), supplier.ProfileDeploymentUid), requested?.AdditionalPackTargets?.Single());
+        var approve = page.WaitForElement("[data-testid='bootstrap-maintenance-approval-open']");
+        Assert.AreEqual(changedSupplier, approve.HasAttribute("disabled"));
+        Assert.AreEqual(0, client.Submissions);
+        if (changedSupplier) return;
+
+        await approve.ClickAsync(new());
+        Assert.HasCount(2, page.FindAll("dialog [data-testid='bootstrap-confirm-deletion-targets'] li"));
+        await page.Find("dialog button.button-danger").ClickAsync(new());
+        Assert.AreEqual(plan.Fingerprint, client.SubmittedExactDigest);
+        Assert.AreEqual(1, client.Submissions);
+
+        static ResourceLifecycleTarget Target(PackDeploymentNativeReference reference) =>
+            new(reference.Uid, new(reference.Owner, reference.Namespace, reference.Kind, reference.Name));
+
+        BootstrapDeclarativePlanAction Delete(PackDeploymentNativeReference reference, BootstrapPackDeleteSelection selection)
+        {
+            var target = Target(reference);
+            return new($"delete:{reference.Name}", BootstrapDeclarativeActionKind.Delete, target.Address.Address, target.Address.ScopeRef,
+                null, new(reference.Uid, reference.Generation, "native", null), null, [], [])
+            { Delete = new(target, "native", MaintenanceImpact()) { PackDeployment = new(selection, active, "deployment") } };
+        }
     }
 
     [TestMethod]

@@ -25,4 +25,12 @@
   <data name="ApproveDeletionText" xml:space="preserve"><value>Supprimer définitivement {0} (UID {1}) conformément au plan examiné.</value></data>
   <data name="ApproveMaintenance" xml:space="preserve"><value>Approuver le plan de maintenance</value></data>
   <data name="ApproveMaintenanceText" xml:space="preserve"><value>Appliquer le plan de maintenance examiné à {0}.</value></data>
+  <data name="ReviewVariant" xml:space="preserve"><value>Examiner le changement de variante de modèles</value></data>
+  <data name="CurrentVariant" xml:space="preserve"><value>Variante active : {0}</value></data>
+  <data name="RequestedVariant" xml:space="preserve"><value>Nouvelle variante</value></data>
+  <data name="PreviewVariant" xml:space="preserve"><value>Comparer les variantes</value></data>
+  <data name="ReviewPackDeletion" xml:space="preserve"><value>Examiner la suppression de définitions gérées</value></data>
+  <data name="ApprovePackDeletionText" xml:space="preserve"><value>Supprimer définitivement ces {0} définitions dans {1} conformément au plan examiné.</value></data>
+  <data name="RemovalHistory" xml:space="preserve"><value>Historique des suppressions</value></data>
+  <data name="SeeRemoval" xml:space="preserve"><value>Voir la suppression {0}</value></data>
 </root>

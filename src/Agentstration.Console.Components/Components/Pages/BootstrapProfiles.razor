@@ -133,7 +133,7 @@ else
                 @if (PackVariantToReview is not null)
                 {
                     <FormActions><button type="button" class="button-secondary" disabled="@(busy || inputsChanged)"
-                        @onclick="ReviewPackVariantAsync">@T("ReviewPackVariantChange")</button></FormActions>
+                        data-testid="bootstrap-maintenance-variant-review" @onclick="ReviewPackVariantAsync">@T("ReviewPackVariantChange")</button></FormActions>
                 }
                 else if (SupportsDeclarativeApproval(plan, previewSelection))
                 {
@@ -247,6 +247,15 @@ else
             {
                 <h2 id="bootstrap-confirm-title">@ApprovalButton(approved)</h2>
                 <p>@ApprovalText(approved)</p>
+                @if (DeletionTargets(approved).Count > 1)
+                {
+                    <ul data-testid="bootstrap-confirm-deletion-targets">
+                        @foreach (var target in DeletionTargets(approved))
+                        {
+                            <li><ResourceLifecycleIdentity Target="target" /> · <code>@target.Uid</code></li>
+                        }
+                    </ul>
+                }
                 <p><code>@approved.Fingerprint</code></p>
             }
             else
@@ -264,7 +273,7 @@ else
                 {
                     <button type="button" class="button-secondary" disabled="@applying" @onclick="() => confirmApply = false">@T("Cancel")</button>
                 }
-                <button type="button" class="@(AuthoritativePlan is { } exact && DeletionTarget(exact) is not null ? "button-danger" : "button-primary")" disabled="@(!CanConfirmPreview || applying)" @onclick="ApplyAsync">
+                <button type="button" class="@(AuthoritativePlan is { } exact && DeletionTargets(exact).Count > 0 ? "button-danger" : "button-primary")" disabled="@(!CanConfirmPreview || applying)" @onclick="ApplyAsync">
                     @(applying ? T("Applying") : AuthoritativePlan is { } plan ? ApprovalButton(plan) : T("ApplyProfiles"))
                 </button>
             </FormActions>
@@ -430,6 +439,41 @@ else
                 <FormActions>
                     <button type="button" class="button-primary" disabled="@(busy || !CanReviewUpgrade)" data-testid="bootstrap-maintenance-upgrade-preview"
                             @onclick="ReviewPackUpgradeAsync">@M("PreviewUpgrade")</button>
+                </FormActions>
+            </FormSection>
+        }
+        else if (maintenanceVariant is { } variant)
+        {
+            <FormSection Title="@M("ReviewVariant")" TestId="bootstrap-maintenance-variant">
+                <p><ResourceScopeBadge ScopeRef="variant.Owner" JoinedName /> · <code>@variant.Archive.Identity/@variant.Archive.Version</code></p>
+                <p>@M("CurrentVariant", variant.Current)</p>
+                <FormField Label="@M("RequestedVariant")" Required="true">
+                    <ClearableSelect TValue="string" @bind-Value="selectedPackVariant" disabled="@busy" data-testid="bootstrap-maintenance-variant-select">
+                        <option value="">@T("InfrastructureSelectVariant")</option>
+                        @foreach (var name in variant.Alternatives) { <option value="@name">@name</option> }
+                    </ClearableSelect>
+                </FormField>
+                <FormActions>
+                    <button type="button" class="button-primary" disabled="@(busy || selectedPackVariant.Length == 0)"
+                            data-testid="bootstrap-maintenance-variant-preview" @onclick="PreviewPackVariantAsync">@M("PreviewVariant")</button>
+                </FormActions>
+            </FormSection>
+        }
+        else if (maintenanceDeletion is { } deletion)
+        {
+            <FormSection Title="@M("ReviewPackDeletion")" TestId="bootstrap-maintenance-pack-delete">
+                <p><ResourceScopeBadge ScopeRef="deletion.Owner" JoinedName /> · <code>@deletion.Selection.Identity</code></p>
+                @foreach (var target in deletion.Targets)
+                {
+                    <label class="studio-checkbox">
+                        <FormCheckbox Value="@selectedPackDefinitions.Contains(target.Uid)" disabled="@busy"
+                                      ValueChanged="value => SelectPackDefinition(target.Uid, value)" data-pack-delete-uid="@target.Uid" />
+                        <ResourceLifecycleIdentity Target="target" />
+                    </label>
+                }
+                <FormActions>
+                    <button type="button" class="button-primary" disabled="@(busy || selectedPackDefinitions.Count is < 1 or > 512)"
+                            data-testid="bootstrap-maintenance-pack-delete-preview" @onclick="PreviewPackDeletionAsync">@M("PreviewDeletion")</button>
                 </FormActions>
             </FormSection>
         }

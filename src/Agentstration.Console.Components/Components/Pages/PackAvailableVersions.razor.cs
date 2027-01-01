@@ -19,6 +19,7 @@ public partial class PackAvailableVersions
     [SupplyParameterFromQuery(Name = "version")] public string? Version { get; set; }
     [SupplyParameterFromQuery(Name = "archiveDigest")] public string? ArchiveDigest { get; set; }
     [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "installationUid")] public Guid? InstallationUid { get; set; }
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<int, PackAvailableVersionCursor> cursors = [];
@@ -48,8 +49,23 @@ public partial class PackAvailableVersions
             return query.TryGetValue("scopeRef", out var owner) && owner.Count == 1 && owner[0] == target.Value ? route : null;
         }
     }
-    private string BackLink => AgentReturn ?? ResourceOwnershipContext.PreserveNavigation(BuildOrigin is { } build
-        ? $"/pack-projects/{build.ProjectUid:D}?scopeRef={Uri.EscapeDataString(build.Owner.Value)}#builds" : "/packs", Services);
+    private (string Path, Guid Profile, PackIdentity Identity)? DeploymentReturn
+    {
+        get
+        {
+            if (IsBuild || !PackImport.CanReview(Context) || WorkspaceContext is not { } target
+                || InstallationUid is not { } installation || installation == Guid.Empty
+                || ConsoleResourceUrls.LocalReturnUrl(ReturnUrl) is not { } route) return null;
+            var parts = route.Split(['?', '#'], 3);
+            if (parts.Length < 2 || parts[0].Split('/') is not ["", "packs", "deployments", var publisher, var name, var uid]
+                || !Guid.TryParseExact(uid, "D", out var profile) || profile == Guid.Empty) return null;
+            var query = QueryHelpers.ParseQuery(parts[1]);
+            return query.TryGetValue("scopeRef", out var owner) && owner.Count == 1 && owner[0] == target.Value
+                ? (route, profile, new(Uri.UnescapeDataString(publisher), Uri.UnescapeDataString(name))) : null;
+        }
+    }
+    private string BackLink => AgentReturn ?? ResourceOwnershipContext.PreserveNavigation(DeploymentReturn?.Path ?? (BuildOrigin is { } build
+        ? $"/pack-projects/{build.ProjectUid:D}?scopeRef={Uri.EscapeDataString(build.Owner.Value)}#builds" : "/packs"), Services);
     private IReadOnlyList<PackAvailableVersion> Items => result?.Items ?? [];
     private CollectionPagination? Pagination => IsBuild || result is null ? null : new(query.Page, 20, result.Next is not null);
     private IReadOnlyList<CollectionFilter> Filters => IsBuild ? [] : [new("publisher", T("Publisher")), new("packName", T("Pack"))];
@@ -173,11 +189,15 @@ public partial class PackAvailableVersions
             ? "Catalogue.NewerVersion" : "Catalogue.Available";
     }
 
-    private string? UpgradeLink(PackAvailableVersion version) =>
-        !IsBuild && WorkspaceContext is { } target && PackImport.CanReview(Context) && version.ImportCatalogueUid is not null
-        && AvailabilityKey(version) == "Catalogue.NewerVersion"
-            ? ResourceOwnershipContext.PreserveNavigation(BootstrapMaintenanceNavigation.ForArchive(target, version.Archive), Services)
-            : null;
+    private string? UpgradeLink(PackAvailableVersion version)
+    {
+        if (IsBuild || WorkspaceContext is not { } target || !PackImport.CanReview(Context) || version.ImportCatalogueUid is null
+            || AvailabilityKey(version) != "Catalogue.NewerVersion") return null;
+        var deployment = DeploymentReturn;
+        if (InstallationUid is not null && (deployment is null || deployment.Value.Identity != version.Archive.Identity)) return null;
+        return ResourceOwnershipContext.PreserveNavigation(BootstrapMaintenanceNavigation.ForArchive(target, version.Archive,
+            InstallationUid, deployment?.Profile), Services);
+    }
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string ProfileLink(PackAvailableVersion version, PackAvailableProfile profile) =>

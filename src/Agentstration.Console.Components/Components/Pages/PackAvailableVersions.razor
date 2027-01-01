@@ -17,7 +17,7 @@
     Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
     OnRefresh="ResetAndLoadAsync" OnRetry="ResetAndLoadAsync" EmptyTitle="@T("Catalogue.Empty")" EmptyMessage="@T("Catalogue.EmptyHelp")">
     <Actions>
-        <a class="button-secondary" href="@BackLink" data-testid="pack-catalogue-back">@T(AgentReturn is not null ? "Catalogue.BackToAgent" : IsBuild ? "PackProject" : "Packs")</a>
+        <a class="button-secondary" href="@BackLink" data-testid="pack-catalogue-back">@T(AgentReturn is not null ? "Catalogue.BackToAgent" : DeploymentReturn is not null ? "Deployments.DetailTitle" : IsBuild ? "PackProject" : "Packs")</a>
     </Actions>
 </ResourceCollectionTemplate>
 

@@ -22,6 +22,8 @@ public partial class BootstrapProfiles
     [SupplyParameterFromQuery(Name = "maintenanceName")] public string? MaintenanceName { get; set; }
     [SupplyParameterFromQuery(Name = "maintenanceNamespace")] public string? MaintenanceNamespace { get; set; }
     [SupplyParameterFromQuery(Name = "maintenanceArchive")] public string? MaintenanceArchive { get; set; }
+    [SupplyParameterFromQuery(Name = "maintenancePublisher")] public string? MaintenancePublisher { get; set; }
+    [SupplyParameterFromQuery(Name = "maintenanceInstallation")] public string? MaintenanceInstallation { get; set; }
 
     private MaintenanceRoute? loadedMaintenanceRoute;
     private BootstrapProfileSelection? maintenanceSelection;
@@ -37,7 +39,8 @@ public partial class BootstrapProfiles
 
     private bool MaintenanceMode => MaintenanceAction is not null;
     private MaintenanceRoute? CurrentMaintenanceRoute => MaintenanceAction is { } operation
-        ? new(operation, MaintenanceScope, MaintenanceUid, MaintenanceVersion, MaintenanceName, MaintenanceNamespace, MaintenanceArchive) : null;
+        ? new(operation, MaintenanceScope, MaintenanceUid, MaintenanceVersion, MaintenanceName, MaintenanceNamespace, MaintenanceArchive,
+            MaintenancePublisher, MaintenanceInstallation) : null;
 
     private string M(string key, params object[] arguments) => Services.GetRequiredService<IStringLocalizer<BootstrapMaintenanceStrings>>()[key, arguments].Value;
 
@@ -55,6 +58,10 @@ public partial class BootstrapProfiles
         maintenanceTarget = null;
         maintenanceResource = null;
         maintenancePack = null;
+        maintenanceVariant = null;
+        maintenanceDeletion = null;
+        selectedPackVariant = string.Empty;
+        selectedPackDefinitions.Clear();
         upgradeProfiles.Clear();
         selectedSuccessor = successorVersion = string.Empty;
         maintenanceError = null;
@@ -80,8 +87,13 @@ public partial class BootstrapProfiles
                 _ => null
             };
             var pack = route.Operation == "pack" ? await ReadPackUpgradeAsync(route, owner, lifetime.Token) : null;
+            var deployment = route.Operation is "pack-variant" or "pack-delete"
+                ? await ReadPackDeploymentAsync(route, owner, lifetime.Token) : null;
+            var variant = route.Operation == "pack-variant" && deployment is not null
+                ? await ReadPackVariantAsync(deployment.Deployment, target, lifetime.Token) : null;
+            var deletion = route.Operation == "pack-delete" && deployment is not null ? BuildPackDeletion(deployment) : null;
             if (route != CurrentMaintenanceRoute || lifetime.IsCancellationRequested) return;
-            if (resource is null && pack is null) { maintenanceError = "Unavailable"; return; }
+            if (resource is null && pack is null && variant is null && deletion is null) { maintenanceError = "Unavailable"; return; }
 
             if (pack?.Profiles.Values.Any(choices => choices.Length == 0
                 || choices.Select(profile => profile.Path).Distinct(StringComparer.Ordinal).Count() != choices.Length) == true)
@@ -93,6 +105,8 @@ public partial class BootstrapProfiles
             maintenanceResource = resource;
             maintenanceTarget = target;
             maintenancePack = pack;
+            maintenanceVariant = variant;
+            maintenanceDeletion = deletion;
             if (pack is not null)
                 foreach (var group in pack.Profiles)
                     if (group.Value is [var only]) upgradeProfiles[group.Key] = only.Path;
@@ -155,20 +169,14 @@ public partial class BootstrapProfiles
             || retained.Archive != archive || !SourceSemanticVersion.TryParse(release.Version, out var current) || requested.CompareTo(current) <= 0)
             return null;
 
-        var active = new List<PackDeploymentInventoryRow>();
-        var seen = new HashSet<PackDeploymentInventoryCursor>();
-        PackDeploymentInventoryCursor? cursor = null;
-        do
-        {
-            var page = await packs.ListDeploymentInventoryAsync(owner, 100, cursor, token);
-            active.AddRange(page.Items.Where(row => row.Target == owner && row.Identity == archive.Identity && row.ActiveRelease is not null));
-            cursor = page.Next;
-            if (cursor is not null && !seen.Add(cursor)) return null;
-        } while (cursor is not null);
-
-        if (active.Count == 0 || active[0].InstallationUid == Guid.Empty || active.Any(row => row.ActiveRelease != release
-            || row.InstallationUid != active[0].InstallationUid || row.ActiveVariant != active[0].ActiveVariant || row.Deployment.Uid == Guid.Empty)
+        var active = await ReadActivePackDeploymentsAsync(packs, owner, archive.Identity, token);
+        if (active is not { Count: > 0 } || active[0].InstallationUid == Guid.Empty || active.Any(row => row.ActiveRelease != release
+            || row.InstallationUid != active[0].InstallationUid || row.ActiveVariant != active[0].ActiveVariant || row.Deployment.Uid == Guid.Empty
+            || row.LatestAttempt?.Status == PackDeploymentAttemptStatus.Running)
             || active.Select(row => row.Deployment.Profile).Distinct(StringComparer.Ordinal).Count() != active.Count) return null;
+        if ((route.Installation is not null || route.Uid is not null)
+            && (!Guid.TryParseExact(route.Installation, "D", out var expectedInstallation) || expectedInstallation != active[0].InstallationUid
+                || !Guid.TryParseExact(route.Uid, "D", out var expectedProfile) || active.All(row => row.Deployment.Uid != expectedProfile))) return null;
         var profiles = active.OrderBy(row => row.Deployment.Profile, StringComparer.Ordinal).ToDictionary(row => row.Deployment.Profile,
             row => retained.Profiles.Where(profile => profile.Identity.Name == row.Deployment.Profile).ToArray(), StringComparer.Ordinal);
         return new(owner, retained, new(active[0].InstallationUid, new(archive.Identity, release.Version, "sha256:" + release.ArchiveSha256)),
@@ -244,17 +252,24 @@ public partial class BootstrapProfiles
             Target.ExistingScope: not null, PackDeployments: [
             {
                 DeploymentUid: { } uid,
-                VariantComparison: { ActiveApplicationUid: var active, ModelChanges.Count: > 0 }
+                VariantComparison: { ActiveApplicationUid: var active, ActiveVariant: var previous, ModelChanges.Count: > 0 }
             } deployment]
         } plan
         && uid != Guid.Empty && active != Guid.Empty
+        && (MaintenanceAction != "pack-variant" || maintenanceVariant is { } expected
+            && plan.Target.ExistingScope == expected.Owner && uid == expected.InstallationUid && deployment.Archive == expected.Archive
+            && active == expected.ActiveApplicationId && previous == expected.Current && deployment.Variant == previewSelection.Variant)
         && plan.Issues.Any(issue => issue.Code == "pack_deployment_variant_reconfiguration_required")
             ? new(uid, active, deployment.Archive) : null;
 
-    private Task ReviewPackVariantAsync() => !busy && !inputsChanged && PackVariantToReview is { } request
-        && previewSelection is { DeclarativePlanOptions: { } options } selection
-            ? PreviewSelectionAsync(selection with { DeclarativePlanOptions = options with { PackVariantSwitch = request } })
-            : Task.CompletedTask;
+    private Task ReviewPackVariantAsync()
+    {
+        if (busy || inputsChanged || PackVariantToReview is not { } request
+            || previewSelection is not { DeclarativePlanOptions: { } options } selection) return Task.CompletedTask;
+        var reviewed = selection with { DeclarativePlanOptions = options with { PackVariantSwitch = request } };
+        if (MaintenanceAction == "pack-variant") maintenanceSelection = reviewed;
+        return PreviewSelectionAsync(reviewed);
+    }
 
     private static BootstrapProfileScope MaintenanceProfileScope(ResourceScopeRef owner) => owner.Kind switch
     {
@@ -269,7 +284,7 @@ public partial class BootstrapProfiles
     private static bool MatchesMaintenanceSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection) => selection.DeclarativePlanOptions switch
     {
         { Unlist: { } unlist } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist.Target: var target }] && target == unlist.Target,
-        { Delete: { } delete } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete, Delete.Target: var target }] && target == delete.Target,
+        { Delete: { } delete } => MatchesDeletionSelection(plan, delete),
         { Replace: { } replace } => MatchesReplacementSelection(plan, selection, replace),
         { PackVariantSwitch: { } change } => selection.Composition is { Profiles.Count: > 0 } selected
             && plan.PackDeployments is [{ DeploymentUid: var uid, VariantTransition.PreviousApplicationId: var previous } variant]
@@ -312,7 +327,8 @@ public partial class BootstrapProfiles
     private static string UpgradeProfileLabel(PackAvailableProfile profile) => string.Create(CultureInfo.InvariantCulture,
         $"{profile.Identity.Namespace.Value}/{profile.Identity.Name}@{profile.Identity.Version}/{profile.Identity.Locale} · {profile.Path}");
 
-    private sealed record MaintenanceRoute(string Operation, string? Scope, string? Uid, string? Version, string? Name, string? Namespace, string? Archive);
+    private sealed record MaintenanceRoute(string Operation, string? Scope, string? Uid, string? Version, string? Name, string? Namespace,
+        string? Archive, string? Publisher, string? Installation);
     private sealed record PackUpgradeChoice(ResourceScopeRef Owner, PackAvailableVersion Version, BootstrapPackUpgradeRequest Request, string? Variant,
         IReadOnlyDictionary<string, PackAvailableProfile[]> Profiles);
 }

@@ -1050,7 +1050,9 @@ public sealed partial class BootstrapProgressComponentTests
         public bool DestinationConflict { get; set; }
         public BootstrapProfileSummary? WorkspaceProfile { get; init; }
         public BootstrapProfileSummary? PackSummary { get; init; }
-        public BootstrapDeclarativePlan? AuthorizedPlan { get; init; }
+        public ScopedBootstrapApplication? ScopedApplicationOverride { get; init; }
+        public (Guid Id, ResourceScopeRef Scope)? ScopedApplicationRequest { get; private set; }
+        public BootstrapDeclarativePlan? AuthorizedPlan { get; set; }
         public string? PreviewDigest { get; init; }
         public int DestinationChecks { get; private set; }
         public IReadOnlyList<AppliedBootstrapProfile> AppliedProfiles { get; init; } = [];
@@ -1187,6 +1189,8 @@ public sealed partial class BootstrapProgressComponentTests
         {
             Previews++;
             LastSelection = selection;
+            if (PackSummary is { } bundled && selection is { Composition: not null, DeclarativePlanOptions: null })
+                return Task.FromResult(new BootstrapCompositionPreview([bundled], bundled.Scope, selection.Target, [], new string('a', 64), []));
             if (AuthorizedPlan is { } plan)
                 return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], plan.Target.Scope, selection.Target, [], PreviewDigest ?? plan.Fingerprint,
                     [new("base", "legacy.yaml", "Parameter", "legacy", BootstrapResourceDisposition.Create)])
@@ -1203,6 +1207,11 @@ public sealed partial class BootstrapProgressComponentTests
         }
         public Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, CancellationToken cancellationToken) =>
             Task.FromResult(PackSummary ?? throw new InvalidOperationException("The fixture has no Pack profile."));
+        public Task<ScopedBootstrapApplication?> GetScopedApplicationAsync(Guid id, ResourceScopeRef scope, CancellationToken cancellationToken)
+        {
+            ScopedApplicationRequest = (id, scope);
+            return Task.FromResult(ScopedApplicationOverride);
+        }
         public Task<BootstrapWorkspaceDestination> PreviewWorkspaceDestinationAsync(
             BootstrapWorkspaceDestinationRequest request, CancellationToken cancellationToken)
         {

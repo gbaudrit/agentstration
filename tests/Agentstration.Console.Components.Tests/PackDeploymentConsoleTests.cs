@@ -9,6 +9,7 @@ using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -67,11 +68,20 @@ public sealed class PackDeploymentConsoleTests
         var owned = borrowed with { Owner = Workspace, Kind = "Parameter", Name = "stable-setting", Uid = Guid.NewGuid() };
         var partial = owned with { Name = "tentative-setting", Uid = Guid.NewGuid() };
         var applicationId = row.LatestAttempt!.ApplicationId.ToString("N");
-        var inventory = new PackDeploymentInventoryDetails(row, [owned], [borrowed], [new(PackDeploymentEffectKind.Managed, partial)]);
+        var partialRemoval = Guid.NewGuid();
+        var foreignRemoval = Guid.NewGuid();
+        var inventory = new PackDeploymentInventoryDetails(row, [owned], [borrowed], [new(PackDeploymentEffectKind.Managed, partial)])
+        { RemovalApplicationIds = [partialRemoval, foreignRemoval] };
         using var handler = new Handler(path =>
         {
             if (path.StartsWith("/api/bootstrap/scoped-applications/", StringComparison.Ordinal))
             {
+                if (path.Contains(partialRemoval.ToString("D"), StringComparison.Ordinal))
+                    return Read(new ScopedBootstrapApplication(partialRemoval, partialRemoval, Workspace, BootstrapApplicationSource.Manual,
+                        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, BootstrapApplicationStatus.PartiallyApplied, [], [], []));
+                if (path.Contains(foreignRemoval.ToString("D"), StringComparison.Ordinal))
+                    return Read(new ScopedBootstrapApplication(foreignRemoval, foreignRemoval, ResourceScopeRef.Tenant(TenantId), BootstrapApplicationSource.Manual,
+                        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, BootstrapApplicationStatus.PartiallyApplied, [], [], []));
                 var id = row.LatestAttempt.ApplicationId;
                 return matchingHistory
                     ? Read(new ScopedBootstrapApplication(id, id, Workspace, BootstrapApplicationSource.Manual,
@@ -104,7 +114,10 @@ public sealed class PackDeploymentConsoleTests
         Assert.Contains("remote", cut.Markup);
         var historyPath = $"/settings/bootstrap/applications/{row.LatestAttempt.ApplicationId:D}?scopeRef=";
         Assert.HasCount(platformAdmin && matchingHistory ? 1 : 0, cut.FindAll($"a[href^='{historyPath}']"));
-        Assert.AreEqual(platformAdmin ? matchingHistory ? 1 : 2 : 0, handler.HistoryRequests);
+        Assert.HasCount(platformAdmin ? 1 : 0,
+            cut.FindAll($"[data-testid='pack-removal-history'] a[href^='/settings/bootstrap/applications/{partialRemoval:D}?scopeRef=']"));
+        Assert.IsEmpty(cut.FindAll($"a[href^='/settings/bootstrap/applications/{foreignRemoval:D}?scopeRef=']"));
+        Assert.AreEqual(platformAdmin ? matchingHistory ? 3 : 4 : 0, handler.HistoryRequests);
 
         provider.WorkspaceId = Guid.NewGuid();
         await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(CancellationToken.None));
@@ -114,11 +127,47 @@ public sealed class PackDeploymentConsoleTests
         Assert.AreEqual(1, handler.DeploymentRequests);
     }
 
+    [TestMethod]
+    [DataRow(true, true, true, false)]
+    [DataRow(true, true, false, false)]
+    [DataRow(true, false, true, false)]
+    [DataRow(false, true, true, false)]
+    [DataRow(true, true, true, true)]
+    public void DetailsOfferMaintenanceOnlyForTheAuthorizedActiveDeployment(bool platformAdmin, bool write, bool delete, bool running)
+    {
+        var row = Row("drafts");
+        if (running) row = row with { LatestAttempt = row.LatestAttempt! with { Status = PackDeploymentAttemptStatus.Running } };
+        var draft = new PackDeploymentNativeReference(Workspace, Identity.Namespace, "StoreProfileDefinition", "draft", Guid.NewGuid(), 1, null);
+        using var handler = new Handler(path => path.StartsWith("/api/pack-deployments/", StringComparison.Ordinal)
+            ? Read(new PackDeploymentInventoryDetails(row, [draft], [], [])) : new(HttpStatusCode.NotFound));
+        using var context = Context(handler, new ContextProvider { PlatformAdmin = platformAdmin, Write = write, Delete = delete });
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackDeploymentPresentation.DetailsPath(row));
+        var page = context.Render<PackDeploymentDetails>(parameters => parameters
+            .Add(component => component.Publisher, Identity.Publisher).Add(component => component.PackName, Identity.Name)
+            .Add(component => component.DeploymentUid, row.Deployment.Uid));
+
+        var mayMaintain = platformAdmin && write && !running;
+        Assert.HasCount(mayMaintain ? 1 : 0, page.FindAll("[data-testid='pack-maintenance-variant']"));
+        Assert.HasCount(mayMaintain ? 1 : 0, page.FindAll("[data-testid='pack-maintenance-upgrade']"));
+        Assert.HasCount(mayMaintain && delete ? 1 : 0, page.FindAll("[data-testid='pack-maintenance-delete']"));
+        if (mayMaintain)
+        {
+            var variant = QueryHelpers.ParseQuery(page.Find("[data-testid='pack-maintenance-variant']").GetAttribute("href")!.Split('?')[1]);
+            Assert.AreEqual("pack-variant", variant["maintenance"].ToString());
+            Assert.AreEqual(Workspace.Value, variant["maintenanceScope"].ToString());
+            Assert.AreEqual(row.Deployment.Uid.ToString("D"), variant["maintenanceUid"].ToString());
+            Assert.AreEqual(row.InstallationUid.ToString("D"), variant["maintenanceInstallation"].ToString());
+            var upgrade = QueryHelpers.ParseQuery(page.Find("[data-testid='pack-maintenance-upgrade']").GetAttribute("href")!.Split('?')[1]);
+            Assert.AreEqual(row.InstallationUid.ToString("D"), upgrade["installationUid"].ToString());
+            Assert.AreEqual(PackDeploymentPresentation.DetailsPath(row), upgrade["returnUrl"].ToString());
+        }
+    }
+
     private static PackDeploymentInventoryRow Row(string profile) => new(Guid.NewGuid(), Identity, Workspace, new(Guid.NewGuid(), profile),
         new("1.0.0", new string('a', 64)), new(Guid.NewGuid(), new("2.0.0", new string('b', 64)), PackDeploymentAttemptStatus.Failed,
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
         { Variant = "remote" })
-    { ActiveVariant = "local" };
+    { ActiveVariant = "local", ActiveApplicationId = Guid.NewGuid() };
 
     private static HttpResponseMessage Read<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
@@ -139,10 +188,14 @@ public sealed class PackDeploymentConsoleTests
     {
         public Guid WorkspaceId { get; set; } = PackDeploymentConsoleTests.WorkspaceId;
         public bool PlatformAdmin { get; init; }
+        public bool Write { get; init; }
+        public bool Delete { get; init; }
 
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken)
         {
             var permissions = new HashSet<string>(StringComparer.Ordinal) { AuthorizationPermissions.ResourcesRead };
+            if (Write) permissions.Add(AuthorizationPermissions.ResourcesWrite);
+            if (Delete) permissions.Add(AuthorizationPermissions.ResourcesDelete);
             var workspace = ResourceScopeRef.Workspace(WorkspaceId).Value;
             return Task.FromResult(new ConsoleContextSnapshot(Guid.Empty, "Fixture", workspace, ConsoleContextKind.Workspace,
                 TenantId, "tenant", "Fixture tenant", WorkspaceId, "workspace", "Fixture workspace", permissions, [],

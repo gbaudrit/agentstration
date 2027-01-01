@@ -10,6 +10,7 @@ public partial class BootstrapProfiles
 
     private bool CanApplyDeclarativePreview => screen == BootstrapScreen.Preview && !busy && !inputsChanged
         && preview is { CanApply: true } && previewSelection is { } selection
+        && (MaintenanceAction != "pack-variant" || selection.DeclarativePlanOptions?.PackVariantSwitch is not null)
         && AuthoritativePlan is { CanApprove: true } plan && preview.Scope == plan.Target.Scope
         && SupportsDeclarativeApproval(plan, selection) && MatchesDeclarativeSelection(plan, selection)
         && MatchesMaintenanceSelection(plan, selection);
@@ -58,20 +59,24 @@ public partial class BootstrapProfiles
             && !plan.Actions.Any(action => action.Kind == BootstrapDeclarativeActionKind.CreateWorkspace);
     }
 
-    private static ResourceLifecycleTarget? DeletionTarget(BootstrapDeclarativePlan plan) =>
-        plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete, Delete.Target: var target }] ? target : null;
+    private static IReadOnlyList<ResourceLifecycleTarget> DeletionTargets(BootstrapDeclarativePlan plan) =>
+        plan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Delete)
+            .Select(action => action.Delete?.Target).OfType<ResourceLifecycleTarget>().ToArray();
 
-    private string ApprovalButton(BootstrapDeclarativePlan plan) => DeletionTarget(plan) is not null ? M("ApproveDeletion")
+    private string ApprovalButton(BootstrapDeclarativePlan plan) => DeletionTargets(plan).Count > 0 ? M("ApproveDeletion")
         : IsMaintenanceSelection(previewSelection) ? M("ApproveMaintenance")
         : T(AepEnrollmentStage(plan) is not null ? "ApproveAepEnrollment"
             : plan.Target.Scope != BootstrapProfileScope.Workspace ? "ApproveAepApplication"
             : plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspace" : "ApproveNewWorkspace");
 
-    private string ApprovalText(BootstrapDeclarativePlan plan) => DeletionTarget(plan) is { } deleted
-        ? M("ApproveDeletionText", deleted.Address, deleted.Uid.ToString("D"))
-        : IsMaintenanceSelection(previewSelection) ? M("ApproveMaintenanceText", ApprovalTargetLabel(plan.Target))
-        : AepEnrollmentStage(plan) is { } stage ? T("ApproveAepEnrollmentText", stage.ExtensionId, ApprovalTargetLabel(plan.Target))
-        : T(plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(plan.Target));
+    private string ApprovalText(BootstrapDeclarativePlan plan) => DeletionTargets(plan) switch
+    {
+        [var deleted] => M("ApproveDeletionText", deleted.Address, deleted.Uid.ToString("D")),
+        { Count: > 1 } deleted => M("ApprovePackDeletionText", deleted.Count, ApprovalTargetLabel(plan.Target)),
+        _ => IsMaintenanceSelection(previewSelection) ? M("ApproveMaintenanceText", ApprovalTargetLabel(plan.Target))
+            : AepEnrollmentStage(plan) is { } stage ? T("ApproveAepEnrollmentText", stage.ExtensionId, ApprovalTargetLabel(plan.Target))
+            : T(plan.Target.PlannedWorkspace is null ? "ApproveExistingWorkspaceText" : "ApproveNewWorkspaceText", ApprovalTargetLabel(plan.Target))
+    };
 
     private string ApprovalTargetLabel(BootstrapDeclarativePlanTarget target)
     {
