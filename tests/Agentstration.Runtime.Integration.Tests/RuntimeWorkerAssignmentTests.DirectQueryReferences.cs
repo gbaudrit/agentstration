@@ -72,8 +72,15 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var id = Guid.NewGuid().ToString("D");
         const string url = "https://example.test/today";
         var otherId = Guid.NewGuid().ToString("D");
-        var fields = new { label = "news", nested = new { url }, count = 2,
-            repeat = url + " and " + url, literal = "[[d:/NAME_1]]", mixed = "[[d:/NAME_1]] " + url };
+        var fields = new
+        {
+            label = "news",
+            nested = new { url },
+            count = 2,
+            repeat = url + " and " + url,
+            literal = "[[d:/NAME_1]]",
+            mixed = "[[d:/NAME_1]] " + url
+        };
         var payload = JsonSerializer.SerializeToElement(new
         {
             query = new { queryUid = id },
