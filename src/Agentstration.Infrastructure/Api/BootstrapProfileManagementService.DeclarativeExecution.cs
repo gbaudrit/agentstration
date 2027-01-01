@@ -1,7 +1,9 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Packs;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -121,7 +123,8 @@ public sealed partial class BootstrapProfileManagementService
                 if (execution.ApprovedPlan.PackDeployments is { Count: > 0 })
                     await FinishPackApplicationAsync(application, execution, claim, actor, !execution.CancellationRequested, cancellationToken);
             }
-            catch (BootstrapApprovedPreflightException exception) when (BootstrapPackApplication.RequiresNewUpgradeApproval(exception.Code))
+            catch (BootstrapApprovedPreflightException exception) when (BootstrapPackApplication.RequiresNewUpgradeApproval(exception.Code)
+                || exception.Code == VariantEvidenceChanged)
             {
                 await FinishPackApplicationAsync(application, execution, claim, actor, success: false, cancellationToken);
                 _ = await SaveDeclarativeStateAsync(await ReloadDeclarativeApplicationAsync(application, cancellationToken), execution,
@@ -183,6 +186,8 @@ public sealed partial class BootstrapProfileManagementService
         string key, Guid actor, CancellationToken cancellationToken)
     {
         await RequireDeclarativeAepAuthorityAsync(application, execution.ApprovedPlan, cancellationToken);
+        if (action.PackVariant is not null)
+            return await ExecutePackVariantEffectAsync(application, execution, claim, action, key, actor, cancellationToken) ?? throw VariantChanged();
         if (action.ProvisionalCatalogues is { Count: > 0 })
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
         if (action.AepToolMaterialization is not null)
@@ -276,7 +281,18 @@ public sealed partial class BootstrapProfileManagementService
     {
         var action = execution.ApprovedPlan.Actions.Single(item => item.Id == step.Id);
         BootstrapDeclarativeEffectReceipt? observed = null;
-        if (action.ProvisionalCatalogues is { Count: > 0 })
+        if (action.PackVariant is not null)
+        {
+            try
+            {
+                observed = await ExecutePackVariantEffectAsync(application, execution, claim, action, step.Key, actor,
+                    cancellationToken, observeOnly: execution.CancellationRequested);
+            }
+            catch (Exception exception) when (exception is BootstrapApprovedPreflightException or ResourceConcurrencyException
+                or FlowConcurrencyException or PackValidationException or DeclarativeBootstrapException)
+            { }
+        }
+        else if (action.ProvisionalCatalogues is { Count: > 0 })
         {
             observed = await ObserveApprovedAepEnrollmentAsync(application, execution, action, step.Key, actor, cancellationToken);
         }
@@ -461,6 +477,8 @@ public sealed partial class BootstrapProfileManagementService
         if (packApplication is null || target?.WorkspaceId is not { } workspace)
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
         using var operationScope = PushTargetScope(await ResolveTargetContextAsync(target, actor, cancellationToken));
+        if (success && execution.ApprovedPlan.PackDeployments?.Any(item => item.VariantTransition is not null) == true)
+            await VerifyPackVariantReceiptsAsync(execution, cancellationToken);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation: !success);
         await packApplication.FinishAsync(execution, ResourceScopeRef.Workspace(workspace), success, cancellationToken,
             token => RequireDeclarativeFenceAsync(application, claim, token, allowCancellation: !success));

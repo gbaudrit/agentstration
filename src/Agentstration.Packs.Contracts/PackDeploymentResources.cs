@@ -12,6 +12,8 @@ public sealed record PackDeploymentAdmission(Guid ApplicationId, PackDeploymentR
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackDeploymentVariantTransition? VariantTransition { get; init; }
 }
 
 public sealed record PackProfileDeployment(Guid Uid, string Profile);
@@ -28,6 +30,15 @@ public enum PackDeploymentEffectKind
 /// <summary>An exact native result from an approved action, or a reference it borrowed.</summary>
 public sealed record PackDeploymentEffect(Guid EffectId, Guid ProfileDeploymentUid, PackDeploymentEffectKind Kind, PackDeployedResource Resource);
 
+public sealed record PackDeploymentVariantTransition(Guid PreviousApplicationId, IReadOnlyList<PackDeploymentVariantEffect> Effects)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ResourceIdentitySnapshot>? SupersededModelDependencies { get; init; }
+}
+
+public sealed record PackDeploymentVariantEffect(Guid ProfileDeploymentUid, PackDeploymentEffectKind Kind, ScopedResourceAddress Target,
+    ResourceIdentitySnapshot? Previous, ScopedResourceAddress? DeclaredModel = null, ResourceIdentitySnapshot? Borrowed = null);
+
 [JsonConverter(typeof(JsonStringEnumConverter<PackDeploymentAttemptStatus>))]
 public enum PackDeploymentAttemptStatus
 {
@@ -42,6 +53,8 @@ public sealed record PackDeploymentAttempt(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackDeploymentVariantTransition? VariantTransition { get; init; }
 }
 
 public sealed record PackProfileDeploymentInventory(
@@ -52,9 +65,19 @@ public sealed record PackDeploymentActivation(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Variant { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackDeploymentVariantModelBinding>? VariantModels { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackDeploymentVariantModelBinding>? HistoricalVariantModels { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackDeployedResource>? HistoricalVariantModelDependencies { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DerivedEffectsApplicationId { get; init; }
 
     public bool RequiresVariantReconfiguration(string? requestedVariant) => Variant != requestedVariant;
 }
+
+public sealed record PackDeploymentVariantModelBinding(ScopedResourceAddress Declared, ResourceIdentitySnapshot Selected);
 
 public sealed record PackDeploymentProperties(
     PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt)
@@ -64,6 +87,7 @@ public sealed record PackDeploymentProperties(
 
     public bool Borrows(ScopedResourceAddress address) =>
         Active?.Profiles.SelectMany(profile => profile.BorrowedReferences).Any(reference => At(reference.Native, address)) == true
+        || Active?.HistoricalVariantModelDependencies?.Any(reference => At(reference.Native, address)) == true
         || LatestAttempt.Effects.Any(effect => effect.Kind == PackDeploymentEffectKind.Borrowed && At(effect.Resource.Native, address));
 
     private static bool At(ResourceIdentitySnapshot native, ScopedResourceAddress address) => native.ScopeRef == address.ScopeRef

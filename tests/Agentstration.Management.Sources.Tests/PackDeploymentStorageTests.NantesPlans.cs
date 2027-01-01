@@ -332,6 +332,8 @@ public sealed partial class PackDeploymentStorageTests
                 await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
                 await AssertNantesCorporaAsync(native, readersForCorpus.A, readersForCorpus.B, token);
             }
+            if (reviewVariant)
+                await AssertNantesVariantSuccessorsAsync(native, actor, existing, appliedA!, appliedB!, clock, token);
         }
         finally { root.Delete(recursive: true); }
     }

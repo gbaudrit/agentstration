@@ -43,6 +43,13 @@ internal static class BootstrapDeclarativePlanBuilder
             || options.PackUpgrade is not null && issues.All(issue => !issue.BlocksApproval)
             && packDeployments is not [{ Upgrade: not null }])
             throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
+        if (options.PackVariantSwitch is { } transition
+            ? !issues.Any(issue => issue.BlocksApproval) && (target.ExistingScope is not { Kind: ResourceScopeKind.Workspace }
+                || packDeployments is not [{ VariantTransition: { } switched } pack] || switched.PreviousApplicationId != transition.ActiveApplicationUid
+                || pack.Archive != transition.Archive || pack.DeploymentUid != transition.DeploymentUid || pack.Variant != activeVariant
+                || actions.Count == 0 || actions.Any(action => action.PackVariant is null))
+            : packDeployments?.Any(deployment => deployment.VariantTransition is not null) == true || actions.Any(action => action.PackVariant is not null))
+            throw new DeclarativeBootstrapException("bootstrap_pack_variant_switch_invalid");
         if (options.Replace is { } replacement)
         {
             if (profiles.Count != (replacement.AepPredecessor is null ? 1 : 0)
@@ -241,6 +248,10 @@ internal static class BootstrapDeclarativePlanBuilder
     internal static void ValidateOptions(BootstrapDeclarativePlanOptions options)
     {
         if (!Enum.IsDefined(options.Mode) || options.MaximumEffects is < 0 or > MaximumPermittedEffects
+            || options.PackVariantSwitch is not null && (options.Mode != BootstrapDeclarativeSelectionMode.Explicit
+                || options.PlannedWorkspace is not null || options.PackUpgrade is not null || options.AepPolicy is not null
+                || options.Delete is not null || options.Unlist is not null || options.Replace is not null || options.PublishStoreProfile is not null
+                || options.ActivateStoreTool is not null || options.MaterializeAepTool is not null)
             || options.Delete is not null && (options.Mode != BootstrapDeclarativeSelectionMode.Explicit
                 || options.PlannedWorkspace is not null || options.AepPolicy is not null || options.Unlist is not null || options.Replace is not null
                 || options.PublishStoreProfile is not null || options.ActivateStoreTool is not null || options.MaterializeAepTool is not null || options.PackUpgrade is not null)

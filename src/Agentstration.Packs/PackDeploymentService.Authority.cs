@@ -34,10 +34,13 @@ public sealed partial class PackDeploymentService
                 || current.LatestAttempt.Variant != approvedVariant)
                 throw Invalid("pack_deployment_authority_mismatch", "The Workspace Pack deployment does not match the approved release and application.");
             RequireRunning(current.LatestAttempt);
-            RequireUnchangedVariant(current.Active, approvedVariant);
+            RequireAdmittedVariant(current.Active, current.LatestAttempt);
             var profile = current.LatestAttempt.Profiles.SingleOrDefault(value => value.Profile == application.Profile);
             if (profile is null || profile.Uid == Guid.Empty)
                 throw Invalid("pack_deployment_authority_mismatch", "The approved profile is not enabled for this Workspace Pack deployment.");
+            if (current.LatestAttempt.VariantTransition is { } transition && !transition.Effects.Any(effect =>
+                    effect.Kind == PackDeploymentEffectKind.Managed && effect.ProfileDeploymentUid == profile.Uid && effect.Target == resource))
+                throw Invalid("pack_deployment_authority_mismatch", "The approved Pack variant does not cover this native resource.");
             RequireSingleSupplier(current, profile.Uid, resource);
 
             var manager = $"{target.Value}/{PackDeploymentResource.ResourceKind}/{stored.Value.Uid:N}/{profile.Uid:N}";

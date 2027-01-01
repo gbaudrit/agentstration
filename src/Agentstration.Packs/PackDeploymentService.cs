@@ -50,7 +50,7 @@ public sealed partial class PackDeploymentService(
                 throw Invalid("pack_deployment_application_superseded", "This application is no longer the latest approved attempt.");
             ValidateRelease(previous?.Active?.Release, admission.Release);
             ValidateRelease(previous?.LatestAttempt.Release, admission.Release);
-            RequireUnchangedVariant(previous?.Active, admission.Variant);
+            RequireAdmittedVariant(previous?.Active, admission.Release, names, admission.Variant, admission.VariantTransition);
 
             var registry = (previous?.ProfileDeployments ?? []).ToDictionary(profile => profile.Profile, StringComparer.Ordinal);
             var enabled = new List<PackProfileDeployment>(names.Length);
@@ -65,7 +65,7 @@ public sealed partial class PackDeploymentService(
             }
             var attempt = new PackDeploymentAttempt(admission.ApplicationId, admission.Release, enabled.ToArray(),
                 timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, [])
-            { Variant = admission.Variant };
+            { Variant = admission.Variant, VariantTransition = admission.VariantTransition };
             var next = new PackDeploymentProperties(identity, registry.Values.OrderBy(profile => profile.Profile, StringComparer.Ordinal).ToArray(),
                 previous?.Active, attempt)
             { ToolCategoryRemovals = previous?.ToolCategoryRemovals };
@@ -95,7 +95,9 @@ public sealed partial class PackDeploymentService(
                 return current;
             }
             RequireRunning(attempt);
-            RequireUnchangedVariant(current.Active, attempt.Variant);
+            RequireAdmittedVariant(current.Active, attempt);
+            if (attempt.VariantTransition is { } transition && !MatchesVariantEffect(transition, evidence))
+                throw Invalid("pack_deployment_variant_receipt_invalid", "The successor receipt does not match the authorized Pack action.");
             if (evidence.Kind == PackDeploymentEffectKind.Managed)
             {
                 var native = evidence.Resource.Native;
@@ -118,9 +120,15 @@ public sealed partial class PackDeploymentService(
             if (attempt.Status == outcome) return Task.FromResult(current);
             RequireRunning(attempt);
             if (outcome == PackDeploymentAttemptStatus.Succeeded)
-                RequireUnchangedVariant(current.Active, attempt.Variant);
+            {
+                RequireAdmittedVariant(current.Active, attempt);
+                if (attempt.VariantTransition is { } transition && !MatchesVariantEffects(transition, attempt.Effects))
+                    throw Invalid("pack_deployment_variant_receipts_incomplete", "The exact Pack variant successor receipts are required for activation.");
+            }
             var completed = timeProvider.GetUtcNow();
-            var active = outcome == PackDeploymentAttemptStatus.Succeeded ? BuildActivation(attempt, completed) : current.Active;
+            var active = outcome != PackDeploymentAttemptStatus.Succeeded ? current.Active
+                : attempt.VariantTransition is not null ? BuildVariantActivation(current.Active!, attempt, completed)
+                : PreserveVariantModels(current.Active, BuildActivation(attempt, completed));
             return Task.FromResult(current with { Active = active, LatestAttempt = attempt with { Status = outcome, CompletedAt = completed } });
         }, cancellationToken);
     }
@@ -236,10 +244,11 @@ public sealed partial class PackDeploymentService(
     {
         if (current?.Value.Definition.LatestAttempt is not { } attempt || attempt.ApplicationId != admission.ApplicationId) return null;
         if (attempt.Release != admission.Release || attempt.Variant != admission.Variant
+            || !SameVariantTransition(attempt.VariantTransition, admission.VariantTransition)
             || !attempt.Profiles.Select(profile => profile.Profile).SequenceEqual(names, StringComparer.Ordinal))
             throw Invalid("pack_deployment_admission_conflict", "The application ID already has a different approved Pack release, profile set or variant.");
         if (attempt.Status == PackDeploymentAttemptStatus.Running)
-            RequireUnchangedVariant(current.Value.Definition.Active, attempt.Variant);
+            RequireAdmittedVariant(current.Value.Definition.Active, attempt);
         return current;
     }
 

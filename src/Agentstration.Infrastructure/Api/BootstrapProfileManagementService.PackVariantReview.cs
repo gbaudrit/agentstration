@@ -5,6 +5,7 @@ using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Models;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 
@@ -27,11 +28,12 @@ public sealed partial class BootstrapProfileManagementService
                 continue;
             }
 
+            var activeState = await packApplication!.ReadActiveVariantStateAsync(deployment, workspace, cancellationToken);
             var resolved = new List<BootstrapPackVariantModelChange>(changes.Count);
             foreach (var change in changes)
             {
                 var previous = change.Active is { } active
-                    ? await store.GetExactAsync<ModelProfileResource>(ModelAddress(active.ModelProfile, workspace), cancellationToken)
+                    ? await store.GetExactAsync<ModelProfileResource>(ActiveModelAddress(activeState, ModelAddress(active.ModelProfile, workspace)), cancellationToken)
                     : null;
                 var requested = change.Requested is { } candidate
                     ? candidates.GetValueOrDefault((change.Profile, ModelAddress(candidate.ModelProfile, workspace)))
@@ -47,7 +49,8 @@ public sealed partial class BootstrapProfileManagementService
 
             var roots = changes.SelectMany(change => new[] { change.Active, change.Requested }).OfType<BootstrapPackVariantModelBinding>()
                 .Select(binding => ModelAddress(binding.ModelProfile, workspace)).ToHashSet();
-            var affected = await ReadVariantConsumersAsync(deployment, workspace, roots, dependencies, cancellationToken);
+            roots.UnionWith(resolved.Where(item => item.ActiveModel?.ProfileRevision is not null).Select(item => item.ActiveModel!.ProfileRevision!.Address));
+            var affected = await ReadVariantConsumersAsync(activeState, workspace, roots, dependencies, cancellationToken);
             result.Add(deployment with { VariantComparison = comparison with { ModelChanges = resolved, AffectedConsumers = affected } });
         }
         return result;
@@ -102,11 +105,12 @@ public sealed partial class BootstrapProfileManagementService
     }
 
     private async Task<IReadOnlyList<BootstrapPackVariantConsumerRevision>> ReadVariantConsumersAsync(
-        BootstrapApprovedPackDeployment deployment, ResourceScopeRef workspace,
+        PackDeploymentActivation activation, ResourceScopeRef workspace,
         HashSet<ScopedResourceAddress> roots, BootstrapCompositionDependencyEvidence dependencies,
         CancellationToken cancellationToken)
     {
-        var inventory = await packApplication!.ReadActiveVariantInventoryAsync(deployment, workspace, cancellationToken);
+        var inventory = activation.Profiles.SelectMany(item => item.ManagedInventory)
+            .Where(item => item.Native.ScopeRef == workspace).ToDictionary(item => NativeVariantAddress(item.Native), item => item.Native);
         var edges = dependencies.Edges.Where(edge => edge.TargetAddress is not null && edge.Consumer.ScopeRef == workspace)
             .Select(edge => (Target: edge.TargetAddress!.Value, Consumer: edge.Consumer)).ToHashSet();
         foreach (var (address, recorded) in inventory.Where(item => item.Key.Kind == AgentResourceKinds.Agent))
@@ -174,6 +178,13 @@ public sealed partial class BootstrapProfileManagementService
 
     private static ScopedResourceAddress ModelAddress(ResourceReference profile, ResourceScopeRef workspace) =>
         new(workspace, profile.Namespace ?? ResourceNamespace.Default, ModelResourceKinds.ModelProfile, profile.Name);
+
+    private static ScopedResourceAddress NativeVariantAddress(ResourceIdentitySnapshot value) =>
+        new(value.ScopeRef, value.Namespace, value.Kind, value.Name);
+
+    private static ScopedResourceAddress ActiveModelAddress(PackDeploymentActivation activation, ScopedResourceAddress declared) =>
+        activation.VariantModels?.SingleOrDefault(item => item.Declared == declared) is { } binding
+            ? NativeVariantAddress(binding.Selected) : declared;
 
     private static BootstrapPackVariantNativeRevision Stamp<T>(StoredResource<T> stored, ResourceAddress address, ResourceScopeRef scope)
         where T : Resource =>

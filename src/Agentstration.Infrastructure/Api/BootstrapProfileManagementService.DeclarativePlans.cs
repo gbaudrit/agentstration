@@ -146,6 +146,13 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_pack_variant_evidence_unavailable"));
             }
         }
+        if (options.PackVariantSwitch is { } variantSwitch)
+        {
+            var variant = await PlanPackVariantSwitchAsync(variantSwitch, request, target, actor, proof, packDeployments, issues, cancellationToken);
+            var approved = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
+                proof.Profiles, variant.Actions, variant.Issues, cancellationToken, preview.NativePlanEvidenceDigest, variant.Deployments);
+            return preview with { Digest = approved.Fingerprint, DeclarativePlan = approved, Resources = [] };
+        }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
             proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest, packDeployments);
         if (options.AepPolicy is { } policy && plan.CanApprove)

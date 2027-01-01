@@ -105,6 +105,11 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         BootstrapDeclarativeEffectReceipt receipt, ResourceScopeRef workspace, ResourceGovernance? governance,
         CancellationToken cancellationToken)
     {
+        if (action.PackVariant is not null)
+        {
+            await RecordVariantAsync(execution, action, receipt, workspace, cancellationToken);
+            return;
+        }
         if (action.ExpectedPack is { } pack)
         {
             var approval = Approval(execution, pack.Selection.Archive.Identity);
@@ -191,7 +196,8 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         try
         {
             return await deployments.BeginAsync(workspace, approval.Archive.Identity,
-                new(execution.ApplicationId, Release(approval), approval.Profiles) { Variant = approval.Variant }, approval.ETag, cancellationToken);
+                new(execution.ApplicationId, Release(approval), approval.Profiles)
+                { Variant = approval.Variant, VariantTransition = approval.VariantTransition }, approval.ETag, cancellationToken);
         }
         catch (PackValidationException exception) when (exception.Code == PackDeploymentService.VariantReconfigurationRequired)
         {
@@ -219,6 +225,23 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{key}|{profile.Uid:N}|{kind}|{address}")).AsSpan(0, 16));
         return deployments.RecordEffectAsync(stored.Value.ScopeRef!.Value, stored.Value.Definition.Identity,
             stored.Value.Definition.LatestAttempt.ApplicationId, new(id, profile.Uid, kind, new(native, fingerprint)), stored.ETag, cancellationToken);
+    }
+
+    private async Task RecordVariantAsync(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction action,
+        BootstrapDeclarativeEffectReceipt receipt, ResourceScopeRef workspace, CancellationToken cancellationToken)
+    {
+        if (action.PackVariant!.Kind == BootstrapPackVariantEffectKind.QualifyWorkflow) return;
+        if (execution.ApprovedPlan.PackDeployments is not [{ VariantTransition: { } transition } approval]
+            || receipt.Address is not { } address || receipt.Revision is not { } revision)
+            throw new BootstrapApprovedPreflightException("bootstrap_pack_variant_switch_evidence_changed");
+        var kind = action.PackVariant.Kind == BootstrapPackVariantEffectKind.RetainProvider
+            ? PackDeploymentEffectKind.Borrowed : PackDeploymentEffectKind.Managed;
+        if (transition.Effects.SingleOrDefault(effect => effect.Kind == kind && effect.Target == address) is not { } expected)
+            throw new BootstrapApprovedPreflightException("bootstrap_pack_variant_switch_evidence_changed");
+        var stored = await CurrentAsync(execution, approval, workspace, cancellationToken);
+        var profile = stored.Value.Definition.LatestAttempt.Profiles.Single(item => item.Uid == expected.ProfileDeploymentUid);
+        _ = await RecordOneAsync(stored, profile, kind, receipt.ActionKey, address, revision, cancellationToken,
+            kind == PackDeploymentEffectKind.Managed ? ManifestFingerprint(action) : null);
     }
 
     private static BootstrapApprovedPackDeployment Approval(BootstrapDeclarativeExecution execution, PackIdentity identity) =>

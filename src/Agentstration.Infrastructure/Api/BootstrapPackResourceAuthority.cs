@@ -42,6 +42,25 @@ public sealed class BootstrapPackResourceAuthority
             ?? throw Invalid();
     }
 
+    internal async Task<T> ReconcileVariantAsync<T>(BootstrapPackProfilePin pin, BootstrapProfileRevisionEvidence profile,
+        Guid applicationId, ScopedResourceAddress declaration, ScopedResourceAddress target, ResourceGovernance? current,
+        string? variant, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken)
+    {
+        if (declaration.ScopeRef != target.ScopeRef || declaration.Namespace != target.Namespace || declaration.Kind != target.Kind
+            || declaration != target && target.Kind != "ModelProfile" || RequiresFamilyReceipt(target.Kind))
+            throw Invalid();
+        var loaded = await reader.ReadAsync(pin, target.ScopeRef, 32 * 1024 * 1024, cancellationToken);
+        if (loaded.Summary.Scope != BootstrapProfileScope.Workspace || loaded.Summary.Name != profile.Profile
+            || loaded.Summary.Version != profile.Version)
+            throw Invalid();
+        loaded = BootstrapVariantSelection.Select([loaded], variant, out _).Single();
+        var source = loaded.Resources.SingleOrDefault(value => value.Resource.Metadata.Namespace == declaration.Namespace
+            && value.Resource.Kind == declaration.Kind && value.Resource.Metadata.Name == declaration.Name) ?? throw Invalid();
+        var provenance = new ResourceBootstrapApplication(BootstrapVersionHistory.DeclarativeProfileId(profile), profile.Profile,
+            profile.Version, applicationId, declaration.ScopeRef, source.Location);
+        return await deployments.ReconcileVerifiedProfileResourceAsync(pin.Selection.Archive, provenance, target, current, variant, action, cancellationToken);
+    }
+
     internal static bool RequiresFamilyReceipt(string kind) => kind is "ConnectedServiceOperationDiscovery" or "DataSourceQueryExposure" or "StoreProducerBinding";
 
     private static DeclarativeBootstrapException Invalid() => new("The approved effect does not match the exact verified Pack profile resource and Workspace.");

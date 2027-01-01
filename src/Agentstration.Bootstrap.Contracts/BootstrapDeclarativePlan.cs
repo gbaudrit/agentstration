@@ -35,6 +35,8 @@ public sealed record BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelecti
     public BootstrapAepToolMaterializationRequest? MaterializeAepTool { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackUpgradeRequest? PackUpgrade { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantSwitchRequest? PackVariantSwitch { get; init; }
 }
 
 public sealed record BootstrapDeclarativePlanTarget(BootstrapProfileScope Scope, ResourceScopeRef? ExistingScope,
@@ -80,6 +82,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public BootstrapStoreToolActivationApproval? StoreToolActivation { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapAepToolMaterializationApproval? AepToolMaterialization { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantAction? PackVariant { get; init; }
 }
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
@@ -177,6 +181,14 @@ public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile
 
 public sealed record BootstrapPackUpgradeRequest(Guid DeploymentUid, PackArchivePin PreviousArchive);
 
+public sealed record BootstrapPackVariantSwitchRequest(Guid DeploymentUid, Guid ActiveApplicationUid, PackArchivePin Archive);
+
+public enum BootstrapPackVariantEffectKind { RetainProvider, CreateModel, PublishAgent, QualifyWorkflow, ActivateWorkflow, RebindProjection }
+
+public sealed record BootstrapPackVariantAction(BootstrapPackVariantEffectKind Kind, ScopedResourceAddress Declaration,
+    BootstrapPackVariantNativeRevision? SourcePublication = null, string? SuccessorVersion = null,
+    BootstrapPackVariantResolvedModel? Model = null, string? DefinitionDigest = null);
+
 public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
     IReadOnlyList<PackProfileDeployment> ActiveProfiles)
 {
@@ -227,6 +239,8 @@ public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, str
     public BootstrapPackUpgradeEvidence? Upgrade { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackVariantComparison? VariantComparison { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackDeploymentVariantTransition? VariantTransition { get; init; }
 }
 
 public sealed record BootstrapSymbolicPublication(string ContentDigest, BootstrapCatalogUnitPin? Pin,

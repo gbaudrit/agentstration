@@ -62,7 +62,9 @@ public sealed partial class BootstrapProfileManagementService(
     StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
     BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null,
     SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null,
-    ToolCategoryService? planToolCategories = null, IResourceScopeOperations? packDeleteScopes = null) : IBootstrapProfileApiService
+    ToolCategoryService? planToolCategories = null, IResourceScopeOperations? packDeleteScopes = null,
+    Agentstration.Agents.AgentManagementService? variantAgents = null, ModelProfileManagementService? variantModels = null,
+    Agentstration.Knowledge.ProjectionManagementService? variantProjections = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)

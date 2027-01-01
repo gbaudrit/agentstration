@@ -39,6 +39,8 @@ public sealed record BootstrapDeclarativeEffectReceipt(string ActionKey, ScopedR
     public BootstrapUnlistReceipt? Unlist { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapDerivedNativeRevision? DataSourceProfilePublication { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantNativeRevision? VariantPublication { get; init; }
 }
 
 public sealed record BootstrapUnlistReceipt(string LifecycleETag, bool Observed);

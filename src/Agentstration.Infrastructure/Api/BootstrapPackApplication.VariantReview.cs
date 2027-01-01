@@ -6,7 +6,7 @@ namespace Agentstration.Web.Hosting;
 
 public sealed partial class BootstrapPackApplication
 {
-    internal async Task<IReadOnlyDictionary<ScopedResourceAddress, ResourceIdentitySnapshot>> ReadActiveVariantInventoryAsync(
+    internal async Task<PackDeploymentActivation> ReadActiveVariantStateAsync(
         BootstrapApprovedPackDeployment approval, ResourceScopeRef workspace, CancellationToken cancellationToken)
     {
         var stored = await deployments.GetAsync(workspace, approval.Archive.Identity, cancellationToken);
@@ -14,8 +14,6 @@ public sealed partial class BootstrapPackApplication
             || active.ApplicationId != approval.VariantComparison?.ActiveApplicationUid || !MatchesArchive(active.Release, approval.Archive))
             throw new DeclarativeBootstrapException("bootstrap_pack_variant_evidence_unavailable");
 
-        return active.Profiles.SelectMany(item => item.ManagedInventory)
-            .Where(item => item.Native.ScopeRef == workspace)
-            .ToDictionary(NativeAddress, item => item.Native);
+        return active;
     }
 }
