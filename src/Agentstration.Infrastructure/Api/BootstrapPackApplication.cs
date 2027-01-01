@@ -121,15 +121,16 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
                 var store = BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
                 if (store is null || receipt.Derived?.Outputs is not [var output] || governance is null
                     || !MatchesOwner(approval with { DeploymentUid = stored.Value.Uid }, nativeProfile.Uid, workspace, governance)
-                    || governance.ManagedBy?.Version != approval.Archive.Version || governance.Origin.Version != approval.Archive.Version
-                    || action.Kind == BootstrapDeclarativeActionKind.Create && governance.AppliedBy?.ApplicationId != execution.ApplicationId)
+                    || (action.Kind == BootstrapDeclarativeActionKind.Retain ? governance != store.ExpectedGovernance
+                        : governance.ManagedBy?.Version != approval.Archive.Version || governance.Origin.Version != approval.Archive.Version
+                            || governance.AppliedBy?.ApplicationId != execution.ApplicationId))
                     throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
                 _ = await RecordOneAsync(stored, nativeProfile, PackDeploymentEffectKind.Managed, receipt.ActionKey,
                     output.Address, output.Revision, cancellationToken, ManifestFingerprint(store));
             }
             else if (receipt.Derived is { } derived)
             {
-                foreach (var output in derived.Outputs)
+                foreach (var output in DeploymentOutputs(execution, action, derived))
                     stored = await RecordOneAsync(stored, nativeProfile, PackDeploymentEffectKind.Borrowed, receipt.ActionKey,
                         output.Address, output.Revision, cancellationToken);
             }
@@ -222,7 +223,7 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
     {
         var native = new ResourceIdentitySnapshot(revision.Uid, address.ScopeRef, address.Namespace, address.Kind, address.Name,
             revision.Generation ?? 0, revision.Version, revision.ETag ?? throw new InvalidOperationException("The native revision has no ETag."));
-        var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{key}|{profile.Uid:N}|{kind}|{address}")).AsSpan(0, 16));
+        var id = DeploymentEffectId(profile.Uid, kind, key, address);
         return deployments.RecordEffectAsync(stored.Value.ScopeRef!.Value, stored.Value.Definition.Identity,
             stored.Value.Definition.LatestAttempt.ApplicationId, new(id, profile.Uid, kind, new(native, fingerprint)), stored.ETag, cancellationToken);
     }
@@ -243,6 +244,9 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         _ = await RecordOneAsync(stored, profile, kind, receipt.ActionKey, address, revision, cancellationToken,
             kind == PackDeploymentEffectKind.Managed ? ManifestFingerprint(action) : null);
     }
+
+    private static Guid DeploymentEffectId(Guid supplier, PackDeploymentEffectKind kind, string key, ScopedResourceAddress address) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"{key}|{supplier:N}|{kind}|{address}")).AsSpan(0, 16));
 
     private static BootstrapApprovedPackDeployment Approval(BootstrapDeclarativeExecution execution, PackIdentity identity) =>
         execution.ApprovedPlan.PackDeployments?.SingleOrDefault(item => item.Archive.Identity == identity)

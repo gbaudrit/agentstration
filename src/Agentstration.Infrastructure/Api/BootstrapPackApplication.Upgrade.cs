@@ -4,6 +4,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
@@ -18,7 +19,7 @@ public sealed partial class BootstrapPackApplication
         BootstrapPackUpgradeRequest request, ResourceScopeRef owner, bool dependenciesComplete,
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
         IReadOnlyList<BootstrapApprovedPackDeployment>? deploymentsToApprove, ICollection<BootstrapDeclarativePlanIssue> issues,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? tenantId = null)
     {
         if (owner.Kind != ResourceScopeKind.Workspace || request.DeploymentUid == Guid.Empty
             || request.PreviousArchive is not { } previous || deploymentsToApprove is not [var candidate]
@@ -47,6 +48,9 @@ public sealed partial class BootstrapPackApplication
             && failed.Profiles.SequenceEqual(activeProfiles) ? failed : null;
         var evidence = new BootstrapPackUpgradeEvidence(previous, active.ApplicationId, activeProfiles)
         { RetainedPartialApplicationUid = partial?.ApplicationId };
+        var derived = await DescribeRetainedDerivedEffectsAsync(evidence, owner, tenantId, candidate.Variant, profiles, actions, cancellationToken);
+        if (derived is null) return Block("bootstrap_pack_upgrade_impact_unknown");
+        if (derived.Count > 0) evidence = evidence with { RetainedDerivedEffects = derived };
         if (!TryDescribeUpgradeInventory(active, candidate with { Upgrade = evidence }, owner, profiles, actions,
                 out var claims, out var changedAction, partial))
             return Block("bootstrap_pack_upgrade_impact_unknown", changedAction);
@@ -74,15 +78,13 @@ public sealed partial class BootstrapPackApplication
             || !TryDescribeUpgradeInventory(definition.Active!, approval, workspace, execution.ApprovedPlan.Profiles,
                 execution.ApprovedPlan.Actions, out var inventory, out _))
             throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
-        if (attempt.Effects.Count != inventory.Count)
-            throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
-
         var steps = execution.Steps.ToDictionary(step => step.Id, StringComparer.Ordinal);
-        var recorded = attempt.Effects.ToLookup(effect => new UpgradeInventoryKey(effect.ProfileDeploymentUid, effect.Kind, NativeAddress(effect.Resource)));
+        var recorded = attempt.Effects.ToDictionary(effect => effect.EffectId);
+        var matched = new HashSet<Guid>();
         foreach (var claim in inventory)
         {
             if (!steps.TryGetValue(claim.ActionId, out var step) || step.Receipt?.Revision is not { } revision
-                || recorded[claim.Key].ToArray() is not [var effect] || !MatchesRevision(effect.Resource, revision, claim.Fingerprint))
+                || !MatchesEffect(claim.Key.ProfileUid, claim.Key.Kind, step.Key, claim.Key.Address, revision, claim.Fingerprint))
                 throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
         }
         foreach (var action in execution.ApprovedPlan.Actions)
@@ -91,8 +93,26 @@ public sealed partial class BootstrapPackApplication
             var creating = action.Kind == BootstrapDeclarativeActionKind.Create;
             var expectedState = creating ? BootstrapDeclarativeStepState.Committed : BootstrapDeclarativeStepState.Retained;
             if (!steps.TryGetValue(action.Id, out var step) || step.State != expectedState
-                || step.Receipt is not { Revision: { } revision } receipt || receipt.ActionKey != step.Key || receipt.Address != address
-                || !creating && revision != action.ExpectedRevision)
+                || step.Receipt is not { } receipt || receipt.ActionKey != step.Key || receipt.Address != address)
+                throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
+            if (IsDerivedUpgradeAction(action))
+            {
+                RequireUpgradeReceipt(execution, action, receipt);
+                var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == action.ExpectedPack);
+                var supplier = upgrade.ActiveProfiles.Single(item => item.Profile == profile.Profile).Uid;
+                var storeRoot = BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
+                var kind = storeRoot is null ? PackDeploymentEffectKind.Borrowed : PackDeploymentEffectKind.Managed;
+                var fingerprint = storeRoot is null ? null : ManifestFingerprint(storeRoot);
+                foreach (var output in DeploymentOutputs(execution, action, receipt.Derived!))
+                {
+                    if (!MatchesEffect(supplier, kind, step.Key, output.Address, output.Revision, fingerprint))
+                        throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
+                    if (!await MatchesCurrentDerivedRevisionAsync(output, cancellationToken))
+                        throw new BootstrapApprovedPreflightException(UpgradeNativeRevisionChanged);
+                }
+                continue;
+            }
+            if (receipt.Revision is not { } revision || !creating && revision != action.ExpectedRevision)
                 throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
 
             if (action.Manifest is null)
@@ -119,6 +139,14 @@ public sealed partial class BootstrapPackApplication
             }
             else
             {
+                var binding = address.Kind == StoreResourceKinds.Store ? execution.ApprovedPlan.Actions.SingleOrDefault(candidate =>
+                    BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, candidate)?.Id == action.Id) : null;
+                if (binding is not null)
+                {
+                    var bindingReceipt = steps[binding.Id].Receipt ?? throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
+                    RequireUpgradeReceipt(execution, binding, bindingReceipt);
+                    revision = bindingReceipt.Derived!.Outputs.Single().Revision;
+                }
                 var native = await resources.GetExactAsync<UpgradeDefinition>(address, cancellationToken);
                 if (native is null || native.Value.ScopeRef != workspace || native.Value.Address != address.Address
                     || new BootstrapCompositionDependencyRevision(native.Value.Uid, native.Value.Generation, native.ETag, null) != revision)
@@ -135,6 +163,23 @@ public sealed partial class BootstrapPackApplication
                     throw new BootstrapApprovedPreflightException(UpgradeNativeRevisionChanged);
             }
         }
+        if (matched.Count != recorded.Count)
+            throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
+
+        bool MatchesEffect(Guid supplier, PackDeploymentEffectKind kind, string key, ScopedResourceAddress address,
+            BootstrapCompositionDependencyRevision revision, string? fingerprint)
+        {
+            var id = DeploymentEffectId(supplier, kind, key, address);
+            return matched.Add(id) && recorded.TryGetValue(id, out var effect) && effect.ProfileDeploymentUid == supplier
+                && effect.Kind == kind && NativeAddress(effect.Resource) == address && MatchesRevision(effect.Resource, revision, fingerprint);
+        }
+    }
+
+    private static void RequireUpgradeReceipt(BootstrapDeclarativeExecution execution,
+        BootstrapDeclarativePlanAction action, BootstrapDeclarativeEffectReceipt receipt)
+    {
+        try { BootstrapDeclarativeJournal.ValidateReceipt(execution, action, receipt); }
+        catch (DeclarativeBootstrapException exception) { throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete, exception); }
     }
 
     private static bool TryDescribeUpgradeInventory(PackDeploymentActivation active, BootstrapApprovedPackDeployment approval,
@@ -147,7 +192,7 @@ public sealed partial class BootstrapPackApplication
         var profilePins = profiles.ToLookup(profile => profile.Pack);
         var inventory = Inventory(active).ToLookup(item => new UpgradeInventoryKey(item.ProfileUid, item.Kind, NativeAddress(item.Resource)));
         var compared = new HashSet<UpgradeInventoryKey>();
-        var retained = 0;
+        var retained = new HashSet<UpgradeInventoryKey>();
         var addresses = new HashSet<ScopedResourceAddress>();
         foreach (var action in actions)
         {
@@ -159,16 +204,46 @@ public sealed partial class BootstrapPackApplication
                     Owner: not null, Resource: not null, Deferred: false, UnboundPublication: null
                 })
                 return false;
+            var address = ActionAddress(action);
+            if (!addresses.Add(address)) return false;
+            if (IsDerivedUpgradeAction(action))
+            {
+                if (action is not { ExpectedPack: { } derivedPack, Manifest: { } derivedManifest, ExpectedRevision: null, ExpectedGovernance: null }
+                    || derivedManifest.Target != address || address.ScopeRef != owner || address.Namespace != approval.Archive.Identity.Namespace
+                    || derivedPack.Selection.Archive != approval.Archive || action.PackConsumers is { Count: > 0 }
+                    || profilePins[derivedPack].ToArray() is not [var derivedProfile]
+                    || !suppliers.TryGetValue(derivedProfile.Profile, out var derivedSupplier))
+                    return false;
+                if (creating)
+                {
+                    if (!CanCreateDerivedUpgradeEffect(actions, action)) return false;
+                    continue;
+                }
+                if (approval.Upgrade?.RetainedDerivedEffects?.SingleOrDefault(item => item.ActionId == action.Id) is not { } evidence)
+                    return false;
+                var store = BootstrapPackStoreProducerBinding.StoreAction(actions, action);
+                if (BootstrapPackStoreProducerBinding.IsBinding(action))
+                {
+                    if (store is null || evidence.Outputs is not [var output] || output.Address != ActionAddress(store)
+                        || output.Revision != store.ExpectedRevision || evidence.DiscoveryHistory.Count != 0)
+                        return false;
+                }
+                else foreach (var output in evidence.Outputs.Concat(evidence.DiscoveryHistory))
+                {
+                    var key = new UpgradeInventoryKey(derivedSupplier.Uid, PackDeploymentEffectKind.Borrowed, output.Address);
+                    if (inventory[key].ToArray() is not [var existing] || !MatchesRevision(existing.Resource, output.Revision, null))
+                        return false;
+                    retained.Add(key);
+                }
+                continue;
+            }
             if (creating ? action.ExpectedRevision is not null || action.ExpectedGovernance is not null
                 : action.ExpectedRevision is not { } revision || revision.Uid == Guid.Empty || string.IsNullOrWhiteSpace(revision.ETag)
                     || action.ExpectedGovernance is null)
                 return false;
-            var address = ActionAddress(action);
-            if (!addresses.Add(address)) return false;
             if (action.Manifest is { } manifest)
             {
                 if (manifest.Target != address || address.ScopeRef != owner || address.Namespace != approval.Archive.Identity.Namespace
-                    || BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind)
                     || action.ExpectedPack is not { } pack || pack.Selection.Archive != approval.Archive
                     || profilePins[pack].ToArray() is not [var profile] || !suppliers.TryGetValue(profile.Profile, out var supplier)
                     || !creating && (!IsManagedRevision(address, action.ExpectedRevision!)
@@ -190,7 +265,7 @@ public sealed partial class BootstrapPackApplication
                 var existing = inventory[key].ToArray();
                 var retainedPartial = false;
                 if (existing is [var prior] && !creating && MatchesRevision(prior.Resource, action.ExpectedRevision!, fingerprint))
-                    retained++;
+                    retained.Add(key);
                 else if (existing.Length != 0) return false;
                 else if (!creating && kind == PackDeploymentEffectKind.Managed)
                 {
@@ -208,7 +283,7 @@ public sealed partial class BootstrapPackApplication
             }
         }
         changedAction = null;
-        return inventory.Sum(group => group.Count()) == retained;
+        return inventory.Sum(group => group.Count()) == retained.Count;
     }
 
     private static bool MatchesPreviousActivation(PackDeploymentActivation? active, BootstrapPackUpgradeEvidence upgrade, string? variant) =>

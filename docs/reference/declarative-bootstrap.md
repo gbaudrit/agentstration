@@ -118,6 +118,14 @@ and set an effect budget that covers the proposed creations. The preview blocks
 changes to retained definitions or bindings and effects with incomplete evidence.
 It records both archive pins and the retained profile deployment UIDs.
 
+For an unchanged discovery declaration, Data Source query exposure, or Store
+producer binding, the preview pins the exact native results from the active
+application. Discovery history remains associated with the same profile.
+Retaining these declarations rechecks their results without rerunning the
+commands. A new derived command can run when its native root is created by the
+same approval. For a newly bound Store, the producer binding receipt identifies
+the Store revision that must be present at activation.
+
 Approve the fingerprint with the same selection and a request ID via
 `POST /api/bootstrap/applications`. The previous archive stays active until
 Bootstrap has confirmed the approved retained and created resources and

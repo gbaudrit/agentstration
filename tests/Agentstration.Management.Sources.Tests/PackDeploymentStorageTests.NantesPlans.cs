@@ -57,7 +57,8 @@ public sealed partial class PackDeploymentStorageTests
         InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, exerciseCorpus: true);
 
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
-        bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false)
+        bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false,
+        string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -211,15 +212,17 @@ public sealed partial class PackDeploymentStorageTests
             if (useOfflineDiscovery)
                 await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, a.Profiles.Single(), token);
             TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
+            var upgradeComposition = upgradeArchive is null ? null : Composition(nantes) with
+            { Profiles = [nantes, Select(retained, "qualification-marker")] };
             var existing = new BootstrapProfileSelection([], Target: destination)
             {
-                Composition = Composition(built),
+                Composition = upgradeComposition ?? Composition(built),
                 Variant = "ollama",
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64)
             };
             var future = new BootstrapProfileSelection([])
             {
-                Composition = Composition(nantes),
+                Composition = upgradeComposition ?? Composition(nantes),
                 Variant = "foundry",
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64,
                     new(actor.TenantId, "nantes-b", "Nantes B"))
@@ -267,7 +270,7 @@ public sealed partial class PackDeploymentStorageTests
             var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewBCalls, "foundry", "B preview");
             ReportPlan("B/Foundry", futurePreview);
-            Assert.HasCount(33, existingPreview.Composition!.Roots);
+            Assert.HasCount(upgradeComposition is null ? 33 : 34, existingPreview.Composition!.Roots);
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
             Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
             if (hindsight is not null)
@@ -289,6 +292,14 @@ public sealed partial class PackDeploymentStorageTests
             var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
+            if (upgradeArchive is not null)
+            {
+                Assert.IsNotNull(appliedA);
+                Assert.IsNotNull(appliedB);
+                await AssertNantesArchiveUpgradeAsync(native, actor, clock, existing, appliedA, appliedB, upgradeArchive,
+                    driftBeforeUpgradeActivation, token);
+                return;
+            }
             if (reviewVariant)
                 await AssertNantesVariantReviewAsync(native, actor, existing, appliedA!, appliedB!, token);
             (RequestContext A, RequestContext B)? corpusReaders = null;
@@ -351,7 +362,8 @@ public sealed partial class PackDeploymentStorageTests
             return null;
         }
         Assert.IsTrue(preview.CanApply);
-        Assert.HasCount(33, preview.DeclarativePlan.Actions.Where(action => action.ExpectedPack is not null));
+        Assert.HasCount(selection.Composition!.Profiles.Count == 1 ? 33 : 34,
+            preview.DeclarativePlan.Actions.Where(action => action.ExpectedPack is not null));
         var application = await management.StartAsync(approval, actor, token);
         Assert.IsNotNull(application.Definition.DeclarativeExecution);
         Assert.IsTrue(await management.ProcessNextAsync(token));

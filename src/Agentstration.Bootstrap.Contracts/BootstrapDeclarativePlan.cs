@@ -194,7 +194,12 @@ public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? RetainedPartialApplicationUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapPackDerivedUpgradeEvidence>? RetainedDerivedEffects { get; init; }
 }
+
+public sealed record BootstrapPackDerivedUpgradeEvidence(string ActionId,
+    IReadOnlyList<BootstrapDerivedNativeRevision> Outputs, IReadOnlyList<BootstrapDerivedNativeRevision> DiscoveryHistory);
 
 public sealed record BootstrapPackVariantModelBinding(ResourceReference ModelProfile, ResourceReference? Provider,
     string? Configuration, string? FixedModel, string? DefaultModel, string? OutputFormat);

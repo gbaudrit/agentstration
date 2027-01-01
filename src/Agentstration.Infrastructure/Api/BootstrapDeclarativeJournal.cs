@@ -207,6 +207,7 @@ internal static class BootstrapDeclarativeJournal
                     || !IsIdentifier(derived.NativeKey, 200) || derived.Outputs.Count is < 1 or > 33
                     || derived.Outputs.Select(output => output.Address).Distinct().Count() != derived.Outputs.Count
                     || derived.Outputs.Any(output => !ValidNativeRevision(output.Revision))
+                    || !BootstrapPackApplication.MatchesApprovedDerivedOutputs(record, action, derived)
                     || !(BootstrapPackStoreProducerBinding.IsBinding(action)
                         ? MatchesStoreProducerBinding(record, action, address, derived)
                         : MatchesDerivedFamily(action.Kind, address.ScopeRef, derived)))

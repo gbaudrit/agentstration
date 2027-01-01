@@ -130,7 +130,7 @@ public sealed partial class BootstrapProfileManagementService
         {
             if (packApplication is null) issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
             else packDeployments = await packApplication.DescribeUpgradeAsync(upgrade, target, dependency.IsComplete, proof.Profiles,
-                actions, packDeployments, issues, cancellationToken);
+                actions, packDeployments, issues, cancellationToken, context?.TenantId);
         }
         if (target.Kind == ResourceScopeKind.Workspace
             && packDeployments?.Any(deployment => deployment.VariantComparison?.ModelChanges is { Count: > 0 }) == true)

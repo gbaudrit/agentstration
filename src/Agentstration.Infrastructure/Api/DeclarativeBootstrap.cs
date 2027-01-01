@@ -168,7 +168,8 @@ public sealed partial class DeclarativeBootstrapService(
                 try
                 {
                     var original = resource;
-                    var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget, retainedTargets);
+                    var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget, retainedTargets,
+                        allowRetainedOutputs: selection.DeclarativePlanOptions?.PackUpgrade is not null);
                     if (!deferred && resourcePreparation is not null)
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
                     var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))

@@ -56,9 +56,9 @@ public sealed partial class DeclarativeBootstrapService
         : new(BootstrapExtensionReferencePreparation.ConsumerScope(operation), resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name);
 
     private static bool HasDeferredGraphDependency(LoadedBootstrapSelection selection, ScopedResourceAddress? consumer,
-        IReadOnlySet<ScopedResourceAddress> retainedTargets) =>
+        IReadOnlySet<ScopedResourceAddress> retainedTargets, bool allowRetainedOutputs) =>
         consumer is not null && selection.Composition?.Dependencies is { IsComplete: true } graph
         && graph.Edges.Any(edge => edge.Consumer == consumer && edge.OrdersApplication
-            && (edge.State == "DeferredOutput" || edge.State == "Declared"
+            && (edge.State == "DeferredOutput" && !allowRetainedOutputs || edge.State is "DeferredOutput" or "Declared"
                 && (edge.TargetAddress is not { } target || !retainedTargets.Contains(target))));
 }
