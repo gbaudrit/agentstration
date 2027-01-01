@@ -28,7 +28,7 @@ public sealed partial class BootstrapProgressComponentTests
     private const string OllamaModel = "Agentstration:Bootstrap:Parameters:NantesOllamaModel";
 
     [TestMethod]
-    public void FixedEchoUsesOnlyTheDestinationStepAndNeverReadsProviderModels()
+    public async Task FixedEchoUsesOnlyTheDestinationStepAndNeverReadsProviderModels()
     {
         using var culture = new TestCultureScope("en-US");
         var client = new StubClient { MixedCatalog = true, WorkspaceProfile = new("echo", "Echo", null, BootstrapProfileScope.Workspace, 2, 2, new string('a', 64), []) };
@@ -37,7 +37,7 @@ public sealed partial class BootstrapProgressComponentTests
         using var context = Context(client, application: false);
         context.Services.AddSingleton<IModelProvidersClient>(new ModelProvidersApiClient(http));
         var page = context.Render<BootstrapProfiles>();
-        page.Find("[data-profile-name='echo']").Change(true);
+        await page.InvokeAsync(() => page.Find("[data-profile-name='echo']").ChangeAsync(new() { Value = true }));
 
         page.WaitForAssertion(() =>
         {
@@ -45,8 +45,8 @@ public sealed partial class BootstrapProgressComponentTests
             CollectionAssert.AreEqual(new[] { "destination" }, steps, $"Observed steps: {string.Join(", ", steps)}");
         });
         Assert.IsEmpty(page.FindAll("[data-testid='bootstrap-infrastructure-variant']"));
-        page.Find("[data-target-profile='echo']").Change(StubClient.WorkspaceId.ToString("D"));
-        page.Find("[data-testid='bootstrap-profile-preview']").Click();
+        await page.InvokeAsync(() => page.Find("[data-target-profile='echo']").ChangeAsync(new() { Value = StubClient.WorkspaceId.ToString("D") }));
+        await page.InvokeAsync(() => page.Find("[data-testid='bootstrap-profile-preview']").ClickAsync(new()));
         Assert.AreEqual(1, client.Previews);
         Assert.IsNull(client.LastSelection?.Variant);
         Assert.IsEmpty(client.LastSelection?.Inputs ?? []);
