@@ -218,11 +218,18 @@ export class SourceCompositionPage {
 
   private async publishDesigner(version: string): Promise<void> {
     await expect(this.page.getByTestId(TestIds.flowObservability.designer)).toBeVisible();
-    if (!await this.page.locator('.publish-version input').isVisible()) await this.page.locator('.designer-more-toggle').click();
-    await this.page.locator('.publish-version input').fill(version);
-    await this.page.locator('.publish-version input').blur();
-    await expect(this.page.getByTestId(TestIds.flowObservability.designerPublish)).toBeEnabled();
-    await this.page.getByTestId(TestIds.flowObservability.designerPublish).click();
+    const versionInput = this.page.locator('.publish-version input');
+    const moreActions = this.page.locator('.designer-more-toggle[aria-expanded="false"]');
+    await expect(async () => {
+      if (await versionInput.isVisible()) return;
+      if (await moreActions.isVisible()) await moreActions.click({ timeout: 2_000 });
+      await expect(versionInput).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
+    await versionInput.fill(version);
+    await versionInput.blur();
+    const publish = this.page.getByTestId(TestIds.flowObservability.designerPublish);
+    await expect(publish).toBeEnabled();
+    await publish.click();
     await expect(this.page.getByTestId(TestIds.flowObservability.designerPublicationSuccess)).toBeVisible();
   }
 
@@ -290,10 +297,6 @@ export class SourceCompositionPage {
     await this.page.locator('.step-settings-close').click();
     await this.page.getByTestId(TestIds.flowObservability.designerSave).click();
     await expect(this.page.locator('.save-state.saved')).toBeVisible();
-    if (!await this.page.locator('.publish-version input').isVisible()) await this.page.locator('.designer-more-toggle').click();
-    await this.page.locator('.publish-version input').fill('2.0.0');
-    await this.page.locator('.publish-version input').blur();
-    await this.page.getByTestId(TestIds.flowObservability.designerPublish).click();
-    await expect(this.page.getByTestId(TestIds.flowObservability.designerPublicationSuccess)).toBeVisible();
+    await this.publishDesigner('2.0.0');
   }
 }

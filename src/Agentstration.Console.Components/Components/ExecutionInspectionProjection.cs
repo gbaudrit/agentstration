@@ -194,7 +194,8 @@ public static class ExecutionInspectionProjection
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
                     call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt)
-                    with { OutputFormat = call.OutputFormat };
+                    with
+                { OutputFormat = call.OutputFormat };
             }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)

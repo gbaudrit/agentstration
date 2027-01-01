@@ -237,7 +237,8 @@ internal sealed partial class AwpAssignmentExecutor(
             WorkspaceId(session.Assignment.Scope) ?? default, material.RunId, orchestration,
             material.Input, session.Assignment.AssignmentId.Value.ToString("N"),
             RuntimeState: runtimeState, AnsweredInput: answered,
-            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId)) { ContractContext = Contracts(material) }, cancellationToken))
+            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId))
+        { ContractContext = Contracts(material) }, cancellationToken))
         {
             switch (executionEvent)
             {

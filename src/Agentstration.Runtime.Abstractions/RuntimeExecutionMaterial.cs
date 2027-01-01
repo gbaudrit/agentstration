@@ -98,7 +98,7 @@ public sealed record RuntimeExecutionAgentMaterial(
             throw new RuntimeGovernedOperationException("execution_coordinate_invalid", "The model call has no resolved Agent step contract context.");
         if (resolved?.Failure is { } failure)
             throw new RuntimeGovernedOperationException(failure.Code ?? "data_contract_unresolved", "The Agent output contract could not be resolved.")
-                { ContractFailure = failure };
+            { ContractFailure = failure };
         return resolved?.Contract;
     }
 }

@@ -408,7 +408,8 @@ public sealed class NotificationAgentOutputContractTests : ModelManagementApiTes
                 receipt = JsonSerializer.Deserialize<JsonElement>(receipt.GetString()!);
             NotificationId = receipt.GetProperty("notificationId").GetGuid();
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                (returnReceipt ? receipt : Payload).GetRawText())) { FinishReason = ChatFinishReason.Stop });
+                (returnReceipt ? receipt : Payload).GetRawText()))
+            { FinishReason = ChatFinishReason.Stop });
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

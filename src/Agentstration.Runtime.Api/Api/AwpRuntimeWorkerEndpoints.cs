@@ -331,7 +331,8 @@ public static class AwpRuntimeWorkerEndpoints
         var result = await execution.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Succeeded, request.CommandId.Value,
             request.Output is { ValueKind: System.Text.Json.JsonValueKind.String } output
-                ? output.GetString() : request.Output?.GetRawText()) { ModelResult = request.Output }, cancellationToken);
+                ? output.GetString() : request.Output?.GetRawText())
+        { ModelResult = request.Output }, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpTerminalResponse(now, ToContract(result.RunState),
             result.Assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0));
