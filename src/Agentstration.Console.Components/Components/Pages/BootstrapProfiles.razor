@@ -135,7 +135,7 @@ else
                     <FormActions><button type="button" class="button-secondary" disabled="@(busy || inputsChanged)"
                         @onclick="ReviewPackVariantAsync">@T("ReviewPackVariantChange")</button></FormActions>
                 }
-                @if (SupportsDeclarativeApproval(plan, previewSelection))
+                else if (SupportsDeclarativeApproval(plan, previewSelection))
                 {
                     <FormActions><button type="button" class="button-primary" disabled="@(!CanApplyDeclarativePreview)"
                         data-testid="@(IsMaintenanceSelection(previewSelection) ? "bootstrap-maintenance-approval-open" : plan.Target.Scope == BootstrapProfileScope.Workspace ? "bootstrap-workspace-approval-open" : "bootstrap-aep-approval-open")"

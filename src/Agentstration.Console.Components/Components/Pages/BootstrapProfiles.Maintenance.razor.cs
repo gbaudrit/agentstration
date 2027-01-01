@@ -233,11 +233,20 @@ public partial class BootstrapProfiles
     }
 
     private BootstrapPackVariantSwitchRequest? PackVariantToReview =>
-        previewSelection is { Composition.Scope: BootstrapProfileScope.Workspace,
-            DeclarativePlanOptions: { Mode: BootstrapDeclarativeSelectionMode.Explicit, PlannedWorkspace: null, AepPolicy: null } }
+        previewSelection is
+        {
+            Composition.Scope: BootstrapProfileScope.Workspace,
+            DeclarativePlanOptions: { Mode: BootstrapDeclarativeSelectionMode.Explicit, PlannedWorkspace: null, AepPolicy: null }
+        }
         && !IsMaintenanceSelection(previewSelection)
-        && AuthoritativePlan is { Target.ExistingScope: not null, PackDeployments: [{ DeploymentUid: { } uid,
-            VariantComparison: { ActiveApplicationUid: var active, ModelChanges.Count: > 0 } } deployment] } plan
+        && AuthoritativePlan is
+        {
+            Target.ExistingScope: not null, PackDeployments: [
+            {
+                DeploymentUid: { } uid,
+                VariantComparison: { ActiveApplicationUid: var active, ModelChanges.Count: > 0 }
+            } deployment]
+        } plan
         && uid != Guid.Empty && active != Guid.Empty
         && plan.Issues.Any(issue => issue.Code == "pack_deployment_variant_reconfiguration_required")
             ? new(uid, active, deployment.Archive) : null;
