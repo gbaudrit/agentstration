@@ -20,7 +20,6 @@ public static class AgentFrameworkChatOptionsMapper
             Seed = execution?.Seed ?? generation.Seed,
             StopSequences = execution?.StopSequences?.ToList() ?? generation.StopSequences?.ToList()
         };
-        model?.ApplyOutputOptions(options);
         MapReasoning(options, model?.Reasoning);
         return options;
     }

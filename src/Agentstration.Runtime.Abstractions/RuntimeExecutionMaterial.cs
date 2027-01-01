@@ -87,9 +87,27 @@ public sealed record RuntimeExecutionAgentMaterial(
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<string, string>? RoutedStepInstructions { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeModelOutputContract? ModelOutputContract { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<string, RuntimeModelOutputContract>? RoutedModelOutputContracts { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public SchemaContractEvidence? PublishedInputSchema { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public SchemaContractEvidence? PublishedOutputSchema { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsOrchestrationParticipant { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool HasInformationBindings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<RuntimeContextPreparationMaterial> ContextPreparations { get; init; } = [];
+
+    public ResolvedDataContract? ResolveModelOutput(string? stepName)
+    {
+        var resolved = ModelOutputContract;
+        if (RoutedModelOutputContracts is { } routed && (stepName is null || !routed.TryGetValue(stepName, out resolved)))
+            throw new RuntimeGovernedOperationException("execution_coordinate_invalid", "The model call has no resolved Agent step contract context.");
+        if (resolved?.Failure is { } failure)
+            throw new RuntimeGovernedOperationException(failure.Code ?? "data_contract_unresolved", "The Agent output contract could not be resolved.")
+            { ContractFailure = failure };
+        return resolved?.Contract;
+    }
 }
+
+public sealed record RuntimeModelOutputContract(ResolvedDataContract? Contract, DataContractFailure? Failure = null);
 
 public sealed record RuntimeContextPreparationMaterial(string Name, string Digest, RuntimeExecutionToolMaterial Tool,
     JsonElement Arguments, string OutputPointer, int MaximumBytes)

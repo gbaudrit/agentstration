@@ -31,7 +31,8 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
 
     private sealed class RecordingAgentResolver(
         IReadOnlyCollection<string>? effectiveToolNames = null,
-        Func<string, string>? instructions = null) : IRuntimeAgentResolver
+        Func<string, string>? instructions = null,
+        Func<string, JsonElement?>? outputSchema = null) : IRuntimeAgentResolver
     {
         private readonly Dictionary<string, Guid> agentIds = new(StringComparer.Ordinal);
         public List<ResourceNamespace> ResolvedNamespaces { get; } = [];
@@ -55,7 +56,8 @@ public sealed partial class AgentFrameworkRuntimeFactoryTests
             {
                 AgentId = agentId,
                 EffectiveToolNames = effectiveToolNames ?? [],
-                EffectiveInstructions = instructions?.Invoke(resourceId) ?? baseDefinition.EffectiveInstructions
+                EffectiveInstructions = instructions?.Invoke(resourceId) ?? baseDefinition.EffectiveInstructions,
+                OutputSchema = outputSchema?.Invoke(resourceId)
             };
             return Task.FromResult(new ResolvedRuntimeAgent(
                 definition.AgentId,

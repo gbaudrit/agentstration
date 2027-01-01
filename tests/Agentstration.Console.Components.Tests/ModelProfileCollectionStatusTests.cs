@@ -36,7 +36,7 @@ public sealed class ModelProfileCollectionStatusTests
         var profiles = cases.Select((item, index) => new ModelProfileSummaryResponse(
             $"profile-{index}", $"profile-{index}",
             new($"Profile {index}", null, new("provider", "provider", "Provider"), new("model"),
-                new(), new(), new(), item.Item1, null), ScopeRef: ResourceScopeRef.Instance)).ToArray();
+                new(), new(), item.Item1, null), ScopeRef: ResourceScopeRef.Instance)).ToArray();
         using var context = new BunitContext().WithCollectionPresentation();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddAgentstrationWebComponents();

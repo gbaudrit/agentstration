@@ -28,7 +28,7 @@ When the delivery outcome is unknown, the Run stops with
 `deferred_tool_outcome_uncertain`. Neither outgoing transition runs. Check
 the destination using the Run, step, invocation and attempt references in
 Run details before considering a manual resend.
-See [ADR-0365](../../decisions/0365-graph-flows-resume-at-the-suspended-step.md).
+See [ADR-0366](../../decisions/0366-graph-flows-resume-at-the-suspended-step.md).
 
 ## Deferred Tool timing
 

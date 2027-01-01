@@ -142,6 +142,8 @@ public sealed record RuntimeRunStatus
     public string? ErrorCode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataContractFailure? ContractFailure { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeOutputValidation? ValidatedOutputContract { get; init; }
     public string Runtime { get; init; } = "Local";
     public string? ModelProfile { get; init; }
     public string? ResolvedModel { get; init; }
@@ -153,6 +155,8 @@ public sealed record RuntimeRunStatus
     public int? EffectiveMaxOutputTokens { get; init; }
     public IReadOnlyList<RuntimeToolCall> ToolCalls { get; init; } = [];
 }
+
+public sealed record RuntimeOutputValidation(string Origin, string Digest, string? MediaType, bool IsJson);
 
 public sealed record RuntimeRun
 {

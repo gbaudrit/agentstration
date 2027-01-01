@@ -50,9 +50,6 @@
             yield return new(T("StopSequences"), definition.Generation.StopSequences is { Count: > 0 } stops ? string.Join(Environment.NewLine, stops) : "—");
             yield return new(T("ReasoningMode"), EnumLabel(definition.Reasoning.Mode));
             yield return new(T("ReasoningEffort"), definition.Reasoning.Effort is { } effort ? EnumLabel(effort) : T("ProviderDefault"));
-            yield return new(T("OutputFormat"), EnumLabel(definition.Output.Format));
-            yield return new(T("StrictStructuredOutput"), T(definition.Output.Strict ? "ReasoningMode.Enabled" : "ReasoningMode.Disabled"));
-            if (definition.Output.JsonSchema is { } schema) yield return new(T("JsonSchema"), schema.GetRawText());
             yield return new(T("ProviderOptions"), definition.ProviderOptions.Count == 0 ? "—" : JsonSerializer.Serialize(definition.ProviderOptions));
         }
     }
@@ -61,7 +58,6 @@
     {
         ReasoningMode mode => T("ReasoningMode." + mode),
         ReasoningEffort effort => ModelLabels["ReasoningEffort." + effort],
-        ModelOutputFormat format => T("OutputFormat." + format),
         _ => value.ToString()
     };
     [Parameter] public ResourceScopeRef? ProviderOwner { get; set; }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
@@ -16,6 +17,8 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
         IReadOnlyList<FlowTargetReference> references,
         IReadOnlyList<RuntimeExecutionBinding>? persistedBindings,
         ToolExecutionScope executionScope,
+        InvocationDataContracts? contractContext,
+        string? sequentialRunId,
         CancellationToken cancellationToken)
     {
         var participants = new Dictionary<string, ResolvedParticipant>(StringComparer.Ordinal);
@@ -39,6 +42,12 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
             if (!string.Equals(resolved.Definition.Handler, agentFactory.Handler, StringComparison.Ordinal))
                 throw new FlowValidationException("flow_participant_handler_unsupported", $"Agent '{reference.Id}' does not use the supported runtime handler.");
             var tokenUsage = new ModelTokenUsage();
+            Agentstration.Schemas.ResolvedDataContract? outputContract = null;
+            try { outputContract = AgentFrameworkRuntimeFactory.ResolveOutputContract(resolved.Definition, contractContext); }
+            catch (Agentstration.Schemas.DataContractException error) when (error.Code == "data_contract_unresolved")
+            {
+                // Inactive orchestration participants have no result to validate.
+            }
             var agent = await agentFactory.CreateAgentAsync(
                 resolved.Definition,
                 resolved.RevisionId,
@@ -46,7 +55,10 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                 new AgentRuntimeContext(tools, toolExecution),
                 executionScope,
                 cancellationToken,
-                tokenUsage);
+                tokenUsage,
+                outputContract);
+            if (sequentialRunId is not null && (outputContract is not null || resolved.Definition.OutputContract?.Mode == DataContractMode.Dynamic))
+                agent = ValidateSequentialOutput(agent, resolved.Definition, contractContext, outputContract, sequentialRunId, reference.Id);
             var effectiveBinding = binding ?? new RuntimeExecutionBinding
             {
                 ParticipantId = reference.Id,
@@ -66,6 +78,38 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
             participants.Add(reference.Id, new ResolvedParticipant(reference.Id, resolved, agent, effectiveBinding, tokenUsage));
         }
         return participants;
+    }
+
+    private static AIAgent ValidateSequentialOutput(AIAgent agent, ExecutableAgentDefinition definition,
+        InvocationDataContracts? context, ResolvedDataContract? contract, string runId, string participantId)
+    {
+        ResolvedDataContract Resolve() => contract
+            ?? AgentFrameworkRuntimeFactory.ResolveOutputContract(definition, context)!;
+
+        async IAsyncEnumerable<AgentResponseUpdate> ValidateStreamAsync(IEnumerable<ChatMessage> messages,
+            AgentSession? session, AgentRunOptions? options, AIAgent inner, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var effective = Resolve();
+            var text = new StringBuilder();
+            var waitingForApproval = false;
+            await foreach (var update in inner.RunStreamingAsync(messages, session, options, ct).WithCancellation(ct))
+            {
+                text.Append(update.Text);
+                waitingForApproval |= update.Contents.Any(content => content is ToolApprovalRequestContent);
+                yield return update;
+            }
+            if (!waitingForApproval)
+                _ = DataContracts.ReadText(effective, text.ToString(), "agent-output", runId, participantId);
+        }
+
+        return agent.AsBuilder().Use(async (messages, session, options, inner, ct) =>
+        {
+            var effective = Resolve();
+            var response = await inner.RunAsync(messages, session, options, ct);
+            if (!response.Messages.Any(message => message.Contents.Any(content => content is ToolApprovalRequestContent)))
+                _ = DataContracts.ReadText(effective, response.Text, "agent-output", runId, participantId);
+            return response;
+        }, ValidateStreamAsync).Build();
     }
 
     private static ToolExecutionScope ToolScope(FlowOrchestrationExecutionRequest request) => request.Scope is null

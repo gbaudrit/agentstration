@@ -60,12 +60,14 @@
             }
             <dl class="contract-failure-readable">
                 <div class="contract-location"><dt><UiIcon Name="arrow-up-right" />@Localizer["ContractProducedBy"]</dt><dd>
-                    @if (failure.FlowRunId is { } producerId)
+                    @if (RuntimeRunId is { } runtimeRunId)
+                    { <span>@runtimeRunId</span> }
+                    else if (failure.FlowRunId is { } producerId)
                     { <a href="@LocationUrl(producerId, failure.StepName)"><span>@LocationFlowLabel(producerId)</span>@if (failure.StepName is { } step) { <strong>@LocationStepLabel(producerId, step)</strong> }</a> }
                     else if (Run is not null) { <span>@FlowRunInspection.FlowLabel(Run)</span> }
                     else { <span>@Localizer["ContractLocationUnavailable"]</span> }
                 </dd></div>
-                @if (FlowRunInspection.ContractOwner(failure.Origin) is { } owner)
+                @if (RuntimeRunId is null && FlowRunInspection.ContractOwner(failure.Origin) is { } owner)
                 { <div class="contract-location"><dt><UiIcon Name="shield-check" />@Localizer["ContractRequiredBy"]</dt><dd><a href="@LocationUrl(owner.RunId, owner.StepName)"><span>@LocationFlowLabel(owner.RunId)</span><strong>@LocationStepLabel(owner.RunId, owner.StepName)</strong></a></dd></div> }
                 else if (!Compact)
                 { <div class="contract-location"><dt><UiIcon Name="shield-check" />@Localizer["ContractRequiredBy"]</dt><dd>@Localizer[failure.Origin.StartsWith("agent:", StringComparison.Ordinal) ? "ContractAgentDeclaration" : "ContractInvocationDeclaration"]</dd></div> }
@@ -134,6 +136,7 @@
     [Parameter] public IReadOnlyList<(string Label, string Value)> References { get; set; } = [];
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
     [Parameter] public FlowRun? Run { get; set; }
+    [Parameter] public string? RuntimeRunId { get; set; }
     [Parameter] public IReadOnlyList<FlowRun> RelatedRuns { get; set; } = [];
     [Parameter] public bool Compact { get; set; }
     [Parameter] public bool Collapsible { get; set; }

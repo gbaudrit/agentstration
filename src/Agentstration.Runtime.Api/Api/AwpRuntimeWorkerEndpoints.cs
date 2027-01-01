@@ -334,7 +334,8 @@ public static class AwpRuntimeWorkerEndpoints
         var result = await execution.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Succeeded, request.CommandId.Value,
             request.Output is { ValueKind: System.Text.Json.JsonValueKind.String } output
-                ? output.GetString() : request.Output?.GetRawText()), cancellationToken);
+                ? output.GetString() : request.Output?.GetRawText())
+        { ModelResult = request.Output }, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpTerminalResponse(now, ToContract(result.RunState),
             result.Assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0));
@@ -687,6 +688,10 @@ public static class AwpRuntimeWorkerEndpoints
         {
             return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.Failure);
         }
+        catch (Agentstration.Models.ModelProfileValidationException exception)
+        {
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message);
+        }
         catch (RuntimeGovernedOperationException exception)
         {
             return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.ContractFailure);
@@ -729,6 +734,10 @@ public static class AwpRuntimeWorkerEndpoints
         catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
         {
             return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
+        }
+        catch (RuntimeGovernedOperationException exception)
+        {
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.ContractFailure);
         }
     }
 

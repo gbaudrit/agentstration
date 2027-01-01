@@ -60,7 +60,7 @@ public sealed partial class ApiClientTests
         name, name,
         new ModelProfileSummaryPropertiesResponse(name, null,
             new ModelProviderReferenceResponse(provider, provider),
-            new ModelReferenceResponse(model), new ModelGenerationOptions(), new ModelReasoningOptions(), new ModelOutputOptions(), status, 0));
+            new ModelReferenceResponse(model), new ModelGenerationOptions(), new ModelReasoningOptions(), status, 0));
 
     private static AgentResourceRequest ToRequest(AgentResource resource) => new()
     {

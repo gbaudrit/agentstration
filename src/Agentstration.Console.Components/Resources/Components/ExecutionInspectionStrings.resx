@@ -92,4 +92,19 @@
   <data name="DurationApprovalWait" xml:space="preserve">
     <value>including {0} waiting for approval</value>
   </data>
+  <data name="ModelOutputFormat" xml:space="preserve"><value>Model response format</value></data>
+  <data name="ModelOutputFormat.text" xml:space="preserve"><value>Standard text generation</value></data>
+  <data name="ModelOutputFormat.jsonObject" xml:space="preserve"><value>Native JSON object</value></data>
+  <data name="ModelOutputFormat.jsonSchema" xml:space="preserve"><value>Native JSON Schema</value></data>
+  <data name="ModelOutputFormat.portable" xml:space="preserve"><value>Portable contract validation</value></data>
+  <data name="ModelOutputFormat.toolsAvailable" xml:space="preserve"><value>Tools were available for this call.</value></data>
+  <data name="ModelOutputFormat.capabilityUnavailable" xml:space="preserve"><value>Native support could not be established.</value></data>
+  <data name="ModelOutputFormat.streamingCompatibility" xml:space="preserve"><value>No compatible native streaming format was selected.</value></data>
+  <data name="ModelOutputFormat.formatCompatibility" xml:space="preserve"><value>The provider has no compatible native format for this contract.</value></data>
+  <data name="ModelOutputFormat.Strict" xml:space="preserve"><value>Strict</value></data>
+  <data name="ModelOutputFormat.NotRecorded" xml:space="preserve"><value>Response format evidence was not recorded for this call.</value></data>
+  <data name="ModelOutputContractOrigin" xml:space="preserve"><value>Contract origin</value></data>
+  <data name="ModelOutputContractDigest" xml:space="preserve"><value>Contract digest</value></data>
+  <data name="ModelOutputFormat.orchestrationTurn" xml:space="preserve"><value>The orchestration may use this call for an intermediate turn.</value></data>
+  <data name="OutputContractValidated" xml:space="preserve"><value>The final response passed contract validation.</value></data>
 </root>

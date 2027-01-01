@@ -35,6 +35,8 @@ public sealed class AepModelProvider(
         if (string.IsNullOrWhiteSpace(deployment.ModelName))
             throw new ModelProviderConfigurationException($"AEP deployment '{deployment.Name}' must specify a model name.");
         deployment.ProviderOptions.TryGetValue(provider.ContributionId, out var nativeOptions);
+        if (nativeOptions is not null && ModelProviderNativeOptionRules.HasOutputOverride(provider.ContributionId, nativeOptions.Values))
+            throw new ModelProviderConfigurationException("Response format options are controlled by the effective Agent output contract.");
         var client = CreateClient(provider, AepInferenceOptions.HttpClientName);
         return new AepInferenceChatClient(new AepChatClient(
             client.CreateModelProvider(provider.ContributionId),
@@ -252,7 +254,7 @@ public sealed class AepModelProvider(
                 Tools = new(CapabilitySupport.Native),
                 StructuredOutput = new(CapabilitySupport.Native),
                 Reasoning = new ReasoningCapability { Support = CapabilitySupport.Partial }
-            });
+            }, Map(model.Specification));
     }
 
     public bool CanInspectEndpoint(Uri endpoint) => endpoint.Scheme is "http" or "https";

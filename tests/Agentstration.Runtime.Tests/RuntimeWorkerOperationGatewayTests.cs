@@ -251,6 +251,10 @@ public sealed class RuntimeWorkerOperationGatewayTests
             var material = RuntimeExecutionMaterialResolver.WithFlowInstructions(run,
                 agents.Single(value => value.ParticipantId == participant), participants);
             Assert.AreEqual(participant, material.ParticipantId);
+            var contract = material.RoutedModelOutputContracts?.GetValueOrDefault(step)?.Contract ?? material.ModelOutputContract?.Contract;
+            Assert.IsNotNull(contract?.Schema);
+            Assert.IsTrue(JsonElement.DeepEquals(expected, contract.Schema.Value));
+            Assert.IsFalse(JsonElement.DeepEquals(other, contract.Schema.Value));
             var request = new RuntimeGovernedModelRequest(material,
                 [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
                 new RuntimeExecutionOptions(), scope.TenantId, scope.WorkspaceId, scope.PrincipalId)

@@ -161,6 +161,8 @@ public sealed record ExecutableAgentDefinition
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public DataContractDefinition? OutputContract { get; init; }
+    public SchemaContractEvidence? PublishedInputSchema { get; init; }
+    public SchemaContractEvidence? PublishedOutputSchema { get; init; }
 }
 
 public sealed record ResolvedRuntimeAgent(

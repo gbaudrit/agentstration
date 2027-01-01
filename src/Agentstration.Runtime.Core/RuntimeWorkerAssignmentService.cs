@@ -420,7 +420,7 @@ public sealed partial class RuntimeWorkerAssignmentService(
     internal async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
-        Func<RuntimeWorkerAssignment, CancellationToken, Task>? validateSuccess,
+        Func<RuntimeWorkerAssignment, CancellationToken, Task<RuntimeOutputValidation?>>? validateSuccess,
         CancellationToken cancellationToken)
     {
         EnsureAdmitted(proof);
@@ -445,10 +445,14 @@ public sealed partial class RuntimeWorkerAssignmentService(
                     return await assignments.CompleteAsync(proof, digest, command, timeProvider.GetUtcNow(), cancellationToken);
                 }
 
-                if (!authorization.CancellationRequested)
-                    await validateSuccess(authorization.Assignment, cancellationToken);
                 // The store verifies that the append-only coordinates do not change between validation and completion.
-                validated = command with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
+                var output = authorization.CancellationRequested ? null : await validateSuccess(authorization.Assignment, cancellationToken);
+                validated = command with
+                {
+                    Response = output is { IsJson: true } && command.ModelResult is { } value ? value.GetRawText() : command.Response,
+                    ValidatedOutputContract = output,
+                    ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment)
+                };
             }
             return await assignments.CompleteAsync(proof, digest, validated, timeProvider.GetUtcNow(), cancellationToken);
         }, cancellationToken);

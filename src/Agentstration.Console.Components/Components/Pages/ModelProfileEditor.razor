@@ -126,7 +126,7 @@ else
     {
         ["definition/identity"] = new() { HasRequiredFields = true, Fields = [nameof(ModelProfileEditorModel.Name), nameof(ModelProfileEditorModel.Namespace), nameof(ModelProfileEditorModel.DisplayName), nameof(ModelProfileEditorModel.Description), nameof(ModelProfileEditorModel.Tags), nameof(ModelProfileEditorModel.ScopeRef)] },
         ["definition/configuration"] = new() { HasRequiredFields = true, Fields = [nameof(ModelProfileEditorModel.ProviderNamespace), nameof(ModelProfileEditorModel.ProviderName), nameof(ModelProfileEditorModel.ModelName)] },
-        ["definition/generation"] = new() { Fields = [nameof(ModelProfileEditorModel.Temperature), nameof(ModelProfileEditorModel.TopP), nameof(ModelProfileEditorModel.TopK), nameof(ModelProfileEditorModel.MaxOutputTokens), nameof(ModelProfileEditorModel.Seed), nameof(ModelProfileEditorModel.StopSequences), nameof(ModelProfileEditorModel.ReasoningMode), nameof(ModelProfileEditorModel.ReasoningEffort), nameof(ModelProfileEditorModel.OutputFormat), nameof(ModelProfileEditorModel.JsonSchema), nameof(ModelProfileEditorModel.StrictOutput)] },
+        ["definition/generation"] = new() { Fields = [nameof(ModelProfileEditorModel.Temperature), nameof(ModelProfileEditorModel.TopP), nameof(ModelProfileEditorModel.TopK), nameof(ModelProfileEditorModel.MaxOutputTokens), nameof(ModelProfileEditorModel.Seed), nameof(ModelProfileEditorModel.StopSequences), nameof(ModelProfileEditorModel.ReasoningMode), nameof(ModelProfileEditorModel.ReasoningEffort)] },
         ["definition/provider-options"] = new() { Fields = [nameof(ModelProfileEditorModel.ProviderOptionsJson)] },
         ["resolution"] = new() { ReadOnly = true, ReadOnlyActions = DiagnosisAction }, ["yaml"] = new() { ReadOnly = true }
     };
@@ -134,7 +134,7 @@ else
     {
         [nameof(ModelProfileEditorModel.Name)] = T("Name"), [nameof(ModelProfileEditorModel.Namespace)] = T("Namespace"), [nameof(ModelProfileEditorModel.DisplayName)] = T("DisplayName"), [nameof(ModelProfileEditorModel.Description)] = T("DescriptionLabel"), [nameof(ModelProfileEditorModel.Tags)] = Shared["Labels"], [nameof(ModelProfileEditorModel.ScopeRef)] = Shared["Scope"],
         [nameof(ModelProfileEditorModel.ProviderNamespace)] = T("Namespace"), [nameof(ModelProfileEditorModel.ProviderName)] = T("Provider"), [nameof(ModelProfileEditorModel.ModelName)] = T("Model"), [nameof(ModelProfileEditorModel.Temperature)] = T("Temperature"), [nameof(ModelProfileEditorModel.TopP)] = T("TopP"), [nameof(ModelProfileEditorModel.TopK)] = T("TopK"), [nameof(ModelProfileEditorModel.MaxOutputTokens)] = T("MaximumOutputTokens"), [nameof(ModelProfileEditorModel.Seed)] = T("Seed"), [nameof(ModelProfileEditorModel.StopSequences)] = T("StopSequences"),
-        [nameof(ModelProfileEditorModel.ReasoningMode)] = T("ReasoningMode"), [nameof(ModelProfileEditorModel.ReasoningEffort)] = T("ReasoningEffort"), [nameof(ModelProfileEditorModel.OutputFormat)] = T("OutputFormat"), [nameof(ModelProfileEditorModel.JsonSchema)] = T("JsonSchema"), [nameof(ModelProfileEditorModel.StrictOutput)] = T("StrictStructuredOutput"), [nameof(ModelProfileEditorModel.ProviderOptionsJson)] = T("ProviderOptions")
+        [nameof(ModelProfileEditorModel.ReasoningMode)] = T("ReasoningMode"), [nameof(ModelProfileEditorModel.ReasoningEffort)] = T("ReasoningEffort"), [nameof(ModelProfileEditorModel.ProviderOptionsJson)] = T("ProviderOptions")
     };
     private RenderFragment Feedback => @<div>
         @if (error is not null) { <div class="form-alert form-alert-danger" role="alert"><strong>@(error.IsConcurrencyConflict ? T("ConcurrencyConflict") : T("UnableToSave"))</strong><span>@error.Message</span></div> }
@@ -313,7 +313,7 @@ else
     {
         if (model is null || !ReferenceEquals(context.Model, model)) return;
         messages ??= new(context); messages.Clear(); invalidOptionName = null;
-        foreach (var issue in model.InputIssues()) messages.Add(context.Field(issue.Field), T(issue.Code == ModelProfileInputIssueCode.JsonSchemaInvalid ? "JsonSchemaRequired" : "ProviderOptionsInvalid"));
+        foreach (var issue in model.InputIssues()) messages.Add(context.Field(issue.Field), T("ProviderOptionsInvalid"));
         if (!rawOptions && optionEditor?.CanGuide == true)
         {
             try { optionEditor.ToProviderOptionsJson(); }
@@ -578,12 +578,6 @@ else
             <FormGrid>
                 <FormField Required="true" Label="@T("ReasoningMode")"><ChildContent><ClearableSelect @bind-Value="editor.ReasoningMode">@foreach (var value in Enum.GetValues<ReasoningMode>()) { <option value="@value">@EnumLabel(value)</option> }</ClearableSelect></ChildContent><Validation><ValidationMessage For="() => editor.ReasoningMode" /></Validation></FormField>
                 <FormField Label="@T("ReasoningEffort")"><ChildContent><ClearableSelect @bind-Value="editor.ReasoningEffort"><option value="">@T("ProviderDefault")</option>@foreach (var value in Enum.GetValues<ReasoningEffort>()) { <option value="@value">@EnumLabel(value)</option> }</ClearableSelect><small>@T("ReasoningEffortHelp")</small></ChildContent><Validation><ValidationMessage For="() => editor.ReasoningEffort" /></Validation></FormField>
-                <FormField Required="true" Label="@T("OutputFormat")"><ChildContent><ClearableSelect @bind-Value="editor.OutputFormat">@foreach (var value in Enum.GetValues<ModelOutputFormat>()) { <option value="@value">@EnumLabel(value)</option> }</ClearableSelect></ChildContent><Validation><ValidationMessage For="() => editor.OutputFormat" /></Validation></FormField>
-                <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="editor.StrictOutput" /><span>@T("StrictStructuredOutput")</span></label>
-                @if (editor.OutputFormat == ModelOutputFormat.JsonSchema || !string.IsNullOrWhiteSpace(editor.JsonSchema))
-                {
-                    <FormField Label="@T("JsonSchema")" Class="form-span-2"><ChildContent><ClearableText Multiline @bind-Value="editor.JsonSchema" rows="10" class="runner-json" /><small>@T("JsonSchemaRequired")</small></ChildContent><Validation><ValidationMessage For="() => editor.JsonSchema" /></Validation></FormField>
-                }
             </FormGrid>
         </ChildContent></FormSection>;
         }
@@ -705,7 +699,6 @@ else
     {
         ReasoningMode mode => T("ReasoningMode." + mode),
         ReasoningEffort effort => ModelLabels["ReasoningEffort." + effort],
-        ModelOutputFormat format => T("OutputFormat." + format),
         _ => value.ToString()
     };
 }

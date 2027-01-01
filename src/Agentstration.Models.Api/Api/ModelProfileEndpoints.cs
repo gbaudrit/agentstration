@@ -38,7 +38,6 @@ internal sealed class ListModelProfilesEndpoint : IModelManagementEndpoint
                         new ModelReferenceResponse(profile.Value.Definition.Model.Name),
                         profile.Value.Definition.Generation,
                         profile.Value.Definition.Reasoning,
-                        profile.Value.Definition.Output,
                         resolution.Status,
                         usagesByProfile[profile.Value.Uid].Count),
                     profile.Value.Namespace.Value,

@@ -101,7 +101,10 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var messages = ToMessages(request);
         var options = ToOptions(request);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
-        var call = StartModelCall(request, metadata?.ContributionId);
+        var call = StartModelCall(request, metadata?.ContributionId) with
+        {
+            OutputFormat = SelectOutputFormat(request, options, metadata, streaming: false)
+        };
         ChatResponse response;
         try
         {
@@ -141,9 +144,12 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
-        var call = StartModelCall(request, metadata?.ContributionId);
         var messages = ToMessages(request);
         var options = ToOptions(request);
+        var call = StartModelCall(request, metadata?.ContributionId) with
+        {
+            OutputFormat = SelectOutputFormat(request, options, metadata, streaming: true)
+        };
         var toolCallIds = new HashSet<Guid>();
         try
         {
@@ -1002,6 +1008,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
         .. request.PreparedContext.Select(value => new ChatMessage(ChatRole.User, value)),
         .. request.Messages.Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
     ];
+
+    private static ModelOutputSelection SelectOutputFormat(RuntimeGovernedModelRequest request, ChatOptions options,
+        ModelChatClientMetadata? model, bool streaming) =>
+        ModelOutputFormatSelector.Apply(options, request.Agent.ResolveModelOutput(request.StepName), model, streaming,
+            options.Tools is { Count: > 0 }, request.Agent.IsOrchestrationParticipant);
 
     private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {

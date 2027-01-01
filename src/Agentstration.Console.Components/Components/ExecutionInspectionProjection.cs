@@ -38,6 +38,7 @@ public sealed record InspectionTokenRow(
     bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null, Guid? ModelPrompt = null)
 {
     public long? Cumulative { get; init; }
+    public ModelOutputSelection? OutputFormat { get; init; }
 }
 
 public static class ExecutionInspectionProjection
@@ -192,7 +193,9 @@ public static class ExecutionInspectionProjection
             {
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
-                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt);
+                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt)
+                    with
+                { OutputFormat = call.OutputFormat };
             }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)
@@ -209,9 +212,14 @@ public static class ExecutionInspectionProjection
             .Select(item =>
             {
                 var call = item.Call!;
-                return (Step: item.Entry.StepId ?? string.Empty, Row: ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
+                var row = ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
-                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt));
+                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt);
+                return (Step: item.Entry.StepId ?? string.Empty, Row: row with
+                {
+                    OutputFormat = call.OutputFormat is { ValueKind: JsonValueKind.Object } evidence
+                        ? evidence.Deserialize<ModelOutputSelection>(ActivityJson) : null
+                });
             });
         var details = calls.Concat(GroupToolAttempts(tools).Select(attempts => (attempts[0].Step ?? string.Empty, ToolRow(attempts))))
             .Concat(children.Where(child => child.ParentFlowRunId == run.Id).DistinctBy(child => child.FlowRunId).Select(child =>

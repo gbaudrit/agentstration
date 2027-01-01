@@ -86,7 +86,6 @@ public sealed record ModelProfileSummaryPropertiesResponse(
     ModelReferenceResponse Model,
     ModelGenerationOptions Generation,
     ModelReasoningOptions Reasoning,
-    ModelOutputOptions Output,
     string Status,
     int? UsageCount);
 
@@ -121,8 +120,7 @@ public sealed record ModelProfileIdentityResponse(
     ResourceScopeRef? ScopeRef = null);
 public sealed record EffectiveModelOptionsResponse(
     ModelGenerationOptions Generation,
-    ModelReasoningOptions Reasoning,
-    ModelOutputOptions Output);
+    ModelReasoningOptions Reasoning);
 
 public sealed record ModelCapabilityResponse(
     string Name,

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Core;
 
@@ -309,15 +310,37 @@ public sealed partial class RuntimeWorkerExecutionService(
 
     public Task<RuntimeAssignmentTerminalResult> CompleteAsync(RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command, CancellationToken cancellationToken) =>
-        assignments.CompleteAsync(proof, command, ValidateSuccessfulCompletionAsync, cancellationToken);
+        assignments.CompleteAsync(proof, command, (assignment, token) => ValidateSuccessfulCompletionAsync(assignment, command, token), cancellationToken);
 
-    private async Task ValidateSuccessfulCompletionAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    private async Task<RuntimeOutputValidation?> ValidateSuccessfulCompletionAsync(RuntimeWorkerAssignment assignment,
+        RuntimeAssignmentTerminalCommand command, CancellationToken cancellationToken)
     {
         if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
             var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
             await ValidateRequiredToolEvidenceAsync(assignment, direct, direct.Agent, null, cancellationToken);
-            return;
+            if (direct.Agent.ModelOutputContract?.Contract is { } contract)
+            {
+                try
+                {
+                    if (command.ModelResult is { } result)
+                    {
+                        if (!DataContracts.ExpectsJson(contract) && result.ValueKind != JsonValueKind.String)
+                            throw DataContracts.Failure("data_contract_violation", "agent-output", contract.Origin, "$", "text_type", "string", result.ValueKind.ToString(), direct.RunId, direct.Agent.ParticipantId);
+                        DataContracts.Validate(contract, result, "agent-output", direct.RunId, direct.Agent.ParticipantId);
+                    }
+                    else if (command.Response is { } text)
+                        _ = DataContracts.ReadText(contract, text, "agent-output", direct.RunId, direct.Agent.ParticipantId);
+                    else
+                        throw DataContracts.Failure("data_contract_violation", "agent-output", contract.Origin, "$", "required", "defined value", "absent", direct.RunId, direct.Agent.ParticipantId);
+                }
+                catch (DataContractException error)
+                {
+                    throw new RuntimeGovernedOperationException(error.Code, error.Message, error) { ContractFailure = error.Failure };
+                }
+                return new(contract.Origin, contract.Digest, contract.MediaType, DataContracts.ExpectsJson(contract));
+            }
+            return null;
         }
 
         foreach (var runId in assignment.ChildFlowRunIds.Prepend(assignment.TargetRunId)
@@ -337,6 +360,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 continue;
             await ValidateFlowPathAsync(assignment, runId, [], terminal, null, cancellationToken);
         }
+        return null;
     }
 
     private static bool IsFailedRun(RuntimeWorkerAssignment assignment, RuntimeAssignmentExecutionEvent completion) =>
@@ -526,12 +550,13 @@ public sealed partial class RuntimeWorkerExecutionService(
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
                 "The model stream does not reference an authorized Turn and TurnAttempt.");
+        var stepName = StepName(authorization.Assignment, turn.StepExecutionId);
         if (authorization.Assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
             && authorization.Assignment.GraphAdmission is { } graph
-            && StepName(authorization.Assignment, turn.StepExecutionId) is { } step
-            && graph.OutputCorrectionSteps.Contains(step, StringComparer.Ordinal))
+            && stepName is not null && graph.OutputCorrectionSteps.Contains(stepName, StringComparer.Ordinal))
             throw new RuntimeExecutionMaterialException("agent_constraint_model_stream_unsupported",
                 "The assigned Agent step requires a recorded model response.");
+        _ = agent.ResolveModelOutput(stepName);
         var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         try
         {
@@ -539,7 +564,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 ? direct.Execution
                 : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
-                WithToolInstructions(material, agent, StepName(authorization.Assignment, turn.StepExecutionId)),
+                WithToolInstructions(material, agent, stepName),
                 messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
                 ExecutionScopeRef = material.ScopeRef,
@@ -549,8 +574,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                 TurnId = turn.Id,
                 TurnAttemptId = turn.AttemptId,
                 StepExecutionId = turn.StepExecutionId,
-                StepName = StepName(authorization.Assignment, turn.StepExecutionId),
-                UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
+                StepName = stepName,
+                UpstreamAgentInstructions = UpstreamInstructions(material, stepName),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Schemas;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -113,6 +114,62 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
         Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
         Assert.AreEqual(failure, run.Status.ContractFailure);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DirectRunFailureDiscardsFreeFormWorkerDiagnostics(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        const string omitted = "worker_submitted_response";
+        const string code = "data_contract_violation";
+        var failure = new DataContractFailure("agent-output", "flow:" + omitted, "$." + omitted,
+            "json_schema_instance_type", omitted, omitted, fixture.RunId, "agent", code)
+        {
+            Limit = new("characters", 8, Maximum: 4, Setting: omitted)
+        };
+
+        var completed = await fixture.Service.CompleteAsync(claim.Ownership,
+            new(RuntimeAssignmentTerminalOutcome.Failed, Guid.NewGuid(), Error: omitted, ErrorCode: code,
+                ErrorDetails: JsonSerializer.Serialize(failure)), default);
+
+        var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
+        Assert.AreEqual(code, run.Status.ErrorCode);
+        Assert.AreEqual(new DataContractFailure("agent-output", "agent:output", "$", "json_schema_instance_type",
+            "value matching the Agent output contract", "invalid", fixture.RunId, "agent", code), run.Status.ContractFailure);
+        Assert.DoesNotContain(omitted, JsonSerializer.Serialize(run.Status));
+        Assert.DoesNotContain(omitted, JsonSerializer.Serialize(completed.Assignment.CurrentAttempt));
+    }
+
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    public async Task InvalidAgentJsonDiagnosticIsProjectedOnlyToItsOwnRun(bool postgres, bool matchingRun)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        const string code = "data_contract_json_invalid";
+        var failure = DataContracts.Failure(code, "agent-output", "agent:default/agent@1/output", "$",
+            "json_syntax", "valid JSON", "invalid JSON text", matchingRun ? fixture.RunId : "another-run", "agent").Failure;
+
+        await fixture.Service.CompleteAsync(claim.Ownership,
+            new(RuntimeAssignmentTerminalOutcome.Failed, Guid.NewGuid(), ErrorCode: code,
+                ErrorDetails: JsonSerializer.Serialize(failure)), default);
+
+        var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
+        Assert.AreEqual(code, run.Status.ErrorCode);
+        var expected = matchingRun ? failure with { Origin = "agent:output" } : null;
+        Assert.AreEqual(expected, run.Status.ContractFailure);
     }
 
     [TestMethod]
