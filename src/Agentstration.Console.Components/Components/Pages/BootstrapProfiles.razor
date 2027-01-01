@@ -107,8 +107,8 @@ else
     }
     else if (screen == BootstrapScreen.Preview && preview is not null)
     {
-        @if (!UnitMode && preview.Profiles.Count > 0 && (!ExpectsDeclarativePlan || AuthoritativePlan is { } sourcePlan
-            && sourcePlan.Profiles.All(profile => profile.Pack is null && profile.Aep is null && profile.ProvisionalAep is null)))
+        @if (!UnitMode && preview.Profiles.Count > 0 && AuthoritativePlan is { } sourcePlan
+            && sourcePlan.Profiles.All(profile => profile.Pack is null && profile.Aep is null && profile.ProvisionalAep is null))
         {
             <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
                 @foreach (var profile in preview.Profiles)
@@ -153,7 +153,22 @@ else
         {
         <FormSection Title="@T("PlanTargets")"><ChildContent>
             @if (PreviewTargets.Any(item => item.ValidationDeferred)) { <p class="inline-warning" role="status">@T("ValidationDeferred")</p> }
-            <ol class="bootstrap-preview-targets">@foreach (var item in PreviewTargets) { <li><strong>@item.Profile</strong><span class="bootstrap-preview-target-label">@ScopeLabel(item.Scope) · @item.TargetLabel</span>@if (item.ValidationDeferred) { <StatusBadge Text="@T("ValidationDeferredLabel")" Status="UiStatus.Warning" /> }</li> }</ol>
+            <ol class="bootstrap-order bootstrap-preview-targets">
+                @foreach (var (index, item) in PreviewTargets.Index())
+                {
+                    var profile = preview.Profiles.FirstOrDefault(value => value.Name == item.Profile);
+                    <li @key="item">
+                        <BootstrapProfileSourceViewer Profile="@item.Profile" Source="@sourceSelection" ExpectedDigest="@profile?.Digest">
+                            <div class="bootstrap-order-profile">
+                                <span class="bootstrap-position" aria-hidden="true">@(index + 1)</span>
+                                <strong>@(profile?.DisplayName ?? item.Profile)</strong>
+                            </div>
+                            <span class="bootstrap-preview-target-label">@ScopeLabel(item.Scope) · @item.TargetLabel</span>
+                            @if (item.ValidationDeferred) { <StatusBadge Text="@T("ValidationDeferredLabel")" Status="UiStatus.Warning" /> }
+                        </BootstrapProfileSourceViewer>
+                    </li>
+                }
+            </ol>
         </ChildContent></FormSection>
         <FormSection Title="@T("Preview")"><ChildContent>
             <div class="bootstrap-preview-summary"><StatusBadge Text="@(!preview.CanApply ? T("Invalid") : PreviewTargets.Any(item => item.ValidationDeferred) ? T("ValidationDeferredLabel") : T("Ready"))" Status="@(!preview.CanApply ? UiStatus.Danger : PreviewTargets.Any(item => item.ValidationDeferred) ? UiStatus.Warning : UiStatus.Success)" /><span><code>@preview.Digest[..Math.Min(12, preview.Digest.Length)]</code></span><span>@T("ResourceCount", preview.Resources.Count)</span></div>
@@ -321,7 +336,7 @@ else
     </div>;
 
     private RenderFragment PreparationTargets => @<div>
-        <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
+        <FormSection Title="@T("ApplicationOrder")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
                 <p>@T("PlanOrderHelp")</p>
                 @if (sourceSelection is not null) { <p>@T("SourceSelection", sourceSelection.Publisher, sourceSelection.SourceName, sourceSelection.Locale) <code>@sourceSelection.Path</code></p> }
                 @foreach (var group in selectedProfiles.GroupBy(name => Profile(name).Scope))
@@ -333,7 +348,10 @@ else
                         var profile = Profile(name);
                         var index = selectedProfiles.IndexOf(name);
                         <li @key="name" data-bootstrap-profile="@name">
-                            <div><strong>@profile.DisplayName</strong><small><code>@name</code> · @T("ProfileVersion") @profile.Version</small></div>
+                            <div class="bootstrap-order-profile">
+                                <span class="bootstrap-position" aria-hidden="true">@(index + 1)</span>
+                                <div><strong>@profile.DisplayName</strong><small><code>@name</code> · @T("ProfileVersion") @profile.Version</small></div>
+                            </div>
                             @if (profile.Scope == BootstrapProfileScope.Instance) { <span>@T("Instance")</span> }
                             else
                             {
@@ -356,10 +374,15 @@ else
                                     </div>
                                 }
                             }
-                            <span class="bootstrap-order-actions">
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
-                                <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
-                            </span>
+                            @if (group.Count() > 1)
+                            {
+                                <span class="bootstrap-order-actions">
+                                    <button type="button" class="icon-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)"
+                                            aria-label="@T("MoveProfileUp", profile.DisplayName)" title="@T("Up")"><UiIcon Name="arrow-up" /></button>
+                                    <button type="button" class="icon-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)"
+                                            aria-label="@T("MoveProfileDown", profile.DisplayName)" title="@T("Down")"><UiIcon Name="arrow-down" /></button>
+                                </span>
+                            }
                             @if (packSelection is null)
                             {
                                 <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>

@@ -117,9 +117,7 @@ public partial class BootstrapProfiles
     private static bool SupportsRole(ModelFeatureSpecifications features, BootstrapInfrastructureModelInput role) => role.Role switch
     {
         BootstrapModelRole.ToolChat => features.Tools?.Support is ModelFeatureSupport.Native or ModelFeatureSupport.Emulated,
-        BootstrapModelRole.JsonClassification => Enum.TryParse<ModelStructuredOutputFormat>(role.OutputFormat, true, out var output)
-            && features.StructuredOutput is { Support: ModelFeatureSupport.Native or ModelFeatureSupport.Emulated } structured
-            && structured.Formats.ContainsKey(output),
+        BootstrapModelRole.JsonClassification => features.StructuredOutput?.Support is ModelFeatureSupport.Native or ModelFeatureSupport.Emulated,
         _ => false
     };
 

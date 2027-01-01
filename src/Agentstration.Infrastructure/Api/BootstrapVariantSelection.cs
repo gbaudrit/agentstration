@@ -109,8 +109,7 @@ internal static class BootstrapVariantSelection
         resolution.Status == "available" && resolution.EffectiveCapabilities is { } capabilities && (role switch
         {
             BootstrapModelRole.ToolChat => capabilities.Tools.Support is CapabilitySupport.Native or CapabilitySupport.Emulated,
-            BootstrapModelRole.JsonClassification => resolution.Profile.Definition.Output.Format is ModelOutputFormat.JsonObject or ModelOutputFormat.JsonSchema
-                && capabilities.StructuredOutput.Support is CapabilitySupport.Native or CapabilitySupport.Emulated,
+            BootstrapModelRole.JsonClassification => capabilities.StructuredOutput.Support is CapabilitySupport.Native or CapabilitySupport.Emulated,
             _ => false
         });
 

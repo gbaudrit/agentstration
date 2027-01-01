@@ -76,7 +76,7 @@ public sealed partial class BootstrapProgressComponentTests
         var tool = Configuration(page, FoundryChat);
         var json = Configuration(page, FoundryClassification);
         CollectionAssert.AreEquivalent(new[] { "", "both", "tools-only" }, OptionValues(tool));
-        CollectionAssert.AreEquivalent(new[] { "", "both", "json-only" }, OptionValues(json));
+        CollectionAssert.AreEquivalent(new[] { "", "both", "json-only", "schema-only" }, OptionValues(json));
         Assert.Contains(toolChat, page.FindAll("[data-testid='bootstrap-infrastructure-role']")[0].TextContent);
         Assert.Contains(classification, page.FindAll("[data-testid='bootstrap-infrastructure-role']")[1].TextContent);
         Assert.AreEqual(("foundry", ResourceScopeRef.Workspace(StubClient.WorkspaceId).Value), provider.Requests.Single());
@@ -193,7 +193,7 @@ public sealed partial class BootstrapProgressComponentTests
                 Model("both", true, ModelStructuredOutputFormat.JsonObject),
                 Model("tools-only", true, null),
                 Model("json-only", false, ModelStructuredOutputFormat.JsonObject),
-                Model("wrong-json-format", false, ModelStructuredOutputFormat.JsonSchema),
+                Model("schema-only", false, ModelStructuredOutputFormat.JsonSchema),
                 Model("old", true, ModelStructuredOutputFormat.JsonObject) with { Status = "unavailable" }
             ];
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new ValueResponse<AvailableModelResponse>(models)) });

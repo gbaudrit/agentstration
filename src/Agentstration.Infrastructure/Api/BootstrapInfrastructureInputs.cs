@@ -42,14 +42,13 @@ internal static class BootstrapInfrastructureInputs
         catch (ArgumentException) { return null; }
 
         var modelName = Property(Property(definition, "model"), "name");
-        var format = Text(Property(definition, "output"), "format");
         var reference = new ResourceReference(providerName, ResourceScopeRef.Instance, providerNamespace);
         if (modelName.ValueKind == JsonValueKind.String && modelName.GetString() is { Length: > 0 } fixedModel)
-            return new(variant, role, reference, null, fixedModel, null, format);
+            return new(variant, role, reference, null, fixedModel, null, OutputFormat: null);
         var configured = Property(modelName, "valueFrom");
         if (Text(configured, "type") != "string" || Text(configured, "configuration") is not { Length: > 0 } configuration)
             return null;
-        return new(variant, role, reference, configuration, null, Text(configured, "default"), format);
+        return new(variant, role, reference, configuration, null, Text(configured, "default"), OutputFormat: null);
     }
 
     private static JsonElement Property(JsonElement value, string name) =>

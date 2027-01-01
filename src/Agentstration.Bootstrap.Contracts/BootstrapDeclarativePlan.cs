@@ -233,7 +233,7 @@ public sealed record BootstrapPackVariantModelChange(string Profile, BootstrapMo
 
 public sealed record BootstrapPackVariantNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);
 
-public sealed record BootstrapPackVariantResolvedModel(string Model, string OutputFormat, string Status, string Processing,
+public sealed record BootstrapPackVariantResolvedModel(string Model, string? OutputFormat, string Status, string Processing,
     string? Tools, string? StructuredOutput, bool SupportsRole, string? Contribution, bool? LoopbackExtension,
     BootstrapPackVariantNativeRevision? ProfileRevision, BootstrapPackVariantNativeRevision? ProviderRevision,
     BootstrapPackVariantNativeRevision? ModelRevision, BootstrapPackVariantNativeRevision? ExtensionRevision);

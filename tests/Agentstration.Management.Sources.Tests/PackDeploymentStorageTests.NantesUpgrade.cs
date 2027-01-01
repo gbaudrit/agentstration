@@ -14,7 +14,7 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private const string NantesUpgradeArchiveDigest = "sha256:e0cf8b1c4f76f163618a3b19685258e4d0be53f4a5aca9a3273b576119253006";
+    private const string NantesUpgradeArchiveDigest = "sha256:9c9f133d188aab4af57e06e0ec59be97f06506f27e85c32da63f3f628306d71c";
     private const string NantesUpgradeModel = "nantes-qualification-upgrade-check";
 
     [TestMethod]

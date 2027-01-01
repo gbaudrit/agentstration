@@ -37,7 +37,7 @@ public sealed class BootstrapInfrastructureVariantTests
         var classification = inputs.Single(input => input.Role == BootstrapModelRole.JsonClassification);
         Assert.AreEqual(variant == "ollama" ? "Agentstration:Bootstrap:Parameters:NantesOllamaModel" : "Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel",
             classification.Configuration);
-        Assert.AreEqual("JsonObject", classification.OutputFormat);
+        Assert.IsNull(classification.OutputFormat);
         CollectionAssert.AreEqual(new[] { "nantes-tool-chat", "nantes-json-classifier" }, selected.Resources.Select(item => item.Resource.Metadata.Name).ToArray());
         CollectionAssert.AreEquivalent(new[] { BootstrapModelRole.ToolChat, BootstrapModelRole.JsonClassification },
             selected.SelectedVariant!.ModelRoles.Select(role => role.Role).ToArray());
@@ -144,12 +144,10 @@ public sealed class BootstrapInfrastructureVariantTests
         };
 
         Assert.IsTrue(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.ToolChat, result));
-        Assert.IsFalse(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.JsonClassification, result));
+        Assert.IsTrue(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.JsonClassification, result));
         Assert.IsFalse(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.ToolChat, result with { Status = "unavailable" }));
-        var json = result with { Profile = profile with { Definition = definition with { Output = new() { Format = ModelOutputFormat.JsonObject } } } };
-        Assert.IsTrue(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.JsonClassification, json));
         Assert.IsFalse(BootstrapVariantSelection.SupportsRole(BootstrapModelRole.JsonClassification,
-            json with { EffectiveCapabilities = json.EffectiveCapabilities! with { StructuredOutput = new(CapabilitySupport.Partial) } }));
+            result with { EffectiveCapabilities = result.EffectiveCapabilities! with { StructuredOutput = new(CapabilitySupport.Partial) } }));
     }
 
     private static BootstrapProfileCatalog DeployedCatalog()

@@ -408,7 +408,6 @@ public sealed partial class DataSourceDatasetTests
                 model = new { name = model },
                 generation = new { temperature = 0 },
                 reasoning = new { mode = ReasoningMode.Disabled },
-                output = new { format = 0, strict = false },
                 providerOptions = new { },
                 secretBindings = Array.Empty<object>()
             }

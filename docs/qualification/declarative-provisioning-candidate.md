@@ -137,5 +137,12 @@ passed offline with the same archive digest
 The first corpus run hit the test Worker's 30-second assignment limit during a
 projection. The isolated rerun passed with the two-minute assignment limit
 already used by the maintenance fixture.
+After syncing with `main`, Model Profile fixtures omit the response format and
+Bootstrap checks the structured-output capability for the classification role.
+The model response format follows the effective invocation contract. Generate
+fresh test archives for this revision and use isolated fixture stores. Its
+canonical Nantes archive has SHA-256
+`db7b2f1e42efc508257324c115cbf558f4666757b68286f6e0873d7427db8027`.
+
 See the testing and migration items for prior evidence and open checks.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)

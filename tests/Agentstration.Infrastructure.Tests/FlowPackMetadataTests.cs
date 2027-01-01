@@ -3,6 +3,7 @@ using Agentstration.Application.Work;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
@@ -103,7 +104,10 @@ public sealed class FlowPackMetadataTests
             .ReturnsAsync(new StoredFlow(owner, "config", DateTimeOffset.UnixEpoch));
         repository.Setup(repo => repo.GetVersionExactAsync(Scope, Id, version.Version, default))
             .ReturnsAsync(new StoredFlowVersion(version, "published", DateTimeOffset.UnixEpoch));
-        var catalog = new WorkspacePackResourceCatalog(null!, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, context.Object);
+        var requestContext = new CurrentRequestContext();
+        using var request = requestContext.Push(new(Guid.NewGuid(), Guid.NewGuid(), workspace.Value));
+        var catalog = new WorkspacePackResourceCatalog(null!, new FlowService(repository.Object, TimeProvider.System, [], null!),
+            null!, context.Object, requestContext);
         var key = new PackCompositionResourceKey(FlowResourceKinds.Flow, Id.Value, Id.Namespace)
         {
             PublishedFlowVersion = version.Version,

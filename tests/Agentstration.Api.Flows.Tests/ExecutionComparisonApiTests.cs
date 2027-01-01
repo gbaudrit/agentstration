@@ -659,7 +659,6 @@ public sealed class ExecutionComparisonApiTests
     [TestMethod]
     public async Task ExecutionComparisonPagesAndFiltersAllVerifiedLinksWithoutChangingSummaryLimits()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);

@@ -99,7 +99,7 @@ public sealed partial class BootstrapProfileManagementService
         }
         var supported = BootstrapVariantSelection.SupportsRole(role, resolution)
             && providerRevision is not null && modelRevision is not null && extensionRevision is not null;
-        return new(definition.Definition.Model.Name, definition.Definition.Output.Format.ToString(), resolution.Status,
+        return new(definition.Definition.Model.Name, null, resolution.Status,
             processing, resolution.EffectiveCapabilities?.Tools.Support.ToString(), resolution.EffectiveCapabilities?.StructuredOutput.Support.ToString(),
             supported, provider?.ContributionId, provider?.Endpoint.IsLoopback, profileRevision, providerRevision, modelRevision, extensionRevision);
     }

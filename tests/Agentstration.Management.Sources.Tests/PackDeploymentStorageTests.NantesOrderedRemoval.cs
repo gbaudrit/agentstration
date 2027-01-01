@@ -17,7 +17,7 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private const string NantesRemovalArchiveDigest = "sha256:c8ed7a1dde3464cf2939d4428ba71231a0856c5c50a6e310d2a22eb67d975e84";
+    private const string NantesRemovalArchiveDigest = "sha256:ad7b9618176f670e483f96c5fe6f10b54523a40cc659fad1c0a0b3c1d5b0bf9d";
     private sealed record PackArchiveFixture(string Path, string Digest);
 
     [TestMethod]
