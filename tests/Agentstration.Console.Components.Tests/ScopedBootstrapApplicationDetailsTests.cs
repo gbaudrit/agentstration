@@ -15,9 +15,9 @@ namespace Agentstration.Web.Tests;
 public sealed class ScopedBootstrapApplicationDetailsTests
 {
     [TestMethod]
-    [DataRow("en-US", "Reconciliation required", "The approved inputs could not be verified.")]
-    [DataRow("fr-FR", "Rapprochement nécessaire", "Les entrées approuvées n’ont pas pu être vérifiées.")]
-    public void OpensTheExactInterruptedAttemptAndPreservesPackNavigation(string locale, string status, string guidance)
+    [DataRow("en-US", "Reconciliation required", "The approved inputs could not be verified.", "Review and approve a new preview to continue.")]
+    [DataRow("fr-FR", "Rapprochement nécessaire", "Les entrées approuvées n’ont pas pu être vérifiées.", "Examinez et approuvez un nouvel aperçu pour continuer.")]
+    public void OpensTheExactInterruptedAttemptAndPreservesPackNavigation(string locale, string status, string diagnostic, string guidance)
     {
         using var culture = new TestCultureScope(locale);
         using var context = new BunitContext();
@@ -37,6 +37,7 @@ public sealed class ScopedBootstrapApplicationDetailsTests
         cut.WaitForAssertion(() =>
         {
             Assert.IsTrue(cut.FindAll("li").Any(item => item.TextContent.Contains(status, StringComparison.Ordinal)));
+            StringAssert.Contains(cut.Find(".validation-message").TextContent, diagnostic);
             StringAssert.Contains(cut.Find(".validation-message").TextContent, guidance);
             StringAssert.Contains(cut.Markup, "retained-schema");
             Assert.IsTrue(cut.FindAll("a[href]").Any(link => link.GetAttribute("href") == pack));
