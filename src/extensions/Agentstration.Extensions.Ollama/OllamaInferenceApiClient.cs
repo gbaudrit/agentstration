@@ -28,11 +28,6 @@ internal sealed class OllamaInferenceApiClient(HttpClient client, OllamaToolLog?
         var trace = log?.Current.Value;
         if (trace is not null) await trace.ReadRequestAsync(requestMessage.Content, cancellationToken);
         var response = await base.SendToOllamaAsync(requestMessage, ollamaRequest, completionOption, cancellationToken);
-        // OllamaSharp 5.4.30 reads streamed lines without a CancellationToken.
-        // Closing the response aborts those reads as well. The provider owns this
-        // per-inference linked token source and disposes it when inference ends,
-        // releasing the registration even after a successful response.
-        cancellationToken.Register(static state => ((HttpResponseMessage)state!).Dispose(), response);
         if (trace is not null)
         {
             var owner = response.Content;
