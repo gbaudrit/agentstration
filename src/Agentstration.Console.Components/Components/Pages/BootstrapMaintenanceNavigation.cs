@@ -47,7 +47,7 @@ internal static class BootstrapMaintenanceNavigation
         try
         {
             return JsonSerializer.Deserialize<PackArchivePin>(value, Json) is
-                { Identity: { Publisher.Length: > 0, Name.Length: > 0 }, Version.Length: > 0, ArchiveDigest.Length: > 0 } pin
+            { Identity: { Publisher.Length: > 0, Name.Length: > 0 }, Version.Length: > 0, ArchiveDigest.Length: > 0 } pin
                 ? pin : null;
         }
         catch (JsonException) { return null; }

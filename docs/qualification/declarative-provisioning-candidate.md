@@ -35,7 +35,8 @@ The Hindsight reference keeps enrollment, protected connection inputs, Storage, 
 | Legacy effect | Current publishers | Evidence required before removal |
 | --- | --- | --- |
 | Synchronize `StorageType` definitions on enrollment | Hindsight, OpenDAL, PostgreSQL | Select the native catalogue declarations through Bootstrap. Verify they match the authenticated ASC and Storage descriptors, preserve managed scope and version, and retain exact references when the registration generation advances. |
-| Synchronize `ConnectedServiceType` and `ConnectedServiceOperationType` definitions on enrollment | Hindsight, OpenAPI, PostgreSQL | Compare the catalogue definitions with the existing service and operation identities. Verify configured native resources continue to resolve their exact versions and protected inputs. |
+| Synchronize `ConnectedServiceType` definitions on enrollment | Hindsight, OpenAPI, PostgreSQL | Compare the catalogue definitions with the existing service identities. Verify configured native resources continue to resolve their exact versions and protected inputs. |
+| Synchronize `ConnectedServiceOperationType` definitions on enrollment | OpenAPI | Verify the acquisition adapter still pins the approved Flow UID, publication version and definition hash. |
 | Discover and materialize AEP tools on enrollment | Crawl4AI, Hindsight, OpenAPI, Utilities | Keep the technical MCP mappings. Qualify explicit materialization with the exact installed registration, provider and tool receipts, and exercise consumers using the resulting tool reference. |
 | Install `DataSourceProfileBundles` on enrollment | Crawl4AI, OpenAPI | Replace each bundle with native roots, dependencies and versioned profiles. Verify published profile and tool bindings and the identity of each retained native resource. |
 
@@ -52,6 +53,14 @@ exact profile or unit selection, inspect each effect receipt and reopen the same
 application from history. Exercise a stale or incompatible publication and a
 retained reference before removing the corresponding enrollment path. Keep
 existing owner and version references during any persisted-data transition.
+
+OpenDAL publishes `opendal-types@1.0.0` in the `opendal@1.0.0` catalogue. It
+selects the filesystem, S3 and Azure Blob `StorageType` definitions. PostgreSQL
+publishes `postgresql-types@1.0.0` in the `postgresql@1.0.0` catalogue. It selects
+the PostgreSQL `ConnectedServiceType` and the JSONB `StorageType`, including
+storage versions `1.0.0` and `1.1.0`. Both are Instance profiles. Their catalogue
+releases are independent from the extension executable versions. Use the exact
+enrolled installation when selecting either profile for approval.
 
 ## Reproduce the offline evidence
 

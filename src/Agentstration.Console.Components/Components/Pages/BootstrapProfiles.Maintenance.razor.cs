@@ -202,8 +202,11 @@ public partial class BootstrapProfiles
         else
         {
             var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 1);
-            selection = selection with { DeclarativePlanOptions = MaintenanceAction == "delete"
-                ? options with { Delete = new(resource) } : options with { Unlist = new(resource) } };
+            selection = selection with
+            {
+                DeclarativePlanOptions = MaintenanceAction == "delete"
+                ? options with { Delete = new(resource) } : options with { Unlist = new(resource) }
+            };
         }
         return ReviewMaintenanceAsync(selection);
     }
@@ -237,7 +240,7 @@ public partial class BootstrapProfiles
     };
 
     private static bool IsMaintenanceSelection(BootstrapProfileSelection? selection) => selection?.DeclarativePlanOptions is
-        { Replace: not null } or { Unlist: not null } or { Delete: not null } or { PackUpgrade: not null };
+    { Replace: not null } or { Unlist: not null } or { Delete: not null } or { PackUpgrade: not null };
 
     private static bool MatchesMaintenanceSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection) => selection.DeclarativePlanOptions switch
     {
@@ -258,14 +261,14 @@ public partial class BootstrapProfiles
         BootstrapReplacementRequest replace)
     {
         var retirement = plan.Actions.SingleOrDefault(action => action is
-            { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { SuccessorActionId: not null } retired }
+        { Kind: BootstrapDeclarativeActionKind.Unlist, Unlist: { SuccessorActionId: not null } retired }
             && retired.Target == replace.Predecessor && retired.AepPredecessor == replace.AepPredecessor)?.Unlist;
         if (retirement is null) return false;
         if (replace.AepPredecessor is not null)
             return selection.Composition is { Profiles: [], UnitRoots: [var unit] } && plan.Profiles.Count == 0
                 && retirement.SuccessorPublicationActionId is null && replace.SuccessorPublicationVersion is null
                 && plan.Actions.Any(action => action.Id == retirement.SuccessorActionId && action is
-                    { Kind: BootstrapDeclarativeActionKind.Create, Manifest: { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged } manifest }
+                { Kind: BootstrapDeclarativeActionKind.Create, Manifest: { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged } manifest }
                     && manifest.Catalog == unit);
 
         return selection.Composition?.Profiles is [var pin] && plan.Profiles is [var profile]

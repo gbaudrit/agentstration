@@ -82,7 +82,8 @@ public sealed partial class BootstrapProgressComponentTests
         using var culture = new TestCultureScope("en-US");
         var predecessor = MaintenanceTarget(SchemaResourceKinds.Schema);
         var profile = new BootstrapProfileSummary("replacement", "Replacement", null, BootstrapProfileScope.Workspace,
-            1, 1, new string('d', 64), []) { Version = "2.0.0" };
+            1, 1, new string('d', 64), [])
+        { Version = "2.0.0" };
         var successor = predecessor.Address with { Name = "successor" };
         var creation = new BootstrapDeclarativePlanAction("create-schema", BootstrapDeclarativeActionKind.Create,
             successor.Address, successor.ScopeRef, null, null, ResourceGovernance.User, [], []);
@@ -265,7 +266,8 @@ public sealed partial class BootstrapProgressComponentTests
             new(Guid.NewGuid(), 1, "registration"), new(Guid.NewGuid(), 1, "enrollment"));
         var release = new BootstrapAepCataloguePin(installation, ns.Value, "1.0.0", new string('a', 64));
         var oldPin = new BootstrapCatalogUnitPin(new(catalogue, new(predecessor.Address.Kind, ns, predecessor.Address.Name, "1.0.0")),
-            new string('a', 64), new string('b', 64), new string('c', 64)) { Aep = release };
+            new string('a', 64), new string('b', 64), new string('c', 64))
+        { Aep = release };
         var newPin = oldPin with
         {
             Reference = new(catalogue, new(successor.Kind, ns, successor.Name, "1.0.0")),
