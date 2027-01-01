@@ -38,7 +38,8 @@ public sealed partial class PackDeploymentStorageTests
         var projections = native.GetRequiredService<KnowledgeProjectionService>();
         var publishers = await CreateNantesWorkspaceActorsAsync(native, readerA.TenantId, readerA.WorkspaceId, readerB.WorkspaceId,
             "publisher", [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.ResourcesWrite,
-                AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute], token);
+                AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute, AuthorizationPermissions.ArtifactsInspect,
+                AuthorizationPermissions.ArtifactsReadContent, AuthorizationPermissions.ArtifactsWrite], token);
         var a = await ReadNantesCorpusAsync(native, publishers.A, readerA, fixture.AddWorkspace(readerA.WorkspaceId, "A"), token);
         var b = await ReadNantesCorpusAsync(native, publishers.B, readerB, fixture.AddWorkspace(readerB.WorkspaceId, "B"), token);
         Assert.AreNotEqual(a.Uid, b.Uid);
