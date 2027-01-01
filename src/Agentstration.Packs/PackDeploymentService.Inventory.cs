@@ -54,7 +54,13 @@ public sealed partial class PackDeploymentService
             : definition.LatestAttempt.Effects.Where(effect => effect.ProfileDeploymentUid == deploymentUid)
                 .Select(effect => new PackDeploymentPartialEffect(effect.Kind, ToNativeReference(effect.Resource))).ToArray();
         return new(ToInventoryRow(resource, deployment, target), active?.ManagedInventory.Select(ToNativeReference).ToArray() ?? [],
-            active?.BorrowedReferences.Select(ToNativeReference).ToArray() ?? [], effects);
+            active?.BorrowedReferences.Select(ToNativeReference).ToArray() ?? [], effects)
+        {
+            RemovalApplicationIds = definition.GetRemovalReceipts()
+                .Where(receipt => receipt.DeploymentUid == resource.Uid && receipt.Native.ScopeRef == target
+                    && receipt.ProfileUid == deploymentUid && receipt.ApplicationUid != Guid.Empty)
+                .Select(receipt => receipt.ApplicationUid).Distinct().Order().ToArray()
+        };
     }
 
     private static PackDeploymentInventoryRow ToInventoryRow(PackDeploymentResource resource, PackProfileDeployment deployment, ResourceScopeRef target)

@@ -24,7 +24,11 @@ public sealed record PackDeploymentAttemptSummary(
 
 public sealed record PackDeploymentInventoryDetails(
     PackDeploymentInventoryRow Deployment, IReadOnlyList<PackDeploymentNativeReference> ManagedInventory,
-    IReadOnlyList<PackDeploymentNativeReference> BorrowedReferences, IReadOnlyList<PackDeploymentPartialEffect> PartialEffects);
+    IReadOnlyList<PackDeploymentNativeReference> BorrowedReferences, IReadOnlyList<PackDeploymentPartialEffect> PartialEffects)
+{
+    /// <summary>Scoped Bootstrap applications with a durable native removal receipt for this profile.</summary>
+    public IReadOnlyList<Guid> RemovalApplicationIds { get; init; } = [];
+}
 
 public sealed record PackDeploymentNativeReference(
     ResourceScopeRef Owner, ResourceNamespace Namespace, string Kind, string Name, Guid Uid, long Generation, string? Version);
