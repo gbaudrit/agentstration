@@ -79,11 +79,22 @@ python3 scripts/experiments/ollama-continuity.py --model qwen3.5:4b --repeats 5 
   --scenario sequential --reasoning enabled --stream --changing-prefix > ref-changing.jsonl
 ```
 
-For the Agentstration side, execute the corresponding checked-out candidate with the same model configuration and the [optional Deferred Knowledge fixture](deferred-tool-qualification.md#optional-ollama-reference). This existing smoke fixture sets temperature to zero and reasoning to Disabled and uses published Knowledge Tools. Align its profile and input with the chosen Agentstration trial before comparing its measurements to REF. A local projection of each native request and terminal response should retain only role, presence, equality, Tool structure for the approved synthetic fixture, options and scalar metrics. Leave prompt and reasoning dump options disabled. On a server build that does not report cached count, compare timings separately and leave cached and newly evaluated input counts unknown. Report per-round and per-run correctness, medians and spread, alongside the raw sanitized samples. A native reference comparison should be limited to fixtures with equivalent prompts, tool effects, think mode and residency conditions.
+For the Agentstration side, execute the corresponding checked-out candidate with the same model configuration and the [optional Deferred Knowledge fixture](deferred-tool-qualification.md#optional-ollama-reference). This existing smoke fixture sets temperature to zero and reasoning to Disabled and uses published Knowledge Tools. Align its profile and input with the chosen Agentstration trial before comparing its measurements to REF.
+
+The optional loopback capture works across V0 through V5 because it observes native HTTP. Start it for each synthetic Run and point the extension at its loopback port. It forwards the request and response bodies and emits ordered roles, prompt equality, alias IDs, Tool structure, bounded generation options and terminal metrics. The REF fixture also exercises this pass-through.
+
+```bash
+python3 scripts/experiments/ollama-continuity-capture.py --port 11435 --upstream-port 11434 > trial.jsonl
+# In another terminal
+Ollama__Endpoint=http://127.0.0.1:11435 dotnet run \
+  --project src/extensions/Agentstration.Extensions.Ollama --no-launch-profile -- --urls http://127.0.0.1:5260
+```
+
+Leave prompt and reasoning dump options disabled. Use the same capture setup for each timed variant to keep transport overhead comparable. On a server build that does not report cached count, compare timings separately and leave cached and newly evaluated input counts unknown. Report per-round and per-run correctness, medians and spread, alongside the sanitized samples. Compare to REF when prompts, Tool effects, think mode and residency conditions are equivalent.
 
 ## Deterministic results
 
-The capture files preserve exact schema/options for the synthetic Tools, role order, initial-context equality, reasoning presence, native ID presence, and result shape. The direct SDK row in each file bypasses Agentstration entirely to separate library behavior from transport behavior. All six staged gateway scenarios preserve one system message and the initial user message, complete their assigned number of effects, and return the expected JSON.
+The capture files preserve exact schema/options for the synthetic Tools, role order, initial-context equality, reasoning presence, native ID presence, and result shape. The reasoning mode in the fixture JSONL uses Automatic = 0, Enabled = 1 and Disabled = 2. The native `think` field is recorded separately. The direct SDK row in each file bypasses Agentstration entirely to separate library behavior from transport behavior. All six staged gateway scenarios preserve one system message and the initial user message, complete their assigned number of effects, and return the expected JSON.
 
 | Variant | Changed system messages after the first request | Assistant messages carrying native thinking across all rounds | Tool call/result on the wire | Fixture cache/prefill available at the Runtime gateway |
 | --- | ---: | ---: | --- | --- |
@@ -101,13 +112,13 @@ V2 and its dependent variants combine OllamaSharp with its required MEAI depende
 
 The fixture hard-codes these response values. They check transport and accounting only. Input/output counts agree across the variants. Ollama itself supplies these values in a real trial.
 
-| Inference index | Input | Output | Total | Cached input in V5/REF | Evaluated input in V5/REF |
+| Inference index | Input | Output | Total | Cached input in V5 | Evaluated input in V5 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 0 | 32 | 8 | 40 | 0 | 32 |
 | 1 | 48 | 8 | 56 | 24 | 24 |
 | 2 | 64 | 8 | 72 | 24 | 40 |
 
-| Run | Inferences | Tool effects | Input | Output | Total | Cached input in V5/REF | Evaluated input in V5/REF |
+| Run | Inferences | Tool effects | Input | Output | Total | Cached input in V5 | Evaluated input in V5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | No Tool | 1 | 0 | 32 | 8 | 40 | 0 | 32 |
 | One Tool | 2 | 1 | 80 | 16 | 96 | 24 | 56 |
@@ -122,7 +133,7 @@ In the POC the native terminal frame is the source of truth for field presence. 
 ### Dependency and cancellation findings
 
 - NuGet lists 5.5.7 as the highest available 5.5 release at the time of this experiment. 5.5.2 and 5.5.3 require MEAI 10.8.0 or above. 5.5.5 through 5.5.7 require MEAI and MEAI Abstractions 11.1.0 or above. The single-package trial with MEAI 10.9.0 fails with `NU1605`. The initial solution trial with MEAI 11.1.0 fails with `NU1109` until the centrally pinned DI and logging abstractions are aligned to 11.0.1. The MEAI 11.1.0 net10.0 package also brings Caching Abstractions and Tensors 11.0.1.
-- MAF stays at 1.16.0 and requires MEAI 10.7.0 or above. The candidate builds and exercises it with MEAI 11.1.0. The whole-product build surfaced a separate ASP.NET reference-resolution conflict in Workplace.Web. The candidate makes its existing 11.0.1 DI abstraction dependency explicit at compile time. The standalone extension publishes and answers `/health` from its published assets on .NET 10.
+- MAF stays at 1.16.0 and requires MEAI 10.7.0 or above. The candidate builds and exercises it with MEAI 11.1.0. The whole-product build surfaced a separate ASP.NET reference-resolution conflict in Workplace.Web. The candidate makes its existing 11.0.1 DI abstraction dependency explicit at compile time. The standalone extension publishes and answers `/health` from its published assets on .NET 10. That validation uses the checkout’s local AEP projects. A package-fed build would require matching AEP packages that contain the experimental fields.
 - The 5.5.2 reasoning history fix is visible in the SDK control. The change concerns the prefix Ollama receives. KV rollback behavior still depends on the running server and model. The candidate exposes Tool IDs and cached input, and keeps the SDK's default result wrapper until V4. The SDK native cancellation change is sufficient for the extension's 19 existing tests without the response-disposal registration, including the header/body deadline and caller cancellation cases. The extension's own inference timeout remains in place.
 
 Upstream references [Ollama native Tool calling](https://docs.ollama.com/capabilities/tool-calling), [streaming](https://docs.ollama.com/capabilities/streaming), [chat metrics](https://docs.ollama.com/api/chat), [native message and metric types](https://github.com/ollama/ollama/blob/main/api/types.go), [OllamaSharp releases](https://github.com/awaescher/OllamaSharp/releases), [5.5.7 SDK mapper](https://github.com/awaescher/OllamaSharp/blob/5.5.7/src/OllamaSharp/MicrosoftAi/AbstractionMapper.cs).
@@ -139,7 +150,7 @@ Upstream references [Ollama native Tool calling](https://docs.ollama.com/capabil
 
 Use one logical MAF execution and preserve its typed history. Select the execution date at the authority's durable occurrence independently of governed context acquisition, expiry and authorization. Document the direct Run creation-time and Flow step opening-time semantics. A cold replacement can reconstruct the conversation entirely from the protected checkpoint and admitted material. Model residency improves latency only when the server keeps a compatible cached prefix available.
 
-Expose provider continuation as capability-scoped content in both AEP and AWP. Negotiate supported continuation kinds, streaming support and bounds before the first eligible provider call. Permit ordinary legacy text/Tool conversations without assuming they can interpret the new discriminator. The POC uses matching builds with the existing protocol version strings. For mixed deployments, explicitly gate the new kind or version the applicable wire capability. Reject a required but unavailable continuation before irreversible effects. Text reasoning, opaque provider state and provider-side handles should have separate semantics. Round-trip opaque data only to the compatible provider/deployment in the same execution scope.
+Expose provider continuation as capability-scoped content in both AEP and AWP. Negotiate supported continuation kinds, streaming support and bounds before the first eligible provider call. Permit ordinary legacy text/Tool conversations without assuming they can interpret the new discriminator. The POC uses matching builds with AEP `agentstration.io/v1` and AWP `1.1`. For mixed deployments, explicitly gate the new kind or version the applicable wire capability. Reject a required but unavailable continuation before irreversible effects. Text reasoning, opaque provider state and provider-side handles should have separate semantics. Round-trip opaque data only to the compatible provider/deployment in the same execution scope.
 
 Version and pin MAF checkpoint compatibility with runtime adapter, model and provider continuation capability. Old sessions lack the newly preserved content, so they cannot reconstruct it. Drain incompatible in-flight Assignments before switching workers and extensions, or keep compatible worker pools for each generation. Reuse scoped data protection and size limits. The POC protects reasoning-bearing constraint ledger responses with the existing Assignment-bound protector. Its ciphertext follows Runtime execution-state retention. The MAF checkpoints are purged by their existing terminal lifecycle. Production delivery should define when to expire or redact the ledger's continuation payload independently of effect receipts and diagnostic counts.
 

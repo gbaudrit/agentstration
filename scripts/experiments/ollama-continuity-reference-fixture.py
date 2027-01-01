@@ -61,8 +61,23 @@ class OllamaFixture(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(('127.0.0.1', 0), OllamaFixture) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    output = subprocess.check_output(['python3', str(Path(__file__).with_name('ollama-continuity.py')),
-        '--model', 'qwen3.5:4b', '--repeats', '1', '--endpoint', f'http://127.0.0.1:{server.server_port}'], text=True)
+    capture_command = ['python3', str(Path(__file__).with_name('ollama-continuity-capture.py')),
+                       '--port', '0', '--upstream-port', str(server.server_port)]
+    with subprocess.Popen(capture_command, stdout=subprocess.PIPE, text=True) as tap:
+        try:
+            port = json.loads(tap.stdout.readline())['port']
+            output = subprocess.check_output(['python3', str(Path(__file__).with_name('ollama-continuity.py')),
+                '--model', 'qwen3.5:4b', '--repeats', '1', '--endpoint', f'http://127.0.0.1:{port}'], text=True)
+            native_lines = [tap.stdout.readline() for _ in range(6)]
+        finally:
+            tap.terminate()
+    native = [json.loads(line) for line in native_lines]
+    assert all(row['same_initial_system'] and row['http_status'] == 200 for row in native)
+    assert [row['prompt_eval_count'] for row in native] == [32, 48, 64] * 2
+    assert native[2]['messages'][-1]['tool'] == 1
+    assert native[2]['messages'][-1]['call'] == 2
+    assert native[2]['messages'][-1]['wrapped'] is False
+    assert 'synthetic continuation' not in ''.join(native_lines)
     records = [json.loads(row) for row in output.splitlines()]
     assert [row['valid'] for row in records if row['event'] == 'run'] == [True, True]
     for row in records:
