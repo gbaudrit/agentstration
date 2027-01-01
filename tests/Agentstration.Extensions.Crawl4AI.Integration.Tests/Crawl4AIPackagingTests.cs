@@ -51,9 +51,11 @@ public sealed class Crawl4AIPackagingTests
             var inventory = await client.GetDeclarativeCataloguesAsync();
             Assert.IsNotNull(inventory);
             Assert.AreEqual(manifest.Extension.Version, inventory.ExtensionVersion);
-            var release = inventory.Catalogues.Single();
+            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
+            var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
             Assert.AreEqual("crawl4ai", release.Namespace);
-            Assert.AreEqual("1.0.0", release.Version);
+            Assert.AreEqual("sha256:f003fa6e1f3fb88718dbf525304c275ca4c3ea8bfeec3d196e308de11afa5449",
+                AepDeclarativeCatalogueProtocol.ReleaseDigest(release));
             var profile = release.Profiles.Single();
             Assert.AreEqual("crawl4ai-transfer", profile.Name);
             Assert.AreEqual("1.0.0", profile.Version);
@@ -67,6 +69,25 @@ public sealed class Crawl4AIPackagingTests
             Assert.AreEqual(existingTransfer.ReplaceLineEndings("\n").Replace(
                 "resourceId: crawl4ai-web-acquisition, version: 1.0.0", "resourceId: crawl4ai-web-acquisition, version: 1.0.0, scopeRef: /instance",
                 StringComparison.Ordinal), Encoding.UTF8.GetString(transfer));
+
+            var acquisitionRelease = inventory.Catalogues.Single(value => value.Version == "1.1.0");
+            Assert.AreEqual("crawl4ai", acquisitionRelease.Namespace);
+            var acquisitionProfile = acquisitionRelease.Profiles.Single();
+            Assert.AreEqual("crawl4ai-acquisition", acquisitionProfile.Name);
+            Assert.AreEqual("1.0.0", acquisitionProfile.Version);
+            Assert.AreEqual("neutral", acquisitionProfile.Locale);
+            CollectionAssert.AreEqual(new[] { "10-acquisition-flow.yaml", "profile.yaml" }, acquisitionProfile.Files.Select(file => file.Path).ToArray());
+            var acquisition = await client.ReadDeclarativeProfileFileAsync(acquisitionRelease, acquisitionProfile,
+                acquisitionProfile.Files.Single(file => file.Path == "10-acquisition-flow.yaml"));
+            var existingAcquisition = legacy.ResourceManifests.Single(value => value.Contains("flow.contract: datasource.acquisition/v1", StringComparison.Ordinal));
+            Assert.AreEqual(existingAcquisition.ReplaceLineEndings("\n")
+                .Replace("toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0 }",
+                    "toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0, scopeRef: /instance, namespace: default }", StringComparison.Ordinal)
+                .Replace("flow: { resourceId: crawl4ai-web-transfer-chunk, versionStrategy: exact, version: 1.0.0 }",
+                    "flow: { resourceId: crawl4ai-web-transfer-chunk, versionStrategy: exact, version: 1.0.0, scopeRef: /instance, namespace: default }", StringComparison.Ordinal)
+                .Replace("flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0 }",
+                    "flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0, namespace: default }", StringComparison.Ordinal),
+                Encoding.UTF8.GetString(acquisition));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

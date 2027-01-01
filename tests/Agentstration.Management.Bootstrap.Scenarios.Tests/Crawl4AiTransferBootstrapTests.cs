@@ -5,6 +5,7 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
@@ -22,7 +23,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DeclarativeBootstrapTests
 {
     [TestMethod]
-    public async Task EnrolledCrawl4AiPublishesTheApprovedTransferFlowWithAnExactReceipt()
+    public async Task EnrolledCrawl4AiPublishesTransferAndAcquisitionWithExactFlowReceipts()
     {
         using var directory = new TemporaryDirectory();
         var keyFile = Path.Combine(directory.Path, "shared-key");
@@ -71,65 +72,107 @@ public sealed partial class DeclarativeBootstrapTests
 
         var planner = services.GetRequiredService<BootstrapProfileManagementService>();
         var catalogue = await planner.BrowseAepCatalogueAsync(new(null, extensionId, InstanceId: installation), actor.PrincipalId, default);
-        var choice = catalogue.Profiles.Single();
-        var pin = choice.Enrolled;
-        Assert.IsNotNull(pin);
-        Assert.AreEqual(installation, pin.Catalogue.Installation.InstanceId);
-        Assert.AreEqual("crawl4ai-transfer", pin.Name);
-        var summary = await planner.GetAepProfileAsync(choice, actor.PrincipalId, default);
-        Assert.AreEqual(BootstrapProfileScope.Instance, summary.Scope);
-        Assert.AreEqual(1, summary.ResourceCount);
-
-        var selection = new BootstrapProfileSelection([])
-        {
-            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance,
-                [new(pin.Version, summary.Digest) { Aep = pin }], []),
-            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1)
-        };
-        var preview = await planner.PreviewAsync(selection, actor.PrincipalId, default);
-        Assert.IsTrue(preview.CanApply, string.Join(", ", preview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
-        var action = preview.DeclarativePlan!.Actions.Single();
-        Assert.AreEqual(BootstrapDeclarativeActionKind.Create, action.Kind);
-        var flowId = new FlowId("crawl4ai-web-transfer-chunk");
-        var address = new ScopedResourceAddress(instance, ResourceNamespace.Default, FlowResourceKinds.Flow, flowId.Value);
-        Assert.AreEqual(address, action.Manifest?.Target);
         var flows = services.GetRequiredService<FlowService>();
-        using (contexts.PushSystem())
-            Assert.IsNull(await flows.GetExactAsync(instance, flowId, default));
+        var transfer = await PublishFlowAsync("crawl4ai-transfer", "1.0.0", new("crawl4ai-web-transfer-chunk"), []);
+        var transferRoutes = transfer.Value.Graph!.Steps.OfType<ToolRouteFlowStepDefinition>().ToArray();
+        CollectionAssert.AreEqual(new[] { "content.read", "staged-artifact.write" }, transferRoutes.Select(route => route.Capability).ToArray());
+        CollectionAssert.AreEqual(new[] { "crawl4ai-web-acquisition", "staged-artifacts-builtin" }, transferRoutes.Select(route => route.ToolSet.ResourceId).ToArray());
+        Assert.IsTrue(transferRoutes.All(route => route.ToolSet.ScopeRef == instance && route.ToolSet.Version == "1.0.0"));
 
-        var request = new ApplyBootstrapProfilesRequest([], preview.Digest, RequestId: Guid.NewGuid())
-        {
-            Composition = selection.Composition,
-            DeclarativePlanOptions = selection.DeclarativePlanOptions
-        };
-        var application = await planner.StartAsync(request, actor.PrincipalId, default);
-        var done = await WaitForApplicationAsync(http, application.Name);
-        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, done.Definition.Status, done.Definition.Error);
-        var execution = done.Definition.DeclarativeExecution;
-        Assert.IsNotNull(execution);
-        Assert.AreEqual(preview.Digest, execution.ApprovedPlan.Fingerprint);
-        Assert.AreEqual(pin, execution.ApprovedPlan.Profiles.Single().Aep!.Pin);
-        var step = execution.Steps.Single();
-        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State, step.Code);
-        Assert.AreEqual(address, step.Receipt?.Address);
-        var replay = await planner.StartAsync(request, actor.PrincipalId, default);
-        Assert.AreEqual(done.Uid, replay.Uid);
-        Assert.AreEqual(done.ETag, replay.ETag);
-
+        StoredFlowVersion? artifactWrite;
         using (contexts.PushSystem())
+            artifactWrite = await flows.GetVersionExactAsync(instance, new("artifact-storage-filesystem-write-builtin"), "1.0.0", default);
+        Assert.IsNotNull(artifactWrite);
+        var acquisition = await PublishFlowAsync("crawl4ai-acquisition", "1.1.0", new("crawl4ai-web-acquisition"), [transfer, artifactWrite]);
+        var graph = acquisition.Value.Graph!;
+        var repeat = graph.Steps.OfType<RepeatFlowStepDefinition>().Single();
+        Assert.AreEqual(1000, repeat.MaximumIterations);
+        var persist = graph.Steps.OfType<FlowCallStepDefinition>().Single();
+        Assert.AreEqual(transfer.Value.FlowId.Value, repeat.Flow.ResourceId);
+        Assert.AreEqual(artifactWrite.Value.FlowId.Value, persist.Flow.ResourceId);
+        Assert.IsTrue(new[] { repeat.Flow, persist.Flow }.All(reference => reference.ScopeRef == instance
+            && reference.Namespace == ResourceNamespace.Default && reference.VersionStrategy == FlowCallVersionStrategy.Exact && reference.Version == "1.0.0"));
+        var acquisitionRoutes = graph.Steps.OfType<ToolRouteFlowStepDefinition>().ToArray();
+        CollectionAssert.AreEqual(new[] { "web.crawl", "staged-artifact.create", "staged-artifact.seal", "content.delete" },
+            acquisitionRoutes.Select(route => route.Capability).ToArray());
+        Assert.IsTrue(acquisitionRoutes.All(route => route.ToolSet.ScopeRef == instance && route.ToolSet.Version == "1.0.0"));
+
+        async Task<StoredFlowVersion> PublishFlowAsync(string profileName, string releaseVersion, FlowId flowId, StoredFlowVersion[] prerequisites)
         {
-            var flow = await flows.GetExactAsync(instance, flowId, default);
-            Assert.IsNotNull(flow);
-            Assert.AreEqual(flow.Value.Uid, step.Receipt?.Revision?.Uid);
-            Assert.AreEqual(flow.ETag, step.Receipt?.Revision?.ETag);
-            Assert.AreEqual("1.0.0", flow.Value.ActiveVersion);
-            var published = (await flows.ListVersionsExactAsync(instance, flowId, default)).Single().Value;
-            Assert.AreEqual("1.0.0", published.Version);
-            var routes = published.Graph!.Steps.OfType<ToolRouteFlowStepDefinition>().ToArray();
-            CollectionAssert.AreEqual(new[] { "content.read", "staged-artifact.write" }, routes.Select(route => route.Capability).ToArray());
-            CollectionAssert.AreEqual(new[] { "crawl4ai-web-acquisition", "staged-artifacts-builtin" }, routes.Select(route => route.ToolSet.ResourceId).ToArray());
-            Assert.IsTrue(routes.All(route => route.ToolSet.ScopeRef == instance && route.ToolSet.Version == "1.0.0"));
-            Assert.IsNull(await flows.GetExactAsync(instance, new("crawl4ai-web-acquisition"), default));
+            var choice = catalogue.Profiles.Single(value => value.Enrolled?.Name == profileName && value.Enrolled.Catalogue.Version == releaseVersion);
+            var pin = choice.Enrolled!;
+            Assert.AreEqual(installation, pin.Catalogue.Installation.InstanceId);
+            var summary = await planner.GetAepProfileAsync(choice, actor.PrincipalId, default);
+            Assert.AreEqual(BootstrapProfileScope.Instance, summary.Scope);
+            Assert.AreEqual(1, summary.ResourceCount);
+            var selection = new BootstrapProfileSelection([])
+            {
+                Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance,
+                    [new(pin.Version, summary.Digest) { Aep = pin }], []),
+                DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1)
+            };
+            var preview = await planner.PreviewAsync(selection, actor.PrincipalId, default);
+            Assert.IsTrue(preview.CanApply, string.Join(", ", preview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
+            var plan = preview.DeclarativePlan!;
+            var create = plan.Actions.Single(action => action.Kind == BootstrapDeclarativeActionKind.Create);
+            var address = new ScopedResourceAddress(instance, ResourceNamespace.Default, FlowResourceKinds.Flow, flowId.Value);
+            Assert.AreEqual(address, create.Manifest?.Target);
+            var retained = plan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Retain).ToArray();
+            Assert.HasCount(prerequisites.Length + 1, plan.Actions);
+            CollectionAssert.AreEquivalent(prerequisites.Select(value => value.Value.FlowId.Value).ToArray(), retained.Select(action => action.Resource?.Name).ToArray());
+            CollectionAssert.AreEquivalent(retained.Select(action => action.Id).ToArray(), create.DependsOn.ToArray());
+            foreach (var prerequisite in prerequisites)
+            {
+                var borrowed = retained.Single(action => action.Resource?.Name == prerequisite.Value.FlowId.Value);
+                Assert.AreEqual(instance, borrowed.Owner);
+                Assert.AreEqual(FlowResourceKinds.Flow, borrowed.Resource?.Kind);
+                Assert.AreEqual(ResourceNamespace.Default, borrowed.Resource?.Namespace);
+                Assert.IsNull(borrowed.Manifest);
+                var observedRevision = borrowed.ExpectedRevision;
+                var expectedRevision = new BootstrapCompositionDependencyRevision(prerequisite.Value.ResourceUid!.Value, null, prerequisite.ETag, prerequisite.Value.Version);
+                Assert.AreEqual(expectedRevision, observedRevision);
+            }
+            using (contexts.PushSystem())
+                Assert.IsNull(await flows.GetExactAsync(instance, flowId, default));
+
+            var request = new ApplyBootstrapProfilesRequest([], preview.Digest, RequestId: Guid.NewGuid())
+            {
+                Composition = selection.Composition,
+                DeclarativePlanOptions = selection.DeclarativePlanOptions
+            };
+            var application = await planner.StartAsync(request, actor.PrincipalId, default);
+            var done = await WaitForApplicationAsync(http, application.Name);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, done.Definition.Status, done.Definition.Error);
+            var execution = done.Definition.DeclarativeExecution;
+            Assert.IsNotNull(execution);
+            Assert.AreEqual(preview.Digest, execution.ApprovedPlan.Fingerprint);
+            Assert.AreEqual(pin, execution.ApprovedPlan.Profiles.Single().Aep!.Pin);
+            var step = execution.Steps.Single(value => value.Id == create.Id);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State, step.Code);
+            Assert.AreEqual(address, step.Receipt?.Address);
+            foreach (var dependency in retained)
+            {
+                var retainedStep = execution.Steps.Single(value => value.Id == dependency.Id);
+                Assert.AreEqual(BootstrapDeclarativeStepState.Retained, retainedStep.State, retainedStep.Code);
+                Assert.AreEqual(new ScopedResourceAddress(instance, ResourceNamespace.Default, FlowResourceKinds.Flow, dependency.Resource!.Value.Name),
+                    retainedStep.Receipt?.Address);
+                Assert.AreEqual(dependency.ExpectedRevision, retainedStep.Receipt?.Revision);
+            }
+            var replay = await planner.StartAsync(request, actor.PrincipalId, default);
+            Assert.AreEqual(done.Uid, replay.Uid);
+            Assert.AreEqual(done.ETag, replay.ETag);
+
+            using (contexts.PushSystem())
+            {
+                var flow = await flows.GetExactAsync(instance, flowId, default);
+                Assert.IsNotNull(flow);
+                Assert.AreEqual(flow.Value.Uid, step.Receipt?.Revision?.Uid);
+                Assert.AreEqual(flow.ETag, step.Receipt?.Revision?.ETag);
+                Assert.AreEqual("1.0.0", flow.Value.ActiveVersion);
+                var published = (await flows.ListVersionsExactAsync(instance, flowId, default)).Single();
+                Assert.AreEqual("1.0.0", published.Value.Version);
+                return published;
+            }
         }
     }
 

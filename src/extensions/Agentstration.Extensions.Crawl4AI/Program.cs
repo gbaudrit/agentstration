@@ -33,6 +33,7 @@ builder.Services.AddAgentstrationAep(options =>
     options.DataSourceProfileBundles.Add(Crawl4AiDataSourceProfileBundle.Create());
 });
 builder.Services.AddDeclarativeCatalogue(Crawl4AiTransferCatalogue.Create());
+builder.Services.AddDeclarativeCatalogue(Crawl4AiAcquisitionCatalogue.Create());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 

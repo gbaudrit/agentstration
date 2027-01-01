@@ -8,7 +8,7 @@ public static class Crawl4AiDataSourceProfileBundle
         "crawl4ai-web",
         "Crawl4AI Web",
         "1.0.0",
-        [ToolSet, TransferFlow(), AcquisitionFlow, Profile],
+        [ToolSet, TransferFlow(), AcquisitionFlow(), Profile],
         "Acquires any allowed Web origin through Crawl4AI and publishes one governed durable corpus Artifact.",
         ["crawl4ai.web.crawl", "crawl4ai.content.read", "crawl4ai.content.delete"]);
 
@@ -88,7 +88,10 @@ public static class Crawl4AiDataSourceProfileBundle
           activate: true
         """;
 
-    private const string AcquisitionFlow = """
+    internal static string InstanceAcquisitionFlow() => AcquisitionFlow(
+        dependencyOwner: ", scopeRef: /instance, namespace: default", artifactNamespace: ", namespace: default");
+
+    private static string AcquisitionFlow(string dependencyOwner = "", string artifactNamespace = "") => $$"""
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: crawl4ai-web-acquisition }
@@ -124,7 +127,7 @@ public static class Crawl4AiDataSourceProfileBundle
               - type: toolRoute
                 name: crawl
                 displayName: Crawl configured Web origin
-                toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0 }
+                toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0{{dependencyOwner}} }
                 capability: web.crawl
                 route: default
                 argumentsMapping: { startUrl: "${input.sourceConfiguration.url}", maximumDepth: "${input.sourceConfiguration.maximumDepth}", maximumPages: "${input.sourceConfiguration.maximumPages}", correlationId: "${input.correlationId}" }
@@ -138,7 +141,7 @@ public static class Crawl4AiDataSourceProfileBundle
               - type: repeat
                 name: transfer
                 displayName: Transfer bounded content chunks
-                flow: { resourceId: crawl4ai-web-transfer-chunk, versionStrategy: exact, version: 1.0.0 }
+                flow: { resourceId: crawl4ai-web-transfer-chunk, versionStrategy: exact, version: 1.0.0{{dependencyOwner}} }
                 inputMapping: { contentReference: "${steps.crawl.output.structuredContent.corpus.reference}", stagedArtifactId: "${steps.create.output.artifactReference}", offset: 0 }
                 nextInputMapping: { contentReference: "${steps.transfer.output.contentReference}", stagedArtifactId: "${steps.transfer.output.stagedArtifactId}", offset: "${steps.transfer.output.nextOffset}" }
                 until: "${steps.transfer.output.endOfContent == true}"
@@ -153,12 +156,12 @@ public static class Crawl4AiDataSourceProfileBundle
               - type: flow
                 name: persist
                 displayName: Persist acquired corpus
-                flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0 }
+                flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0{{artifactNamespace}} }
                 inputMapping: { stagedArtifactId: "${steps.create.output.artifactReference}", producerFlowRunId: "${execution.flowRunId}", producerFlowStepId: seal }
               - type: toolRoute
                 name: cleanup
                 displayName: Delete temporary Crawl4AI content
-                toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0 }
+                toolSet: { resourceId: crawl4ai-web-acquisition, version: 1.0.0{{dependencyOwner}} }
                 capability: content.delete
                 route: default
                 argumentsMapping: { contentReference: "${steps.crawl.output.structuredContent.corpus.reference}" }
