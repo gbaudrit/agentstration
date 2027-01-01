@@ -81,7 +81,7 @@ public sealed partial class OpenApiExtensionTests
         var client = new AepClient(http);
         var inventory = await client.GetDeclarativeCataloguesAsync();
         Assert.IsNotNull(inventory);
-        var release = inventory.Catalogues.Single();
+        var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
         Assert.AreEqual("openapi", release.Namespace);
         Assert.AreEqual("1.0.0", release.Version);
         var profile = release.Profiles.Single();
@@ -95,6 +95,35 @@ public sealed partial class OpenApiExtensionTests
         Assert.Contains("targetScope: instance", files["profile.yaml"]);
         Assert.AreEqual(OpenApiConnectedService.Flow.ReplaceLineEndings("\n"), files["10-operation-discovery.yaml"]);
         Assert.AreEqual(OpenApiConnectedService.AcquisitionFlow.ReplaceLineEndings("\n"), files["20-operation-acquisition.yaml"]);
+
+        var governed = inventory.Catalogues.Single(value => value.Version == "1.1.0");
+        Assert.AreEqual("openapi", governed.Namespace);
+        var flows = governed.Profiles.Single(value => value.Name == "openapi-governed-flows");
+        Assert.AreEqual("1.0.0", flows.Version);
+        Assert.AreEqual(AepDeclarativeCatalogueProtocol.ProfileDigest(flows.Files), flows.Digest);
+        var discovery = await client.ReadDeclarativeProfileFileAsync(governed, flows,
+            flows.Files.Single(file => file.Path == "10-discovery-flow.yaml"));
+        var acquisition = await client.ReadDeclarativeProfileFileAsync(governed, flows,
+            flows.Files.Single(file => file.Path == "20-acquisition-flow.yaml"));
+        Assert.Contains("version: 1.0.2", Encoding.UTF8.GetString(discovery));
+        Assert.Contains("resourceId: openapi-governed, version: 1.0.0, scopeRef: /instance, namespace: default", Encoding.UTF8.GetString(discovery));
+        Assert.Contains("resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: exact, version: 1.0.0, scopeRef: /instance",
+            Encoding.UTF8.GetString(acquisition));
+
+        var indexPin = governed.ManifestIndex!;
+        using var nativeIndex = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(governed, indexPin));
+        var entry = nativeIndex.RootElement.GetProperty("definition").GetProperty("entries").EnumerateArray().Single();
+        var manifestPin = governed.ManifestFiles.Single(file => file.Path == entry.GetProperty("path").GetString());
+        Assert.AreEqual(entry.GetProperty("contentDigest").GetString(), manifestPin.Digest);
+        using var nativeProfile = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(governed, manifestPin));
+        Assert.AreEqual("DataSourceProfile", nativeProfile.RootElement.GetProperty("kind").GetString());
+        Assert.AreEqual("openapi-governed", nativeProfile.RootElement.GetProperty("metadata").GetProperty("name").GetString());
+        CollectionAssert.AreEqual(new[] { "discover", "invoke", "provider" },
+            nativeProfile.RootElement.GetProperty("bindings").EnumerateArray().Select(binding => binding.GetProperty("name").GetString()).ToArray());
+        var definition = nativeProfile.RootElement.GetProperty("definition");
+        Assert.AreEqual("1.0.2", definition.GetProperty("discoveryFlow").GetProperty("version").GetString());
+        Assert.AreEqual("1.0.0", definition.GetProperty("acquisitionFlow").GetProperty("version").GetString());
+        Assert.IsTrue(definition.GetProperty("policies").GetProperty("explicitOperationSelection").GetBoolean());
     }
 
     [TestMethod]

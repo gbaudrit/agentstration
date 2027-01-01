@@ -49,6 +49,7 @@ builder.Services.AddAgentstrationAep(options =>
         [OpenApiConnectedService.Flow, OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
 });
 builder.Services.AddDeclarativeCatalogue(OpenApiConnectedService.PublishFlows());
+builder.Services.AddDeclarativeCatalogue(OpenApiGovernedCatalogue.Create());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 

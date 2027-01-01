@@ -23,7 +23,7 @@ public static class OpenApiDataSourceProfileBundle
             - { tool: { binding: openapi.operation.invoke }, capability: openapi.invoke, route: default }
         """;
 
-    private const string DiscoveryFlow = """
+    internal const string DiscoveryFlow = """
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: openapi-discovery }
@@ -81,7 +81,7 @@ public static class OpenApiDataSourceProfileBundle
           activate: true
         """;
 
-    private const string AcquisitionFlow = """
+    internal const string AcquisitionFlow = """
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: openapi-acquisition }
