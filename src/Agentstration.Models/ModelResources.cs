@@ -116,15 +116,6 @@ public sealed record ModelReasoningOptions
     public ReasoningEffort? Effort { get; init; }
 }
 
-public enum ModelOutputFormat { Text, JsonObject, JsonSchema }
-
-public sealed record ModelOutputOptions
-{
-    public ModelOutputFormat Format { get; init; } = ModelOutputFormat.Text;
-    public JsonElement? JsonSchema { get; init; }
-    public bool Strict { get; init; }
-}
-
 public sealed record VersionedExtensionOptions
 {
     public string OptionSet { get; init; } = string.Empty;
@@ -143,7 +134,6 @@ public sealed record ModelProfileProperties
     public required ModelSelection Model { get; init; }
     public ModelGenerationOptions Generation { get; init; } = new();
     public ModelReasoningOptions Reasoning { get; init; } = new();
-    public ModelOutputOptions Output { get; init; } = new();
     public IReadOnlyDictionary<string, VersionedExtensionOptions> ProviderOptions { get; init; } = new Dictionary<string, VersionedExtensionOptions>();
     public IReadOnlyList<SecretBinding> SecretBindings { get; init; } = [];
 }

@@ -96,6 +96,7 @@ public sealed record FlowModelCall(
     public string? ParticipantId { get; init; }
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
+    public JsonElement? OutputFormat { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
 

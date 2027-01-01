@@ -183,7 +183,7 @@ public sealed class ModelProfileListTests
     }
 
     private static ModelProfileSummaryResponse Summary(int index) => new($"profile-{index}", $"profile-{index}",
-        new($"Profile {index}", null, new("provider", index % 2 == 0 ? "first-provider" : "second-provider", "Provider"), new("model"), new(), new(), new(), index % 2 == 0 ? "ready" : "unknown", index % 2 == 0 ? 0 : null), "profiles", ResourceScopeRef.Instance);
+        new($"Profile {index}", null, new("provider", index % 2 == 0 ? "first-provider" : "second-provider", "Provider"), new("model"), new(), new(), index % 2 == 0 ? "ready" : "unknown", index % 2 == 0 ? 0 : null), "profiles", ResourceScopeRef.Instance);
     private static HttpResponseMessage Summaries(int count) => new(HttpStatusCode.OK) { Content = JsonContent.Create(new ValueResponse<ModelProfileSummaryResponse>(Enumerable.Range(0, count).Select(Summary).ToArray())) };
     private static HttpResponseMessage Usages(bool used) => new(HttpStatusCode.OK) { Content = JsonContent.Create(new ModelProfileUsagesResponse(used ? [new("Agent", "consumer", "consumer", "Consumer", "agents", ResourceScopeRef.Instance, "Instance")] : [], used ? 1 : 0)) };
     private static HttpResponseMessage Snapshot()

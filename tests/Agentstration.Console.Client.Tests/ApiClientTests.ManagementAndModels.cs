@@ -615,7 +615,7 @@ public sealed partial class ApiClientTests
             }
         };
         var resolution = new ModelProfileResolutionResponse(new(profile.Name, profile.Name), null,
-            new(profile.Definition.Model.Name), new(new(), new(), new()), "unavailable", []);
+            new(profile.Definition.Model.Name), new(new(), new()), "unavailable", []);
         using var httpClient = new HttpClient(new StubHandler(request =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK)
@@ -858,7 +858,7 @@ public sealed partial class ApiClientTests
         Uri? requested = null;
         var response = new AgentModelResponse(
             new DeclaredAgentModelResponse(new ModelProfileIdentityResponse("profile-id", "reasoning-default", "Default reasoning")),
-            new ResolvedAgentModelResponse(new ModelProviderReferenceResponse("provider-id", "ollama-local", "Ollama local", "ollama", "available"), new ModelReferenceResponse("qwen3:4b", "available"), new EffectiveModelOptionsResponse(new ModelGenerationOptions { Temperature = 0.2, MaxOutputTokens = 1000 }, new ModelReasoningOptions(), new ModelOutputOptions())),
+            new ResolvedAgentModelResponse(new ModelProviderReferenceResponse("provider-id", "ollama-local", "Ollama local", "ollama", "available"), new ModelReferenceResponse("qwen3:4b", "available"), new EffectiveModelOptionsResponse(new ModelGenerationOptions { Temperature = 0.2, MaxOutputTokens = 1000 }, new ModelReasoningOptions())),
             "ready", []);
         using var httpClient = new HttpClient(new StubHandler(request => { requested = request.RequestUri; return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(response) }; })) { BaseAddress = new Uri("http://localhost/") };
 
@@ -874,7 +874,7 @@ public sealed partial class ApiClientTests
         Uri? requested = null;
         var response = new AgentModelResponse(
             new DeclaredAgentModelResponse(new ModelProfileIdentityResponse("reasoning", "reasoning", Namespace: "shared.models")),
-            new ResolvedAgentModelResponse(null, new ModelReferenceResponse("qwen3:4b"), new EffectiveModelOptionsResponse(new(), new(), new())),
+            new ResolvedAgentModelResponse(null, new ModelReferenceResponse("qwen3:4b"), new EffectiveModelOptionsResponse(new(), new())),
             "ready", []);
         using var httpClient = new HttpClient(new StubHandler(request =>
         {
@@ -896,7 +896,7 @@ public sealed partial class ApiClientTests
     {
         Uri? requested = null;
         var owner = ResourceScopeRef.Tenant(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
-        var response = new AgentModelResponse(new(new("reasoning", "reasoning")), new(null, new("local-model"), new(new(), new(), new())), "ready", []);
+        var response = new AgentModelResponse(new(new("reasoning", "reasoning")), new(null, new("local-model"), new(new(), new())), "ready", []);
         using var httpClient = new HttpClient(new StubHandler(request =>
         {
             requested = request.RequestUri;

@@ -80,10 +80,10 @@ public sealed class ChatClientResolver(
                 deployment.ModelName,
                 profile.Generation,
                 profile.Reasoning,
-                profile.Output,
                 profile.ProviderOptions,
                 capabilities?.Provider,
                 capabilities?.Model,
-                capabilities?.Adapter));
+                capabilities?.Adapter,
+                deployment.EffectiveSpecification ?? capabilities?.Specification));
     }
 }

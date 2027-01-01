@@ -83,14 +83,6 @@ internal sealed class BootstrapStartupModelCorrectionService(
         if (definition.Reasoning.Mode == ReasoningMode.Enabled
             && specification.Features.Reasoning?.Support is not (ModelFeatureSupport.Native or ModelFeatureSupport.Emulated or ModelFeatureSupport.Partial))
             throw new ArgumentException("bootstrap_model_incompatible", nameof(request));
-        if (definition.Output.Format != ModelOutputFormat.Text)
-        {
-            var format = definition.Output.Format == ModelOutputFormat.JsonSchema ? ModelStructuredOutputFormat.JsonSchema : ModelStructuredOutputFormat.JsonObject;
-            var output = specification.Features.StructuredOutput;
-            if (output?.Support is not (ModelFeatureSupport.Native or ModelFeatureSupport.Emulated or ModelFeatureSupport.Partial)
-                || !output.Formats.TryGetValue(format, out var options) || definition.Output.Strict && options.SupportsStrict != true)
-                throw new ArgumentException("bootstrap_model_incompatible", nameof(request));
-        }
         var exactReference = new ResourceReference(config.Name, ResourceScopeRef.Instance, config.Namespace);
         await changes.SaveAsync(entry, exactReference, config.Uid, request.Model, actorPrincipalId, cancellationToken);
     }

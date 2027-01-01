@@ -8,7 +8,6 @@ public sealed record CanonicalOptionLayer
 {
     public ModelGenerationOptions? Generation { get; init; }
     public ModelReasoningOptions? Reasoning { get; init; }
-    public ModelOutputOptions? Output { get; init; }
     public StreamingMode? Streaming { get; init; }
     public IReadOnlyDictionary<string, JsonElement>? ProviderOptions { get; init; }
     public IReadOnlyDictionary<string, JsonElement>? RuntimeOptions { get; init; }
@@ -17,7 +16,6 @@ public sealed record CanonicalOptionLayer
 public sealed record ResolvedCanonicalOptions(
     ModelGenerationOptions Generation,
     ModelReasoningOptions Reasoning,
-    ModelOutputOptions Output,
     AgentExecutionOptions Execution,
     IReadOnlyDictionary<string, JsonElement> ProviderOptions,
     IReadOnlyDictionary<string, JsonElement> RuntimeOptions);
@@ -29,7 +27,6 @@ public static class CanonicalOptionResolver
         ArgumentNullException.ThrowIfNull(layers);
         var generation = new ModelGenerationOptions();
         var reasoning = new ModelReasoningOptions();
-        var output = new ModelOutputOptions();
         var streaming = StreamingMode.Automatic;
         var providerOptions = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         var runtimeOptions = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -37,7 +34,6 @@ public static class CanonicalOptionResolver
         {
             if (layer.Generation is { } next) generation = Merge(generation, next);
             if (layer.Reasoning is { } nextReasoning) reasoning = nextReasoning;
-            if (layer.Output is { } nextOutput) output = nextOutput;
             if (layer.Streaming is { } nextStreaming) streaming = nextStreaming;
             MergeSection(providerOptions, layer.ProviderOptions);
             MergeSection(runtimeOptions, layer.RuntimeOptions);
@@ -45,7 +41,6 @@ public static class CanonicalOptionResolver
         return new ResolvedCanonicalOptions(
             generation,
             reasoning,
-            output,
             new AgentExecutionOptions { Streaming = Map(streaming) },
             providerOptions,
             runtimeOptions);

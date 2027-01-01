@@ -36,7 +36,6 @@ public sealed class ExecutionCapabilityTests
 
         var exception = Assert.ThrowsExactly<ExecutionCompatibilityException>(() => ExecutionCompatibilityValidator.Validate(
             profile.Reasoning,
-            profile.Output,
             new ModelExecutionOptions(Streaming: RuntimeStreamingMode.Enabled),
             capabilities,
             "ollama",

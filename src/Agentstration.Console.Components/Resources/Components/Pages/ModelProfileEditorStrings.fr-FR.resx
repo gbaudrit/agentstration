@@ -52,10 +52,6 @@
   <data name="ReasoningEffort"><value>Effort de raisonnement</value></data>
   <data name="ProviderDefault"><value>Valeur par défaut du fournisseur</value></data>
   <data name="ReasoningEffortHelp"><value>Laissez vide lorsque le raisonnement est désactivé.</value></data>
-  <data name="OutputFormat"><value>Format de sortie</value></data>
-  <data name="StrictStructuredOutput"><value>Sortie structurée stricte</value></data>
-  <data name="JsonSchema"><value>Schéma JSON</value></data>
-  <data name="JsonSchemaRequired"><value>Un schéma JSON valide est requis.</value></data>
   <data name="Adapter"><value>Adaptateur</value></data>
   <data name="ProviderOptions"><value>Options du fournisseur</value></data>
   <data name="Advanced"><value>Avancé</value></data>
@@ -134,9 +130,6 @@
   <data name="ReasoningMode.Automatic" xml:space="preserve"><value>Automatique</value></data>
   <data name="ReasoningMode.Enabled" xml:space="preserve"><value>Activé</value></data>
   <data name="ReasoningMode.Disabled" xml:space="preserve"><value>Désactivé</value></data>
-  <data name="OutputFormat.Text" xml:space="preserve"><value>Texte</value></data>
-  <data name="OutputFormat.JsonObject" xml:space="preserve"><value>Objet JSON</value></data>
-  <data name="OutputFormat.JsonSchema" xml:space="preserve"><value>Schéma JSON</value></data>
   <data name="GuidedOptionsUnavailable" xml:space="preserve"><value>Les options enregistrées ou leur schéma ne peuvent pas être représentés par l’éditeur guidé. Modifiez explicitement le JSON brut pour préserver leur contrat, leur version et leurs valeurs.</value></data>
   <data name="ProviderOptionRequired" xml:space="preserve"><value>L’option fournisseur « {0} » est obligatoire.</value></data>
   <data name="ProviderOptionInvalid.Text" xml:space="preserve"><value>Saisissez une valeur valide pour l’option fournisseur « {0} ».</value></data>

@@ -225,6 +225,9 @@ public sealed class ExecutionInspectionTests
             {
                 ModelCall = new(Guid.NewGuid(), "nantes-veille-memoire", null, DateTimeOffset.UnixEpoch,
                     true, requested, false, new(), "ollama", "qwen3.5:9b")
+                {
+                    OutputFormat = requested ? new("portable", "toolsAvailable", "agent:nantes/output", "digest-nantes") : null
+                }
             };
             var rows = ExecutionInspectionProjection.RuntimeRows(run, [entry], []);
             var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
@@ -238,6 +241,10 @@ public sealed class ExecutionInspectionTests
             StringAssert.Contains(model.TextContent, label);
             Assert.AreEqual(requested, model.TextContent.Contains("demande d’outil", StringComparison.Ordinal));
             StringAssert.Contains(model.TextContent, "qwen3.5:9b");
+            model.QuerySelector(".execution-call-disclosure")!.Click();
+            var detail = rendered.Find(".token-call-detail-row").TextContent;
+            StringAssert.Contains(detail, requested ? "Validation portable du contrat" : "Le format de réponse n’a pas été enregistré pour cet appel.");
+            if (requested) StringAssert.Contains(detail, "digest-nantes");
         }
         finally
         {

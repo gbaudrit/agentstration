@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
@@ -25,6 +24,24 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class ModelProfileApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    public async Task NewProfileHasNoOutputSettingsInItsDefinitionOrEffectiveOptions()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string name = "output-settings-absent";
+        using var created = await client.PostAsJsonAsync("/api/modelprofiles",
+            Request(name, "qwen3:8b") with { ScopeRef = ResourceScopeRef.Instance });
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+
+        var profile = await client.GetFromJsonAsync<JsonElement>($"/api/modelprofiles/{name}?scopeRef=%2Finstance");
+        Assert.IsFalse(profile.GetProperty("definition").TryGetProperty("output", out _));
+
+        var resolved = await client.GetFromJsonAsync<JsonElement>($"/api/modelprofiles/{name}/resolution?scopeRef=%2Finstance");
+        Assert.IsFalse(resolved.GetProperty("effectiveOptions").TryGetProperty("output", out _));
+    }
+
     [TestMethod]
     public async Task ProfileSearchFindsUnicodeDisplayNamesBeyondTheFirstStoragePage()
     {
@@ -1005,7 +1022,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Model = new ModelSelection { Name = "qwen3:8b" },
                 Generation = new ModelGenerationOptions { Temperature = 0.2, TopP = 0.8, TopK = 20, MaxOutputTokens = 4096 },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled, Effort = ReasoningEffort.Medium },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject },
                 ProviderOptions = new Dictionary<string, VersionedExtensionOptions>
                 {
                     ["ollama"] = new()
@@ -1056,7 +1072,6 @@ public sealed class ModelProfileApiTests : ModelManagementApiTestBase
                 Provider = new ResourceReference("diagnostic-local", ResourceScopeRef.Instance),
                 Model = new ModelSelection { Name = "local-model" },
                 Reasoning = new ModelReasoningOptions { Mode = ReasoningMode.Enabled },
-                Output = new ModelOutputOptions { Format = ModelOutputFormat.JsonObject }
             }, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, profileResponse.StatusCode);
 

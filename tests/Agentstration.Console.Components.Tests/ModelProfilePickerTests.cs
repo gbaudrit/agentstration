@@ -321,7 +321,6 @@ public sealed class ModelProfilePickerTests
                 new ModelReferenceResponse("qwen3:1.7b"),
                 new ModelGenerationOptions(),
                 new ModelReasoningOptions(),
-                new ModelOutputOptions(),
                 "available",
                 0),
             ScopeRef: scopeRef);
@@ -355,7 +354,6 @@ public sealed class ModelProfilePickerTests
                         new ModelReferenceResponse("qwen3:1.7b"),
                         new ModelGenerationOptions(),
                         new ModelReasoningOptions(),
-                        new ModelOutputOptions(),
                         "available",
                         0))
             ]);

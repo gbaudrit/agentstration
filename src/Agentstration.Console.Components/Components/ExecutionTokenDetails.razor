@@ -132,6 +132,33 @@
                     {
                         <div class="token-model-detail">
                             <div>
+                                <h4>@T("ModelOutputFormat")</h4>
+                                @if (row.OutputFormat is { } output)
+                                {
+                                    <p>@T("ModelOutputFormat." + output.Format) @if (output.Strict) { <span>· @T("ModelOutputFormat.Strict")</span> }</p>
+                                    @if (output.Reason is { } reason)
+                                    {
+                                        <p class="muted">@T("ModelOutputFormat." + reason)</p>
+                                    }
+                                    @if (output.ContractOrigin is { } origin)
+                                    {
+                                        <dl>
+                                            <dt>@T("ModelOutputContractOrigin")</dt><dd>@origin</dd>
+                                            @if (output.ContractDigest is { } digest)
+                                            {
+                                                <dt>@T("ModelOutputContractDigest")</dt><dd><code>@digest</code></dd>
+                                            }
+                                        </dl>
+                                    }
+                                }
+                                else
+                                {
+                                    <p class="muted">@T("ModelOutputFormat.NotRecorded")</p>
+                                }
+                            </div>
+                        </div>
+                        <div class="token-model-detail">
+                            <div>
                                 <h4>@T("ModelPrompt")</h4>
                                 @if (row.ModelPrompt is null)
                                 {

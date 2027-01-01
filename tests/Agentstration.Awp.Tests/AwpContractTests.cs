@@ -175,6 +175,11 @@ public sealed class AwpContractTests
         Assert.AreEqual(12, actualHeartbeat.LastEventSequence);
         Assert.AreEqual(context.AssignmentId, actualCompletion.Context.AssignmentId);
         Assert.AreEqual("done", actualCompletion.Output!.Value.GetProperty("result").GetString());
+
+        var noResult = JsonSerializer.Serialize(completion with { Output = null }, AwpProtocol.JsonOptions);
+        Assert.IsNull(JsonSerializer.Deserialize<AwpCompleteAssignmentRequest>(noResult, AwpProtocol.JsonOptions)!.Output);
+        var jsonNull = JsonSerializer.Serialize(completion with { Output = JsonSerializer.SerializeToElement<object?>(null) }, AwpProtocol.JsonOptions);
+        Assert.AreEqual(JsonValueKind.Null, JsonSerializer.Deserialize<AwpCompleteAssignmentRequest>(jsonNull, AwpProtocol.JsonOptions)!.Output?.ValueKind);
     }
 
     [TestMethod]

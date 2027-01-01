@@ -485,7 +485,7 @@ public sealed class ResourcePlanReviewTests
     private sealed class EmptyModelProfilesClient(bool withProfiles) : IModelProfilesClient
     {
         public Task<IReadOnlyList<ModelProfileSummaryResponse>> GetModelProfilesAsync(string? search, string? provider, string? status, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ModelProfileSummaryResponse>>(
-            withProfiles ? [new("model-a", "model-a", new("Model A", null, new("provider", "provider"), new("model"), new(), new(), new(), "available", 0), ScopeRef: ResourceScopeRef.Workspace(Scope.WorkspaceId.Value))] : []);
+            withProfiles ? [new("model-a", "model-a", new("Model A", null, new("provider", "provider"), new("model"), new(), new(), "available", 0), ScopeRef: ResourceScopeRef.Workspace(Scope.WorkspaceId.Value))] : []);
         public Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(string profileName, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ModelProfileResource>> CreateModelProfileAsync(CreateModelProfileRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ModelProfileResource>> UpdateModelProfileAsync(string profileName, PutModelProfileRequest request, string etag, CancellationToken cancellationToken) => throw new NotSupportedException();

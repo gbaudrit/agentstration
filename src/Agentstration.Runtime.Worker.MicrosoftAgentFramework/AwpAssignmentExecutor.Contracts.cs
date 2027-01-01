@@ -11,11 +11,10 @@ internal sealed partial class AwpAssignmentExecutor
         material.ContractContext?.Deserialize<InvocationDataContracts>(JsonOptions);
 
     private static ResolvedDataContract? AgentDeclaredOutput(AwpExecutionAgentMaterial agent,
-        InvocationDataContracts? context) => DataContracts.Declared(agent.OutputSchema,
-            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output",
-            agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions) is { Mode: DataContractMode.Fixed } definition ? definition.MediaType : null)
-        ?? DataContracts.Resolve(agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions),
-            DataContracts.Declared(agent.InputSchema, $"agent:{agent.AgentName}@{agent.Generation}/input") ?? context?.Input, context?.ExpectedOutput, $"agent:{agent.AgentName}@{agent.Generation}/output");
+        string runId, InvocationDataContracts? context) => FlowDataContracts.AgentOutput(null, agent.ParticipantId, runId,
+            $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema,
+            agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions),
+            context is null ? null : context with { FinalResultMapped = true }, agent.InputSchema);
 
     private static ResolvedDataContract? ExpectedAgentOutput(FlowGraphDefinition graph, AgentFlowStepDefinition step,
         AwpRootFlowExecutionMaterial material, AwpExecutionAgentMaterial? executable = null)

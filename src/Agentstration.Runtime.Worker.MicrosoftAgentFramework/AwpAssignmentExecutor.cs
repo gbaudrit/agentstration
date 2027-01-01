@@ -53,8 +53,8 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClient = new AwpModelChatClient(session, material.Agent, turn);
         var toolPipeline = new AwpToolExecutionPipeline(session, material.Agent, turn);
         var factory = new AgentFrameworkRuntimeFactory(new AwpChatClientResolver(chatClient), loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
-        var responseContract = AgentDeclaredOutput(material.Agent, null);
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
+        var responseContract = AgentDeclaredOutput(material.Agent, material.RunId, null);
         var definition = new ExecutableAgentDefinition
         {
             AgentId = material.Agent.AgentId,
@@ -144,13 +144,14 @@ internal sealed partial class AwpAssignmentExecutor(
             return new AwpAssignmentExecutionResult(null) { SuspendedForTool = true };
         }
         WarnIfEmptyResponse(material.RunId, material.Agent.ParticipantId, result, chatClient);
+        EnsureFinalResponse(result, chatClient);
+        var value = AgentResultValue(material.Agent, result.Output ?? string.Empty,
+            responseContract, material.RunId, material.Agent.ParticipantId);
         if (!string.IsNullOrEmpty(result.Output))
             await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
                 JsonSerializer.SerializeToElement(new { content = result.Output }), null, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
-        EnsureFinalResponse(result, chatClient);
-        return new AwpAssignmentExecutionResult(AgentResultValue(material.Agent, result.Output ?? string.Empty,
-            responseContract, material.RunId, material.Agent.ParticipantId));
+        return new AwpAssignmentExecutionResult(value);
     }
 
     private async Task<AwpAssignmentExecutionResult> ExecuteFlowAsync(AwpAssignmentSession session,
@@ -211,7 +212,7 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClients = new AwpFlowChatClientResolver(session, material, coordinator);
         var toolExecution = new AwpFlowToolExecutionPipeline(session, coordinator);
         var factory = new AgentFrameworkRuntimeFactory(chatClients, loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
         var engine = new AgentFrameworkFlowOrchestrationEngine(
             new AwpFlowAgentResolver(material), new AwpToolCatalog(tools), factory,
             new AwpRuntimeExecutionStateStore(session, material), configuredToolExecution: toolExecution);
@@ -236,7 +237,8 @@ internal sealed partial class AwpAssignmentExecutor(
             WorkspaceId(session.Assignment.Scope) ?? default, material.RunId, orchestration,
             material.Input, session.Assignment.AssignmentId.Value.ToString("N"),
             RuntimeState: runtimeState, AnsweredInput: answered,
-            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId)), cancellationToken))
+            Scope: FlowScope(session.Assignment.Scope, material.PrincipalId))
+        { ContractContext = Contracts(material) }, cancellationToken))
         {
             switch (executionEvent)
             {
@@ -307,12 +309,15 @@ internal sealed partial class AwpAssignmentExecutor(
         await session.AppendEventAsync(AwpExecutionEventKind.StepStarted,
             new(material.RunId, FlowStep: step), null, null, cancellationToken);
         var execution = await ExecuteFlowAgentAsync(session, material, agent, step, material.Input, cancellationToken);
-        var output = AgentResultValue(agent, execution.Output, AgentDeclaredOutput(agent, Contracts(material)) ?? Contracts(material)?.ExpectedOutput, material.RunId, "Agent");
+        var contract = FlowDataContracts.AgentOutput(null, "Agent", material.RunId, $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output",
+            agent.OutputSchema, agent.OutputContract?.Deserialize<DataContractDefinition>(JsonOptions), Contracts(material), agent.InputSchema);
+        var output = AgentResultValue(agent, execution.Output, contract, material.RunId, "Agent");
         await session.AppendEventAsync(AwpExecutionEventKind.StepCompleted,
             new(material.RunId, FlowStep: step), JsonSerializer.SerializeToElement(new
             {
                 status = "succeeded",
                 output,
+                contracts = contract is null ? null : new InvocationDataContracts(ExpectedOutput: contract with { Validated = true }),
                 agentResourceId = agent.AgentName,
                 agentVersion = agent.Generation,
                 modelProfileResourceId = agent.ModelProfileName,
@@ -1038,10 +1043,10 @@ internal sealed partial class AwpAssignmentExecutor(
         var chatClient = new AwpModelChatClient(session, agent, turn);
         var toolPipeline = new AwpToolExecutionPipeline(session, agent, turn);
         var factory = new AgentFrameworkRuntimeFactory(new AwpChatClientResolver(chatClient), loggerFactory,
-            new GenAiObservabilityOptions { Enabled = true });
+            new GenAiObservabilityOptions { Enabled = true }, governedOutput: true);
         DataContracts.Validate(DataContracts.Declared(agent.InputSchema, $"agent:{agent.AgentName}@{agent.Generation}/input"), input, "agent-input", material.RunId, agent.ParticipantId);
         var contracts = Contracts(material);
-        var responseContract = expected ?? AgentDeclaredOutput(agent, contracts);
+        var responseContract = expected ?? AgentDeclaredOutput(agent, material.RunId, contracts);
         var instructions = agent.Instructions;
         var runtime = await factory.CreateAsync(ToDefinition(agent) with { EffectiveInstructions = instructions }, agent.RevisionId,
             new AgentRuntimeContext(new AwpToolCatalog(agent.Tools), toolPipeline), cancellationToken);

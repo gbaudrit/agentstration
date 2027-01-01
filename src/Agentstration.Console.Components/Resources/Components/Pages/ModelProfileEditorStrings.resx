@@ -52,10 +52,6 @@
   <data name="ReasoningEffort"><value>Reasoning effort</value></data>
   <data name="ProviderDefault"><value>Provider default</value></data>
   <data name="ReasoningEffortHelp"><value>Leave empty when reasoning is disabled.</value></data>
-  <data name="OutputFormat"><value>Output format</value></data>
-  <data name="StrictStructuredOutput"><value>Strict structured output</value></data>
-  <data name="JsonSchema"><value>JSON schema</value></data>
-  <data name="JsonSchemaRequired"><value>A valid JSON schema is required.</value></data>
   <data name="Adapter"><value>Adapter</value></data>
   <data name="ProviderOptions"><value>Provider options</value></data>
   <data name="Advanced"><value>Advanced</value></data>
@@ -134,9 +130,6 @@
   <data name="ReasoningMode.Automatic" xml:space="preserve"><value>Automatic</value></data>
   <data name="ReasoningMode.Enabled" xml:space="preserve"><value>Enabled</value></data>
   <data name="ReasoningMode.Disabled" xml:space="preserve"><value>Disabled</value></data>
-  <data name="OutputFormat.Text" xml:space="preserve"><value>Text</value></data>
-  <data name="OutputFormat.JsonObject" xml:space="preserve"><value>JSON object</value></data>
-  <data name="OutputFormat.JsonSchema" xml:space="preserve"><value>JSON schema</value></data>
   <data name="GuidedOptionsUnavailable" xml:space="preserve"><value>The saved options or their schema cannot be represented by the guided editor. Edit the raw JSON explicitly to preserve their contract, version and values.</value></data>
   <data name="ProviderOptionRequired" xml:space="preserve"><value>Provider option '{0}' is required.</value></data>
   <data name="ProviderOptionInvalid.Text" xml:space="preserve"><value>Enter a valid value for provider option '{0}'.</value></data>

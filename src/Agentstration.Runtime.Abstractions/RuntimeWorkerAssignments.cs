@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
@@ -253,6 +254,60 @@ public sealed record RuntimeAssignmentTerminalCommand(
     string? ErrorDetails = null)
 {
     public RuntimeAssignmentExecutionFence? ValidatedExecution { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public JsonElement? ModelResult { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeOutputValidation? ValidatedOutputContract { get; init; }
+
+    public RuntimeAssignmentTerminalCommand SanitizeRunContractFailure(string runId, System.Text.Json.JsonSerializerOptions jsonOptions)
+    {
+        if (Outcome != RuntimeAssignmentTerminalOutcome.Failed
+            || ErrorCode is not ("data_contract_violation" or "data_contract_json_invalid"))
+            return this;
+
+        var failure = GetRunContractFailure(runId);
+        return this with
+        {
+            Error = ErrorCode == "data_contract_json_invalid"
+                ? "The Agent output is not valid JSON."
+                : "The Agent output does not match the declared contract.",
+            ErrorDetails = failure is null ? null : JsonSerializer.Serialize(failure, jsonOptions)
+        };
+    }
+
+    public DataContractFailure? GetRunContractFailure(string runId)
+    {
+        if (Outcome == RuntimeAssignmentTerminalOutcome.Failed
+            && ErrorCode is ("data_contract_violation" or "data_contract_json_invalid"))
+        {
+            return DataContracts.ParseFailure(ErrorDetails) is { Boundary: "agent-output", StepName: "agent" } failure
+                && failure.Code == ErrorCode && failure.FlowRunId == runId
+                ? SanitizeOutputFailure(failure, runId, ErrorCode) : null;
+        }
+
+        return RuntimeToolInputFailure.FromAssignmentFailure(ErrorCode, ErrorDetails);
+    }
+
+    private static DataContractFailure SanitizeOutputFailure(DataContractFailure failure, string runId, string code)
+    {
+        // The worker can report a rule and a value kind. Its free-form text, paths
+        // and provenance can contain model output and must not be stored.
+        if (code == "data_contract_json_invalid")
+            return new("agent-output", "agent:output", "$", "json_syntax", "valid JSON", "invalid JSON text", runId, "agent", code);
+
+        var rule = failure.Rule switch
+        {
+            "required" or "text_type" or "json_schema_instance_type" or "json_schema_instance_required"
+                or "json_schema_instance_additional_property" or "json_schema_instance_enum"
+                or "json_schema_instance_length" or "json_schema_instance_items"
+                or "json_schema_instance_pattern" or "json_schema_instance_pattern_timeout"
+                or "json_schema_instance_format" or "json_schema_instance_minimum" or "json_schema_instance_maximum"
+                or "json_schema_instance_exclusive_minimum" or "json_schema_instance_exclusive_maximum" => failure.Rule,
+            _ => "schema"
+        };
+        var kind = failure.Actual.ToLowerInvariant();
+        var actual = kind is "object" or "array" or "string" or "number" or "true" or "false" or "null" or "absent"
+            ? kind : "invalid";
+        return new("agent-output", "agent:output", "$", rule, "value matching the Agent output contract", actual, runId, "agent", code);
+    }
 }
 
 public sealed record RuntimeAssignmentExecutionFence(int Steps, int Turns, int ChildRuns, int Events)

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
@@ -84,12 +85,20 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
 
         public string Append(string content) => Active!.Append(content);
 
-        public void Capture(IEnumerable<AIContent> contents)
+        public void Capture(string responseId, IEnumerable<AIContent> contents)
         {
             foreach (var functionCall in contents.OfType<FunctionCallContent>())
             {
-                if (!IsInternalOrchestrationTool(functionCall.Name))
+                if (IsInternalOrchestrationTool(functionCall.Name))
+                {
+                    var turn = Active is { } active && active.ResponseIds.Contains(responseId)
+                        ? active : Turns.LastOrDefault(turn => turn.ResponseIds.Contains(responseId));
+                    if (turn is not null) turn.IsHandoff = true;
+                }
+                else
+                {
                     tools.Add(functionCall.Name);
+                }
             }
         }
 
@@ -106,23 +115,32 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
             return new(completed, delta);
         }
 
-        public FlowParticipantResult ToResult()
+        public CompletedParticipant ToResult(string runId, InvocationDataContracts? contractContext)
         {
             var turns = Turns.Select(turn => new FlowParticipantTurnResult(turn.Turn, turn.Content.ToString())).ToArray();
             var usage = Participant.TokenUsage.Snapshot();
-            return new FlowParticipantResult(
+            var businessTurn = Turns.LastOrDefault(turn => !turn.IsHandoff);
+            var text = businessTurn?.Content.ToString() ?? string.Empty;
+            var contract = businessTurn is null
+                ? null : AgentFrameworkRuntimeFactory.ResolveOutputContract(Participant.Resolution.Definition, contractContext);
+            var output = contract is null
+                ? JsonSerializer.SerializeToElement(text)
+                : DataContracts.ReadText(contract, text, "agent-output", runId, Participant.Id);
+            var result = new FlowParticipantResult(
                 Participant.Id,
                 turns,
-                JsonSerializer.SerializeToElement(turns.LastOrDefault()?.Content ?? string.Empty),
+                output,
                 Participant.Resolution.AgentName,
                 Participant.Resolution.Definition.AgentVersion,
                 Participant.Resolution.ModelProfileName,
                 null,
                 tools.Union(Participant.Resolution.Definition.EffectiveToolNames, StringComparer.Ordinal).Order().ToArray(),
                 usage is null ? null : new FlowStepRunUsage(usage.InputTokens, usage.OutputTokens, usage.TotalTokens));
+            return new(result, businessTurn?.Turn, text, contract is not null && DataContracts.ExpectsJson(contract));
         }
     }
 
+    private sealed record CompletedParticipant(FlowParticipantResult Result, int? BusinessTurn, string Text, bool HasJsonOutput);
     private sealed record CompletedTurn(MutableTurn Turn, string Delta);
 
     private sealed class MutableTurn(int turn, string responseId, string? terminationPhrase)
@@ -135,6 +153,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
         public string ResponseId { get; } = responseId;
         public HashSet<string> ResponseIds { get; } = new(StringComparer.Ordinal) { responseId };
         public StringBuilder Content { get; } = new();
+        public bool IsHandoff { get; set; }
         public bool IsTerminationMarkerOnly => terminationFilter?.Matched == true && Content.Length == 0;
 
         public string Append(string content)
