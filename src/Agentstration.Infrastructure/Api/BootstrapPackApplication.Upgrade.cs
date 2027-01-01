@@ -112,8 +112,11 @@ public sealed partial class BootstrapPackApplication
         foreach (var action in actions)
         {
             changedAction = action.Id;
-            if (action is not { Kind: BootstrapDeclarativeActionKind.Retain, Owner: not null, Resource: not null,
-                    ExpectedRevision: { } revision, ExpectedGovernance: { } governance, Deferred: false, UnboundPublication: null }
+            if (action is not
+                {
+                    Kind: BootstrapDeclarativeActionKind.Retain, Owner: not null, Resource: not null,
+                    ExpectedRevision: { } revision, ExpectedGovernance: { } governance, Deferred: false, UnboundPublication: null
+                }
                 || revision.Uid == Guid.Empty || string.IsNullOrWhiteSpace(revision.ETag))
                 return false;
             var address = ActionAddress(action);

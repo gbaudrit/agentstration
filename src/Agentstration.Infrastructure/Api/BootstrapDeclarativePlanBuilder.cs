@@ -67,10 +67,10 @@ internal static class BootstrapDeclarativePlanBuilder
 
         if (options.ActivateStoreTool is { } activate
             ? actions is not [
-                {
-                    Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
-                    Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
-                }]
+            {
+                Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
+                Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
+            }]
                 || profiles.Count != 0 || target.ExistingScope != ResourceScopeRef.Instance || owner != target.ExistingScope
                 || activation.Request != activate
             : actions.Any(action => action.StoreToolActivation is not null))
