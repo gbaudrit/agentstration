@@ -133,7 +133,7 @@ public sealed partial class PackDeploymentStorageTests
                 .First(output => output.Address.Kind == DataSourceResourceKinds.DataSourceQuery);
             var current = await store.GetExactAsync<DataSourceQueryResource>(query.Address, token);
             Assert.IsNotNull(current);
-            using var authority = native.GetRequiredService<IResourceGovernanceContext>().PushExact(current.Value.Governance, query.Address);
+            Assert.IsFalse(current.Value.Governance.IsManaged);
             var changed = await store.PutExactAsync(ownerA, current.Value with
             {
                 Generation = current.Value.Generation + 1,
