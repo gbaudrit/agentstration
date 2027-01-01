@@ -295,7 +295,11 @@ public sealed partial class BootstrapProgressComponentTests
         { Declaration = new(comparison.Fingerprint, comparison.ActorPrincipalId, comparison.Mode, comparison.Target, "ollama", []) };
         var client = new StubClient
         {
-            MixedCatalog = true, PackSummary = summary, AuthorizedPlan = comparison, AcceptExactPlan = true, ScopedApplicationOverride = observed
+            MixedCatalog = true,
+            PackSummary = summary,
+            AuthorizedPlan = comparison,
+            AcceptExactPlan = true,
+            ScopedApplicationOverride = observed
         };
         using var http = MaintenanceHttp(request =>
         {
@@ -355,7 +359,8 @@ public sealed partial class BootstrapProgressComponentTests
         var supplier = new BootstrapPackDeleteSelection(identity, row.InstallationUid, row.Deployment.Uid);
         var active = Guid.NewGuid();
         var plan = MaintenancePlan(Delete(draft, changedSupplier ? supplier with { ProfileDeploymentUid = Guid.NewGuid() } : supplier),
-            Delete(storage, supplier)) with { MaximumEffects = 2 };
+            Delete(storage, supplier)) with
+        { MaximumEffects = 2 };
         var client = new StubClient { MixedCatalog = true, AuthorizedPlan = plan, AcceptExactPlan = true };
         using var http = MaintenanceHttp(request =>
         {

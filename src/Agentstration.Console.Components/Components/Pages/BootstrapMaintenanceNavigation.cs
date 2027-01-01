@@ -40,13 +40,13 @@ internal static class BootstrapMaintenanceNavigation
 
     internal static string ForArchive(ResourceScopeRef owner, PackArchivePin archive, Guid? installation = null, Guid? profile = null) =>
         QueryHelpers.AddQueryString(Path, new Dictionary<string, string?>
-    {
-        ["maintenance"] = "pack",
-        ["maintenanceScope"] = owner.Value,
-        ["maintenanceArchive"] = JsonSerializer.Serialize(archive, Json),
-        ["maintenanceInstallation"] = installation?.ToString("D"),
-        ["maintenanceUid"] = profile?.ToString("D")
-    });
+        {
+            ["maintenance"] = "pack",
+            ["maintenanceScope"] = owner.Value,
+            ["maintenanceArchive"] = JsonSerializer.Serialize(archive, Json),
+            ["maintenanceInstallation"] = installation?.ToString("D"),
+            ["maintenanceUid"] = profile?.ToString("D")
+        });
 
     internal static string ForUpgradeCatalogue(PackDeploymentInventoryRow row) => QueryHelpers.AddQueryString(
         PackProfileNavigation.ForRetained(row.Identity, returnUrl: PackDeploymentPresentation.DetailsPath(row)),

@@ -132,8 +132,11 @@ public partial class BootstrapProfiles
         if (targets.Length != selectedPackDefinitions.Count) return Task.CompletedTask;
         var request = new BootstrapDeleteRequest(targets[0]) { PackDeployment = choice.Selection };
         if (targets.Length > 1)
-            request = request with { AdditionalPackTargets = targets.Skip(1).Select(target => new BootstrapPackDeleteTarget(target,
-                choice.Selection.ProfileDeploymentUid)).ToArray() };
+            request = request with
+            {
+                AdditionalPackTargets = targets.Skip(1).Select(target => new BootstrapPackDeleteTarget(target,
+                choice.Selection.ProfileDeploymentUid)).ToArray()
+            };
         return ReviewMaintenanceAsync(new([], maintenanceTarget)
         {
             DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, targets.Length) { Delete = request }
@@ -152,7 +155,7 @@ public partial class BootstrapProfiles
             || plan.Actions[0].Delete?.PackDeployment is not { DeploymentETag.Length: > 0 } first
             || first.ActiveApplicationUid == Guid.Empty) return false;
         return plan.Actions.All(action => action is
-            { Kind: BootstrapDeclarativeActionKind.Delete, Delete: { Target: var target, PackDeployment: { } evidence } }
+        { Kind: BootstrapDeclarativeActionKind.Delete, Delete: { Target: var target, PackDeployment: { } evidence } }
             && action.Owner == target.Address.ScopeRef && action.Resource == target.Address.Address
             && action.ExpectedRevision?.Uid == target.Uid && evidence.ActiveApplicationUid == first.ActiveApplicationUid
             && evidence.DeploymentETag == first.DeploymentETag && expected.Remove((target, evidence.Selection)));
