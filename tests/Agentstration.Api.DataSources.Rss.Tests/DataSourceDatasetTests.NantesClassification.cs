@@ -92,30 +92,7 @@ public sealed partial class DataSourceDatasetTests
             .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;
         const int alertCount = 7;
-        var alerts = JsonSerializer.SerializeToElement(new
-        {
-            total_count = alertCount,
-            results = Enumerable.Range(0, alertCount).Select(index => new
-            {
-                id = $"alerte-{index}",
-                titre = $"Alerte {index}",
-                detail = "<p>Message d'alerte</p>",
-                importance = "information",
-                debut = "2026-11-17T10:00:00Z",
-                fin = "2026-11-17T12:00:00Z",
-                status = "active",
-                lieu_nom_complet = (string?)null,
-                lieu_adresse = (string?)null,
-                lieu_ville = "Nantes",
-                lieu_codepostal = (int?)44000,
-                lieu_quartier = (string?)null,
-                lieu_theme = (string?)null,
-                lieu_categorie = (string?)null,
-                lieu_type = (string?)null,
-                lieu_site_web = (string?)null,
-                geolocalisation = new { lon = -1.55, lat = 47.21 }
-            }).ToArray()
-        });
+        var alerts = RssTransformationTestData.NantesAlerts(alertCount);
         var rss = await PrepareAsync(services, declareAcquisitionOutput: false, resourceSuffix: "news",
             operationResult: JsonSerializer.SerializeToElement(new { mediaType = "application/rss+xml", content = RssTransformationTestData.Feed(newsCount) }),
             operationOutputSchema: RssTransformationTestData.Json("""

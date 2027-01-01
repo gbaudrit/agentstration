@@ -7,9 +7,12 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows.Application;
 using Agentstration.Identity;
+using Agentstration.Identity.Api;
+using Agentstration.Identity.Api.Api;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Packs;
@@ -18,15 +21,20 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Api.Api;
+using Agentstration.Runtime.Core;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Stores;
 using Agentstration.Web.Hosting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Management.Tests;
 
@@ -44,8 +52,12 @@ public sealed partial class PackDeploymentStorageTests
     public Task EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline() =>
         InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true);
 
+    [TestMethod]
+    public Task CanonicalNantesWorkspaceCorpusIsProducedAndReadIndependentlyOffline() =>
+        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, exerciseCorpus: true);
+
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
-        CancellationTokenSource? interruptionAfterWorkspace = null)
+        bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -60,7 +72,12 @@ public sealed partial class PackDeploymentStorageTests
             var requireStoreReceipt = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORE_RECEIPT") == "1";
             Assert.IsTrue(!useOfflineDocuments || useOfflineDiscovery && useOfflineStore);
             Assert.IsTrue(!requireStoreReceipt || useOfflineDocuments);
-            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+            var web = exerciseCorpus ? WebApplication.CreateSlimBuilder(new WebApplicationOptions
+            {
+                ContentRootPath = root.FullName,
+                EnvironmentName = "Testing"
+            }) : null;
+            IHostApplicationBuilder builder = web ?? (IHostApplicationBuilder)Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
             {
                 ContentRootPath = root.FullName,
                 EnvironmentName = "Testing",
@@ -74,6 +91,16 @@ public sealed partial class PackDeploymentStorageTests
                 ["Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel"] = "fixture-json-classifier"
             });
             var services = builder.Services;
+            if (web is not null)
+            {
+                web.WebHost.UseTestServer();
+                web.Logging.SetMinimumLevel(LogLevel.Warning);
+                web.Configuration["Agentstration:AwpWorkerTrust:Enabled"] = "true";
+                web.Configuration["Agentstration:AwpWorkerTrust:InstanceId"] = AwpTestWorker.InstanceId;
+                services.AddIdentityApi(web.Configuration, web.Environment);
+                services.AddSingleton<AwpWorkerIdentityService>();
+                services.AddSingleton<NantesCorpusFixture>();
+            }
             if (useOfflineDocuments)
             {
                 builder.Configuration["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = NantesOfflineDocumentTransport.SecretCallback.AbsoluteUri;
@@ -96,6 +123,11 @@ public sealed partial class PackDeploymentStorageTests
             services.AddAgentstrationLocalIdentity($"Data Source={Path.Combine(root.FullName, "identity.db")}", Path.Combine(root.FullName, "identity-keys"));
             services.AddAgentstrationModelProviders(builder.Configuration);
             services.AddAgentstrationModelManagement();
+            if (exerciseCorpus)
+            {
+                services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(provider => provider.GetRequiredService<NantesCorpusFixture>()));
+                services.Replace(ServiceDescriptor.Singleton<IHttpContentFetcher>(provider => provider.GetRequiredService<NantesCorpusFixture>()));
+            }
             var modelInventory = new NantesModelInventory(TestContext);
             services.Replace(ServiceDescriptor.Singleton<IModelProviderDiscovery>(modelInventory));
             services.Replace(ServiceDescriptor.Singleton<IModelProviderCapabilitiesResolver>(modelInventory));
@@ -132,7 +164,7 @@ public sealed partial class PackDeploymentStorageTests
             services.AddScoped<BootstrapModelDependencies>();
             services.AddScoped<DeclarativeBootstrapService>();
             services.AddScoped<BootstrapProfileManagementService>();
-            using var host = builder.Build();
+            using var host = web is not null ? (IHost)web.Build() : ((HostApplicationBuilder)builder).Build();
             await using var nativeScope = host.Services.CreateAsyncScope();
             var native = nativeScope.ServiceProvider;
             var planner = native.GetRequiredService<BootstrapProfileManagementService>();
@@ -142,6 +174,22 @@ public sealed partial class PackDeploymentStorageTests
             await native.GetRequiredService<FlowService>().InitializeAsync(token);
             await native.GetRequiredService<FlowRunService>().InitializeAsync(token);
             var actor = await native.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(token);
+            var app = host as WebApplication;
+            if (app is not null)
+            {
+                using (native.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+                {
+                    await native.GetRequiredService<RuntimeRunService>().InitializeAsync(token);
+                    await native.GetRequiredService<RuntimeWorkerAssignmentService>().InitializeAsync(token);
+                }
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.UseRateLimiter();
+                app.MapAwpWorkerEndpoints();
+                app.MapAwpRuntimeWorkerEndpoints();
+                await app.StartAsync(token);
+                await using var preflightWorker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
+            }
             var owner = ResourceScopeRef.Workspace(actor.WorkspaceId);
             var tenant = ResourceScopeRef.Tenant(actor.TenantId);
             var destination = new BootstrapApplicationTarget(actor.TenantId, actor.WorkspaceId);
@@ -251,9 +299,14 @@ public sealed partial class PackDeploymentStorageTests
                 if (useEmbeddedCatalogue)
                 {
                     var workspaceB = appliedB.CreatedWorkspace.WorkspaceId!.Value;
-                    var readers = await CreateNantesReadersAsync(native, actor.TenantId, actor.WorkspaceId, workspaceB, token);
+                    var readers = await CreateNantesReadersAsync(native, actor.TenantId, actor.WorkspaceId, workspaceB, token, exerciseCorpus);
                     await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, readers.A, workspaceB, token);
                     await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, readers.B, actor.WorkspaceId, token);
+                    if (app is not null)
+                    {
+                        await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock);
+                        await AssertNantesCorporaAsync(native, readers.A, readers.B, token);
+                    }
                     TestContext.WriteLine("Each Nantes reader opened only its own Agent, Store and Pack deployment; neither could read the sibling Workspace.");
                 }
             }
@@ -618,16 +671,17 @@ public sealed partial class PackDeploymentStorageTests
         {
             next(builder);
             builder.PrimaryHandler = new NoNantesNetworkMessageHandler(services.GetService<NantesOfflineStorageProtocol>(),
-                services.GetService<NantesOfflineHindsightTransport>());
+                services.GetService<NantesOfflineHindsightTransport>(), services.GetService<NantesCorpusFixture>());
         };
     }
 
     private sealed class NoNantesNetworkMessageHandler(NantesOfflineStorageProtocol? storage,
-        NantesOfflineHindsightTransport? hindsight) : HttpMessageHandler
+        NantesOfflineHindsightTransport? hindsight, NantesCorpusFixture? corpus) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             (hindsight is null ? null : await hindsight.RespondAsync(request, cancellationToken))
             ?? (storage is null ? null : await storage.RespondAsync(request, cancellationToken))
+            ?? (corpus is null ? null : await corpus.RespondAsync(request, cancellationToken))
             ?? throw new HttpRequestException("Outbound HTTP is disabled in this Nantes qualification fixture.");
     }
 }

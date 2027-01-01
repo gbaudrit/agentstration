@@ -106,6 +106,7 @@ public sealed partial class PackDeploymentStorageTests
             new Dictionary<string, AepCapabilityDescriptor>(openApiOptions.Capabilities),
             new([], ConnectedServiceTypes: openApiOptions.ConnectedServiceTypes.ToArray(),
                 ConnectedServiceOperationTypes: openApiOptions.ConnectedServiceOperationTypes.ToArray()), null);
+        native.GetService<NantesCorpusFixture>()?.RegisterOpenApi(openApi.Definition.Endpoint, openApiDescriptor);
         await provisioners.OfType<AepEnrollmentConnectedServiceOperationTypeProvisioner>().Single().ProvisionAsync(openApi, openApiDescriptor, token);
         await provisioners.OfType<AepEnrollmentConnectedServiceTypeProvisioner>().Single().ProvisionAsync(openApi, openApiDescriptor, token);
         var api = await AllowServiceTypeAsync(openApiNamespace, "openapi");

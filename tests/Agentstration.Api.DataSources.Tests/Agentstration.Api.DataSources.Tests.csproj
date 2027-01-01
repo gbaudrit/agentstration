@@ -52,9 +52,11 @@
   <ItemGroup>
     <Compile Include="../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs" Link="Fixtures/DataSourceDatasetTestFixture.cs" />
     <Compile Include="../ApiResourceTestFixtures/StructuredStorageFixture.cs" Link="Fixtures/StructuredStorageFixture.cs" />
+    <Compile Include="../ApiResourceTestFixtures/MemoryPostgreSqlDocumentProvider.cs" Link="Fixtures/MemoryPostgreSqlDocumentProvider.cs" />
     <Compile Include="../ApiResourceTestFixtures/ResourceManagementApiTestBase.cs" Link="Fixtures/ResourceManagementApiTestBase.cs" />
     <Compile Include="../ApiResourceTestFixtures/ResourceServiceFixture.cs" Link="Fixtures/ResourceServiceFixture.cs" />
     <Compile Include="../ApiResourceTestFixtures/RssTransformationTestData.cs" Link="Fixtures/RssTransformationTestData.cs" />
     <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs" Link="Fixtures/AwpTestWorker.WebApplicationFactory.cs" />
   </ItemGroup>
 </Project>

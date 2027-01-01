@@ -4,8 +4,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Asc.Abstractions;
+using Agentstration.Asc.OData;
 using Agentstration.Asc.Server;
 using Agentstration.Extensions.PostgreSql;
+using Asc.Samples.StructuredDocuments;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -13,10 +15,11 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private sealed class NantesOfflineDocumentTransport(TimeProvider time)
+    private sealed class NantesOfflineDocumentTransport(TimeProvider time, NantesCorpusFixture? corpus = null)
     {
         internal static readonly Uri SecretCallback = new("http://127.0.0.1:1");
         private readonly ConcurrentDictionary<string, DocumentLease> leases = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<AscStoreTarget, MemoryDocumentProvider> stores = new();
         private int descriptions;
 
         internal int Bindings => leases.Count;
@@ -42,11 +45,22 @@ public sealed partial class PackDeploymentStorageTests
             var selection = AscValidation.Parse<AscDocumentSelection>(input.DocumentSelection!.Value);
             var model = AscValidation.Parse<AscModelBinding>(input.ModelBinding!.Value);
             AscStructuredEvidence.ValidateBinding(model, selection);
-            Assert.IsFalse(policy.Publish || policy.Put || policy.Delete);
+            if (corpus is null) Assert.IsFalse(policy.Publish || policy.Put || policy.Delete);
             var context = new AscDocumentContext(store, selection, "nantes-offline", input.AuthorizationRevision, policy);
-            // Metadata only. The provider has no connection string and the callback is never redeemed.
+            // Validate and materialize the adopted CSDL with the native provider. Corpus tests persist its documents in memory.
             var provider = new PostgreSqlDocumentProvider(string.Empty, model, time);
-            var binding = new AscDocumentBinding(store, policy, provider, (_, _) => ValueTask.FromResult(context))
+            IAscDocumentProvider documents = provider;
+            if (corpus is not null)
+            {
+                var memory = stores.GetOrAdd(model.Target, _ =>
+                {
+                    var csdl = new CsdlDocumentModel(model);
+                    var schema = JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(csdl.Query.RootType));
+                    return new(schema, time, csdl.Query);
+                });
+                documents = new MemoryPostgreSqlDocumentProvider(memory, provider);
+            }
+            var binding = new AscDocumentBinding(store, policy, documents, (_, _) => ValueTask.FromResult(context))
             { ModelBinding = model };
             var server = new AscDocumentServer((_, selectedStore, selectedModel, _) =>
             {
@@ -79,19 +93,19 @@ public sealed partial class PackDeploymentStorageTests
                     Capabilities = new() { Tools = new() }
                 },
                 "tools/list" => await lease.Server.ListToolsAsync(new(peer, rpc, new()), token),
-                "tools/call" => await DescribeAsync(lease, peer, rpc, message.GetProperty("params"), token),
+                "tools/call" => await CallToolAsync(lease, peer, rpc, message.GetProperty("params"), token),
                 _ => throw new AssertFailedException("Unexpected Nantes document protocol method.")
             };
             return Reply(new { jsonrpc = "2.0", id, result });
         }
 
-        private async Task<CallToolResult> DescribeAsync(DocumentLease lease, McpServer peer, JsonRpcRequest rpc,
+        private async Task<CallToolResult> CallToolAsync(DocumentLease lease, McpServer peer, JsonRpcRequest rpc,
             JsonElement parameters, CancellationToken token)
         {
             var call = parameters.Deserialize<CallToolRequestParams>(ModelContextProtocol.McpJsonUtilities.DefaultOptions)!;
-            Assert.AreEqual("ascdoc_describe", call.Name);
+            if (corpus is null) Assert.AreEqual("ascdoc_describe", call.Name);
             var result = await lease.Server.CallToolAsync(new(peer, rpc, call), token);
-            if (result.IsError != true) Interlocked.Increment(ref descriptions);
+            if (result.IsError != true && call.Name == "ascdoc_describe") Interlocked.Increment(ref descriptions);
             return result;
         }
 

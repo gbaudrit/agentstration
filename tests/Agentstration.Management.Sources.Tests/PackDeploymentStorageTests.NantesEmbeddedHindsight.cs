@@ -237,11 +237,13 @@ public sealed partial class PackDeploymentStorageTests
     }
 
     private static async Task<(RequestContext A, RequestContext B)> CreateNantesReadersAsync(IServiceProvider native,
-        Guid tenantId, Guid workspaceA, Guid workspaceB, CancellationToken token)
+        Guid tenantId, Guid workspaceA, Guid workspaceB, CancellationToken token, bool runCorpus = false)
     {
         var identities = native.GetRequiredService<IIdentityStore>();
         using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-        var role = new RoleDefinition(Guid.NewGuid(), "nantes-reader", "Nantes reader", [AuthorizationPermissions.ResourcesRead], false);
+        var role = new RoleDefinition(Guid.NewGuid(), "nantes-reader", "Nantes reader", runCorpus
+            ? [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute]
+            : [AuthorizationPermissions.ResourcesRead], false);
         await identities.AddRoleDefinitionAsync(role, token);
         return (await CreateReaderAsync("Nantes A reader", workspaceA), await CreateReaderAsync("Nantes B reader", workspaceB));
 

@@ -4,17 +4,13 @@ using System.Text;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
-using Agentstration.Secrets.Abstractions;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
-internal sealed class AwpTestWorker : IAsyncDisposable
+internal sealed partial class AwpTestWorker : IAsyncDisposable
 {
+    internal const string InstanceId = "api-test";
     private readonly AwpWorker.AwpClientCredential credential;
     private readonly AwpWorker.AwpClient client;
     private readonly AwpWorker.AwpAssignmentRunner runner;
@@ -36,46 +32,32 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         processing = Task.Run(ProcessAsync, CancellationToken.None);
     }
 
-    public static void Configure(IWebHostBuilder builder)
+    public static async Task<AwpTestWorker> StartAsync(IServiceProvider services, HttpMessageHandler transport,
+        TimeProvider? clock = null)
     {
-        builder.UseSetting("Agentstration:AwpWorkerTrust:Enabled", "true");
-        builder.UseSetting("Agentstration:AwpWorkerTrust:InstanceId", "api-test");
-        builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IMasterKeyProvider>();
-            services.AddSingleton<IMasterKeyProvider, TestMasterKeyProvider>();
-        });
-    }
-
-    public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
-        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null)
-    {
-        _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
-            .EnsureInitializedAsync(default);
         var workerId = Guid.NewGuid();
-        var identities = factory.Services.GetRequiredService<AwpWorkerIdentityService>();
+        var identities = services.GetRequiredService<AwpWorkerIdentityService>();
         _ = await identities.AnnounceAsync(new(workerId, "API test Worker",
             AwpWorkerAuthentication.ProtocolVersion), default);
         var pairing = await identities.IssuePairingCodeAsync(workerId, default);
-        var issued = await identities.ClaimAsync(new(workerId, pairing.Code), "api-test", default);
+        var issued = await identities.ClaimAsync(new(workerId, pairing.Code), InstanceId, default);
         var credential = new AwpWorker.AwpClientCredential(
             issued.WorkerId,
             issued.CredentialId,
             issued.InstanceId,
             Encoding.UTF8.GetBytes(issued.Secret));
         clock ??= TimeProvider.System;
-        var transport = factory.Server.CreateHandler();
         var client = new AwpWorker.AwpClient(
             new Uri("https://localhost"),
             credential,
             new(Guid.NewGuid()),
             clock,
             0,
-            configureTransport?.Invoke(transport) ?? transport);
+            transport);
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
-            new(client.WorkerId, client.SessionId, "api-test", 1,
+            new(client.WorkerId, client.SessionId, InstanceId, 1,
                 [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"])])), default);
         return new AwpTestWorker(credential, client, clock);
     }
@@ -120,21 +102,5 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         client.Dispose();
         credential.Dispose();
         shutdown.Dispose();
-    }
-
-    private sealed class TestMasterKeyProvider : IMasterKeyProvider, IMasterKeyInitializer
-    {
-        private static readonly byte[] Key = Enumerable.Range(1, 32).Select(value => (byte)value).ToArray();
-
-        public ValueTask<byte[]> GetKeyAsync(CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(Key.ToArray());
-
-        public Task<SecretVaultInitializationResult> InitializeAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(new SecretVaultInitializationResult(
-                true,
-                Path.Combine(Path.GetTempPath(), "agentstration-api-tests", "master.key")));
-        }
     }
 }

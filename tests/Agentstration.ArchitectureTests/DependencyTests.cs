@@ -1607,6 +1607,7 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/ResourceManagementApiTestBase.cs"
                         or "../ApiResourceTestFixtures/ResourceServiceFixture.cs"
                         or "../ApiResourceTestFixtures/AwpTestWorker.cs"
+                        or "../ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs"
                         or "../ApiResourceTestFixtures/RssTransformationTestData.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Resources.Tests"
                         or "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.Artifacts.Tests"
@@ -1647,7 +1648,14 @@ public sealed class DependencyTests
         return Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') switch
         {
             "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
+                project is "Agentstration.Api.Flows.Tests" or "Agentstration.Management.Sources.Tests",
+            "tests/ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs" =>
                 project is "Agentstration.Api.Flows.Tests",
+            "tests/ApiResourceTestFixtures/RssTransformationTestData.cs" =>
+                project is "Agentstration.Management.Sources.Tests",
+            "tests/ApiResourceTestFixtures/MemoryPostgreSqlDocumentProvider.cs" =>
+                project is "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.DataSources.Rss.Tests"
+                    or "Agentstration.Management.Sources.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>

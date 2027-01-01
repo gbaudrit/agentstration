@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Functions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,32 @@ internal static class RssTransformationTestData
         """ + string.Concat(Enumerable.Range(0, count).Select(index => $"""
         <item><link>https://example.test/news/{index}</link><guid isPermaLink="false">opaque:{index}:not-a-uuid</guid><title>Item {index}</title><description><![CDATA[<p>HTML stays data</p>]]></description><pubDate>Tue, 17 Nov 2026 11:30:00 +0100</pubDate><source url="https://example.test/source">Source</source><dc:creator>Author {index}</dc:creator></item>
         """)) + "</channel></rss>";
+
+    public static JsonElement NantesAlerts(int count, string titlePrefix = "") =>
+        JsonSerializer.SerializeToElement(new
+        {
+            total_count = count,
+            results = Enumerable.Range(0, count).Select(index => new
+            {
+                id = $"alerte-{index}",
+                titre = $"{titlePrefix}Alerte {index}",
+                detail = "<p>Message d'alerte</p>",
+                importance = "information",
+                debut = "2026-11-17T10:00:00Z",
+                fin = "2026-11-17T12:00:00Z",
+                status = "active",
+                lieu_nom_complet = (string?)null,
+                lieu_adresse = (string?)null,
+                lieu_ville = "Nantes",
+                lieu_codepostal = (int?)44000,
+                lieu_quartier = (string?)null,
+                lieu_theme = (string?)null,
+                lieu_categorie = (string?)null,
+                lieu_type = (string?)null,
+                lieu_site_web = (string?)null,
+                geolocalisation = new { lon = -1.55, lat = 47.21 }
+            }).ToArray()
+        });
 
     public static async Task<TransformationFunctionResource> CreateAsync(IServiceProvider services, ResourceScopeRef owner)
     {
