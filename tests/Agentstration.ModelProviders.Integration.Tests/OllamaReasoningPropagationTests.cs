@@ -23,7 +23,7 @@ namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
 [TestCategory("Integration")]
-public sealed class OllamaReasoningPropagationTests
+public sealed partial class OllamaReasoningPropagationTests
 {
     [TestMethod]
     [DataRow(false)]
@@ -462,10 +462,11 @@ public sealed class OllamaReasoningPropagationTests
         });
     }
 
-    private sealed class NativeRequestHandler(bool reportUsage = false, string? reply = null) : HttpMessageHandler
+    private sealed class NativeRequestHandler(bool reportUsage = false, string? reply = null, Func<int, string>? script = null) : HttpMessageHandler
     {
         public JsonElement LastRequest { get; private set; }
-        public int RequestCount { get; private set; }
+        public List<JsonElement> Requests { get; } = [];
+        public int RequestCount => Requests.Count;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -476,7 +477,7 @@ public sealed class OllamaReasoningPropagationTests
             Assert.AreEqual("/api/chat", request.RequestUri!.AbsolutePath);
             Assert.AreEqual(HttpMethod.Post, request.Method);
             LastRequest = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancellationToken));
-            RequestCount++;
+            Requests.Add(LastRequest);
             var response = reportUsage
                 ? """
                     {"model":"qwen3.5:4b","message":{"role":"assistant","content":"OK"},"done":false}
@@ -490,7 +491,7 @@ public sealed class OllamaReasoningPropagationTests
             // OllamaSharp aggregates streamed NDJSON for ordinary chat as well as streaming.
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(reply ?? response, Encoding.UTF8, "application/x-ndjson")
+                Content = new StringContent(script?.Invoke(RequestCount - 1) ?? reply ?? response, Encoding.UTF8, "application/x-ndjson")
             };
         }
 
