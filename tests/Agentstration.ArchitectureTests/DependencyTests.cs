@@ -1578,6 +1578,7 @@ public sealed class DependencyTests
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
                         or "Agentstration.Api.Flows.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
@@ -1587,6 +1588,7 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Progress.Tests"
                         or "Agentstration.Management.Bootstrap.History.Integration.Tests") continue;

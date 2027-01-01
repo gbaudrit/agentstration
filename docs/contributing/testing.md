@@ -96,6 +96,8 @@ For [#2661](https://github.com/gbaudrit/agentstration/issues/2661), the [hosted 
 | Bootstrap.Plans, Bootstrap.Progress, Bootstrap.Composition.Integration | 16 + 7 + 0 | 12 + 7 + 15 | A | 500 / 700 |
 | Aep, Aep.Automatic | 39 + 10 | 34 + 15 | B | 832 / 1024 |
 
+The Composition process passed all 18 cases but exceeded its 700 MiB working-set budget. Its six plan composition and progress cases now run in the PlanLifecycle process. Composition discovers 12 cases and PlanLifecycle discovers six. Both modules run in Integration, coverage shard A and the same hosted diagnostic group. Their minimum executed counts are 10 and 6, preserving the existing combined floor of 16. Each process keeps one worker and the 500 MiB warning and 700 MiB failure limits. [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)
+
 For [#2112](https://github.com/gbaudrit/agentstration/issues/2112), the [hosted Execution process](https://github.com/gbaudrit/agentstration/actions/runs/51549720575/job/159333652599) passed 99 tests but reached 2498.8 MiB against a 2432 MiB ceiling. The three collection and eleven Agent constraint cases now run in the Flows process using the shared API test Worker. Comparing the discovered names and row multiplicities as above preserves all 182 cases (Execution and Flows, 99 + 83 to 85 + 97). Both modules remain in Integration and coverage shard B, with sequential diagnostics and unchanged 2048/2432 MiB budgets. [PR #1658](https://github.com/gbaudrit/agentstration/pull/1658) records the measurements.
 
 The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into the existing `Agentstration.Api.Tests` assembly, retaining the existing per-assembly host/Worker fixture pattern and preserving test namespaces and method names. Each assembly owns its fixture sources; the opt-in host instrumentation remains owned by the test root. Before redistribution, all 133 Management API cases passed, but [the retained CI diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/42512171729/job/128828401591) measured 2831.1 MiB against its unchanged 2560 MiB ceiling. At that baseline, redistribution preserved all 1099 Integration cases (40 API and 116 Management API). Subsequent #1079 moved five Storage execution cases into Management Storage and added one StorageType administration case, leaving 112 Management API cases. Keep the existing process/worker limits and memory ceilings, and retain new diagnostic measurements before claiming a memory improvement.
@@ -198,7 +200,8 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 9 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 12 |
 | `Agentstration.Management.Bootstrap.History.Integration.Tests` | Pending | 500 | 700 | 8 |
-| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Pending | 500 | 700 | 16 |
+| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Pending | 500 | 700 | 10 |
+| `Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests` | Pending | 500 | 700 | 6 |
 | `Agentstration.Management.Bootstrap.Progress.Tests` | Pending | 500 | 700 | 7 |
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
 | `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 34 |
@@ -252,7 +255,8 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Startup completion and versioned Assistant/documentation profiles |
-| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Integration | Enrollment policies, additional settings, extension selectors and configuration, catalog drift, target order, cancellation and deferred validation |
+| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Integration | Enrollment policies, additional settings, extension selectors and configuration |
+| `Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests` | Integration | Catalog drift, target order and collisions, cancellation, Workspace isolation and deferred validation |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Integration | Instance initialization, profile discovery and connected service startup |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Multi-target plans, Pack origin, future targets and producer bindings |
 | `Agentstration.Management.Bootstrap.History.Integration.Tests` | Integration | Scoped application history over HTTP, database reopen, version pinning and resource attribution |
