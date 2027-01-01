@@ -107,6 +107,19 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
         catch (StoreException exception) when (exception.Code == "store_profile_version_unavailable") { return false; }
     }
 
+    internal static bool CanValidateDraftWithPlannedStorage(BootstrapResourceDocument resource,
+        ScopedResourceAddress draft, BootstrapPlanningContext planning)
+    {
+        var declaration = Parse(resource);
+        if (declaration.Publish is not null) return false;
+        var reference = declaration.Storage.Resolve(draft.Namespace, StorageResourceKinds.Storage);
+        var storage = new ScopedResourceAddress(declaration.Storage.ScopeRef ?? draft.ScopeRef,
+            reference.Namespace, reference.Kind, reference.Name);
+        return StoreBootstrapResourceHandler.Planned(planning, storage, draft.ScopeRef)
+            && planning.TryGetDocument(storage.Kind, storage.Name, storage.Namespace.Value, out var document)
+            && IsPlannedLocalStorage(document.Definition);
+    }
+
     internal static bool IsPlannedLocalStorage(JsonElement definition)
     {
         if (!definition.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.Object)

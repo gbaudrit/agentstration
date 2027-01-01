@@ -77,6 +77,10 @@ public sealed partial class PackDeploymentStorageTests
         Assert.HasCount(2, upgrade.ActiveProfiles);
         CollectionAssert.AreEquivalent(new[] { NantesUpgradeModel, "nantes-qualification-draft-storage", "nantes-qualification-store-profile-draft" },
             plan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Create).Select(action => action.Resource?.Name).ToArray());
+        var storage = plan.Actions.Single(action => action.Resource?.Name == "nantes-qualification-draft-storage");
+        var draft = plan.Actions.Single(action => action.Resource?.Name == "nantes-qualification-store-profile-draft");
+        Assert.IsFalse(draft.Deferred);
+        CollectionAssert.Contains(draft.DependsOn.ToArray(), storage.Id);
 
         var application = await management.StartAsync(NantesApproval(selected, preview), actor.PrincipalId, token);
         for (var remaining = plan.Actions.Count + 1; remaining > 0 && application.Definition.Status == BootstrapApplicationStatus.Running; remaining--)

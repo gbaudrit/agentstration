@@ -177,6 +177,10 @@ public sealed partial class DeclarativeBootstrapService(
                     var original = resource;
                     var deferred = HasDeferredGraphDependency(loadedSelection, exactTarget, retainedTargets,
                         allowRetainedOutputs: selection.DeclarativePlanOptions?.PackUpgrade is not null);
+                    if (deferred && selection.DeclarativePlanOptions?.PackUpgrade is not null
+                        && handler is StoreProfileBootstrapResourceHandler && exactTarget is { } draft
+                        && StoreProfileBootstrapResourceHandler.CanValidateDraftWithPlannedStorage(resource, draft, planning))
+                        deferred = false;
                     if (!deferred && resourcePreparation is not null)
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
                     var retainedFlow = exactTarget is { } scoped && profile.CompositionRevision?.Pack is { } supplier
