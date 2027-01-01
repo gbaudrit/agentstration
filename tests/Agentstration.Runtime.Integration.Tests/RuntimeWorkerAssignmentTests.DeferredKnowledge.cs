@@ -168,7 +168,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
         Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
         Assert.AreEqual(code, run.Status.ErrorCode);
-        Assert.AreEqual(matchingRun ? failure : null, run.Status.ContractFailure);
+        var expected = matchingRun ? failure with { Origin = "agent:output" } : null;
+        Assert.AreEqual(expected, run.Status.ContractFailure);
     }
 
     [TestMethod]
