@@ -59,17 +59,25 @@ public sealed class ToolSetCatalogueTests
             await store.InitializeAsync(token);
             var provider = (await store.PutExactAsync(scope, new ToolProviderResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolProvider, ScopeRef = scope, Generation = 1,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ToolResourceKinds.ToolProvider,
+                ScopeRef = scope,
+                Generation = 1,
                 Metadata = new() { Name = "reader-provider" },
                 Definition = new() { DisplayName = "Reader provider", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true } }
             }, null, true, token)).Value;
             var tool = await store.PutExactAsync(scope, new ToolResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.Tool, ScopeRef = scope, Generation = 1,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ToolResourceKinds.Tool,
+                ScopeRef = scope,
+                Generation = 1,
                 Metadata = new() { Name = "read" },
                 Definition = new()
                 {
-                    DisplayName = "Read", ExternalId = "read", Provider = new(provider.Name, scope, provider.Namespace),
+                    DisplayName = "Read",
+                    ExternalId = "read",
+                    Provider = new(provider.Name, scope, provider.Namespace),
                     Schema = new() { Input = JsonSerializer.SerializeToElement(new { type = "object" }) },
                     Discovery = new() { Available = true, FirstSeenAt = clock.GetUtcNow(), LastSeenAt = clock.GetUtcNow() }
                 }
