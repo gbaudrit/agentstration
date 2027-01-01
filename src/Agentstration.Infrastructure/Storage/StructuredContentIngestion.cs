@@ -22,7 +22,8 @@ internal sealed class StructuredContentIngestion(
     StoreService spaces, DataMaterializationService definitions, StructuredStoreStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, StoreMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
-    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access, IResourceStore resources) : IStructuredIngestion
+    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access, IResourceStore resources,
+    IResourceGovernanceContext governance) : IStructuredIngestion
 {
     public async Task<AcceptedStructuredIngestion> AdmitAsync(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
@@ -315,6 +316,9 @@ internal sealed class StructuredContentIngestion(
             {
                 var producers = store.Producers.Select(item => item.Uid == binding.Uid
                     ? item with { Configuration = item.Configuration with { Producer = exact }, Publication = publication, Failure = null } : item).ToArray();
+                // Advancing the admitted producer receipt preserves the Pack's Store definition and ownership.
+                using var authority = store.Governance is { Origin.Kind: ResourceOriginKind.Pack, ManagedBy.Kind: ResourceManagementAuthorityKind.PackInstallation }
+                    ? governance.PushExact(store.Governance, address) : null;
                 await resources.PutExactAsync(address.ScopeRef, store with { Producers = producers }, stored.ETag, false, ct);
                 return;
             }
