@@ -11,10 +11,6 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    [TestMethod]
-    public Task NantesVariantReviewPinsModelsAndVersionedConsumersAtConstantPackVersion() =>
-        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, reviewVariant: true);
-
     private static async Task AssertNantesVariantReviewAsync(IServiceProvider native, RequestContext actor,
         BootstrapProfileSelection currentSelection, BootstrapDeclarativeExecution applicationA, BootstrapDeclarativeExecution applicationB,
         CancellationToken cancellationToken)
@@ -69,6 +65,7 @@ public sealed partial class PackDeploymentStorageTests
         var affected = comparison.AffectedConsumers!.ToDictionary(consumer => consumer.Address.Name);
         foreach (var agent in new[] { "nantes-item-classifier", "nantes-veille-memoire", "nantes-corpus-classe" })
         {
+            Assert.IsTrue(affected.ContainsKey(agent), $"Missing {agent}. Observed consumers: {string.Join(", ", affected.Keys)}.");
             Assert.AreEqual(ownerA, affected[agent].Address.ScopeRef);
             Assert.IsNotNull(affected[agent].Publication);
             Assert.AreEqual("AgentRevision", affected[agent].Publication?.Address.Kind);
@@ -76,6 +73,7 @@ public sealed partial class PackDeploymentStorageTests
         }
         foreach (var flow in new[] { "nantes-classification", "nantes-classification-projection" })
         {
+            Assert.IsTrue(affected.ContainsKey(flow), $"Missing {flow}. Observed consumers: {string.Join(", ", affected.Keys)}.");
             Assert.AreEqual(ownerA, affected[flow].Address.ScopeRef);
             Assert.AreEqual("1.0.0", affected[flow].Publication?.Revision.Version);
             Assert.AreEqual("1.0.1", affected[flow].ProposedPublicationVersion);

@@ -14,7 +14,7 @@ public sealed partial class BootstrapProfileManagementService
 {
     private async Task<IReadOnlyList<BootstrapApprovedPackDeployment>> ReviewPackVariantChangesAsync(
         BootstrapProfileSelection selection, ResourceScopeRef workspace, Guid actor,
-        BootstrapCompositionDependencyEvidence dependencies, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
+        BootstrapCompositionDependencyEvidence dependencies,
         IReadOnlyList<BootstrapApprovedPackDeployment> deployments, CancellationToken cancellationToken)
     {
         var candidates = await bootstrap.PreparePackVariantModelsAsync(selection, workspace, actor, cancellationToken);
@@ -47,7 +47,7 @@ public sealed partial class BootstrapProfileManagementService
 
             var roots = changes.SelectMany(change => new[] { change.Active, change.Requested }).OfType<BootstrapPackVariantModelBinding>()
                 .Select(binding => ModelAddress(binding.ModelProfile, workspace)).ToHashSet();
-            var affected = await ReadVariantConsumersAsync(workspace, roots, dependencies, actions, cancellationToken);
+            var affected = await ReadVariantConsumersAsync(deployment, workspace, roots, dependencies, cancellationToken);
             result.Add(deployment with { VariantComparison = comparison with { ModelChanges = resolved, AffectedConsumers = affected } });
         }
         return result;
@@ -101,12 +101,22 @@ public sealed partial class BootstrapProfileManagementService
             supported, provider?.ContributionId, provider?.Endpoint.IsLoopback, profileRevision, providerRevision, modelRevision, extensionRevision);
     }
 
-    private async Task<IReadOnlyList<BootstrapPackVariantConsumerRevision>> ReadVariantConsumersAsync(ResourceScopeRef workspace,
+    private async Task<IReadOnlyList<BootstrapPackVariantConsumerRevision>> ReadVariantConsumersAsync(
+        BootstrapApprovedPackDeployment deployment, ResourceScopeRef workspace,
         HashSet<ScopedResourceAddress> roots, BootstrapCompositionDependencyEvidence dependencies,
-        IReadOnlyList<BootstrapDeclarativePlanAction> actions, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
-        var consumers = dependencies.Edges.Where(edge => edge.TargetAddress is not null && edge.Consumer.ScopeRef == workspace)
-            .ToLookup(edge => edge.TargetAddress!.Value, edge => edge.Consumer);
+        var inventory = await packApplication!.ReadActiveVariantInventoryAsync(deployment, workspace, cancellationToken);
+        var edges = dependencies.Edges.Where(edge => edge.TargetAddress is not null && edge.Consumer.ScopeRef == workspace)
+            .Select(edge => (Target: edge.TargetAddress!.Value, Consumer: edge.Consumer)).ToHashSet();
+        foreach (var (address, recorded) in inventory.Where(item => item.Key.Kind == AgentResourceKinds.Agent))
+        {
+            var revision = await ReadVariantAgentPublicationAsync(address, recorded.Uid, recorded.Generation, cancellationToken);
+            if (revision?.Value.Definition.ModelProfilePin is { } model)
+                edges.Add((new(model.ScopeRef, model.Namespace, model.Kind, model.Name), address));
+        }
+
+        var consumers = edges.ToLookup(edge => edge.Target, edge => edge.Consumer);
         var affected = new HashSet<ScopedResourceAddress>(roots);
         var pending = new Queue<ScopedResourceAddress>(roots);
         while (pending.TryDequeue(out var target))
@@ -114,16 +124,18 @@ public sealed partial class BootstrapProfileManagementService
                 if (affected.Add(consumer)) pending.Enqueue(consumer);
 
         var result = new List<BootstrapPackVariantConsumerRevision>();
-        foreach (var action in actions.Where(item => item.Owner == workspace && item.ExpectedPack is not null && item.ExpectedRevision is not null))
+        foreach (var (address, recorded) in inventory)
         {
-            var address = new ScopedResourceAddress(workspace, action.Resource!.Value.Namespace, action.Resource.Value.Kind, action.Resource.Value.Name);
             if (!affected.Contains(address) || roots.Contains(address)) continue;
-            var incoming = dependencies.Edges.Where(edge => edge.Consumer == address && edge.TargetAddress is { } owner && affected.Contains(owner))
-                .Select(edge => edge.TargetAddress!.Value).Distinct().OrderBy(item => item.ToString(), StringComparer.Ordinal).ToArray();
-            var publication = await ReadVariantConsumerPublicationAsync(address, action.ExpectedRevision!, cancellationToken);
-            result.Add(new(address, action.ExpectedRevision!, publication, incoming)
+            var current = await ReadPlanResourceAsync(address, cancellationToken);
+            if (current?.Revision.Uid != recorded.Uid || current.Revision.ETag != recorded.ETag)
+                throw new DeclarativeBootstrapException("bootstrap_pack_variant_consumer_changed");
+            var incoming = edges.Where(edge => edge.Consumer == address && affected.Contains(edge.Target))
+                .Select(edge => edge.Target).OrderBy(item => item.ToString(), StringComparer.Ordinal).ToArray();
+            var publication = await ReadVariantConsumerPublicationAsync(address, current.Revision, cancellationToken);
+            result.Add(new(address, current.Revision, publication, incoming)
             {
-                ProposedPublicationVersion = await ProposeVariantConsumerPublicationAsync(address, action.ExpectedRevision!,
+                ProposedPublicationVersion = await ProposeVariantConsumerPublicationAsync(address, current.Revision,
                     publication, cancellationToken),
                 RequiresReferenceUpdate = address.Kind == "Projection" && incoming.Any(item => item.Kind == FlowResourceKinds.Flow)
             });
@@ -136,16 +148,8 @@ public sealed partial class BootstrapProfileManagementService
     {
         if (address.Kind == AgentResourceKinds.Agent && current.Generation is { } generation)
         {
-            var revision = new ScopedResourceAddress(address.ScopeRef, address.Namespace,
-                AgentResourceKinds.AgentRevision, AgentRevision.NameFor(address.Name, generation));
-            var stored = await store.GetExactAsync<AgentRevision>(revision, cancellationToken);
-            if (stored?.Value.AgentUid != current.Uid)
-            {
-                revision = revision with { Name = AgentRevision.NameFor(address.Name, generation, current.Uid) };
-                stored = await store.GetExactAsync<AgentRevision>(revision, cancellationToken);
-            }
-            return stored?.Value.AgentUid == current.Uid && stored.Value.AgentVersion == generation
-                ? Stamp(stored, revision.Address, revision.ScopeRef) : null;
+            var stored = await ReadVariantAgentPublicationAsync(address, current.Uid, generation, cancellationToken);
+            return stored is null ? null : Stamp(stored, stored.Value.Address, address.ScopeRef);
         }
 
         if (address.Kind != FlowResourceKinds.Flow || planFlows is null) return null;
@@ -155,6 +159,17 @@ public sealed partial class BootstrapProfileManagementService
         var publication = await BootstrapExistingDependencyResolver.ReadExactFlowPublicationAsync(planFlows, address, version, cancellationToken);
         return publication is { } match
             ? new(address, new(current.Uid, null, match.Publication.ETag, version)) : null;
+    }
+
+    private async Task<StoredResource<AgentRevision>?> ReadVariantAgentPublicationAsync(ScopedResourceAddress address, Guid uid,
+        long generation, CancellationToken cancellationToken)
+    {
+        var revision = new ScopedResourceAddress(address.ScopeRef, address.Namespace,
+            AgentResourceKinds.AgentRevision, AgentRevision.NameFor(address.Name, generation));
+        var stored = await store.GetExactAsync<AgentRevision>(revision, cancellationToken);
+        if (stored?.Value.AgentUid != uid)
+            stored = await store.GetExactAsync<AgentRevision>(revision with { Name = AgentRevision.NameFor(address.Name, generation, uid) }, cancellationToken);
+        return stored?.Value.AgentUid == uid && stored.Value.AgentVersion == generation ? stored : null;
     }
 
     private static ScopedResourceAddress ModelAddress(ResourceReference profile, ResourceScopeRef workspace) =>

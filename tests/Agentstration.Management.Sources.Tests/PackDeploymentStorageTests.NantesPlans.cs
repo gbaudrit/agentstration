@@ -50,7 +50,7 @@ public sealed partial class PackDeploymentStorageTests
 
     [TestMethod]
     public Task EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline() =>
-        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true);
+        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, reviewVariant: true);
 
     [TestMethod]
     public Task CanonicalNantesWorkspaceCorpusIsProducedAndReadIndependentlyOffline() =>

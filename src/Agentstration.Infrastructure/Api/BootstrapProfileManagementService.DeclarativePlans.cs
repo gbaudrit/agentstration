@@ -119,7 +119,7 @@ public sealed partial class BootstrapProfileManagementService
         {
             try
             {
-                packDeployments = await ReviewPackVariantChangesAsync(request, target, actor, dependency, actions,
+                packDeployments = await ReviewPackVariantChangesAsync(request, target, actor, dependency,
                     packDeployments, cancellationToken);
             }
             catch (Exception exception) when (exception is DeclarativeBootstrapException or ResourceValidationException
