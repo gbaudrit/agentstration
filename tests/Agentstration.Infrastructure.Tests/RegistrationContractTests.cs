@@ -88,7 +88,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
             [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
-            [typeof(IResourceManifestDefinitionValidator)] = (7, ServiceLifetime.Singleton),
+            [typeof(IResourceManifestDefinitionValidator)] = (8, ServiceLifetime.Singleton),
             [typeof(IResourceIdentityContributor)] = (identityContributors.Length, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
@@ -150,6 +150,7 @@ public sealed class RegistrationContractTests
             typeof(FlowCatalogManifestDefinitionValidator),
             typeof(Agentstration.ConnectedServices.ConnectedServiceManifestDefinitionValidator),
             typeof(Agentstration.ConnectedServices.ConnectedServiceTypeManifestDefinitionValidator),
+            typeof(Agentstration.DataSources.DataSourceProfileManifestDefinitionValidator),
             typeof(Agentstration.Storage.StorageTypeManifestDefinitionValidator),
             typeof(Agentstration.Storage.StorageManifestDefinitionValidator),
             typeof(Agentstration.Infrastructure.Storage.StoreProfileManifestDefinitionValidator)
