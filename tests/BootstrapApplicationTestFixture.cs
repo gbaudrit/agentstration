@@ -34,7 +34,7 @@ internal static class BootstrapApplicationTestFixture
                 {
                     foreach (var descriptor in services.Where(value => value.ServiceType == typeof(IBootstrapResourceHandler)
                                  && value.ImplementationType == typeof(ParameterBootstrapResourceHandler)).ToArray()) services.Remove(descriptor);
-                    services.AddScoped<IBootstrapResourceHandler>(provider => new GatedParameterHandler(
+                    services.AddScoped<IBootstrapResourceHandler>(provider => new GatedBootstrapResourceHandler(
                         ActivatorUtilities.CreateInstance<ParameterBootstrapResourceHandler>(provider), gate));
                 }
             });
@@ -67,10 +67,12 @@ internal static class BootstrapApplicationTestFixture
         public bool FailPlanning { get; init; }
     }
 
-    internal sealed class GatedParameterHandler(ParameterBootstrapResourceHandler inner, LoadTestGate gate) : IBootstrapResourceHandler
+    internal sealed class GatedBootstrapResourceHandler(IBootstrapResourceHandler inner, LoadTestGate gate) : IBootstrapResourceHandler
     {
+        public IReadOnlyList<string> ExtensionReferencePaths => inner.ExtensionReferencePaths;
         public string Kind => inner.Kind;
         public BootstrapProfileScope Scope => inner.Scope;
+        public bool SupportsProfileScope(BootstrapProfileScope profileScope) => inner.SupportsProfileScope(profileScope);
         public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
             BootstrapPlanningContext planning, CancellationToken cancellationToken)
         {
