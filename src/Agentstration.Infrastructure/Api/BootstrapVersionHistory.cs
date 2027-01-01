@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Identity.Contracts;
@@ -92,41 +91,6 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
             versions.Add(existing.Value.Definition with { Source = origin });
         }
         return versions;
-    }
-
-    internal async Task<LoadedBootstrapSelection?> StageLocalPacksAsync(IReadOnlyList<LoadedBootstrapProfile> profiles,
-        IReadOnlyList<AppliedBootstrapVersion> versions, CancellationToken cancellationToken)
-    {
-        if (!profiles.Any(profile => profile.Resources.Any(resource => resource.Resource.Kind == PackBootstrapKinds.PackInstallation)))
-            return null;
-        using var system = scopes.PushSystem();
-        var root = Directory.CreateTempSubdirectory("agentstration-bootstrap-version-");
-        try
-        {
-            var staged = profiles.ToArray();
-            for (var index = 0; index < staged.Length; index++)
-            {
-                var profile = staged[index];
-                if (!profile.Resources.Any(resource => resource.Resource.Kind == PackBootstrapKinds.PackInstallation)) continue;
-                var version = versions[index];
-                var record = await store.GetExactAsync<VersionRecord>(
-                    Address(ResourceScopeRef.Instance, VersionKind, Id(version.ProfileId, version.Version)), cancellationToken);
-                var bytes = record?.Value.ProtectedArchive
-                    ?? throw new DeclarativeBootstrapException("The registered local Bootstrap archive is missing.");
-                using var stream = new MemoryStream(snapshotProtector.Unprotect(bytes), writable: false);
-                using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
-                var directory = Path.Combine(root.FullName, profile.Summary.Name);
-                cancellationToken.ThrowIfCancellationRequested();
-                archive.ExtractToDirectory(directory);
-                staged[index] = profile with { DirectoryPath = directory };
-            }
-            return new(staged, temporaryRoot: root.FullName);
-        }
-        catch
-        {
-            await new LoadedBootstrapSelection([], temporaryRoot: root.FullName).DisposeAsync();
-            throw;
-        }
     }
 
     internal async Task BeginAsync(Guid id, Guid correlation, ResourceScopeRef scope, BootstrapApplicationSource source,

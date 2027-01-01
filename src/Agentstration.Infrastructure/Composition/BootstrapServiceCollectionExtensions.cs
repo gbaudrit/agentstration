@@ -2,7 +2,6 @@ using Agentstration.Aep.Client;
 using Agentstration.Extensions.Aep;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Bootstrap;
-using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Provisioning;
 using Agentstration.ResourceManagement;
 using Agentstration.Web.Hosting;
@@ -45,7 +44,6 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, TenantBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, WorkspaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, PrincipalDefaultContextBootstrapResourceHandler>();
-        services.AddScoped<IBootstrapResourceHandler, PackInstallationBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ParameterBootstrapResourceHandler>();
         services.AddScoped<EditableParameterMaterializer>();
         services.AddScoped<LocalCatalogReader>();

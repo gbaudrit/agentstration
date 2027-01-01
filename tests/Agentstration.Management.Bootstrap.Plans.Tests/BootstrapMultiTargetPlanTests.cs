@@ -4,7 +4,9 @@ using System.Net.Http.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
+using Agentstration.Packs.Contracts;
 using Agentstration.Parameters;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
@@ -147,6 +149,11 @@ public sealed partial class DeclarativeBootstrapTests
         using var system = scopes.PushSystem();
         var firstTarget = new BootstrapApplicationTarget(context.TenantId, context.WorkspaceId);
         var secondTarget = new BootstrapApplicationTarget(context.TenantId, second.Id);
+        var resources = services.ServiceProvider.GetRequiredService<IResourceStore>();
+        var direct = services.ServiceProvider.GetRequiredService<DeclarativeBootstrapService>();
+        var refused = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+            direct.ExecuteAsync(new([profileName], Target: firstTarget), default));
+        Assert.AreEqual("bootstrap_pack_declarative_plan_required", refused.Message);
         var firstPreview = await PreviewAsync(firstTarget);
         Assert.IsTrue(firstPreview.CanApply, string.Join(", ", firstPreview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
         var firstAction = firstPreview.DeclarativePlan!.Actions.Single();
@@ -154,6 +161,7 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual("2.4.0", firstAction.ExpectedPack?.Selection.Archive.Version);
         Assert.AreEqual(profileName, firstAction.ExpectedPack?.Bundle?.Profile);
         Assert.IsNull(await flows.GetExactAsync(firstScope, flowId, default), "Preview never creates the Pack's Flow.");
+        Assert.IsEmpty(await resources.ListExactAsync<PackDeploymentResource>(firstScope, PackDeploymentResource.ResourceKind, 0, 10, default));
 
         var initial = new ApplyBootstrapProfilesRequest([profileName], firstPreview.Digest, firstTarget, RequestId: Guid.NewGuid());
         var first = await ApplyAsync(initial);
@@ -165,6 +173,8 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual(firstScope, firstExecution.Steps.Single().Receipt?.Address?.ScopeRef);
         Assert.AreEqual(secondScope, secondExecution.Steps.Single().Receipt?.Address?.ScopeRef);
         Assert.AreNotEqual(firstExecution.Steps.Single().Receipt?.Revision?.Uid, secondExecution.Steps.Single().Receipt?.Revision?.Uid);
+        await AssertNativeDeploymentAsync(firstScope, firstExecution);
+        await AssertNativeDeploymentAsync(secondScope, secondExecution);
 
         var stored = await flows.GetExactAsync(firstScope, flowId, default);
         Assert.IsNotNull(stored);
@@ -181,6 +191,15 @@ public sealed partial class DeclarativeBootstrapTests
         var current = await flows.GetExactAsync(firstScope, flowId, default);
         Assert.AreEqual(stored.ETag, current?.ETag);
         Assert.AreEqual(firstExecution.ApplicationId, current?.Value.Governance.AppliedBy?.ApplicationId);
+
+        async Task AssertNativeDeploymentAsync(ResourceScopeRef owner, BootstrapDeclarativeExecution execution)
+        {
+            var deployment = (await resources.ListExactAsync<PackDeploymentResource>(owner,
+                PackDeploymentResource.ResourceKind, 0, 10, default)).Single().Value;
+            Assert.AreEqual(execution.ApplicationId, deployment.Definition.Active?.ApplicationId);
+            Assert.AreEqual("2.4.0", deployment.Definition.Active?.Release.Version);
+            Assert.IsEmpty(await resources.ListExactAsync<InstalledPackResource>(owner, PackKinds.InstalledPack, 0, 10, default));
+        }
     }
 
     private static async Task WriteZipEntryAsync(ZipArchive archive, string path, string contents)

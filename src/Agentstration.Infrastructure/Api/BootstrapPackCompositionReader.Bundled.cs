@@ -95,7 +95,7 @@ internal sealed partial class BootstrapPackCompositionReader
             throw Invalid("Reading the exact Bootstrap Pack archive is unavailable.");
         try
         {
-            return await PackInstallationBootstrapResourceHandler.ReadArchiveAsync(bundledArchiveReader, declaration.Resource,
+            return await BundledPackArchiveReader.ReadArchiveAsync(bundledArchiveReader, declaration.Resource,
                 new(parent.Summary.Name, parent.DirectoryPath, parent.Summary.Scope), cancellationToken);
         }
         catch (Exception exception) when (exception is InvalidOperationException or JsonException or IOException)

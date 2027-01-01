@@ -107,6 +107,7 @@ public sealed partial class DeclarativeBootstrapService(
             throw new DeclarativeBootstrapException("Local and Source Bootstrap profiles cannot be composed in one application.");
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase, startupPaths);
         var profiles = loadedSelection.Profiles;
+        RequireApprovedPackSelection(profiles);
         if (versionHistory is not null)
             await versionHistory.ValidateAsync(profiles.Where(profile => !profile.UnitOnly).ToArray(),
                 loadedSelection.SourceProvenance, cancellationToken);
@@ -275,7 +276,7 @@ public sealed partial class DeclarativeBootstrapService(
 
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase, startupPaths);
         var loaded = loadedSelection.Profiles;
-        if (startupTargetLevel is null) RequireApprovedPackSelection(loaded);
+        RequireApprovedPackSelection(loaded);
         var fingerprints = new List<string>();
         var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
         var prepared = new Dictionary<string, BootstrapResourceDocument>(StringComparer.Ordinal);
@@ -303,8 +304,6 @@ public sealed partial class DeclarativeBootstrapService(
             loaded[0].Summary.Name, loaded[0].DirectoryPath, preview.Scope, preview.Target));
         var journalId = applicationId ?? Guid.NewGuid();
         IReadOnlyList<AppliedBootstrapVersion> versions = versionHistory is null ? [] : await versionHistory.RegisterAsync(loaded, loadedSelection.SourceProvenance, cancellationToken);
-        await using var archivedProfiles = versionHistory is not null && loadedSelection.SourceProvenance is null
-            ? await versionHistory.StageLocalPacksAsync(loaded, versions, cancellationToken) : null;
         if (versionHistory is not null)
             await versionHistory.BeginAsync(journalId, correlationId ?? journalId, scope,
                 startupTargetLevel is null ? BootstrapApplicationSource.Manual : BootstrapApplicationSource.Startup,
@@ -317,7 +316,7 @@ public sealed partial class DeclarativeBootstrapService(
         var executionPlanning = new BootstrapPlanningContext();
         try
         {
-            foreach (var (profile, index) in (archivedProfiles?.Profiles ?? loaded).Select((profile, index) => (profile, index)))
+            foreach (var (profile, index) in loaded.Select((profile, index) => (profile, index)))
             {
                 var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target, WaitForDependencies: phase == BootstrapStartupPhase.Resources || waitForDependencies)
                 { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
@@ -373,17 +372,14 @@ public sealed partial class DeclarativeBootstrapService(
                         if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name);
                         using var attribution = version is null ? null : governance?.PushBootstrap(
                             new(version.ProfileId, profile.Summary.Name, version.Version, journalId, scope, source.Location),
-                            (kind, ns, name, manager) => kind == resource.Kind && ns == resource.Metadata.Namespace && name == resource.Metadata.Name
-                                || resource.Kind == PackBootstrapKinds.PackInstallation
-                                && (kind == PackKinds.InstalledPack || manager?.ManagedBy?.Kind == ResourceManagementAuthorityKind.PackInstallation),
+                            (kind, ns, name, _) => kind == resource.Kind && ns == resource.Metadata.Namespace && name == resource.Metadata.Name,
                             (owner, ns, kind, name, uid) => created.Add(Row(BootstrapResourceDisposition.Create) with
                             {
                                 Kind = kind,
                                 Name = name,
                                 OwnerScope = owner,
                                 Namespace = ns,
-                                ResourceUid = uid,
-                                Pack = resource.Kind == PackBootstrapKinds.PackInstallation ? governance?.Current?.Origin.Reference : null
+                                ResourceUid = uid
                             }));
                         var result = await handlers[resource.Kind].ApplyAsync(resource, resourceOperation, cancellationToken);
                         executionPlanning.Register(declared.Kind, declared.Metadata.Name, declared.Metadata.Namespace.Value, declared);
@@ -408,8 +404,7 @@ public sealed partial class DeclarativeBootstrapService(
                             _ => throw new InvalidOperationException($"Unsupported bootstrap result '{result}'.")
                         };
                         var actual = created.FirstOrDefault(row => row.Kind == resource.Kind && row.Name == resource.Metadata.Name
-                            && row.Namespace == resource.Metadata.Namespace)
-                            ?? (resource.Kind == PackBootstrapKinds.PackInstallation ? created.FirstOrDefault(row => row.Kind == PackKinds.InstalledPack) : null);
+                            && row.Namespace == resource.Metadata.Namespace);
                         var manifestOutcome = Row(disposition);
                         outcome = actual ?? manifestOutcome;
                         resources.Add(manifestOutcome);
