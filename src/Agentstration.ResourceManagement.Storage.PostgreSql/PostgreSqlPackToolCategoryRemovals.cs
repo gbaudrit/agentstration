@@ -4,13 +4,28 @@ using Agentstration.Packs.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace Agentstration.ResourceManagement.Storage.PostgreSql;
 
 public sealed partial class PostgreSqlResourceStore : IPackToolCategoryRemovalStore
 {
     public async Task CommitToolCategoryRemovalAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
+        ResourceGovernance expectedGovernance, Func<IDisposable> enterDeploymentAuthority, CancellationToken cancellationToken)
+    {
+        await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var strategy = strategyContext.Database.CreateExecutionStrategy();
+        try
+        {
+            await strategy.ExecuteAsync(token => CommitToolCategoryRemovalCoreAsync(identity, receipt, expectedGovernance,
+                enterDeploymentAuthority, token), cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ResourceConcurrencyException("The Pack deletion's native read set changed.");
+        }
+    }
+
+    private async Task CommitToolCategoryRemovalCoreAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
         ResourceGovernance expectedGovernance, Func<IDisposable> enterDeploymentAuthority, CancellationToken cancellationToken)
     {
         var native = receipt.Native;
@@ -61,12 +76,8 @@ public sealed partial class PostgreSqlResourceStore : IPackToolCategoryRemovalSt
         deploymentRow.ETag = etag;
         deploymentRow.UpdatedAt = timeProvider.GetUtcNow();
         context.Documents.Remove(category);
-        await SaveAsync(context, cancellationToken);
-        try { await transaction.CommitAsync(cancellationToken); }
-        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.SerializationFailure)
-        {
-            throw new ResourceConcurrencyException("The Pack deletion's native read set changed.");
-        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await AuditReconciliationAsync(authority, cancellationToken);
     }
 }
