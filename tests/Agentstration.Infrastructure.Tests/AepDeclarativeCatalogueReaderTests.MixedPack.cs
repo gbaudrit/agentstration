@@ -22,14 +22,16 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         await pack.WritePackAsync("Parameter", "caption");
         var packProfile = await ReadBundledPackPinAsync(pack);
         var packPin = packProfile.Pack!;
+        var localProfile = await mixture.AddProfileAsync("local-mixed", "local-entry");
+        var sourceProfile = await mixture.AddProfileAsync("source-mixed", "source-entry", source: true);
 
         var actor = Guid.NewGuid();
-        var selection = Select([aepProfile, packProfile], []);
+        var selection = Select([localProfile, aepProfile, sourceProfile, packProfile], []);
         var plan = await ReadPlanAsync(selection);
-        var permuted = await ReadPlanAsync(Select([packProfile, aepProfile], []));
+        var permuted = await ReadPlanAsync(Select([packProfile, sourceProfile, aepProfile, localProfile], []));
         Assert.IsTrue(plan.CanApprove);
         Assert.AreEqual(plan.Fingerprint, permuted.Fingerprint);
-        Assert.HasCount(3, plan.Actions);
+        Assert.HasCount(5, plan.Actions);
         Assert.AreEqual(unit, plan.Actions.Single(action => action.Resource?.Name == "unit").Manifest?.Catalog);
         var plannedPack = plan.Actions.Single(action => action.Resource?.Name == "caption").ExpectedPack;
         Assert.AreEqual(packPin, plannedPack);
@@ -82,6 +84,10 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.AreEqual(plan.Fingerprint, recorded.ApprovedPlan.Fingerprint);
             Assert.AreEqual(aepProfile.Aep, recorded.ApprovedPlan.Profiles.Single(profile => profile.Aep is not null).Aep!.Pin);
             Assert.AreEqual(packPin, recorded.ApprovedPlan.Profiles.Single(profile => profile.Pack is not null).Pack);
+            var recordedSource = recorded.ApprovedPlan.Profiles.Single(profile => profile.Source is not null).Source!;
+            Assert.AreEqual(sourceProfile.Source!.SnapshotUid, recordedSource.SnapshotUid);
+            Assert.AreEqual(sourceProfile.Source.SourceVersionUid, recordedSource.SourceVersionUid);
+            Assert.AreEqual(localProfile.Digest, recorded.ApprovedPlan.Profiles.Single(profile => profile.Profile == "local-mixed").ContentDigest);
             var resumed = BootstrapDeclarativeJournal.Claim(recorded, "reopened", clock.GetUtcNow(), TimeSpan.FromSeconds(30));
             Assert.AreEqual(recorded.Fence + 1, resumed.Fence);
             Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, resumed.Steps[0].State);
@@ -89,6 +95,12 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
                 BootstrapDeclarativeJournal.Begin(resumed, recorded.Lease!, resumed.Steps[0].Id, clock.GetUtcNow()));
             Assert.IsTrue(resumed.Steps.Skip(1).All(step => step.State == BootstrapDeclarativeStepState.Pending));
             var savedSelection = saved.Value.Definition.Selection!;
+            Assert.AreEqual(plan.Fingerprint, (await ReadPlanAsync(savedSelection)).Fingerprint);
+
+            aep.Transport.Available = false;
+            await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => ReadPlanAsync(savedSelection));
+            Assert.AreEqual(saved.ETag, (await resources.GetExactAsync<BootstrapApplicationResource>(address, default))?.ETag);
+            aep.Transport.Available = true;
             Assert.AreEqual(plan.Fingerprint, (await ReadPlanAsync(savedSelection)).Fingerprint);
 
             aep.RegistrationRevision = "changed";
@@ -107,7 +119,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             var actions = evidence.Roots.Select(root => new BootstrapDeclarativePlanAction(root.Target.ToString(),
                 BootstrapDeclarativeActionKind.Create, root.Target.Address, root.Target.ScopeRef, root, null, null, [], ["selected"])
             { ExpectedPack = root.Target.Namespace == packPin.Selection.Archive.Identity.Namespace ? packPin : null }).ToArray();
-            return BootstrapDeclarativePlanBuilder.Build(actor, new(BootstrapDeclarativeSelectionMode.Explicit, 3),
+            return BootstrapDeclarativePlanBuilder.Build(actor, new(BootstrapDeclarativeSelectionMode.Explicit, evidence.Roots.Count),
                 new(BootstrapProfileScope.Workspace, Scope, null), null, evidence.Profiles, actions, [], default);
         }
     }

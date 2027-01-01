@@ -493,6 +493,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
         public int Requests { get; private set; }
         public int ContentRequests { get; private set; }
+        public bool Available { get; set; } = true;
 
         public IReadOnlyList<AepStorageTypeContribution> RuntimeStorageTypes { get; set; } = [];
 
@@ -579,6 +580,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.AreEqual(HttpMethod.Get, request.Method);
             Assert.AreEqual("Bearer", request.Headers.Authorization?.Scheme);
             Requests++;
+            if (!Available) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             HttpContent content;
             switch (request.RequestUri!.AbsolutePath)
             {

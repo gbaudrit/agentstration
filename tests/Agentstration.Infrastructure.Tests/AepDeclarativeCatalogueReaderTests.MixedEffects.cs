@@ -69,6 +69,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         var serviceAddress = new ScopedResourceAddress(scope, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "unit");
         using var interruption = new CancellationTokenSource();
         Fixture? aep = null;
+        var actorAuthorized = true;
         var schemaCalls = 0;
         var serviceCalls = 0;
         var root = Directory.CreateTempSubdirectory("bootstrap-mixed-effects-");
@@ -172,6 +173,20 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.IsNotNull(service);
             if (interruptionPoint == "before-receipt")
             {
+                actorAuthorized = false;
+                Assert.IsTrue(await resumed.ProcessNextAsync(default));
+                var store = reopened.GetRequiredService<IResourceStore>();
+                var denied = (await store.GetAsync<BootstrapApplicationResource>(
+                    new(BootstrapKinds.BootstrapApplication, applicationName), default))!.Value.Definition;
+                Assert.AreEqual(BootstrapApplicationStatus.Interrupted, denied.Status);
+                Assert.AreEqual("bootstrap_execution_actor_unavailable", denied.Error);
+                Assert.AreEqual(interrupted.Fence, denied.DeclarativeExecution!.Fence);
+                Assert.IsNull(StepFor(denied.DeclarativeExecution, serviceAddress).Receipt);
+                Assert.AreEqual(service.ETag, (await store.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
+                actorAuthorized = true;
+                Assert.IsNotNull(await resumed.ResumeDeclarativeAsync(applicationName,
+                    new(interrupted.ApprovedPlan.Fingerprint), actor, default));
+
                 Assert.IsTrue(await resumed.ProcessNextAsync(default));
                 var checkpoint = (await resumed.GetApplicationAsync(applicationName, actor, default))!.Definition;
                 Assert.AreEqual(BootstrapApplicationStatus.Running, checkpoint.Status);
@@ -218,7 +233,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             var governance = host.GetRequiredService<IResourceGovernanceContext>();
             var useAuthority = new DescendantResourceUseAuthorizer(scopes);
             var platform = new Mock<IPlatformAuthorizationService>();
-            platform.Setup(value => value.IsPlatformAdministratorAsync(actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            platform.Setup(value => value.IsPlatformAdministratorAsync(actor, It.IsAny<CancellationToken>())).ReturnsAsync(() => actorAuthorized);
             var permissions = new Mock<IAuthorizationService>(MockBehavior.Strict);
             permissions.Setup(value => value.EnsurePermissionAsync(It.Is<RequestContext>(request => request.PrincipalId == actor
                 && request.WorkspaceId == pack.Workspace), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
