@@ -226,7 +226,7 @@ If the worker cannot confirm the effect after interruption, the action needs
 reconciliation. An absent address alone cannot confirm that this application
 deleted the category.
 
-## Check the impact of deleting a Pack-managed definition
+## Remove a Pack-managed Tool Category
 
 Use the same standalone Workspace preview with the exact native definition in
 `declarativePlanOptions.delete.target`. Add `delete.packDeployment` with
@@ -237,9 +237,19 @@ References recorded as borrowed by the deployment block removal. The plan pins
 the deployment ETag and active application alongside the native revision and
 authorized graph observation.
 
-The current SystemGraph reverse-impact observation is partial. Even an empty
-observation blocks approval of a Pack-managed deletion. A known consumer also
-blocks approval.
+A Tool Category only groups member Tools for presentation. Runtime, publications
+and admitted runs never select a category. Bootstrap uses that native impact
+boundary alongside the authorized SystemGraph observation and checks all Pack
+deployment receipts in the same Workspace. A known consumer or an incomplete
+traversal blocks approval. The SystemGraph observation still reports its partial
+coverage. Other Pack-managed definition families need their own complete impact
+proof and remain blocked.
+
+Approve the preview fingerprint separately at `POST /api/bootstrap/applications`.
+SQLite and PostgreSQL delete the exact category, remove its managed inventory
+entry and save the application receipt in one transaction. Recovery confirms
+the attributed receipt if the Bootstrap checkpoint was interrupted. The member
+Tools, historical references, deployed archive and other Workspaces are preserved.
 
 ## Publish a retained Store profile
 

@@ -215,10 +215,13 @@ internal static class BootstrapDeclarativePlanBuilder
         && approval.ObservedGraph.Root == SystemGraphIds.Definition(requested.Uid) && !string.IsNullOrWhiteSpace(approval.ObservedGraph.Digest)
         && (deletion.PackDeployment is { } selection
             ? governance is { Origin.Kind: ResourceOriginKind.Pack, IsManaged: true }
-                && approval.ImpactBasis == BootstrapProfileManagementService.PackDeleteImpactBasis
+                && (approval.ImpactBasis == BootstrapProfileManagementService.PackDeleteImpactBasis
+                    || approval.ImpactBasis == BootstrapProfileManagementService.PackToolCategoryDeleteImpactBasis
+                    && requested.Address.Kind == ToolResourceKinds.ToolCategory)
                 && approval.PackDeployment is { } evidence && evidence.Selection == selection && evidence.ActiveApplicationUid != Guid.Empty
                 && !string.IsNullOrWhiteSpace(evidence.DeploymentETag)
-                && HasBlockingIssue(issues, action.Id, BootstrapProfileManagementService.PackDeleteIssue(approval.ObservedGraph))
+                && (BootstrapProfileManagementService.PackDeleteIssue(approval) is not { } packCode
+                    || HasBlockingIssue(issues, action.Id, packCode))
             : requested.Address.Kind == ToolResourceKinds.ToolCategory && governance is { Origin.Kind: ResourceOriginKind.User, IsManaged: false }
                 && approval.PackDeployment is null && approval.ImpactBasis == BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis
                 && (BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph) is not { } code

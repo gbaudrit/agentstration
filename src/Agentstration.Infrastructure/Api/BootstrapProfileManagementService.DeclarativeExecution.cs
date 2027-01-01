@@ -37,8 +37,9 @@ public sealed partial class BootstrapProfileManagementService
                 throw new DeclarativeBootstrapException("bootstrap_plan_approval_stale");
             if (application.Definition.Status is BootstrapApplicationStatus.Succeeded or BootstrapApplicationStatus.Running)
                 return application;
-            if (execution.ApprovedPlan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete }]
-                && execution.Steps is [{ State: BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain }])
+            if (execution.ApprovedPlan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete } deletion]
+                && execution.Steps is [{ State: BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain } step]
+                && await ObservePackDeleteAsync(application, deletion, step.Key, actorPrincipalId, cancellationToken) is null)
                 throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
             if (execution.CancellationRequested || application.Definition.CancellationRequested
                 || BootstrapPackApplication.RequiresNewUpgradeApproval(application.Definition.Error)
@@ -305,8 +306,7 @@ public sealed partial class BootstrapProfileManagementService
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Delete)
         {
-            // The native category writer does not persist attribution. Absence or a new UID cannot confirm this action.
-            observed = null;
+            observed = await ObservePackDeleteAsync(application, action, step.Key, actor, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Unlist)
         {

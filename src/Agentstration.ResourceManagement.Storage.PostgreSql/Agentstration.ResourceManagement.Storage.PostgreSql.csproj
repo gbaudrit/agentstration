@@ -4,6 +4,7 @@
     <ProjectReference Include="../Agentstration.Agents/Agentstration.Agents.csproj" />
     <ProjectReference Include="../Agentstration.DataSources/Agentstration.DataSources.csproj" />
     <ProjectReference Include="../Agentstration.Models/Agentstration.Models.csproj" />
+    <ProjectReference Include="../Agentstration.Packs.Contracts/Agentstration.Packs.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.Runtime.Abstractions/Agentstration.Runtime.Abstractions.csproj" />
     <ProjectReference Include="../Agentstration.Secrets/Agentstration.Secrets.csproj" />
     <ProjectReference Include="../Agentstration.Tools/Agentstration.Tools.csproj" />

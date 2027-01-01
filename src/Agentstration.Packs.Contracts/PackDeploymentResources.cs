@@ -57,7 +57,18 @@ public sealed record PackDeploymentActivation(
 }
 
 public sealed record PackDeploymentProperties(
-    PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt);
+    PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackToolCategoryRemovalReceipt>? ToolCategoryRemovals { get; init; }
+
+    public bool Borrows(ScopedResourceAddress address) =>
+        Active?.Profiles.SelectMany(profile => profile.BorrowedReferences).Any(reference => At(reference.Native, address)) == true
+        || LatestAttempt.Effects.Any(effect => effect.Kind == PackDeploymentEffectKind.Borrowed && At(effect.Resource.Native, address));
+
+    private static bool At(ResourceIdentitySnapshot native, ScopedResourceAddress address) => native.ScopeRef == address.ScopeRef
+        && native.Namespace == address.Namespace && native.Kind == address.Kind && native.Name == address.Name;
+}
 
 /// <summary>A Workspace-owned deployment record. Pack archive availability has a separate lifecycle.</summary>
 public sealed record PackDeploymentResource : Resource

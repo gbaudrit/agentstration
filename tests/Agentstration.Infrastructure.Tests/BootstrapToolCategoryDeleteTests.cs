@@ -114,13 +114,13 @@ public sealed class BootstrapToolCategoryDeleteTests
     }
 
     [TestMethod]
-    [DataRow(false, "unknown")]
-    [DataRow(true, "unknown")]
+    [DataRow(false, "truncated")]
     [DataRow(false, "consumer")]
     [DataRow(false, "other-profile")]
     [DataRow(false, "drift")]
     [DataRow(false, "denied")]
     [DataRow(false, "sibling")]
+    [DataRow(false, "other-deployment")]
     public async Task PackManagedDeletePreviewRequiresExactOwnershipAndCompleteImpact(bool postgres, string outcome)
     {
         using var root = new Fixture { Impact = outcome, PermitDelete = outcome != "denied" };
@@ -136,9 +136,9 @@ public sealed class BootstrapToolCategoryDeleteTests
         if (outcome == "sibling")
             (sibling, _, pack) = await root.SeedManagedAsync(host, foreign.Value.ScopeRef!.Value, false);
         var target = Target(managed.Value);
-        var selection = root.Selection(target);
-        var options = selection.DeclarativePlanOptions!;
-        selection = selection with { DeclarativePlanOptions = options with { Delete = new(target) { PackDeployment = pack } } };
+        var selection = root.Selection(target, pack);
+        if (outcome == "other-deployment")
+            await root.SeedOtherBorrowerAsync(host, managed);
         var context = host.GetRequiredService<CurrentRequestContext>();
         var store = host.GetRequiredService<IResourceStore>();
         var expectedETag = managed.ETag;
@@ -151,7 +151,7 @@ public sealed class BootstrapToolCategoryDeleteTests
         }
 
         var (worker, _) = root.Worker(host);
-        if (outcome is "denied" or "drift" or "other-profile" or "sibling")
+        if (outcome is "denied" or "drift" or "other-profile" or "sibling" or "other-deployment")
         {
             var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => worker.PreviewAsync(selection, root.Actor, default));
             Assert.AreEqual(outcome switch
@@ -185,6 +185,74 @@ public sealed class BootstrapToolCategoryDeleteTests
         if (sibling is not null)
             Assert.AreEqual(sibling.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(sibling.Value).Address, default))?.ETag);
         Assert.AreEqual(tool.ETag, (await store.GetExactAsync<ToolResource>(new(root.Owner, tool.Value.Namespace, tool.Value.Kind, tool.Value.Name), default))?.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(false, "execute")]
+    [DataRow(true, "execute")]
+    [DataRow(false, "recover")]
+    [DataRow(false, "borrowed-after-approval")]
+    public async Task ApprovedPackToolCategoryRemovalCommitsExactInventoryAndReceipts(bool postgres, string outcome)
+    {
+        using var root = new Fixture();
+        await using var host = root.Open(postgres);
+        if (postgres)
+        {
+            await using var database = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync();
+            await database.Database.MigrateAsync();
+        }
+        var (_, tool, foreign) = await root.SeedAsync(host);
+        var (category, a, pack) = await root.SeedManagedAsync(host, root.Owner, false, tool.Value);
+        var (sibling, b, _) = await root.SeedManagedAsync(host, foreign.Value.ScopeRef!.Value, false);
+        var target = Target(category.Value);
+        var selection = root.Selection(target, pack);
+        var (worker, _) = root.Worker(host);
+        var preview = (await worker.PreviewAsync(selection, root.Actor, default)).DeclarativePlan!;
+        Assert.IsTrue(preview.CanApprove);
+        Assert.AreEqual("pack-tool-category-presentation-only", preview.Actions.Single().Delete?.ImpactBasis);
+        Assert.IsFalse(preview.Actions.Single().Delete!.ObservedGraph.GloballyComplete);
+        Assert.AreEqual(category.ETag, (await ReadCategoryAsync(host, target.Address))?.ETag);
+        var application = await worker.StartAsync(Request(selection, preview.Fingerprint), root.Actor, default);
+        if (outcome == "recover")
+        {
+            await root.CommitWithoutJournalAsync(host, application, pack, a, category);
+            root.Clock.Advance(TimeSpan.FromSeconds(31));
+        }
+        if (outcome == "borrowed-after-approval")
+            await root.SeedOtherBorrowerAsync(host, category);
+
+        var (resumed, _) = root.Worker(host);
+        Assert.IsTrue(await resumed.ProcessNextAsync(default));
+        var committed = (await resumed.GetApplicationAsync(application.Name, root.Actor, default))!.Definition;
+        var step = committed.DeclarativeExecution!.Steps.Single();
+        using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+        var store = host.GetRequiredService<IResourceStore>();
+        var deployment = await store.GetExactAsync<PackDeploymentResource>(new(root.Owner, a.Value.Namespace, a.Value.Kind, a.Value.Name), default);
+        Assert.IsNotNull(deployment);
+        if (outcome == "borrowed-after-approval")
+        {
+            Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, step.State);
+            Assert.AreEqual("bootstrap_delete_in_use", step.Code);
+            Assert.AreEqual(a.ETag, deployment.ETag);
+            Assert.AreEqual(category.ETag, (await store.GetExactAsync<ToolCategoryResource>(target.Address, default))?.ETag);
+        }
+        else
+        {
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, committed.Status);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Committed, step.State);
+            Assert.AreEqual(step.Key, step.Receipt?.ActionKey);
+            Assert.AreEqual(preview.Actions.Single().ExpectedRevision, step.Receipt?.Revision);
+            Assert.AreEqual(1, step.Attempts);
+            Assert.IsNull(await store.GetExactAsync<ToolCategoryResource>(target.Address, default));
+            Assert.AreEqual(a.Value.Definition.Active!.Release, deployment.Value.Definition.Active!.Release);
+            Assert.IsEmpty(deployment.Value.Definition.Active.Profiles.Single(profile => profile.Deployment.Uid == pack.ProfileDeploymentUid).ManagedInventory);
+            Assert.AreEqual(category.Value.Uid, deployment.Value.Definition.ToolCategoryRemovals!.Single().Native.Uid);
+            Assert.AreEqual(step.Key, deployment.Value.Definition.ToolCategoryRemovals!.Single().ActionKey);
+        }
+        Assert.AreEqual(tool.ETag, (await store.GetExactAsync<ToolResource>(new(root.Owner, tool.Value.Namespace, tool.Value.Kind, tool.Value.Name), default))?.ETag);
+        Assert.AreEqual(sibling.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(sibling.Value).Address, default))?.ETag);
+        Assert.AreEqual(b.ETag, (await store.GetExactAsync<PackDeploymentResource>(
+            new(sibling.Value.ScopeRef!.Value, b.Value.Namespace, b.Value.Kind, b.Value.Name), default))?.ETag);
     }
 
     [TestMethod]
@@ -322,9 +390,9 @@ public sealed class BootstrapToolCategoryDeleteTests
             return BootstrapDeclarativeRecoveryTests.CreateHost(connection, postgres, Clock);
         }
 
-        public BootstrapProfileSelection Selection(ResourceLifecycleTarget target) => new([], new(tenant, workspace))
+        public BootstrapProfileSelection Selection(ResourceLifecycleTarget target, BootstrapPackDeleteSelection? pack = null) => new([], new(tenant, workspace))
         {
-            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1) { Delete = new(target) }
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1) { Delete = new(target) { PackDeployment = pack } }
         };
 
         public async Task<(StoredResource<ToolCategoryResource> Category, StoredResource<ToolResource> Tool, StoredResource<ToolCategoryResource> Foreign)>
@@ -394,7 +462,7 @@ public sealed class BootstrapToolCategoryDeleteTests
         }
 
         public async Task<(StoredResource<ToolCategoryResource>, StoredResource<PackDeploymentResource>, BootstrapPackDeleteSelection)> SeedManagedAsync(
-            IServiceProvider host, ResourceScopeRef owner, bool borrowed)
+            IServiceProvider host, ResourceScopeRef owner, bool borrowed, ToolResource? tool = null)
         {
             var contexts = host.GetRequiredService<CurrentRequestContext>();
             var store = host.GetRequiredService<IResourceStore>();
@@ -417,7 +485,7 @@ public sealed class BootstrapToolCategoryDeleteTests
                     Kind = address.Kind,
                     Metadata = new() { Name = address.Name, Namespace = address.Namespace },
                     Generation = 1,
-                    Definition = new() { DisplayName = "Managed category" }
+                    Definition = new() { DisplayName = "Managed category", Tools = tool is null ? [] : [new(tool.Name, owner, tool.Namespace)] }
                 }, null, true, token), default);
             var receipt = new PackDeployedResource(new(managed.Value.Uid, owner, address.Namespace, address.Kind, address.Name, 1, null, managed.ETag));
             var recorded = await tracker.RecordEffectAsync(owner, identity, application,
@@ -427,6 +495,39 @@ public sealed class BootstrapToolCategoryDeleteTests
                     new(Guid.NewGuid(), consumer.Uid, PackDeploymentEffectKind.Borrowed, receipt), recorded.ETag, default);
             var active = await tracker.FinishAsync(owner, identity, application, PackDeploymentAttemptStatus.Succeeded, recorded.ETag, default);
             return (managed, active, new(identity, active.Value.Uid, supplier.Uid));
+        }
+
+        public async Task SeedOtherBorrowerAsync(IServiceProvider host, StoredResource<ToolCategoryResource> managed)
+        {
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var tracker = Deployments(host, Operations(host, Mock.Of<IPlatformAuthorizationService>()));
+            var identity = new PackIdentity("fixture", "external-borrower");
+            var application = Guid.NewGuid();
+            var admitted = await tracker.BeginAsync(Owner, identity, new(application, new("1.0.0", new string('b', 64)), ["consumer"]), null, default);
+            var category = managed.Value;
+            var receipt = new PackDeployedResource(new(category.Uid, Owner, category.Namespace, category.Kind, category.Name, category.Generation, null, managed.ETag));
+            var recorded = await tracker.RecordEffectAsync(Owner, identity, application,
+                new(Guid.NewGuid(), admitted.Value.Definition.LatestAttempt.Profiles.Single().Uid, PackDeploymentEffectKind.Borrowed, receipt), admitted.ETag, default);
+            _ = await tracker.FinishAsync(Owner, identity, application, PackDeploymentAttemptStatus.Succeeded, recorded.ETag, default);
+        }
+
+        public async Task CommitWithoutJournalAsync(IServiceProvider host, BootstrapApplicationResource application,
+            BootstrapPackDeleteSelection pack, StoredResource<PackDeploymentResource> deployment, StoredResource<ToolCategoryResource> category)
+        {
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var store = host.GetRequiredService<IResourceStore>();
+            var tracker = Deployments(host, Operations(host, Mock.Of<IPlatformAuthorizationService>()));
+            var saved = (await store.GetExactAsync<BootstrapApplicationResource>(
+                new(Owner, ResourceNamespace.Default, BootstrapKinds.BootstrapApplication, application.Name), default))!;
+            var claim = BootstrapDeclarativeJournal.Claim(saved.Value.Definition.DeclarativeExecution!, "departed", Clock.GetUtcNow(), TimeSpan.FromSeconds(30));
+            var running = BootstrapDeclarativeJournal.Begin(claim, claim.Lease!, claim.Steps.Single().Id, Clock.GetUtcNow());
+            _ = await store.PutExactAsync(Owner, saved.Value with
+            { Definition = saved.Value.Definition with { DeclarativeExecution = running } }, saved.ETag, false, default);
+            var native = category.Value;
+            var receipt = new PackToolCategoryRemovalReceipt(running.ApplicationId, running.Steps.Single().Key, pack.DeploymentUid,
+                pack.ProfileDeploymentUid, deployment.Value.Definition.Active!.ApplicationId, deployment.ETag,
+                new(native.Uid, Owner, native.Namespace, native.Kind, native.Name, native.Generation, null, category.ETag));
+            await tracker.RemoveToolCategoryAsync(pack.Identity, receipt, native.Governance, default);
         }
 
         private ResourceScopeOperationService Operations(IServiceProvider host, IPlatformAuthorizationService platform)
