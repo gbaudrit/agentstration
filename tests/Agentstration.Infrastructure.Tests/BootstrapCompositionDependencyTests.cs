@@ -3,6 +3,9 @@ using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -125,6 +128,93 @@ public sealed class BootstrapCompositionDependencyTests
         Assert.AreEqual(loaded.Composition.Digest, discovered.Composition!.Digest);
         store.Verify(value => value.GetExactAsync<ConnectedServiceTypeResource>(typeAddress, It.IsAny<CancellationToken>()), Times.Exactly(3));
         store.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    [DataRow("authorized")]
+    [DataRow("unauthorized")]
+    [DataRow("unlisted-publication")]
+    [DataRow("unlisted-flow")]
+    [DataRow("wrong-owner")]
+    [DataRow("missing-etag")]
+    [DataRow("implicit-scope")]
+    [DataRow("implicit-version")]
+    [DataRow("active-version")]
+    public async Task FlowDependencyBorrowsOnlyAnExactAuthorizedListedPublication(string scenario)
+    {
+        const string version = "1.0.0";
+        const string publicationETag = "publication-etag";
+        var id = new FlowId("artifact-storage-filesystem-write-builtin");
+        var owner = ResourceScopeRef.Instance;
+        var address = new ScopedResourceAddress(owner, id.Namespace, FlowResourceKinds.Flow, id.Value);
+        var definition = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], [], []);
+        var instant = DateTimeOffset.UnixEpoch;
+        var flow = new FlowResource(owner, id, id.Value, null, "2.0.0", true, "2.0.0", definition,
+            new Dictionary<string, string>(), instant, instant);
+        var publication = new FlowVersion(owner, id, version, null, definition, flow.Metadata, instant)
+        { ResourceUid = scenario == "wrong-owner" ? Guid.NewGuid() : flow.Uid };
+        var repository = new Mock<IFlowRepository>(MockBehavior.Strict);
+        repository.Setup(value => value.GetExactAsync(owner, id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredFlow(flow, "definition-etag", instant));
+        repository.Setup(value => value.GetVersionExactAsync(owner, id, version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredFlowVersion(publication, scenario == "missing-etag" ? "" : publicationETag, instant));
+        var flowCatalogue = new Mock<IFlowDiscoveryPolicy>(MockBehavior.Strict);
+        flowCatalogue.Setup(policy => policy.FindUnlistedFlowsAsync(It.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == flow.Uid),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new HashSet<Guid>(scenario == "unlisted-flow" ? [flow.Uid] : []));
+        var candidate = FlowPublicationCandidate.Create(flow, version);
+        flowCatalogue.Setup(policy => policy.FindUnlistedPublicationsAsync(It.Is<IReadOnlyCollection<FlowPublicationCandidate>>(values => values.Single() == candidate),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new HashSet<FlowPublicationCandidate>(scenario == "unlisted-publication" ? [candidate] : []));
+        var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Strict);
+        access.Setup(policy => policy.EvaluateReadOnlyAsync(new(flow.Uid, owner, id.Namespace, address.Kind), Scope,
+            ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceAccessDecision(scenario != "unauthorized", "fixture"));
+        var scopes = new Mock<IResourceScopeResolver>(MockBehavior.Strict);
+        scopes.Setup(value => value.ResolveAsync(Scope, It.IsAny<CancellationToken>())).ReturnsAsync(new ResolvedResourceScope(
+            new(3, Scope, ResourceScopeKind.Workspace, Workspace.ToString("D"), null),
+            [new(1, owner, ResourceScopeKind.Instance, "instance", null)]));
+        var resolver = new BootstrapExistingDependencyResolver(Mock.Of<IResourceStore>(MockBehavior.Strict), access.Object,
+            new(scopes.Object), Mock.Of<IResourceManifestBindingReferenceResolver>(), Mock.Of<IAgentResourceQueries>(),
+            flows: new FlowService(repository.Object, TimeProvider.System, [], null!), flowCatalogue: flowCatalogue.Object);
+
+        var call = new
+        {
+            resourceId = id.Value,
+            scopeRef = scenario == "implicit-scope" ? null : owner.Value,
+            versionStrategy = scenario == "active-version" ? "active" : "exact",
+            version = scenario == "implicit-version" ? null : version
+        };
+        var caller = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = FlowResourceKinds.Flow,
+            Metadata = new() { Name = "crawl4ai-acquisition" },
+            Definition = JsonSerializer.SerializeToElement(new { graph = new { steps = new[] { new { flow = call } } } })
+        };
+        var profile = new LoadedBootstrapProfile(new("crawl4ai", "Crawl4AI", null, BootstrapProfileScope.Workspace, 1, 1, "test", []),
+            "", [new(caller, "flow.yaml")]);
+        var candidates = new BootstrapPinnedDependencyCatalog(Scope, [],
+            new Dictionary<BootstrapCatalogUnitPin, IReadOnlyList<ResourceManifestBindingSelection>>(),
+            new HashSet<ScopedResourceAddress> { new(Scope, caller.Metadata.Namespace, caller.Kind, caller.Metadata.Name) },
+            (_, _, _) => throw new InvalidOperationException("The Flow must resolve from its existing publication."),
+            new(new ResourceManifestCatalogReader()), _ => { });
+
+        var dependency = await new BootstrapCompositionDependencyPlanner(scopes.Object, resolver).ResolveAsync(Scope, [profile], candidates, default);
+
+        if (scenario == "authorized")
+        {
+            Assert.IsTrue(dependency.IsComplete, string.Join(',', dependency.Issues.Select(issue => issue.Code)));
+            var edge = dependency.Edges.Single();
+            Assert.AreEqual("Persisted", edge.State);
+            Assert.AreEqual(address, edge.TargetAddress);
+            Assert.AreEqual(new BootstrapCompositionDependencyRevision(flow.Uid, null, publicationETag, version), edge.Revision);
+        }
+        else
+        {
+            Assert.IsFalse(dependency.IsComplete);
+            Assert.AreEqual("reference-unavailable", dependency.Issues.Single().Code);
+            Assert.DoesNotContain(edge => edge.State == "Persisted", dependency.Edges);
+            if (scenario == "unlisted-publication")
+                Assert.AreEqual(publication, (await repository.Object.GetVersionExactAsync(owner, id, version, default))?.Value);
+        }
     }
 
     private static (BootstrapCatalogUnitPin Pin, BootstrapLoadedUnit Unit) Pin(ResourceManifestCatalogReader reader, string kind, string name,

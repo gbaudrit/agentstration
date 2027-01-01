@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceGraph.Contracts;
@@ -480,7 +481,7 @@ public sealed partial class BootstrapProfileManagementService
     private async Task<BootstrapDeclarativeEffectReceipt> CheckRetainedEffectAsync(BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction action, ScopedResourceAddress address, string key, CancellationToken cancellationToken)
     {
-        var current = await ReadPlanResourceAsync(address, cancellationToken);
+        var current = await ReadPlanResourceAsync(address, cancellationToken, action.Manifest is null ? action.ExpectedRevision?.Version : null);
         if (current is null || action.ExpectedRevision is not { } pinned || current.Revision.Uid != pinned.Uid
             || current.Revision.Generation != pinned.Generation || current.Revision.ETag != pinned.ETag)
             throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
@@ -498,7 +499,8 @@ public sealed partial class BootstrapProfileManagementService
             var authorized = await planDependencyReader.ResolveAsync(new(new(scope, address.Namespace, address.Kind, address.Name), address.Kind,
                 new(new(address.Name, address.ScopeRef, address.Namespace), pinned.Version), [address.ScopeRef]), cancellationToken);
             if (authorized is null || authorized.Address != address || authorized.Evidence.Uid != pinned.Uid
-                || authorized.Evidence.Generation != pinned.Generation || authorized.Evidence.ETag != pinned.ETag)
+                || authorized.Evidence.Generation != pinned.Generation || authorized.Evidence.ETag != pinned.ETag
+                || address.Kind == FlowResourceKinds.Flow && authorized.Evidence.Version != pinned.Version)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_dependency_use_unavailable");
         }
         return new(key, address, pinned);

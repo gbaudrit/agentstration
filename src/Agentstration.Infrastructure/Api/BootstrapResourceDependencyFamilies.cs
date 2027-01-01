@@ -199,12 +199,19 @@ internal static class BootstrapResourceDependencyFamilies
         var id = Text(value, key);
         var scope = Text(value, "scopeRef");
         var ns = Text(value, "namespace");
-        var version = Field(value, "version");
+        var version = kind != "Flow" || string.Equals(Text(value, "versionStrategy"), "exact", StringComparison.OrdinalIgnoreCase)
+            ? Field(value, "version") : default;
+        var exactVersion = version.ValueKind switch
+        {
+            JsonValueKind.Number => version.GetRawText(),
+            JsonValueKind.String => version.GetString(),
+            _ => null
+        };
         return new(name, kind, kind, path)
         {
             References = id is null ? [] : [new(new(id, scope is null ? null : Agentstration.Resources.ResourceScopeRef.Parse(scope),
-                ns is null ? null : Agentstration.Resources.ResourceNamespace.Parse(ns)), version.ValueKind == JsonValueKind.Number
-                ? version.GetRawText() : Text(value, "version"), Uid: Guid.TryParse(Text(value, "resourceUid"), out var uid) ? uid : null)]
+                ns is null ? null : Agentstration.Resources.ResourceNamespace.Parse(ns)), exactVersion,
+                Uid: Guid.TryParse(Text(value, "resourceUid"), out var uid) ? uid : null)]
         };
     }
 

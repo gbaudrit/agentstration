@@ -45,7 +45,9 @@ public interface IResourceGraphFamily
     JsonElement Bind(JsonElement nativeDefinition, string requirement, ResourceGraphReference target);
 }
 
-public sealed record ResourceGraphEvidence(Guid Uid, long Generation, string? ETag = null, string? Version = null);
+public sealed record ResourceGraphEvidence(Guid Uid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Generation,
+    string? ETag = null, string? Version = null);
 
 /// <summary>Metadata already verified by the consumer's existing authorization/resolution boundary.</summary>
 public sealed record ResourceGraphExternalTarget(ScopedResourceAddress Address, ResourceGraphEvidence Evidence,

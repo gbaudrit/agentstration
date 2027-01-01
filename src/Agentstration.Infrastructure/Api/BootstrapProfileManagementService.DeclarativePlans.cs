@@ -97,8 +97,8 @@ public sealed partial class BootstrapProfileManagementService
             var address = borrowed.Key;
             var id = NativeGraph.Id(address);
             var revisions = borrowed.Select(edge => edge.Revision).Distinct().ToArray();
-            var current = await ReadPlanResourceAsync(address, cancellationToken);
-            if (current is null || revisions.Length != 1 || revisions[0] is not { } revision
+            if (revisions is not [{ } revision]
+                || await ReadPlanResourceAsync(address, cancellationToken, revision.Version) is not { } current
                 || revision.Uid != current.Revision.Uid || revision.Generation != current.Revision.Generation || revision.ETag != current.Revision.ETag)
             {
                 issues.Add(new("bootstrap_plan_borrowed_revision_changed", id));
@@ -129,10 +129,18 @@ public sealed partial class BootstrapProfileManagementService
     private static string ReasonFor(BootstrapCompositionDependencyEdge edge) =>
         NativeGraph.Id(edge.Consumer) + "/" + edge.Requirement;
 
-    private async Task<PlanResourceRevision?> ReadPlanResourceAsync(ScopedResourceAddress address, CancellationToken cancellationToken)
+    private async Task<PlanResourceRevision?> ReadPlanResourceAsync(ScopedResourceAddress address, CancellationToken cancellationToken,
+        string? borrowedFlowVersion = null)
     {
         if (address.Kind == FlowResourceKinds.Flow && planFlows is not null)
         {
+            if (borrowedFlowVersion is not null)
+            {
+                var exact = await BootstrapExistingDependencyResolver.ReadExactFlowPublicationAsync(planFlows, address, borrowedFlowVersion, cancellationToken);
+                return exact is { } publication
+                    ? new(new(publication.Flow.Uid, null, publication.Publication.ETag, borrowedFlowVersion), publication.Publication.Value.Governance)
+                    : null;
+            }
             var flow = await planFlows.GetExactAsync(address.ScopeRef, new(address.Name, address.Namespace), cancellationToken);
             return flow is null ? null : new(new(flow.Value.Uid, null, flow.ETag, flow.Value.Version), flow.Value.Governance);
         }

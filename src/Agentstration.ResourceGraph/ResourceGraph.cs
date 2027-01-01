@@ -134,7 +134,7 @@ public sealed partial class ResourceGraph
                         AddIssue(external is null ? "external-reference-unverified" : "reference-unavailable");
                     }
                     else if (!MatchesAddress(lookup, found.Address) || !MatchesEvidence(reference, found.Evidence)
-                        || closure is not null && (found.Evidence.Uid == Guid.Empty || found.Evidence.Generation < 1))
+                        || closure is not null && !HasVerifiedExternalEvidence(lookup, found))
                         AddIssue("reference-pin-mismatch");
                     else if (reference.Version is { } selected && found.Evidence.Version != selected && !found.Publications.Contains(selected, StringComparer.Ordinal))
                         AddIssue("publication-unavailable");
@@ -189,6 +189,13 @@ public sealed partial class ResourceGraph
         new[] { address.ScopeRef.Value, address.Namespace.Value, address.Kind, address.Name }.Select(Uri.EscapeDataString));
 
     private static string OutputId(string producer, string output) => producer + ":output:" + Uri.EscapeDataString(output);
+    private static bool HasVerifiedExternalEvidence(ResourceGraphLookup lookup, ResourceGraphExternalTarget target) =>
+        target.Evidence.Uid != Guid.Empty && (target.Evidence.Generation is >= 1
+            || target.Evidence.Generation is null && lookup.TargetKind == "Flow"
+                && lookup.Reference.Resource.ScopeRef == target.Address.ScopeRef
+                && lookup.Reference.Version is { Length: > 0 } version && target.Evidence.Version == version
+                && !string.IsNullOrWhiteSpace(target.Evidence.ETag));
+
     private static bool MatchesEvidence(ResourceGraphReference reference, ResourceGraphEvidence? evidence) =>
         (reference.Uid is null || evidence?.Uid == reference.Uid) && (reference.Generation is null || evidence?.Generation == reference.Generation);
 

@@ -1,6 +1,7 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -52,7 +53,8 @@ public sealed partial class DeclarativeBootstrapService
                 var step = execution.Steps.Single(item => item.Id == prior.Id);
                 var revision = prior.ExpectedRevision ?? step.Receipt?.Revision;
                 if (revision is null || edge.Revision is not { } observed || revision.Uid != observed.Uid
-                    || revision.Generation != observed.Generation || revision.ETag != observed.ETag)
+                    || revision.Generation != observed.Generation || revision.ETag != observed.ETag
+                    || prior.Manifest is null && prior.Resource?.Kind == FlowResourceKinds.Flow && revision.Version != observed.Version)
                     throw new BootstrapApprovedPreflightException("bootstrap_plan_borrowed_revision_changed");
             }
             var extensionManaged = action.Manifest?.ManagementIntent == ResourceManifestManagementIntent.ExtensionManaged;

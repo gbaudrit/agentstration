@@ -4,6 +4,9 @@ using System.Text.Json.Nodes;
 using Agentstration.Agents;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.ConnectedServices;
@@ -24,7 +27,8 @@ namespace Agentstration.Web.Hosting;
 
 internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, IResourceAccessPolicyService access,
     DescendantResourceUseAuthorizer descendantUse, IResourceManifestBindingReferenceResolver bindings,
-    IAgentResourceQueries agentRevisions, StoreProfileManagementService? storeProfiles = null) : IResourceGraphExternalResolver
+    IAgentResourceQueries agentRevisions, StoreProfileManagementService? storeProfiles = null,
+    FlowService? flows = null, IFlowDiscoveryPolicy? flowCatalogue = null) : IResourceGraphExternalResolver
 {
     private static readonly JsonElement LegacyBuiltInHttpType = JsonSerializer.SerializeToElement(new
     {
@@ -161,6 +165,8 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 return function is { Value.Definition.Enabled: true }
                     ? await AuthorizedAsync(function, lookup, address, function.Value.Definition.Versions.Select(value => value.Version).ToArray(), cancellationToken)
                     : null;
+            case FlowResourceKinds.Flow:
+                return await ResolveFlowPublicationAsync(lookup, address, cancellationToken);
             case StoreProfileKinds.Definition:
             case StoreProfileKinds.Version:
                 return await ResolveStoreProfileAsync(lookup, address, cancellationToken);
@@ -192,6 +198,39 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
         reference.Resource.ScopeRef == address.ScopeRef
         && (reference.Uid is { } uid ? uid != Guid.Empty : reference.InConsumerScope && !string.IsNullOrWhiteSpace(reference.TypePin?.ContractDigest))
         && !string.IsNullOrWhiteSpace(reference.Version) && !string.IsNullOrWhiteSpace(reference.TypePin?.SchemaDigest);
+
+    private async Task<ResourceGraphExternalTarget?> ResolveFlowPublicationAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
+        CancellationToken cancellationToken)
+    {
+        if (flowCatalogue is null || lookup.Reference.Resource.ScopeRef != address.ScopeRef
+            || lookup.Reference.Version is not { Length: > 0 and <= 128 } version
+            || await ReadExactFlowPublicationAsync(flows, address, version, cancellationToken) is not { } exact
+            || lookup.Reference.Uid is { } expected && exact.Flow.Uid != expected)
+            return null;
+
+        var identity = new ResourceAccessIdentity(exact.Flow.Uid, address.ScopeRef, address.Namespace, address.Kind);
+        var decision = await access.EvaluateReadOnlyAsync(identity, lookup.Consumer.ScopeRef, ResourceAccessAction.Use, cancellationToken);
+        if (!decision.Allowed || (await flowCatalogue.FindUnlistedFlowsAsync([exact.Flow.Uid], cancellationToken)).Contains(exact.Flow.Uid))
+            return null;
+        var candidate = FlowPublicationCandidate.Create(exact.Flow, version);
+        if ((await flowCatalogue.FindUnlistedPublicationsAsync([candidate], cancellationToken)).Contains(candidate)) return null;
+        return new(address, new(exact.Flow.Uid, null, exact.Publication.ETag, version), [version]);
+    }
+
+    internal static async Task<(FlowResource Flow, StoredFlowVersion Publication)?> ReadExactFlowPublicationAsync(FlowService? flows,
+        ScopedResourceAddress address, string version, CancellationToken cancellationToken)
+    {
+        if (flows is null) return null;
+        var id = new FlowId(address.Name, address.Namespace);
+        var flow = await flows.GetExactAsync(address.ScopeRef, id, cancellationToken);
+        if (flow is not { Value: { Enabled: true } definition } || definition.Uid == Guid.Empty
+            || definition.ScopeRef != address.ScopeRef || definition.Id != id || definition.Name != address.Name)
+            return null;
+        var publication = await flows.GetVersionExactAsync(address.ScopeRef, id, version, cancellationToken);
+        return publication is not null && publication.Value.ScopeRef == address.ScopeRef
+            && publication.Value.FlowId == id && publication.Value.Version == version && publication.Value.ResourceUid == definition.Uid
+            && !string.IsNullOrWhiteSpace(publication.ETag) ? (definition, publication) : null;
+    }
 
     private async Task<ResourceGraphExternalTarget?> ResolveStoreProfileAsync(ResourceGraphLookup lookup, ScopedResourceAddress address,
         CancellationToken cancellationToken)
