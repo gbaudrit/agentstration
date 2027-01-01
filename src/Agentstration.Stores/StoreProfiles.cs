@@ -144,7 +144,9 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
         return scopes.WriteAsync(definition, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             _ = await SnapshotAsync(definition, token);
-            return await resources.PutExactAsync(scope, definition, null, true, token);
+            return resources is IStoreProfilePersistence persistence
+                ? await persistence.PutStoreProfileDefinitionAsync(definition, null, token)
+                : await resources.PutExactAsync(scope, definition, null, true, token);
         }, ct);
     }
 
@@ -173,7 +175,9 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
         {
             var next = existing.Value with { Definition = properties, Generation = checked(existing.Value.Generation + 1) };
             _ = await SnapshotAsync(next, token);
-            return await resources.PutExactAsync(scope, next, etag, false, token);
+            return resources is IStoreProfilePersistence persistence
+                ? await persistence.PutStoreProfileDefinitionAsync(next, etag, token)
+                : await resources.PutExactAsync(scope, next, etag, false, token);
         }, ct);
     }
 
@@ -236,7 +240,9 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             };
             try
             {
-                return await resources.CreateImmutableAsync(published, token);
+                return resources is IStoreProfilePersistence persistence
+                    ? await persistence.CreateStoreProfileVersionAsync(saved, published, token)
+                    : await resources.CreateImmutableAsync(published, token);
             }
             catch (ResourceConcurrencyException)
             {

@@ -3,6 +3,8 @@ using System.Text.Json;
 using Agentstration.Packs.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,7 +17,8 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
     {
         var scope = deployment.ScopeRef ?? throw new ResourceConcurrencyException("The Pack deployment must have an exact scope.");
         if (native.ScopeRef != scope || scope.Kind != ResourceScopeKind.Workspace || native.Version is not null
-            || native.Kind is not (SchemaResourceKinds.Schema or ToolResourceKinds.ToolCategory))
+            || native.Kind is not (SchemaResourceKinds.Schema or ToolResourceKinds.ToolCategory
+                or StorageResourceKinds.Storage or StoreProfileKinds.Definition))
             return await PutExactAsync(scope, deployment, expectedETag, false, cancellationToken);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -30,8 +33,7 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
         var row = await ReadDefinitionForWriteAsync(context, scopeId, native.Kind, native.Uid, cancellationToken);
         if (row is null || row.ETag != native.ETag || row.Name != native.Name || row.Namespace != native.Namespace.Value)
             throw new ResourceConcurrencyException("The borrowed Pack definition has changed.");
-        Resource definition = native.Kind == SchemaResourceKinds.Schema
-            ? DeserializeValue<SchemaResource>(row) : DeserializeValue<ToolCategoryResource>(row);
+        var definition = DeserializeRemovalDefinition(row);
         if (definition.Generation != native.Generation)
             throw new ResourceConcurrencyException("The borrowed Pack definition has changed.");
     }
@@ -57,7 +59,8 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
     {
         var native = receipt.Native;
         var schemaDraft = native.Kind == SchemaResourceKinds.Schema;
-        if (native.ScopeRef.Kind != ResourceScopeKind.Workspace || !schemaDraft && native.Kind != ToolResourceKinds.ToolCategory
+        var usesStorageProof = native.Kind is StorageResourceKinds.Storage or StoreProfileKinds.Definition;
+        if (native.ScopeRef.Kind != ResourceScopeKind.Workspace || !schemaDraft && !usesStorageProof && native.Kind != ToolResourceKinds.ToolCategory
             || native.Namespace != identity.Namespace || native.Version is not null)
             throw new ResourceConcurrencyException("The approved Pack definition target is invalid.");
         var address = new ScopedResourceAddress(native.ScopeRef, native.Namespace, native.Kind, native.Name);
@@ -83,17 +86,17 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
         if (deployment.Value.Definition.GetRemovalReceipts().SingleOrDefault(item =>
                 item.ApplicationUid == receipt.ApplicationUid && item.ActionKey == receipt.ActionKey) is { } recorded)
         {
-            if (recorded != receipt) throw new ResourceConcurrencyException("The Pack deletion receipt has changed.");
+            if (!recorded.MatchesApproval(receipt))
+                throw new ResourceConcurrencyException("The Pack deletion receipt has changed.");
             return;
         }
 
         if (registry.Any(row => DeserializeValue<PackDeploymentResource>(row).Definition.Borrows(address)))
             throw new PackDefinitionInUseException();
-        var next = receipt.RemoveFrom(deployment, identity);
         if (definition is null || definition.Uid != native.Uid || definition.ETag != native.ETag
             || definition.Name != native.Name || definition.Namespace != native.Namespace.Value)
             throw new ResourceConcurrencyException("The approved Pack definition revision has changed.");
-        Resource target = schemaDraft ? DeserializeValue<SchemaResource>(definition) : DeserializeValue<ToolCategoryResource>(definition);
+        var target = DeserializeRemovalDefinition(definition);
         if (target.Generation != native.Generation || target.Governance != expectedGovernance)
             throw new ResourceConcurrencyException("The approved Pack definition revision has changed.");
         await EnsureManagedMutationAsync(address, target.Governance, cancellationToken);
@@ -106,9 +109,19 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
                     throw new PackDefinitionInUseException();
         }
 
+        if (usesStorageProof)
+        {
+            var impact = await InspectStorageRemovalAsync(context, scope.Id, definition, native, cancellationToken);
+            if (!impact.NativeProofComplete)
+                throw new ResourceConcurrencyException("The native reverse impact of the approved Pack definition changed.");
+            if (impact.InUse || impact.Consumers.Count != 0)
+                throw new PackDefinitionInUseException();
+        }
+
         var accessPolicy = await context.ResourceAccessPolicies.SingleOrDefaultAsync(row => row.ResourceUid == definition.Uid, cancellationToken);
         if (accessPolicy is not null) context.ResourceAccessPolicies.Remove(accessPolicy);
         var etag = NewETag();
+        var next = receipt.RemoveFrom(deployment, identity, etag);
         deploymentRow.Payload = JsonSerializer.Serialize(ApplySystemState(next, deploymentRow.Uid, native.ScopeRef, etag), JsonOptions);
         deploymentRow.ETag = etag;
         deploymentRow.UpdatedAt = timeProvider.GetUtcNow();
@@ -117,4 +130,12 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalStor
         await transaction.CommitAsync(cancellationToken);
         await AuditReconciliationAsync(target.Governance, cancellationToken);
     }
+
+    private static Resource DeserializeRemovalDefinition(ControlPlaneDocument row) => row.Kind switch
+    {
+        SchemaResourceKinds.Schema => DeserializeValue<SchemaResource>(row),
+        StorageResourceKinds.Storage => DeserializeValue<StorageResource>(row),
+        StoreProfileKinds.Definition => DeserializeValue<StoreProfileDefinitionResource>(row),
+        _ => DeserializeValue<ToolCategoryResource>(row)
+    };
 }

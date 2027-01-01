@@ -11,6 +11,8 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Security.Contracts;
 using Agentstration.Sources.Contracts;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Triggers;
 using Microsoft.EntityFrameworkCore;
@@ -411,17 +413,20 @@ public sealed partial class PostgreSqlResourceStore(
     private async Task<(StoredResource<T> Resource, ResourceCatalogMaterializationReceipt? Receipt)> PutExactCoreAsync<T>(
         ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, ResourceCatalogMaterializationProof? proof,
         CancellationToken cancellationToken, StoreToolActivationProof? activation = null,
-        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null, ResourceIdentitySnapshot? borrowedDefinition = null) where T : Resource
+        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null, ResourceIdentitySnapshot? borrowedDefinition = null,
+        StorageRevisionReference? storageDependency = null) where T : Resource
     {
         if (resource is IImmutableResource or AgentRevision or SourceResource or SourceVersionResource or SourceChannelSnapshotResource)
             throw new InvalidOperationException($"Resource kind '{resource.Kind}' is immutable and must be created through CreateImmutableAsync.");
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         EnsureCanWrite(scopeRef);
         var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
-        await using var borrowTransaction = borrowedDefinition is null ? null
+        await using var dependencyTransaction = borrowedDefinition is null && storageDependency is null ? null
             : await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         if (borrowedDefinition is not null)
             await RequireBorrowableDefinitionAsync(context, scope.Id, borrowedDefinition, cancellationToken);
+        if (storageDependency is not null)
+            await RequireProfileStorageAsync(context, storageDependency, cancellationToken);
         var namespaceValue = resource.Namespace.Value;
         var existing = await context.Documents.SingleOrDefaultAsync(
             value => value.ScopeId == scope.Id && value.Namespace == namespaceValue && value.Kind == resource.Kind && value.Name == resource.Metadata.Name, cancellationToken);
@@ -486,7 +491,7 @@ public sealed partial class PostgreSqlResourceStore(
             });
         }
         await SaveAsync(context, cancellationToken);
-        if (borrowTransaction is not null) await borrowTransaction.CommitAsync(cancellationToken);
+        if (dependencyTransaction is not null) await dependencyTransaction.CommitAsync(cancellationToken);
         if (existing is null && versioned.Governance.AppliedBy is not null)
             governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
@@ -497,7 +502,7 @@ public sealed partial class PostgreSqlResourceStore(
         CreateImmutableCoreAsync(resource, null, cancellationToken);
 
     private async Task<StoredResource<T>> CreateImmutableCoreAsync<T>(T resource, StoredResource<SchemaResource>? draft,
-        CancellationToken cancellationToken) where T : Resource
+        CancellationToken cancellationToken, StoredResource<StoreProfileDefinitionResource>? storeProfileDraft = null) where T : Resource
     {
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
@@ -507,7 +512,7 @@ public sealed partial class PostgreSqlResourceStore(
         resource = await ApplyGovernanceAsync(scopeRef, resource, null, cancellationToken);
         var versioned = ApplySystemState(resource, uid, scopeRef, etag);
         var suffixed = IsSuffixedAgentRevision(resource);
-        if (suffixed || draft is not null)
+        if (suffixed || draft is not null || storeProfileDraft is not null)
         {
             await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
             await strategyContext.Database.CreateExecutionStrategy().ExecuteAsync(PersistAsync, cancellationToken);
@@ -524,11 +529,13 @@ public sealed partial class PostgreSqlResourceStore(
         async Task PersistAsync(CancellationToken ct)
         {
             await using var context = await contextFactory.CreateDbContextAsync(ct);
-            await using var transaction = suffixed || draft is not null
+            await using var transaction = suffixed || draft is not null || storeProfileDraft is not null
                 ? await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct) : null;
             var scope = await RequireScopeAsync(context, scopeRef, ct);
             if (draft is not null)
                 await RequirePublicationDraftAsync(context, scope.Id, draft, ct);
+            else if (storeProfileDraft is not null)
+                await RequireStoreProfileDraftAsync(context, scope.Id, storeProfileDraft, ct);
             else if (suffixed && resource is AgentRevision revision)
                 await EnsureAgentToolSetAdoptionSlotAsync(context, scope, revision, ct);
             context.Documents.Add(new ControlPlaneDocument
