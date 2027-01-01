@@ -171,7 +171,9 @@ public sealed partial class DeclarativeBootstrapTests
         {
             var address = new ScopedResourceAddress(borrowed.Owner!.Value, borrowed.Resource!.Value.Namespace,
                 borrowed.Resource.Value.Kind, borrowed.Resource.Value.Name);
-            Assert.AreEqual(dependencies[address], borrowed.ExpectedRevision);
+            var observedRevision = borrowed.ExpectedRevision;
+            var expectedRevision = dependencies[address];
+            Assert.AreEqual(expectedRevision, observedRevision);
         }
         Assert.IsNull(await nativeProfiles.GetAsync(ns, profileName, instance, default));
         var profileRequest = new ApplyBootstrapProfilesRequest([], preview.Digest, RequestId: Guid.NewGuid())
