@@ -63,15 +63,18 @@ releases are independent from the extension executable versions. Use the exact
 enrolled installation when selecting either profile for approval.
 
 Crawl4AI publishes `crawl4ai-transfer@1.0.0` in the `crawl4ai@1.0.0` catalogue.
-This Instance profile declares the versioned Flow that transfers one chunk to a
-staged Artifact. Its two ToolSet references require the published Instance
-versions of `crawl4ai-web-acquisition` and `staged-artifacts-builtin`. The full
-acquisition profile also depends on the Instance Flow that publishes a corpus
-Artifact into Storage. Keep that dependency in the full bundle migration.
+It also publishes `crawl4ai-acquisition@1.0.0` in `crawl4ai@1.1.0`. Apply the
+transfer profile first. Then apply the acquisition profile with the exact
+published Instance versions of the transfer Flow and the built-in Artifact
+persistence Flow available. The approved acquisition plan retains those two
+publications and creates the acquisition Flow. Running the Flow requires the
+active Instance ToolSets `crawl4ai-web-acquisition` and `staged-artifacts-builtin`
+at `1.0.0`. The Data Source profile and ToolSet provisioning are part of the
+remaining bundle migration.
 
 OpenAPI publishes `openapi-connected-service-flows@1.0.0` in the
 `openapi@1.0.0` catalogue. The Instance profile declares the existing discovery
-and acquisition Flows with their unchanged protocol contracts. The service and
+and acquisition Flows using the Connected Service operation protocols. The service and
 operation type declarations still need exact references to those Flow
 publications as part of the full migration.
 
