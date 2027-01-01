@@ -56,5 +56,6 @@
     <Compile Include="../ApiResourceTestFixtures/ResourceServiceFixture.cs" Link="Fixtures/ResourceServiceFixture.cs" />
     <Compile Include="../ApiResourceTestFixtures/RssTransformationTestData.cs" Link="Fixtures/RssTransformationTestData.cs" />
     <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../ApiResourceTestFixtures/DeferredKnowledgeProcessWorker.cs" Link="Fixtures/DeferredKnowledgeProcessWorker.cs" />
   </ItemGroup>
 </Project>

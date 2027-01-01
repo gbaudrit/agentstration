@@ -81,12 +81,13 @@ export async function startProductHosts(
   formPendingFixture = false,
   bootstrapProvenanceFixture = false,
   collectionLayoutFixture = false,
+  ollamaEndpoint?: string,
 ): Promise<ProductHosts> {
   if (collectionLayoutFixture && !governedInventoryFixture) throw new Error('Collection layout data requires the inventory fixture.');
   if (formPendingFixture && !organizationStructureFixture) throw new Error('Pending form data requires the organization fixture.');
   if ([acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture].filter(Boolean).length > 1) throw new Error('Browser fixture hosts are mutually exclusive.');
   return await withReservedLoopbackPorts(7, ports => startProductHostsOnPorts(
-    authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture, ports,
+    authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture, ports, ollamaEndpoint,
   ));
 }
 
@@ -102,6 +103,7 @@ async function startProductHostsOnPorts(
   bootstrapProvenanceFixture: boolean,
   collectionLayoutFixture: boolean,
   ports: readonly LoopbackPortReservation[],
+  ollamaEndpoint?: string,
 ): Promise<ProductHosts> {
   const runId = `${Date.now()}-${process.pid}`;
   const workDirectory = path.join(automationRoot, '.work', runId);
@@ -131,7 +133,9 @@ async function startProductHostsOnPorts(
   const utilitiesEnrollmentStateFile = path.join(workDirectory, 'utilities-extension.instance');
   await fs.writeFile(workerKeyFile, `${randomBytes(48).toString('base64')}\n`, { mode: 0o600 });
 
-  const fakeOllama = await startFakeOllama();
+  const fakeOllama = ollamaEndpoint === undefined
+    ? await startFakeOllama()
+    : { url: ollamaEndpoint, stop: async () => {} };
   await extensionPort.release();
   const modelExtension = runDotnet('src/extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj', path.join(workDirectory, 'model-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',

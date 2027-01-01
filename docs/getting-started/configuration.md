@@ -9,10 +9,12 @@ The main verified settings are:
 | Setting | Current default | Purpose |
 | --- | --- | --- |
 | `AI:Provider` | `Managed` | Selects model resolution/execution mode. Use `Deterministic` explicitly for offline or test execution. |
+| `Ollama:Endpoint` | `http://localhost:11434` | Native Ollama server used by the autonomous Ollama extension and Aspire. |
 | `LlamaCpp:Endpoint` | `http://localhost:8080` | Native llama.cpp server used by the autonomous llama.cpp extension and Aspire. |
 | `LocalAI:Endpoint` | `http://localhost:8081` | Native LocalAI server used by the autonomous LocalAI extension and Aspire. Port 8081 avoids the llama.cpp default on 8080. |
 | `LocalAI:ApiKey` | unset | Optional LocalAI Bearer key. Supply it through environment or secret-backed host configuration; never commit it. |
 | `Foundry:Enabled` | `false` | AppHost-only opt-in to start the Foundry AEP extension; each Model Provider supplies endpoints and authentication through AEP Value Bindings. |
+| `MockServer:Enabled` | `false` | AppHost-only opt-in to start MockServer and override the native inference endpoints of Ollama, llama.cpp and LocalAI. |
 | `Crawl4AI:Enabled` | `false` | AppHost-only opt-in to start the Crawl4AI web-acquisition AEP extension and, by default, its managed container. At least one explicitly allowed domain is required. |
 | `Crawl4AI:Provisioning` | `Managed` | `Managed` starts the pinned Crawl4AI container through Aspire; `External` connects the extension to `Crawl4AI:Endpoint`. |
 | `Crawl4AI:Image` | `unclecode/crawl4ai` | Managed-provisioning container image. |

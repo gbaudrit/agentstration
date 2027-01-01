@@ -1,0 +1,179 @@
+[
+  {
+    "httpRequest": {"method": "GET", "path": "/"},
+    "httpResponse": {"statusCode": 200, "body": "Ollama is running"}
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/api/tags"},
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": [
+          "application/json"
+        ]
+      },
+      "body": {
+        "type": "JSON",
+        "json": {
+          "models": [
+            {
+              "name": "qwen3:1.7b",
+              "model": "qwen3:1.7b"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {"method": "POST", "path": "/api/show", "body": {"type": "JSON", "json": {"model": "qwen3:1.7b"}, "matchType": "ONLY_MATCHING_FIELDS"}},
+    "httpResponse": {"statusCode": 200, "headers": {"Content-Type": ["application/json"]}, "body": {"type": "JSON", "json": {"capabilities": ["completion"]}}}
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/health"},
+    "httpResponse": {"statusCode": 200, "headers": {"Content-Type": ["application/json"]}, "body": {"type": "JSON", "json": {"status": "ok"}}}
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/props"},
+    "httpResponse": {"statusCode": 200, "headers": {"Content-Type": ["application/json"]}, "body": {"type": "JSON", "json": {"modalities": {"vision": false}}}}
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/readyz"},
+    "httpResponse": {"statusCode": 200, "headers": {"Content-Type": ["application/json"]}, "body": {"type": "JSON", "json": {"status": "ok"}}}
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/v1/models"},
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": [
+          "application/json"
+        ]
+      },
+      "body": {
+        "type": "JSON",
+        "json": {
+          "object": "list",
+          "data": [
+            {
+              "id": "mock-openai",
+              "object": "model"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {"method": "GET", "path": "/v1/models/capabilities"},
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": [
+          "application/json"
+        ]
+      },
+      "body": {
+        "type": "JSON",
+        "json": {
+          "data": [
+            {
+              "id": "mock-openai",
+              "capabilities": [
+                "chat"
+              ],
+              "input_modalities": [
+                "text"
+              ],
+              "output_modalities": [
+                "text"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {"method": "POST", "path": "/api/chat", "body": {"type": "JSON", "json": {"model": "qwen3:1.7b", "stream": false}, "matchType": "ONLY_MATCHING_FIELDS"}},
+    "httpLlmResponse": {
+      "provider": "OLLAMA",
+      "model": "qwen3:1.7b",
+      "completion": {
+        "text": "Réponse de démonstration MockServer.",
+        "streaming": false,
+        "usage": {
+          "inputTokens": 12,
+          "outputTokens": 7
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {"method": "POST", "path": "/api/chat", "body": {"type": "JSON", "json": {"model": "qwen3:1.7b", "stream": true}, "matchType": "ONLY_MATCHING_FIELDS"}},
+    "httpLlmResponse": {
+      "provider": "OLLAMA",
+      "model": "qwen3:1.7b",
+      "completion": {
+        "text": "Réponse de démonstration MockServer.",
+        "streaming": true,
+        "usage": {
+          "inputTokens": 12,
+          "outputTokens": 7
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "type": "JSON",
+        "json": {
+          "model": "mock-openai",
+          "stream": false
+        },
+        "matchType": "ONLY_MATCHING_FIELDS"
+      }
+    },
+    "httpLlmResponse": {
+      "provider": "OPENAI",
+      "model": "mock-openai",
+      "completion": {
+        "text": "Réponse de démonstration MockServer.",
+        "streaming": false,
+        "usage": {
+          "inputTokens": 12,
+          "outputTokens": 7
+        }
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "type": "JSON",
+        "json": {
+          "model": "mock-openai",
+          "stream": true
+        },
+        "matchType": "ONLY_MATCHING_FIELDS"
+      }
+    },
+    "httpLlmResponse": {
+      "provider": "OPENAI",
+      "model": "mock-openai",
+      "completion": {
+        "text": "Réponse de démonstration MockServer.",
+        "streaming": true,
+        "usage": {
+          "inputTokens": 12,
+          "outputTokens": 7
+        }
+      }
+    }
+  }
+]

@@ -607,6 +607,34 @@ inference. The model name can be changed in
 `deploy/bootstrap/profiles/ollama-tenant/10-model-profile.yaml` before the first
 application; pull that model on the configured Ollama server as well.
 
+### Start with Aspire and MockServer
+
+With Docker running and a trusted ASP.NET Core development certificate, launch
+the experimental profile:
+
+```sh
+dotnet run --project src/Agentstration.AppHost --launch-profile https-MockServer
+```
+
+Open the Aspire dashboard at `https://localhost:17134`, then open
+`agentstration-console` and sign in with `admin / admin`. In `dev/default`,
+open the Agent Runner for `ollama-assistant` and send a prompt. The mock
+`qwen3:1.7b` returns `Réponse de démonstration MockServer.` for text inference,
+including streaming.
+The profile reuses the Ollama bootstrap above and keeps its local data in the
+`mockserver` development slot.
+
+To enable the container from another AppHost launch profile, set
+`MockServer:Enabled` to `true` in `src/Agentstration.AppHost/appsettings.json`
+or set `MockServer__Enabled=true`. The selected profile still supplies the
+bootstrap and enrollment settings. AppHost sends the Ollama, llama.cpp and
+LocalAI extensions to the container's dynamic loopback HTTP address. The
+llama.cpp and LocalAI fixtures publish `mock-openai` for manual Model Provider
+setup. Foundry requires per-provider URL and credential bindings. The HTTPS
+profile disables Foundry, and AppHost rejects enabling both settings together
+from another profile. The fixture accepts text chat for the listed models.
+Unmatched inference requests return HTTP 404.
+
 ### Start with Compose
 
 The overlay reuses the existing Ollama topology, including its worker, per-extension

@@ -1643,6 +1643,8 @@ public sealed class DependencyTests
         {
             "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
                 project is "Agentstration.Api.Flows.Tests",
+            "tests/ApiResourceTestFixtures/DeferredKnowledgeProcessWorker.cs" =>
+                project is "Agentstration.Api.DataSources.Tests" or "Agentstration.ModelProviders.MockServer.Integration.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>
@@ -1848,10 +1850,12 @@ public sealed class DependencyTests
             var enabled = variables.TryGetProperty("Agentstration__Lan__Enabled", out var lan)
                 && bool.Parse(lan.GetString()!);
             Assert.AreEqual(profile.Name is "https-LAN" or "https-LAN-NoBootstrap", enabled);
-            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight" or "https-Nantes",
+            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight" or "https-Nantes" or "https-MockServer",
                 bool.Parse(variables.GetProperty("Agentstration__Bootstrap__InitialBootstrapEnabled").GetString()!));
             Assert.AreEqual(profile.Name is "https-Hindsight" or "https-Nantes",
                 variables.TryGetProperty("Hindsight__Enabled", out var hindsight) && bool.Parse(hindsight.GetString()!));
+            Assert.AreEqual(profile.Name is "https-MockServer",
+                variables.TryGetProperty("MockServer__Enabled", out var mockServer) && bool.Parse(mockServer.GetString()!));
 
             foreach (var key in new[] { "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL", "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL" })
             {
@@ -1861,6 +1865,13 @@ public sealed class DependencyTests
 
         Assert.IsTrue(profiles.TryGetProperty("https-LAN", out _));
         Assert.IsTrue(profiles.TryGetProperty("https-LAN-NoBootstrap", out _));
+        var mockServerProfile = profiles.GetProperty("https-MockServer").GetProperty("environmentVariables");
+        Assert.AreEqual("false", mockServerProfile.GetProperty("Foundry__Enabled").GetString());
+        Assert.AreEqual("mockserver", mockServerProfile.GetProperty("Agentstration__Slot").GetString());
+        using var defaults = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(repositoryRoot, "src", "Agentstration.AppHost", "appsettings.json")));
+        Assert.IsFalse(defaults.RootElement.GetProperty("MockServer").GetProperty("Enabled").GetBoolean());
+
         var nantes = profiles.GetProperty("https-Nantes").GetProperty("environmentVariables");
         Assert.AreEqual("development", nantes.GetProperty("Agentstration__Bootstrap__InitialProfiles__0").GetString());
         Assert.IsFalse(nantes.TryGetProperty("Agentstration__Bootstrap__InitialProfiles__1", out _));

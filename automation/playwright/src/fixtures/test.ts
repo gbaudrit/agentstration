@@ -16,6 +16,7 @@ interface AgentstrationWorkerFixtures {
   formPendingFixture: boolean;
   bootstrapProvenanceFixture: boolean;
   aiProvider: 'Deterministic' | 'Managed';
+  ollamaEndpoint: string | undefined;
 }
 
 interface AgentstrationTestFixtures {
@@ -28,6 +29,7 @@ export const test = base.extend<AgentstrationTestFixtures, AgentstrationWorkerFi
   formPendingFixture: [false, { option: true, scope: 'worker' }],
   bootstrapProvenanceFixture: [false, { option: true, scope: 'worker' }],
   aiProvider: ['Deterministic', { option: true, scope: 'worker' }],
+  ollamaEndpoint: [undefined, { option: true, scope: 'worker' }],
   sourcePolicyFixture: [false, { option: true, scope: 'worker' }],
   acquisitionFailureFixture: [false, { option: true, scope: 'worker' }],
   governedInventoryFixture: [false, { option: true, scope: 'worker' }],
@@ -35,14 +37,15 @@ export const test = base.extend<AgentstrationTestFixtures, AgentstrationWorkerFi
   // The worker-scoped key gives the expanded campaign its own managed product data.
   collectionLayoutFixture: [false, { option: true, scope: 'worker' }],
   collectionCampaign: [false, { option: true, scope: 'worker' }],
-  product: [async ({ collectionLayoutFixture, authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture }, use) => {
+  product: [async ({ collectionLayoutFixture, authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, ollamaEndpoint }, use) => {
     const external = resolveExternalProductAddresses(process.env);
     if (external) {
+      if (ollamaEndpoint) throw new Error('The MockServer scenario requires managed local product hosts.');
       await use({ ...external, stop: async () => {} });
       return;
     }
 
-    const product = await startProductHosts(authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture);
+    const product = await startProductHosts(authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture, ollamaEndpoint);
     try {
       await use(product);
     } finally {

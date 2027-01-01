@@ -161,6 +161,13 @@ export class RuntimeWorkerObservabilityPage {
     return await this.pageRunner.createAgentRun(consoleUrl, observabilityAgentName, prompt);
   }
 
+  public async expectRuntimeResult(runId: string, answer: string): Promise<void> {
+    const details = this.page.getByTestId(TestIds.flowObservability.agentRunDetails);
+    await expect(details).toHaveAttribute('data-run-id', runId);
+    await expect(details).toHaveAttribute('data-run-state', 'Succeeded', { timeout: 90_000 });
+    await expect(details.getByText(answer, { exact: true }).filter({ visible: true })).toBeVisible();
+  }
+
   public async createSuccessfulFlowRun(consoleUrl: string): Promise<string> {
     const response = await this.page.request.post(`${consoleUrl}/api/flows/${observabilityFlowName}/runs`, {
       data: { input: { request: 'Return a deterministic successful Flow Run for Worker observability.' } },
