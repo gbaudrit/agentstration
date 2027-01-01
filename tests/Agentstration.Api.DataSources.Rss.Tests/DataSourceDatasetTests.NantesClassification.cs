@@ -148,7 +148,6 @@ public sealed partial class DataSourceDatasetTests
         { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
 
         var classifierModel = (await client.GetFromJsonAsync<ModelProfileResource>("/api/modelprofiles/nantes-ollama-classifier?scopeRef=%2Finstance", ct))!;
-        Assert.IsNull(classifierModel.Definition.LegacyOutput);
         Assert.AreEqual(ReasoningMode.Disabled, classifierModel.Definition.Reasoning.Mode);
 
         const string flow = "nantes-classification";

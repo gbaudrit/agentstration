@@ -745,7 +745,6 @@ public sealed class WorkspacePackResourceCatalog(
     {
         var profile = (await store.GetAsync<ModelProfileResource>(ResourceKey.Create(ModelResourceKinds.ModelProfile, key.Name, key.NamespaceValue), token))?.Value
             ?? throw new KeyNotFoundException($"Model Profile '{key.Name}' was not found.");
-        LegacyModelProfileOutput.EnsureMigrated(profile.Definition);
         var clean = profile with
         {
             Uid = Guid.Empty,

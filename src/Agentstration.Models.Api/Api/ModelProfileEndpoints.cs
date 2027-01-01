@@ -101,31 +101,6 @@ internal sealed class DeleteModelProfileEndpoint : IModelManagementEndpoint
         });
 }
 
-internal sealed class ModelProfileOutputMigrationEndpoints : IModelManagementEndpoint
-{
-    public static void Map(RouteGroupBuilder group)
-    {
-        var migration = group.MapGroup("/{profileName}/output-migration").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        migration.MapGet("", PreviewAsync).Produces<ModelProfileOutputMigrationPreview>();
-        migration.MapPost("", ApplyAsync).Produces<ModelProfileResource>();
-    }
-
-    private static Task<IResult> PreviewAsync(string profileName, string? resourceNamespace, string scopeRef,
-        HttpResponse response, ModelProfileManagementService service, CancellationToken cancellationToken) => ModelsApiHttp.ExecuteAsync(async () =>
-    {
-        var preview = await service.PreviewOutputMigrationAsync(ModelsApiHttp.Namespace(resourceNamespace), profileName,
-            ResourceScopeRef.Parse(scopeRef), cancellationToken);
-        response.Headers.ETag = preview.ETag;
-        response.Headers.CacheControl = "no-store";
-        return Results.Ok(preview);
-    });
-
-    private static Task<IResult> ApplyAsync(string profileName, string? resourceNamespace, string scopeRef, HttpRequest request,
-        HttpResponse response, ModelProfileManagementService service, CancellationToken cancellationToken) => ModelsApiHttp.ExecuteAsync(async () =>
-        ModelsApiHttp.ResourceResult(await service.ApplyOutputMigrationAsync(ModelsApiHttp.Namespace(resourceNamespace), profileName,
-            ResourceScopeRef.Parse(scopeRef), ModelsApiHttp.IfMatch(request), cancellationToken), response, StatusCodes.Status200OK));
-}
-
 internal static class ModelProfileScope
 {
     public static ResourceScopeRef? Parse(string? value) =>

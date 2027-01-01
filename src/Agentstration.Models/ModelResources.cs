@@ -134,13 +134,6 @@ public sealed record ModelProfileProperties
     public required ModelSelection Model { get; init; }
     public ModelGenerationOptions Generation { get; init; } = new();
     public ModelReasoningOptions Reasoning { get; init; } = new();
-    [System.Text.Json.Serialization.JsonIgnore]
-    public JsonElement? LegacyOutput { get; init; }
-
-    // Reading old rows and manifests must preserve the information until an explicit migration.
-    [System.Text.Json.Serialization.JsonInclude]
-    [System.Text.Json.Serialization.JsonPropertyName("output")]
-    private JsonElement? LegacyOutputOnRead { init => LegacyOutput = value; }
     public IReadOnlyDictionary<string, VersionedExtensionOptions> ProviderOptions { get; init; } = new Dictionary<string, VersionedExtensionOptions>();
     public IReadOnlyList<SecretBinding> SecretBindings { get; init; } = [];
 }

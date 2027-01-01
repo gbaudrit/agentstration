@@ -16,7 +16,7 @@ The provider receives a native response format only when its advertised model ca
 
 The authority uses the existing AEP response-format field and retains a bounded selection record on each model call. The record carries format, fallback reason, contract origin and digest. Final validation remains part of the Agent or Flow result and its diagnostics. Where prompt retention is authorized and enabled, the existing capture also contains the schema supplied in the model instructions.
 
-The Model Profile input and output contracts omit the former output category. The compatibility reader recognizes the historical default text option and surfaces actionable errors for any other legacy declaration. An explicit scoped preview and ETag-guarded migration let operators review consumer contracts before removing the old declaration. Published revisions and earlier run evidence remain available with their original data.
+The Model Profile input and output contracts omit the former output category. For this unreleased change, development environments start with empty state and reseed from the updated Bootstrap profiles and Packs. The effective Agent output contract is the source of output intent.
 
 ## Consequences
 

@@ -31,7 +31,6 @@ public static class ModelsApiModule
         GetModelProfileUsagePageEndpoint.Map(profiles);
         GetModelProfileUsagesEndpoint.Map(profiles);
         ResolveModelProfileEndpoint.Map(profiles);
-        ModelProfileOutputMigrationEndpoints.Map(profiles);
         PreviewModelProfileOptionMigrationEndpoint.Map(profiles);
         ApplyModelProfileOptionMigrationEndpoint.Map(profiles);
         GetModelProfileEndpoint.Map(profiles);
