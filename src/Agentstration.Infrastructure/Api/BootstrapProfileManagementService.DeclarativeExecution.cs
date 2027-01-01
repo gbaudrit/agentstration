@@ -482,6 +482,7 @@ public sealed partial class BootstrapProfileManagementService
     private async Task<BootstrapDeclarativeEffectReceipt> CheckRetainedEffectAsync(BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction action, ScopedResourceAddress address, string key, CancellationToken cancellationToken)
     {
+        address = action.RetainedPackVariantModel ?? address;
         var current = await ReadPlanResourceAsync(address, cancellationToken, action.Manifest is null ? action.ExpectedRevision?.Version : null);
         if (current is null || action.ExpectedRevision is not { } pinned || current.Revision.Uid != pinned.Uid
             || current.Revision.Generation != pinned.Generation || current.Revision.ETag != pinned.ETag)

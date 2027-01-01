@@ -4,6 +4,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.DependencyGraph;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -67,10 +68,10 @@ internal static class BootstrapDeclarativePlanBuilder
 
         if (options.ActivateStoreTool is { } activate
             ? actions is not [
-            {
-                Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
-                Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
-            }]
+                {
+                    Kind: BootstrapDeclarativeActionKind.Update, StoreToolActivation: { } activation,
+                    Resource.Kind: "Tool", Owner: { } owner, ExpectedRevision: { }, Manifest: null, DependsOn: []
+                }]
                 || profiles.Count != 0 || target.ExistingScope != ResourceScopeRef.Instance || owner != target.ExistingScope
                 || activation.Request != activate
             : actions.Any(action => action.StoreToolActivation is not null))
@@ -85,6 +86,13 @@ internal static class BootstrapDeclarativePlanBuilder
         foreach (var action in actions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (action.RetainedPackVariantModel is { } native
+                && (options.PackUpgrade is null || action is not
+                { Kind: BootstrapDeclarativeActionKind.Retain, ExpectedPack: not null, ExpectedRevision: not null, Manifest: { Target: var declared } }
+                    || declared.ScopeRef != target.ExistingScope || declared.Kind != ModelResourceKinds.ModelProfile
+                    || native.ScopeRef != declared.ScopeRef || native.Namespace != declared.Namespace || native.Kind != declared.Kind
+                    || native.Name == declared.Name || action.Owner != declared.ScopeRef || action.Resource != declared.Address))
+                throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
             if (string.IsNullOrWhiteSpace(action.Id) || !Enum.IsDefined(action.Kind) || !byId.TryAdd(action.Id, Normalize(action)))
                 throw new DeclarativeBootstrapException("bootstrap_plan_action_conflict");
         }

@@ -197,7 +197,8 @@ internal static class BootstrapDeclarativeJournal
         if (action.Resource is { } resource)
         {
             var owner = action.Owner ?? (record.CreatedWorkspace?.WorkspaceId is { } workspace ? ResourceScopeRef.Workspace(workspace) : null);
-            if (owner is null || receipt.Address is not { } address || address.ScopeRef != owner || address.Address != resource)
+            if (owner is null || receipt.Address is not { } address
+                || address != (action.RetainedPackVariantModel ?? new(owner.Value, resource.Namespace, resource.Kind, resource.Name)))
                 throw Invalid("bootstrap_execution_resource_receipt_mismatch");
             if (action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(resource.Kind))
             {

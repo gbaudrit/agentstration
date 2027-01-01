@@ -1,5 +1,7 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Models;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
@@ -103,6 +105,41 @@ public sealed class BootstrapDeclarativePlanBuilderTests
         var error = Assert.ThrowsExactly<DeclarativeBootstrapException>(() => Build([], [], options: options));
 
         Assert.AreEqual("bootstrap_plan_scope_or_budget_invalid", error.Message);
+    }
+
+    [TestMethod]
+    public void UpgradePlanPinsTheSelectedVariantModelInTheSameWorkspace()
+    {
+        var archive = new PackArchivePin(new("fixture", "archive"), "1.1.0", "sha256:new");
+        var previous = archive with { Version = "1.0.0", ArchiveDigest = "sha256:previous" };
+        var pack = new BootstrapPackProfilePin(new(archive, new(archive.Identity.Namespace, "work", "1.0.0"), "work"));
+        var declared = new ScopedResourceAddress(Workspace, archive.Identity.Namespace, ModelResourceKinds.ModelProfile, "model");
+        var selected = declared with { Name = "model-foundry" };
+        var retain = new BootstrapDeclarativePlanAction("model", BootstrapDeclarativeActionKind.Retain, declared.Address, Workspace,
+            new(declared, "sha256:model"), Revision, null, [], [])
+        { ExpectedPack = pack, RetainedPackVariantModel = selected };
+        var options = Options with { PackUpgrade = new(Revision.Uid, previous) };
+        BootstrapApprovedPackDeployment[] deployments =
+        [
+            new(archive, "foundry", ["work"], Revision.Uid, "deployment") { Upgrade = new(previous, Revision.Uid, []) }
+        ];
+
+        var plan = Plan(retain);
+        Assert.AreEqual(declared, plan.Actions.Single().Manifest?.Target);
+        Assert.AreEqual(selected, plan.Actions.Single().RetainedPackVariantModel);
+        Assert.AreNotEqual(plan.Fingerprint, Plan(retain with { RetainedPackVariantModel = selected with { Name = "model-other" } }).Fingerprint);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() => Build([retain], []));
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() =>
+            Plan(retain with { RetainedPackVariantModel = selected with { ScopeRef = ResourceScopeRef.Tenant(Tenant) } }));
+
+        var execution = BootstrapDeclarativeJournal.Approve(Revision.Uid, plan, plan.Fingerprint, Actor);
+        var receipt = new BootstrapDeclarativeEffectReceipt(execution.Steps.Single().Key, selected, Revision);
+        BootstrapDeclarativeJournal.ValidateReceipt(execution, retain, receipt);
+        Assert.ThrowsExactly<DeclarativeBootstrapException>(() =>
+            BootstrapDeclarativeJournal.ValidateReceipt(execution, retain, receipt with { Address = declared }));
+
+        BootstrapDeclarativePlan Plan(BootstrapDeclarativePlanAction action) =>
+            BootstrapDeclarativePlanBuilder.Build(Actor, options, Target, "foundry", [], [action], [], default, packDeployments: deployments);
     }
 
     private static BootstrapDeclarativePlan Build(IReadOnlyList<BootstrapDeclarativePlanAction> actions,

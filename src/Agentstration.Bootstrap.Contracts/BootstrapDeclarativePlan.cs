@@ -61,6 +61,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public BootstrapSymbolicPublication? UnboundPublication { get; init; }
     public BootstrapPackProfilePin? ExpectedPack { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? RetainedPackVariantModel { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapProvisionalAepCataloguePin>? ProvisionalCatalogues { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapPackConsumer>? PackConsumers { get; init; }

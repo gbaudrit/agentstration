@@ -48,6 +48,10 @@ public sealed partial class BootstrapProfileManagementService
                 includesArchiveUpgrade: options.PackUpgrade is not null, profileSummaries: preview.Profiles);
         if (packApplication is null && proof.Profiles.Any(profile => profile.Pack is not null))
             issues.Add(new("bootstrap_plan_pack_deployment_unavailable"));
+        var upgradeModels = options.PackUpgrade is { } upgradeRequest && packApplication is not null
+            && packDeployments is [var upgradeDeployment]
+            ? await packApplication.ReadUpgradeVariantModelsAsync(upgradeRequest, upgradeDeployment, target, issues, cancellationToken)
+            : null;
         var actions = new List<BootstrapDeclarativePlanAction>();
         foreach (var (address, pin) in pins)
         {
@@ -60,7 +64,16 @@ public sealed partial class BootstrapProfileManagementService
             var profile = pin.Catalog is null ? proof.Profiles.SingleOrDefault(item => item.Profile == row.Profile) : null;
             var pack = profile?.Pack;
             var derived = pack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind);
-            var current = derived ? null : await ReadPlanResourceAsync(address, cancellationToken);
+            var selected = upgradeModels?.GetValueOrDefault(address);
+            var native = selected is null ? address : new ScopedResourceAddress(selected.ScopeRef, selected.Namespace, selected.Kind, selected.Name);
+            var current = derived ? null : await ReadPlanResourceAsync(native, cancellationToken);
+            if (selected is not null && (pack is null || row.Disposition != BootstrapResourceDisposition.Skip
+                || current is null || current.Revision.Uid != selected.Uid || current.Revision.Generation != selected.Generation
+                || current.Revision.Version != selected.Version || current.Revision.ETag != selected.ETag))
+            {
+                issues.Add(new("bootstrap_pack_upgrade_native_revision_changed", id));
+                continue;
+            }
             if (!derived && (row.Disposition == BootstrapResourceDisposition.Create && current is not null
                 || row.Disposition == BootstrapResourceDisposition.Skip && current is null))
             {
@@ -84,11 +97,16 @@ public sealed partial class BootstrapProfileManagementService
                 issues.Add(new("bootstrap_plan_pack_workspace_required", id));
             if (pack is not null && current is not null && (packApplication is null
                 || packDeployments?.SingleOrDefault(item => item.Archive == pack.Selection.Archive) is not { } approval
-                || !await packApplication.IsRetainedOwnerAsync(approval, profile!.Profile, pin, current.Revision, current.Governance, cancellationToken)))
+                || !await packApplication.IsRetainedOwnerAsync(approval, profile!.Profile, pin, current.Revision, current.Governance,
+                    cancellationToken, native)))
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
             actions.Add(new(id, kind, address.Address, address.ScopeRef, pin, current?.Revision,
                 current?.Governance ?? (pack is null && !extensionManaged ? ResourceGovernance.User : null), prerequisites, reasons, row.ValidationDeferred)
-            { ExpectedPack = pack, PackConsumers = derived ? null : PreflightPackConsumers(incoming, pack is null ? null : profile?.Profile) });
+            {
+                ExpectedPack = pack,
+                PackConsumers = derived ? null : PreflightPackConsumers(incoming, pack is null ? null : profile?.Profile),
+                RetainedPackVariantModel = selected is null ? null : native
+            });
         }
 
         foreach (var borrowed in dependency.Edges.Where(edge => edge.State == "Persisted" && edge.TargetAddress is { } address

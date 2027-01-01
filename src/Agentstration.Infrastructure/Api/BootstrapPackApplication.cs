@@ -73,9 +73,9 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
 
     internal async Task<bool> IsRetainedOwnerAsync(BootstrapApprovedPackDeployment approval, string profile,
         BootstrapCompositionRootEvidence manifest, BootstrapCompositionDependencyRevision revision, ResourceGovernance governance,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ScopedResourceAddress? retainedNativeAddress = null)
     {
-        var target = manifest.Target;
+        var target = retainedNativeAddress ?? manifest.Target;
         var workspace = target.ScopeRef;
         var current = await deployments.GetAsync(workspace, approval.Archive.Identity, cancellationToken);
         if (current is null || current.Value.Uid != approval.DeploymentUid
