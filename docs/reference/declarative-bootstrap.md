@@ -100,6 +100,25 @@ plan becomes stale, request a fresh preview and confirm it again. When a request
 has been accepted, follow its recorded progress or reopen it from Bootstrap
 application history to inspect the outcome and available recovery actions.
 
+## Switch the variant of a Pack deployment
+
+Preview the requested variant for the same archive and existing Workspace.
+Bootstrap shows both model bindings, their capabilities and the planned
+successor publications. Open **Preview variant reconfiguration** to request a
+plan for approval.
+
+An API caller sends the exact pins for all active profiles and the requested
+variant to `POST /api/bootstrap/profiles/preview`. Set
+`declarativePlanOptions.packVariantSwitch` with the `deploymentUid`,
+`activeApplicationUid` and current `archive` pin from the comparison. Approve
+the new fingerprint with the same selection.
+
+The application creates separate Model Profiles for the new variant so existing
+publications keep their exact bindings. It publishes the new Agent revisions,
+qualifies all affected Workflow publications and then updates the approved
+references. The deployment records the selected variant after those effects
+have exact receipts. Bootstrap history retains the outcome of each action.
+
 ## Upgrade a Pack deployment
 
 Submit a Workspace composition containing the exact profile pins from the newer
