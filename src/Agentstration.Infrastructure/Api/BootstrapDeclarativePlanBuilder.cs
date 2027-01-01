@@ -43,6 +43,12 @@ internal static class BootstrapDeclarativePlanBuilder
             || options.PackUpgrade is not null && issues.All(issue => !issue.BlocksApproval)
             && packDeployments is not [{ Upgrade: not null }])
             throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
+        if (actions.Any(action => action.RetainedProjectionFlow is { } flow && (options.PackUpgrade is null
+                || action.Kind != BootstrapDeclarativeActionKind.Retain || action.ExpectedPack is null || action.Resource?.Kind != "Projection"
+                || flow.Projection.Address.Address != action.Resource || flow.Projection.Address.ScopeRef != action.Owner
+                || flow.Projection.Revision != action.ExpectedRevision || flow.Flow.Address.ScopeRef != action.Owner
+                || flow.Flow.Address.Kind != "Flow" || flow.Flow.Revision.Version is null)))
+            throw new DeclarativeBootstrapException("bootstrap_pack_upgrade_invalid");
         if (options.PackVariantSwitch is { } transition
             ? !issues.Any(issue => issue.BlocksApproval) && (target.ExistingScope is not { Kind: ResourceScopeKind.Workspace }
                 || packDeployments is not [{ VariantTransition: { } switched } pack] || switched.PreviousApplicationId != transition.ActiveApplicationUid

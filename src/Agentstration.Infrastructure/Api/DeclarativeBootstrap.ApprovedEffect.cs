@@ -128,7 +128,9 @@ public sealed partial class DeclarativeBootstrapService
                 document = document with { Definition = prepared.Definition };
                 extensionScope = governance.PushExact(prepared.Authority, address);
             }
-            var native = await handler.PlanAsync(document, operation, planning, cancellationToken);
+            var native = action.RetainedProjectionFlow is { } retainedFlow && handler is ProjectionBootstrapResourceHandler projection
+                ? await projection.PlanRetainedVariantAsync(document, operation, planning, retainedFlow, cancellationToken)
+                : await handler.PlanAsync(document, operation, planning, cancellationToken);
             if (observeOnly && action.ExpectedPack is not null && action.Kind == BootstrapDeclarativeActionKind.Retain
                 && native.Disposition == BootstrapResourceDisposition.Skip)
                 return null;

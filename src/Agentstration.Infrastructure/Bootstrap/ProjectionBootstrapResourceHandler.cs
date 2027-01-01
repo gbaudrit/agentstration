@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Infrastructure.Declarative;
@@ -21,11 +22,27 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
 
-    public async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
-        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct)
+    public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct) =>
+        PlanAsync(resource, operation, planning, null, ct);
+
+    internal Task<BootstrapResourcePlanResult> PlanRetainedVariantAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, BootstrapRetainedProjectionFlow retained,
+        CancellationToken ct) => PlanAsync(resource, operation, planning, retained, ct);
+
+    private async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, BootstrapRetainedProjectionFlow? retained, CancellationToken ct)
     {
         var owner = Address(resource, operation);
         var definition = Read(resource);
+        if (retained is not null)
+        {
+            if (retained.Projection.Address != owner || retained.Flow.Address.ScopeRef != owner.ScopeRef
+                || definition.ProjectionFlow is not { UseActiveVersion: false } declared || declared.Version != retained.SourceVersion
+                || declared.Name != retained.Flow.Address.Name || (declared.Namespace ?? owner.Namespace) != retained.Flow.Address.Namespace)
+                throw new InvalidOperationException("bootstrap_projection_dependency_changed");
+            definition = definition with { ProjectionFlow = declared with { Version = retained.Flow.Revision.Version } };
+        }
         var materialization = DataSourceMaterializationBootstrapBinding.Read(resource);
         ProjectionManagementService.ValidateStructure(owner, definition);
         var pending = await CheckFlowAsync(owner, definition.ProjectionFlow, KnowledgeFlowContracts.Projection, planning, ct);
@@ -82,6 +99,13 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
                 "bootstrap_resource_dependency_pending")]);
         }
         var compiled = await projections.PreviewAsync(owner, definition, ct);
+        if (retained is not null && (existing?.Value.PackVariantReceipt is not { } proof
+            || existing.Value.Uid != retained.Projection.Revision.Uid || existing.Value.Generation != retained.Projection.Revision.Generation
+            || existing.ETag != retained.Projection.Revision.ETag || proof.ApplicationId != retained.ApplicationUid
+            || proof.ActionKey != retained.ActionKey || proof.FlowUid != retained.Flow.Revision.Uid
+            || proof.FlowVersion != retained.Flow.Revision.Version || proof.FlowETag != retained.Flow.Revision.ETag
+            || proof.FlowDefinitionHash != retained.DefinitionHash || compiled.Composition?.ProjectionFlow?.DefinitionHash != retained.DefinitionHash))
+            throw new InvalidOperationException("bootstrap_projection_dependency_changed");
         if (existing is null) return WorkspaceBootstrapResource.Created(planning, Kind, owner.Name, owner.Namespace, resource);
         if (!Matches(existing.Value, compiled)) throw new InvalidOperationException("bootstrap_projection_dependency_changed");
         return new(BootstrapResourceDisposition.Skip);

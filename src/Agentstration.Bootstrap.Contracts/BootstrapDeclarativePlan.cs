@@ -84,6 +84,8 @@ public sealed record BootstrapDeclarativePlanAction(string Id, BootstrapDeclarat
     public BootstrapAepToolMaterializationApproval? AepToolMaterialization { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackVariantAction? PackVariant { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapRetainedProjectionFlow? RetainedProjectionFlow { get; init; }
 }
 
 public sealed record BootstrapUnlistRequest(ResourceLifecycleTarget Target);
@@ -193,7 +195,17 @@ public enum BootstrapPackVariantEffectKind { RetainProvider, CreateModel, Publis
 
 public sealed record BootstrapPackVariantAction(BootstrapPackVariantEffectKind Kind, ScopedResourceAddress Declaration,
     BootstrapPackVariantNativeRevision? SourcePublication = null, string? SuccessorVersion = null,
-    BootstrapPackVariantResolvedModel? Model = null, string? DefinitionDigest = null);
+    BootstrapPackVariantResolvedModel? Model = null, string? DefinitionDigest = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackProjectionProducerSwitch? StoreProducer { get; init; }
+}
+
+public sealed record BootstrapPackProjectionProducerSwitch(ScopedResourceAddress Declaration,
+    BootstrapPackVariantNativeRevision Ledger, BootstrapPackVariantNativeRevision Current, Guid BindingUid, string ManifestFingerprint);
+
+public sealed record BootstrapRetainedProjectionFlow(Guid ApplicationUid, string ActionKey, string SourceVersion,
+    BootstrapPackVariantNativeRevision Projection, BootstrapPackVariantNativeRevision Flow, string DefinitionHash);
 
 public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
     IReadOnlyList<PackProfileDeployment> ActiveProfiles)

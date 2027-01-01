@@ -1,3 +1,4 @@
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 
 namespace Agentstration.Stores;
@@ -35,6 +36,27 @@ public static class StoreProducerPolicy
         previous is not null && (previous.Configuration with { Freshness = input.Freshness }) == input
             ? previous with { Configuration = input, AutomaticallyReserved = false }
             : new(id, input);
+
+    public static StoreResource RebindProjection(StoreResource store, Guid bindingUid, StoreProducerReference previous,
+        StoreProducerReference successor, StructuredIngestionDesign destination)
+    {
+        if (previous.Address.Kind != "Projection" || previous.Address != successor.Address || previous.Uid != successor.Uid
+            || previous.Generation >= long.MaxValue || successor.Generation != previous.Generation + 1
+            || bindingUid == Guid.Empty || store.ScopeRef != previous.Address.ScopeRef
+            || destination.Destination.Address.ScopeRef != previous.Address.ScopeRef || destination.Destination.Address.Address != store.Address || destination.Destination.Uid != store.Uid
+            || destination.Materialization is null || store.ModelRevisions.LastOrDefault() is not { } model
+            || model.Uid != destination.Destination.ModelRevisionUid || !model.EntitySets.Any(item => item.Uid == destination.EntitySetUid)
+            || store.Producers.Where(item => item.Uid == bindingUid).ToArray() is not [{ RefreshUid: null, AutomaticallyReserved: false } binding]
+            || binding.Configuration.Producer != previous || binding.Configuration.Scope.EntitySetUid != destination.EntitySetUid
+            || binding.Configuration.Materialization != destination.Materialization)
+            throw new ResourceConcurrencyException("The approved Store producer binding has changed or is refreshing.");
+
+        return store with
+        {
+            Producers = store.Producers.Select(item => item.Uid == bindingUid
+                ? item with { Configuration = item.Configuration with { Producer = successor } } : item).ToArray()
+        };
+    }
 
     public static StoreProducerPublication? Latest(StoreProducerPublication? current, StoreProducerPublication? candidate)
     {

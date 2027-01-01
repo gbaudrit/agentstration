@@ -2,6 +2,7 @@ using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Models;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
@@ -46,6 +47,24 @@ public sealed partial class DeclarativeBootstrapService
             }
         }
         return results;
+    }
+
+    internal async Task<StoreProducerBindingInput?> ReadPackVariantStoreProducerAsync(BootstrapProfileSelection selection,
+        BootstrapPackProfilePin supplier, ScopedResourceAddress address, CancellationToken cancellationToken)
+    {
+        if (!handlers.TryGetValue(address.Kind, out var owner) || owner is not StoreProducerBootstrapResourceHandler handler)
+            return null;
+        await using var loaded = await LoadAsync(selection, cancellationToken, BootstrapStartupPhase.All);
+        var profile = loaded.Profiles.SingleOrDefault(item => item.CompositionRevision?.Pack == supplier);
+        var source = profile?.Resources.SingleOrDefault(item => item.Resource.Kind == address.Kind
+            && item.Resource.Metadata.Name == address.Name && item.Resource.Metadata.Namespace == address.Namespace);
+        if (profile is null || source is null) return null;
+        var fingerprints = new List<string>();
+        var bindings = await ResolveBindingsAsync(loaded.Profiles, selection, fingerprints, cancellationToken);
+        var document = ResolveResource(source, profile, bindings);
+        var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target);
+        var (_, input) = await handler.ReadApprovedAsync(document, operation, cancellationToken);
+        return input;
     }
 
     internal async Task<ModelProfileResolution?> ResolvePackVariantModelAsync(ModelProfileResource definition,

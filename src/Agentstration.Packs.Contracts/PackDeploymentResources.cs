@@ -37,7 +37,11 @@ public sealed record PackDeploymentVariantTransition(Guid PreviousApplicationId,
 }
 
 public sealed record PackDeploymentVariantEffect(Guid ProfileDeploymentUid, PackDeploymentEffectKind Kind, ScopedResourceAddress Target,
-    ResourceIdentitySnapshot? Previous, ScopedResourceAddress? DeclaredModel = null, ResourceIdentitySnapshot? Borrowed = null);
+    ResourceIdentitySnapshot? Previous, ScopedResourceAddress? DeclaredModel = null, ResourceIdentitySnapshot? Borrowed = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? ProducerProjection { get; init; }
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackDeploymentAttemptStatus>))]
 public enum PackDeploymentAttemptStatus

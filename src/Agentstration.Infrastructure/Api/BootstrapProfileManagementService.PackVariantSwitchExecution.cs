@@ -8,6 +8,7 @@ using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
@@ -164,12 +165,40 @@ public sealed partial class BootstrapProfileManagementService
                 throw VariantChanged();
             var proof = new ProjectionPackVariantReceipt(execution.ApplicationId, key, expectedProjection.ETag!,
                 publication.Revision.Uid, publication.Revision.Version!, version.ETag, version.Value.DefinitionHash);
+            ProjectionStoreProducerPin? pin = null;
+            if (effect.StoreProducer is { } producer)
+            {
+                var supplier = execution.ApprovedPlan.Profiles.Single(item => item.Pack == action.ExpectedPack);
+                var native = await store.GetExactAsync<StoreResource>(producer.Current.Address, token);
+                if (native is null || native.Value.Uid != producer.Current.Revision.Uid
+                    || native.Value.Generation != producer.Current.Revision.Generation)
+                    throw VariantChanged();
+                _ = await packApplication.Authority.ReconcileVariantAsync(action.ExpectedPack!, supplier, execution.ApplicationId,
+                    producer.Current.Address, producer.Current.Address, native.Value.Governance, approved.Variant,
+                    _ => Task.FromResult(true), token);
+                pin = new(producer.Current.Address, producer.Current.Revision.Uid, producer.Current.Revision.Generation!.Value,
+                    producer.Current.Revision.ETag!, producer.BindingUid);
+                await RequireDeclarativeFenceAsync(application, claim, token, allowCancellation: observeOnly);
+            }
             var projected = observeOnly ? await store.GetExactAsync<ProjectionResource>(address, token)
                 : await projections.RebindPackWorkflowAsync(address, expectedProjection.Uid, expectedProjection.Generation!.Value, flowId,
-                    qualified.Action.PackVariant!.SourcePublication!.Revision.Version!, proof, token);
-            if (projected?.Value.PackVariantReceipt != proof || projected.Value.Uid != expectedProjection.Uid
+                    qualified.Action.PackVariant!.SourcePublication!.Revision.Version!, proof, token, pin);
+            if (projected?.Value.PackVariantReceipt is not { } actual || (actual with { StoreProducer = null }) != proof
+                || actual.StoreProducer?.Previous != pin || projected.Value.Uid != expectedProjection.Uid
                 || projected.Value.Generation != expectedProjection.Generation + 1) return null;
-            return new(key, address, Stamp(projected, address.Address, target).Revision) { VariantPublication = publication };
+            BootstrapPackVariantNativeRevision? rebound = null;
+            if (actual.StoreProducer is { } stored)
+            {
+                var native = await store.GetExactAsync<StoreResource>(stored.Previous.Address, token);
+                if (native is null || native.ETag != stored.ETag || native.Value.Uid != stored.Previous.StoreUid
+                    || native.Value.Generation != stored.Previous.StoreGeneration
+                    || native.Value.Producers.SingleOrDefault(item => item.Uid == stored.Previous.BindingUid)?.Configuration.Producer !=
+                        new StoreProducerReference(address, projected.Value.Uid, projected.Value.Generation))
+                    throw VariantChanged();
+                rebound = Stamp(native, native.Value.Address, target);
+            }
+            return new(key, address, Stamp(projected, address.Address, target).Revision)
+            { VariantPublication = publication, VariantStoreProducer = rebound };
         }
 
         (BootstrapDeclarativePlanAction Action, BootstrapDeclarativeEffectReceipt Receipt)[] Dependencies(BootstrapPackVariantEffectKind kind) =>
@@ -215,6 +244,9 @@ public sealed partial class BootstrapProfileManagementService
                 throw VariantChanged();
             if (variant.Kind != BootstrapPackVariantEffectKind.QualifyWorkflow
                 && (await ReadPlanResourceAsync(address, cancellationToken))?.Revision != effect)
+                throw VariantChanged();
+            if (step.Receipt.VariantStoreProducer is { } producer
+                && (await ReadPlanResourceAsync(producer.Address, cancellationToken))?.Revision != producer.Revision)
                 throw VariantChanged();
             if (step.Receipt.VariantPublication is not { } publication) continue;
             if (publication.Address.Kind == AgentResourceKinds.AgentRevision)

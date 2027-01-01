@@ -3,12 +3,14 @@ using System.Text;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Flows;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
@@ -112,23 +114,26 @@ public sealed partial class BootstrapProfileManagementService
                     case ProjectionKinds.Projection:
                         if (!consumer.RequiresReferenceUpdate || consumer.Dependencies.Where(workflows.ContainsKey).ToArray() is not [var flow]
                             || await store.GetExactAsync<ProjectionResource>(address, cancellationToken) is not
-                            { Value.Definition.ProjectionFlow: { UseActiveVersion: false } target }
+                            { Value.Definition.ProjectionFlow: { UseActiveVersion: false } target } projection
                             || target.Name != flow.Name || (target.Namespace ?? address.Namespace) != flow.Namespace
                             || target.Version != workflows[flow].Publication?.Revision.Version)
                             throw VariantPlanError();
+                        var producer = projection.Value.Definition.StructuredOutput is { } design
+                            ? await ReadProducerAsync(address, projection.Value, design) : null;
                         Add(VariantStepId(BootstrapPackVariantEffectKind.RebindProjection, address), BootstrapPackVariantEffectKind.RebindProjection,
-                            [activations[flow], qualifications[flow]], consumer);
+                            [activations[flow], qualifications[flow]], consumer, producer);
                         break;
                     default: throw VariantPlanError();
                 }
                 claims.Add(new(inventory.Deployment.Uid, PackDeploymentEffectKind.Managed, address, source.Native));
 
-                void Add(string id, BootstrapPackVariantEffectKind kind, IReadOnlyList<string> prerequisites, BootstrapPackVariantConsumerRevision current) =>
+                void Add(string id, BootstrapPackVariantEffectKind kind, IReadOnlyList<string> prerequisites, BootstrapPackVariantConsumerRevision current,
+                    BootstrapPackProjectionProducerSwitch? producer = null) =>
                     actions.Add(new(id, BootstrapDeclarativeActionKind.Update, address.Address, owner, manifest, current.Current,
                         source.Governance, prerequisites, ["variant-successor"])
                     {
                         ExpectedPack = pack,
-                        PackVariant = new(kind, address, current.Publication, current.ProposedPublicationVersion)
+                        PackVariant = new(kind, address, current.Publication, current.ProposedPublicationVersion) { StoreProducer = producer }
                     });
             }
 
@@ -136,6 +141,41 @@ public sealed partial class BootstrapProfileManagementService
                 && !providers.ContainsKey(NativeVariantAddress(item.Native))).Select(item => item.Native).ToArray();
             var transition = new PackDeploymentVariantTransition(request.ActiveApplicationUid, claims) { SupersededModelDependencies = removedProviders };
             return ([approval with { VariantTransition = transition }], actions, []);
+
+            async Task<BootstrapPackProjectionProducerSwitch> ReadProducerAsync(ScopedResourceAddress address, ProjectionResource projection,
+                StructuredIngestionDesign design)
+            {
+                var target = design.Destination.Address;
+                var edges = proof.Dependencies!.Edges;
+                var bindings = edges.Where(edge => edge.TargetAddress == address && edge.Consumer.Kind == StoreProducerBootstrapResourceHandler.ResourceKind)
+                    .Select(edge => edge.Consumer).Distinct().ToArray();
+                if (bindings is not [var declaration] || !roots.ContainsKey(declaration)
+                    || !edges.Any(edge => edge.Consumer == declaration && edge.TargetAddress == target)
+                    || !roots.TryGetValue(target, out var storeManifest) || !available.TryGetValue(target, out var previous)
+                    || await store.GetExactAsync<StoreResource>(target, cancellationToken) is not { } native
+                    || native.Value.Uid != previous.Uid || native.Value.Generation != previous.Generation
+                    || !BootstrapPackApplication.MatchesOwner(approval, inventory.Deployment.Uid, owner, native.Value.Governance))
+                    throw VariantPlanError();
+                var fingerprint = BootstrapPackApplication.Fingerprint(storeManifest.ContentDigest, storeManifest.BindingDigest);
+                if (inventory.ManagedInventory.Single(item => item.Native == previous).MaterializationFingerprint != fingerprint)
+                    throw VariantPlanError();
+                var bindingUid = StoreProducerBootstrapResourceHandler.BindingId(declaration, previous.Uid);
+                var expected = native.Value.Producers.SingleOrDefault(item => item.Uid == bindingUid)?.Configuration;
+                if (expected is null || native.ETag != previous.ETag && !await packApplication.MatchesVariantStorePublicationAsync(active, approval,
+                        owner, selection.Target?.TenantId, declaration, previous, native, bindingUid, cancellationToken))
+                    throw VariantPlanError();
+                try
+                {
+                    if (await bootstrap.ReadPackVariantStoreProducerAsync(selection, pack, declaration, cancellationToken) != expected)
+                        throw VariantPlanError();
+                    _ = StoreProducerPolicy.RebindProjection(native.Value, bindingUid, new(address, projection.Uid, projection.Generation),
+                        new(address, projection.Uid, checked(projection.Generation + 1)), design);
+                }
+                catch (Exception exception) when (exception is ResourceConcurrencyException or InvalidOperationException or StoreException)
+                { throw VariantPlanError(); }
+                claims.Add(new(inventory.Deployment.Uid, PackDeploymentEffectKind.Managed, target, previous) { ProducerProjection = address });
+                return new(declaration, new(target, NativeVariantRevision(previous)), Stamp(native, native.Value.Address, owner), bindingUid, fingerprint);
+            }
 
             async Task<(ResourceIdentitySnapshot Native, ResourceGovernance Governance)> ReadOwnedAsync(ScopedResourceAddress address,
                 BootstrapCompositionDependencyRevision expected)

@@ -85,7 +85,8 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
     }
 
     public async Task<StoredResource<ProjectionResource>> RebindPackWorkflowAsync(ScopedResourceAddress address, Guid uid, long generation,
-        FlowId expectedFlow, string expectedVersion, ProjectionPackVariantReceipt receipt, CancellationToken ct)
+        FlowId expectedFlow, string expectedVersion, ProjectionPackVariantReceipt receipt, CancellationToken ct,
+        ProjectionStoreProducerPin? storeProducer = null)
     {
         var stored = await GetAsync(address, ct);
         var authority = governance?.CurrentFor(address);
@@ -94,7 +95,9 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
             || authority?.ManagedBy is not { Kind: ResourceManagementAuthorityKind.PackInstallation } manager
             || stored.Value.Governance.ManagedBy != manager || authority.Origin != stored.Value.Governance.Origin)
             throw PackVariantChanged();
-        if (stored.Value.Generation == generation + 1 && stored.Value.PackVariantReceipt == receipt) return stored;
+        if (stored.Value.Generation == generation + 1 && stored.Value.PackVariantReceipt is { } recorded
+            && (recorded with { StoreProducer = null }) == receipt && recorded.StoreProducer?.Previous == storeProducer)
+            return stored;
         if (stored.Value.Generation != generation || stored.ETag != receipt.PreviousETag
             || stored.Value.Definition.ProjectionFlow is not { UseActiveVersion: false } target || target.Version != expectedVersion
             || target.Name != expectedFlow.Value || (target.Namespace ?? address.Namespace) != expectedFlow.Namespace
@@ -114,6 +117,14 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
                 || successor.Name != expectedFlow.Value || successor.Namespace != expectedFlow.Namespace
                 || successor.Version != receipt.FlowVersion || successor.DefinitionHash != receipt.FlowDefinitionHash)
                 throw PackVariantChanged();
+            if (storeProducer is { } pin)
+            {
+                if (resources is not IProjectionStoreProducerRebindStore atomic || pin.Address.ScopeRef != address.ScopeRef
+                    || compiled.Definition.StructuredOutput?.Destination.Address != pin.Address)
+                    throw PackVariantChanged();
+                return await atomic.RebindProducerAsync(address, stored, compiled, pin, token);
+            }
+            if (compiled.Definition.StructuredOutput is not null) throw PackVariantChanged();
             return await resources.PutExactAsync(address.ScopeRef, compiled, receipt.PreviousETag, false, token);
         }, ct);
     }

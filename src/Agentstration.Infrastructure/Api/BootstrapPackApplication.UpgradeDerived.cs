@@ -32,6 +32,13 @@ public sealed partial class BootstrapPackApplication
             || prior.ApprovedPlan.PackDeployments?.SingleOrDefault(deployment => deployment.Archive == upgrade.PreviousArchive) is not { } priorPack)
             return null;
 
+        var activeVariant = sourceApplicationId == upgrade.ActiveApplicationUid ? null
+            : await ReadSuccessfulPackExecutionAsync(upgrade.ActiveApplicationUid, upgrade.PreviousArchive, owner, tenantId, cancellationToken);
+        if (activeVariant?.ApprovedPlan.Variant != variant
+            || activeVariant?.ApprovedPlan.PackDeployments is not [{ VariantTransition: { } transition }]
+            || transition.PreviousApplicationId != sourceApplicationId)
+            activeVariant = null;
+
         var evidence = new List<BootstrapPackDerivedUpgradeEvidence>();
         foreach (var action in retained.OrderBy(action => action.Id, StringComparer.Ordinal))
         {
@@ -52,6 +59,23 @@ public sealed partial class BootstrapPackApplication
             var historic = receipt.Outputs.Where(IsDiscoveryHistory)
                 .Concat(priorPack.Upgrade?.RetainedDerivedEffects?.SingleOrDefault(item => item.ActionId == previous.Id)?.DiscoveryHistory ?? []).ToArray();
             var outputs = receipt.Outputs.Where(output => !IsDiscoveryHistory(output)).ToArray();
+            if (activeVariant is not null && BootstrapPackStoreProducerBinding.IsBinding(action))
+            {
+                var declaration = new ScopedResourceAddress(owner, action.Resource!.Value.Namespace, action.Resource.Value.Kind, action.Resource.Value.Name);
+                var change = activeVariant.ApprovedPlan.Actions.SingleOrDefault(item => item.PackVariant?.StoreProducer?.Declaration == declaration);
+                if (change?.PackVariant?.StoreProducer is { } binding)
+                {
+                    if (outputs is not [var priorOutput] || priorOutput.Address != binding.Ledger.Address
+                        || priorOutput.Revision != binding.Ledger.Revision || receipt.OperationUid != binding.BindingUid
+                        || activeVariant.Steps.SingleOrDefault(step => step.Id == change.Id) is not
+                            { Key: var variantKey, State: BootstrapDeclarativeStepState.Committed, Receipt: { VariantStoreProducer: { } selected } variantReceipt }
+                        || variantReceipt.ActionKey != variantKey)
+                        return null;
+                    try { BootstrapDeclarativeJournal.ValidateReceipt(activeVariant, change, variantReceipt); }
+                    catch (DeclarativeBootstrapException) { return null; }
+                    outputs = [new(selected.Address, selected.Revision)];
+                }
+            }
             foreach (var output in outputs.Concat(historic))
                 if (!await MatchesCurrentDerivedRevisionAsync(output, cancellationToken)) return null;
             evidence.Add(new(action.Id, outputs, historic));

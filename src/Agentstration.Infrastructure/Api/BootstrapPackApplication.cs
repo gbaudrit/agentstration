@@ -241,8 +241,17 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
             throw new BootstrapApprovedPreflightException("bootstrap_pack_variant_switch_evidence_changed");
         var stored = await CurrentAsync(execution, approval, workspace, cancellationToken);
         var profile = stored.Value.Definition.LatestAttempt.Profiles.Single(item => item.Uid == expected.ProfileDeploymentUid);
-        _ = await RecordOneAsync(stored, profile, kind, receipt.ActionKey, address, revision, cancellationToken,
+        stored = await RecordOneAsync(stored, profile, kind, receipt.ActionKey, address, revision, cancellationToken,
             kind == PackDeploymentEffectKind.Managed ? ManifestFingerprint(action) : null);
+        if (action.PackVariant.StoreProducer is { } binding)
+        {
+            if (receipt.VariantStoreProducer is not { } native || native.Address != binding.Current.Address
+                || !transition.Effects.Any(item => item.ProfileDeploymentUid == profile.Uid && item.Target == native.Address
+                    && item.ProducerProjection == address))
+                throw new BootstrapApprovedPreflightException("bootstrap_pack_variant_switch_evidence_changed");
+            _ = await RecordOneAsync(stored, profile, PackDeploymentEffectKind.Managed, receipt.ActionKey, native.Address,
+                native.Revision, cancellationToken, binding.ManifestFingerprint);
+        }
     }
 
     private static Guid DeploymentEffectId(Guid supplier, PackDeploymentEffectKind kind, string key, ScopedResourceAddress address) =>
@@ -260,6 +269,6 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
         : action.UnboundPublication is { } symbolic ? Fingerprint(symbolic.ContentDigest, symbolic.BindingDigest)
         : throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
 
-    private static string Fingerprint(string content, string? binding) =>
+    internal static string Fingerprint(string content, string? binding) =>
         ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { content, binding }, JsonSerializerOptions.Web));
 }

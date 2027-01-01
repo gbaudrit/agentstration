@@ -30,7 +30,9 @@ public sealed partial class BootstrapProfileManagementService
         using var operationScope = BootstrapProvisionalAepPlan.UsesStage(composition)
             ? PushStagedActorScope(target, actor, context) : PushTargetScope(context);
         var request = selection with { Composition = composition with { DependencyCandidates = composition.DependencyCandidates ?? [] } };
-        var preview = await bootstrap.PreviewAsync(request, cancellationToken, actor);
+        var projectionFlows = options.PackUpgrade is { } projectionUpgrade && packApplication is not null
+            ? await packApplication.ReadUpgradeProjectionFlowsAsync(projectionUpgrade, target, context?.TenantId, cancellationToken) : null;
+        var preview = await bootstrap.PreviewUpgradeAsync(request, projectionFlows, cancellationToken, actor);
         var proof = preview.Composition ?? throw new DeclarativeBootstrapException("bootstrap_plan_composition_unavailable");
         var dependency = proof.Dependencies ?? throw new DeclarativeBootstrapException("bootstrap_plan_dependencies_unavailable");
         var rootAddresses = proof.Roots.Select(root => root.Target).ToHashSet();
@@ -105,7 +107,9 @@ public sealed partial class BootstrapProfileManagementService
             {
                 ExpectedPack = pack,
                 PackConsumers = derived ? null : PreflightPackConsumers(incoming, pack is null ? null : profile?.Profile),
-                RetainedPackVariantModel = selected is null ? null : native
+                RetainedPackVariantModel = selected is null ? null : native,
+                RetainedProjectionFlow = pack?.Selection.Archive.Identity == options.PackUpgrade?.PreviousArchive.Identity
+                    ? projectionFlows?.GetValueOrDefault(address) : null
             });
         }
 

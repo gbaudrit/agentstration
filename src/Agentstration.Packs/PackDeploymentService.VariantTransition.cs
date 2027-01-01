@@ -24,20 +24,27 @@ public sealed partial class PackDeploymentService
             || transition.Effects.Select(item => (item.ProfileDeploymentUid, item.Kind, item.Target)).Distinct().Count() != transition.Effects.Count
             || (transition.SupersededModelDependencies ?? []).Any(item => item.Kind is not ("ModelProvider" or "ExtensionRegistration")
                 || !active.Profiles.SelectMany(profile => profile.BorrowedReferences).Any(dependency => dependency.Native == item))
-            || transition.Effects.Any(item => !MatchesVariantSource(active, item)))
+            || transition.Effects.Any(item => !MatchesVariantSource(active, transition, item)))
             throw Invalid("pack_deployment_variant_transition_stale", "The authorized variant transition no longer matches the active Pack release.");
     }
 
-    private static bool MatchesVariantSource(PackDeploymentActivation active, PackDeploymentVariantEffect claim)
+    private static bool MatchesVariantSource(PackDeploymentActivation active, PackDeploymentVariantTransition transition,
+        PackDeploymentVariantEffect claim)
     {
         var profile = active.Profiles.SingleOrDefault(item => item.Deployment.Uid == claim.ProfileDeploymentUid);
         if (profile is null) return false;
         if (claim.Kind == PackDeploymentEffectKind.Borrowed)
-            return claim.Previous is null && claim.DeclaredModel is null && claim.Borrowed is { } borrowed && Address(borrowed) == claim.Target
+            return claim.Previous is null && claim.DeclaredModel is null && claim.ProducerProjection is null
+                && claim.Borrowed is { } borrowed && Address(borrowed) == claim.Target
                 && borrowed.ScopeRef == ResourceScopeRef.Instance && borrowed.Kind is "ModelProvider" or "ExtensionRegistration";
         if (claim.Kind != PackDeploymentEffectKind.Managed || claim.Borrowed is not null || claim.Previous is not { } previous
             || !profile.ManagedInventory.Any(item => item.Native == previous) || previous.Kind != claim.Target.Kind)
             return false;
+        if (claim.ProducerProjection is { } projection)
+            return claim.DeclaredModel is null && claim.Target.Kind == "Store" && claim.Target == Address(previous)
+                && projection.Kind == "Projection" && projection.ScopeRef == claim.Target.ScopeRef
+                && transition.Effects.Any(item => item.ProfileDeploymentUid == claim.ProfileDeploymentUid
+                    && item.Kind == PackDeploymentEffectKind.Managed && item.Target == projection);
         if (claim.DeclaredModel is { } declared)
         {
             var selected = active.VariantModels?.SingleOrDefault(item => item.Declared == declared)?.Selected;
@@ -58,7 +65,8 @@ public sealed partial class PackDeploymentService
         var previous = claim.Previous!;
         if (claim.DeclaredModel is not null) return observed.Uid != previous.Uid && observed.Generation == 1 && observed.Version is null;
         return previous.Uid == observed.Uid && previous.ETag != observed.ETag
-            && (previous.Kind == "Flow" ? observed.Version is not null && observed.Version != previous.Version
+            && (claim.ProducerProjection is not null ? observed.Generation == previous.Generation && observed.Version is null
+                : previous.Kind == "Flow" ? observed.Version is not null && observed.Version != previous.Version
                 : previous.Generation < long.MaxValue && observed.Generation == previous.Generation + 1);
     }
 

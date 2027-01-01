@@ -126,6 +126,15 @@ internal static class BootstrapDeclarativeJournal
     internal static void ValidateReceipt(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction action,
         BootstrapDeclarativeEffectReceipt receipt)
     {
+        if (action.PackVariant is { Kind: BootstrapPackVariantEffectKind.RebindProjection, StoreProducer: { } producer })
+        {
+            if (receipt.VariantStoreProducer is not { } native || native.Address != producer.Current.Address
+                || !ValidNativeRevision(native.Revision) || native.Revision.ETag == producer.Current.Revision.ETag
+                || native.Revision with { ETag = producer.Current.Revision.ETag } != producer.Current.Revision)
+                throw Invalid("bootstrap_execution_store_producer_receipt_mismatch");
+        }
+        else if (receipt.VariantStoreProducer is not null)
+            throw Invalid("bootstrap_execution_store_producer_receipt_mismatch");
         var requiresStoreState = BootstrapPackStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
         if (requiresStoreState ? !BootstrapPackStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
             throw Invalid("bootstrap_execution_store_state_mismatch");

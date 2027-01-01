@@ -71,6 +71,11 @@ public sealed partial class DeclarativeBootstrapService(
         Guid? actorPrincipalId = null) =>
         PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken, actorPrincipalId: actorPrincipalId);
 
+    internal Task<BootstrapCompositionPreview> PreviewUpgradeAsync(BootstrapProfileSelection selection,
+        IReadOnlyDictionary<ScopedResourceAddress, BootstrapRetainedProjectionFlow>? projectionFlows,
+        CancellationToken cancellationToken, Guid actor) => PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken,
+            actorPrincipalId: actor, projectionFlows: projectionFlows);
+
     internal Task<BootstrapProfileSummary> ReadAepProfileSummaryAsync(BootstrapAepProfilePreviewRequest request, ResourceScopeRef target,
         CancellationToken cancellationToken) =>
         (compositions ?? throw new DeclarativeBootstrapException("bootstrap_aep_profile_selection_unavailable"))
@@ -93,7 +98,8 @@ public sealed partial class DeclarativeBootstrapService(
 
     private async Task<BootstrapCompositionPreview> PreviewPhaseAsync(
         BootstrapProfileSelection selection, BootstrapStartupPhase phase, CancellationToken cancellationToken,
-        IReadOnlyList<string>? startupPaths = null, Guid? actorPrincipalId = null, string? startupTargetLevel = null)
+        IReadOnlyList<string>? startupPaths = null, Guid? actorPrincipalId = null, string? startupTargetLevel = null,
+        IReadOnlyDictionary<ScopedResourceAddress, BootstrapRetainedProjectionFlow>? projectionFlows = null)
     {
         ArgumentNullException.ThrowIfNull(selection);
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
@@ -173,8 +179,13 @@ public sealed partial class DeclarativeBootstrapService(
                         allowRetainedOutputs: selection.DeclarativePlanOptions?.PackUpgrade is not null);
                     if (!deferred && resourcePreparation is not null)
                         (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
+                    var retainedFlow = exactTarget is { } scoped && profile.CompositionRevision?.Pack is { } supplier
+                        && supplier.Selection.Archive.Identity == selection.DeclarativePlanOptions?.PackUpgrade?.PreviousArchive.Identity
+                        ? projectionFlows?.GetValueOrDefault(scoped) : null;
                     var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
-                        : await handler.PlanAsync(resource, operation, planning, cancellationToken);
+                        : handler is ProjectionBootstrapResourceHandler projection && retainedFlow is not null
+                            ? await projection.PlanRetainedVariantAsync(resource, operation, planning, retainedFlow, cancellationToken)
+                            : await handler.PlanAsync(resource, operation, planning, cancellationToken);
                     if (!deferred)
                         await BootstrapVariantSelection.ValidateCapabilitiesAsync(profiles, resource,
                             BootstrapExtensionReferencePreparation.ConsumerScope(operation), modelProfiles, cancellationToken);
