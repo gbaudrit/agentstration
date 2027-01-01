@@ -159,7 +159,8 @@ public sealed partial class PackDeploymentStorageTests
         {
             Composition = selection.Composition,
             DeclarativePlanOptions = selection.DeclarativePlanOptions,
-            Variant = selection.Variant
+            Variant = selection.Variant,
+            Inputs = selection.Inputs
         };
 
     private sealed class NantesWorkspaceInterruption(IWorkspaceProvisioner inner, CancellationTokenSource interruption) : IWorkspaceProvisioner

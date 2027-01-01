@@ -39,10 +39,13 @@ public sealed partial class BootstrapProfileManagementService
                 throw new DeclarativeBootstrapException("bootstrap_plan_approval_stale");
             if (application.Definition.Status is BootstrapApplicationStatus.Succeeded or BootstrapApplicationStatus.Running)
                 return application;
-            if (execution.ApprovedPlan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete } deletion]
-                && execution.Steps is [{ State: BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain } step]
-                && await ObservePackDeleteAsync(application, deletion, step.Key, actorPrincipalId, cancellationToken) is null)
-                throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
+            foreach (var deletion in execution.ApprovedPlan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Delete))
+            {
+                var step = execution.Steps.Single(entry => entry.Id == deletion.Id);
+                if (step.State is BootstrapDeclarativeStepState.Running or BootstrapDeclarativeStepState.Uncertain
+                    && await ObservePackDeleteAsync(application, deletion, step.Key, actorPrincipalId, cancellationToken) is null)
+                    throw new DeclarativeBootstrapException("bootstrap_execution_reconciliation_required");
+            }
             if (execution.CancellationRequested || application.Definition.CancellationRequested
                 || BootstrapPackApplication.RequiresNewUpgradeApproval(application.Definition.Error)
                 || execution.Steps.Any(step => step.State is BootstrapDeclarativeStepState.AwaitingApproval

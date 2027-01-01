@@ -263,20 +263,29 @@ managed receipt and the definition's current native generation and ETag. The
 plan pins the deployment ETag, active application and authorized graph
 observation. Active or recorded Pack borrowers in the Workspace block removal.
 
-Two definition families support this operation. Tool Categories group member
+Tool Categories group member
 Tools for presentation. Runtime, publications and admitted runs do not select
 them. Schema drafts qualify when they have no immutable publication. Schema
 consumers bind to an immutable version, so any retained publication blocks
 removal of its draft. The authorized graph must resolve the exact target and
 have no consumer paths, cycles or truncation. It reports its own coverage
-independently of these native checks. Removal of other definition families
-requires a complete impact proof for each family.
+independently of these native checks.
+
+A Store profile with no publication can be removed with its Pack-managed local
+Storage when the Storage is at its initial revision, has no content operations
+enabled and has no retained uses. Supply the other exact definition targets and
+their `profileDeploymentUid` values in `delete.additionalPackTargets`. All
+targets belong to the same deployment. The preview places the Store profile
+before the Storage regardless of selection order. Each subsequent removal
+requires the exact deployment revision produced by the preceding receipt.
+New consumers, retained publications and unproven impact block deletion.
 
 Approve the preview fingerprint separately at `POST /api/bootstrap/applications`.
 SQLite and PostgreSQL delete the definition, update the exact managed inventory
 and save the application receipt in one transaction. Schema publication and
 new borrowed receipts for these definitions synchronize with the same native
-definition. Recovery confirms the attributed receipt if the Bootstrap checkpoint
+definition. Store profile creation and publication synchronize with the same
+native Storage and draft revisions. Recovery confirms the attributed receipt if the Bootstrap checkpoint
 was interrupted. The operation retains member Tools, published versions,
 deployment archives and other Workspaces.
 

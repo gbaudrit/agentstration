@@ -92,15 +92,21 @@ public sealed record BootstrapDeleteRequest(ResourceLifecycleTarget Target)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackDeleteSelection? PackDeployment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapPackDeleteTarget>? AdditionalPackTargets { get; init; }
 }
 
 public sealed record BootstrapPackDeleteSelection(PackIdentity Identity, Guid DeploymentUid, Guid ProfileDeploymentUid);
+
+public sealed record BootstrapPackDeleteTarget(ResourceLifecycleTarget Target, Guid ProfileDeploymentUid);
 
 /// <summary>Exact family deletion supported by a specific native impact boundary.</summary>
 public sealed record BootstrapDeleteApproval(ResourceLifecycleTarget Target, string ImpactBasis, BootstrapUnlistImpact ObservedGraph)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BootstrapPackDeleteEvidence? PackDeployment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackDefinitionRemovalImpact? NativeImpact { get; init; }
 }
 
 public sealed record BootstrapPackDeleteEvidence(BootstrapPackDeleteSelection Selection, Guid ActiveApplicationUid, string DeploymentETag);

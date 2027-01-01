@@ -8,6 +8,12 @@ public sealed partial class PackDeploymentService
 {
     public bool SupportsDefinitionRemoval => store is IPackDefinitionRemovalStore;
 
+    public Task<PackDefinitionRemovalImpact> ReadDefinitionRemovalImpactAsync(ResourceIdentitySnapshot target, CancellationToken cancellationToken) =>
+        store is IPackDefinitionRemovalImpactStore impact
+            ? scopes.WriteAsync(target.Kind, target.ScopeRef, AuthorizationPermissions.ResourcesDelete,
+                token => impact.ReadDefinitionRemovalImpactAsync(target, token), cancellationToken)
+            : Task.FromResult(new PackDefinitionRemovalImpact(NativeProofComplete: false, InUse: false, Consumers: []));
+
     public Task<bool> IsBorrowedAsync(ScopedResourceAddress address, CancellationToken cancellationToken) =>
         scopes.WriteAsync(PackDeploymentResource.ResourceKind, address.ScopeRef, AuthorizationPermissions.ResourcesRead,
             async token =>

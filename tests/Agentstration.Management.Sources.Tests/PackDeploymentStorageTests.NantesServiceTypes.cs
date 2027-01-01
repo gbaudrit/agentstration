@@ -24,7 +24,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class PackDeploymentStorageTests
 {
     private static async Task ConfigureNantesServiceTypesAsync(IServiceProvider native, ResourceScopeRef tenant,
-        string catalogue, CancellationToken token)
+        string catalogue, bool includeLocalStorage, CancellationToken token)
     {
         const string openApiId = "Agentstration.Extensions.OpenApi";
         var instance = ResourceScopeRef.Instance;
@@ -37,6 +37,17 @@ public sealed partial class PackDeploymentStorageTests
         var types = native.GetRequiredService<ConnectedServiceTypeManagementService>();
         var operationTypes = native.GetRequiredService<ConnectedServiceOperationTypeManagementService>();
         var storageTypes = native.GetRequiredService<StorageTypeManagementService>();
+        if (includeLocalStorage)
+        {
+            await native.GetRequiredService<StoragePlatformResourceProvisioner>().EnsureAsync(token);
+            var local = await storageTypes.GetExactAsync(instance, ResourceNamespace.Default,
+                StoragePlatformResourceProvisioner.LocalTypeName, token);
+            Assert.IsNotNull(local);
+            using var authority = governance.Push(local.Value.Governance);
+            var updated = await storageTypes.PutExactAsync(instance, local.Value.Namespace, local.Value.Name,
+                local.Value.Definition with { UsePolicy = use }, local.ETag, token);
+            await GrantAsync(updated.Value);
+        }
         var provisioners = native.GetServices<IAepEnrollmentResourceProvisioner>();
         var postgres = await RegisterAsync("nantes-offline-postgresql", PostgreSqlStorageTypes.ExtensionId);
         var postgresNamespace = ResourceNamespace.Parse(PostgreSqlStorageTypes.ExtensionId);

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.DataSources;
@@ -58,9 +59,9 @@ public sealed partial class PackDeploymentStorageTests
 
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
         bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false,
-        string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false)
+        string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false, PackArchiveFixture? removalArchive = null)
     {
-        var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
+        var path = removalArchive?.Path ?? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
         var token = TestContext.CancellationToken;
         var root = Directory.CreateTempSubdirectory("agentstration-nantes-plans-");
@@ -199,7 +200,8 @@ public sealed partial class PackDeploymentStorageTests
             var hindsight = useEmbeddedCatalogue ? await ProvisionEmbeddedNantesHindsightAsync(native, tenant, actor, token) : null;
             var imports = native.GetRequiredService<PackImportService>();
             await using var stream = File.OpenRead(path);
-            var imported = await imports.ImportArchiveAsync(stream, NantesArchiveName, NantesArchiveDigest, token);
+            var imported = await imports.ImportArchiveAsync(stream, removalArchive is null ? NantesArchiveName : Path.GetFileName(path),
+                removalArchive?.Digest ?? NantesArchiveDigest, token);
             var retained = (await imports.ListRetainedVersionsAsync(imported.Proof.Archive.Identity, 10, null, token)).Items.Single();
             var nantes = Select(retained, "nantes");
             var built = await SeedNantesBuildAsync(store, native.GetRequiredService<IPackArtifactStore>(), path, owner, nantes, TimeProvider.System, token);
@@ -208,21 +210,22 @@ public sealed partial class PackDeploymentStorageTests
             await using var b = await loader.InspectWorkspacePlanAsync(Composition(nantes), tenant, "foundry", token);
             var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
             await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
-            await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"), token);
+            await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"),
+                includeLocalStorage: removalArchive is not null, token);
             if (useOfflineDiscovery)
                 await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, a.Profiles.Single(), token);
             TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
-            var upgradeComposition = upgradeArchive is null ? null : Composition(nantes) with
+            var maintenanceComposition = upgradeArchive is null && removalArchive is null ? null : Composition(nantes) with
             { Profiles = [nantes, Select(retained, "qualification-marker")] };
-            var existing = new BootstrapProfileSelection([], Target: destination)
+            var existing = new BootstrapProfileSelection([], Target: destination, Inputs: MaintenanceInputs("qwen3:1.7b"))
             {
-                Composition = upgradeComposition ?? Composition(built),
+                Composition = maintenanceComposition ?? Composition(built),
                 Variant = "ollama",
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64)
             };
-            var future = new BootstrapProfileSelection([])
+            var future = new BootstrapProfileSelection([], Inputs: MaintenanceInputs("fixture-tool-chat"))
             {
-                Composition = upgradeComposition ?? Composition(nantes),
+                Composition = maintenanceComposition ?? Composition(nantes),
                 Variant = "foundry",
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64,
                     new(actor.TenantId, "nantes-b", "Nantes B"))
@@ -270,7 +273,10 @@ public sealed partial class PackDeploymentStorageTests
             var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewBCalls, "foundry", "B preview");
             ReportPlan("B/Foundry", futurePreview);
-            Assert.HasCount(upgradeComposition is null ? 33 : 34, existingPreview.Composition!.Roots);
+            var expectedRoots = removalArchive is not null ? 37 : maintenanceComposition is null ? 33 : 34;
+            Assert.HasCount(expectedRoots, existingPreview.Composition!.Roots);
+            foreach (var plan in new[] { existingPreview.DeclarativePlan!, futurePreview.DeclarativePlan! }.Where(plan => plan.CanApprove))
+                Assert.HasCount(expectedRoots, plan.Actions.Where(action => action.ExpectedPack is not null));
             Assert.AreEqual("nantes-b", futurePreview.DeclarativePlan!.Target.PlannedWorkspace?.Name);
             Assert.IsNull(await native.GetRequiredService<IIdentityStore>().FindWorkspaceByNameAsync(actor.TenantId, "nantes-b", token));
             if (hindsight is not null)
@@ -292,6 +298,13 @@ public sealed partial class PackDeploymentStorageTests
             var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
+            if (removalArchive is not null)
+            {
+                Assert.IsNotNull(appliedA);
+                Assert.IsNotNull(appliedB);
+                await AssertNantesOrderedRemovalAsync(native, actor, clock, appliedA, appliedB, token);
+                return;
+            }
             if (upgradeArchive is not null)
             {
                 Assert.IsNotNull(appliedA);
@@ -347,6 +360,10 @@ public sealed partial class PackDeploymentStorageTests
                 await AssertNantesVariantSuccessorsAsync(native, actor, existing, appliedA!, appliedB!, clock, token);
         }
         finally { root.Delete(recursive: true); }
+
+        IReadOnlyList<BootstrapInputSelection>? MaintenanceInputs(string model) => removalArchive is null ? null :
+            [new("qualification-marker", "Agentstration:Bootstrap:Parameters:NantesQualificationUpgradeModel", "literal",
+                JsonSerializer.SerializeToElement(model))];
     }
 
     private async Task<BootstrapDeclarativeExecution?> CheckNantesApprovedExecutionAsync(string name, BootstrapProfileSelection selection, BootstrapCompositionPreview preview,
@@ -362,8 +379,6 @@ public sealed partial class PackDeploymentStorageTests
             return null;
         }
         Assert.IsTrue(preview.CanApply);
-        Assert.HasCount(selection.Composition!.Profiles.Count == 1 ? 33 : 34,
-            preview.DeclarativePlan.Actions.Where(action => action.ExpectedPack is not null));
         var application = await management.StartAsync(approval, actor, token);
         Assert.IsNotNull(application.Definition.DeclarativeExecution);
         Assert.IsTrue(await management.ProcessNextAsync(token));

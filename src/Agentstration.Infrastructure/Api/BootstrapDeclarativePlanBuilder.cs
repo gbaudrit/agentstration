@@ -215,31 +215,55 @@ internal static class BootstrapDeclarativePlanBuilder
 
     private static bool MatchesDelete(BootstrapDeleteRequest deletion, BootstrapDeclarativePlanTarget target,
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions,
-        IReadOnlyList<BootstrapDeclarativePlanIssue> issues) =>
-        profiles.Count == 0 && target is { Scope: BootstrapProfileScope.Workspace, ExistingScope: { } owner }
-        && deletion.Target is { Version: null } requested
-        && requested.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(requested.Address.Name) && requested.Address.ScopeRef == owner
-        && actions is [
+        IReadOnlyList<BootstrapDeclarativePlanIssue> issues)
+    {
+        if (profiles.Count != 0 || target is not { Scope: BootstrapProfileScope.Workspace, ExistingScope: { } owner }) return false;
+        var selected = BootstrapProfileManagementService.DeleteTargets(deletion);
+        if (actions.Count != selected.Count) return false;
+        var preceding = new List<BootstrapDeclarativePlanAction>();
+        var seen = new HashSet<ResourceLifecycleTarget>();
+        foreach (var action in actions)
         {
-            Kind: BootstrapDeclarativeActionKind.Delete, Delete: { } approval, Manifest: null, Deferred: false, DependsOn: [],
-            ExpectedRevision: { Version: null, Generation: >= 1 } revision, ExpectedGovernance: { } governance,
-            ExpectedPack: null, UnboundPublication: null, ProvisionalCatalogues: null, PackConsumers: null
-        } action]
-        && approval.Target == requested && action.Owner == owner && action.Resource == requested.Address.Address
-        && revision.Uid == requested.Uid && !string.IsNullOrWhiteSpace(revision.ETag)
-        && approval.ObservedGraph.Root == SystemGraphIds.Definition(requested.Uid) && !string.IsNullOrWhiteSpace(approval.ObservedGraph.Digest)
-        && (deletion.PackDeployment is { } selection
-            ? governance is { Origin.Kind: ResourceOriginKind.Pack, IsManaged: true }
-                && (approval.ImpactBasis == BootstrapProfileManagementService.PackDeleteImpactBasis
-                    || BootstrapProfileManagementService.HasNativePackDeleteImpact(approval))
-                && approval.PackDeployment is { } evidence && evidence.Selection == selection && evidence.ActiveApplicationUid != Guid.Empty
-                && !string.IsNullOrWhiteSpace(evidence.DeploymentETag)
-                && (BootstrapProfileManagementService.PackDeleteIssue(approval) is not { } packCode
-                    || HasBlockingIssue(issues, action.Id, packCode))
-            : requested.Address.Kind == ToolResourceKinds.ToolCategory && governance is { Origin.Kind: ResourceOriginKind.User, IsManaged: false }
-                && approval.PackDeployment is null && approval.ImpactBasis == BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis
-                && (BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph) is not { } code
-                    || HasBlockingIssue(issues, action.Id, code)));
+            if (action is not
+                {
+                    Kind: BootstrapDeclarativeActionKind.Delete, Delete: { Target: { Version: null } requested } approval,
+                    Manifest: null, Deferred: false, ExpectedRevision: { Version: null, Generation: >= 1 } revision,
+                    ExpectedGovernance: { } governance, ExpectedPack: null, UnboundPublication: null,
+                    ProvisionalCatalogues: null, PackConsumers: null
+                }
+                || !selected.TryGetValue(requested, out var selection) || !seen.Add(requested)
+                || requested.Uid == Guid.Empty || string.IsNullOrWhiteSpace(requested.Address.Name) || requested.Address.ScopeRef != owner
+                || action.Owner != owner || action.Resource != requested.Address.Address || revision.Uid != requested.Uid
+                || string.IsNullOrWhiteSpace(revision.ETag) || approval.ObservedGraph.Root != SystemGraphIds.Definition(requested.Uid)
+                || string.IsNullOrWhiteSpace(approval.ObservedGraph.Digest)
+                || !action.DependsOn.SequenceEqual(preceding.Count == 0 ? [] : [preceding[^1].Id])) return false;
+
+            string? issue;
+            if (selection is not null)
+            {
+                if (governance is not { Origin.Kind: ResourceOriginKind.Pack, IsManaged: true }
+                    || approval.ImpactBasis != BootstrapProfileManagementService.PackDeleteImpactBasis
+                        && !BootstrapProfileManagementService.HasNativePackDeleteImpact(approval)
+                    || approval.PackDeployment is not { } evidence || evidence.Selection != selection || evidence.ActiveApplicationUid == Guid.Empty
+                    || string.IsNullOrWhiteSpace(evidence.DeploymentETag)) return false;
+                if (preceding.FirstOrDefault()?.Delete?.PackDeployment is { } first
+                    && (first.ActiveApplicationUid != evidence.ActiveApplicationUid || first.DeploymentETag != evidence.DeploymentETag)) return false;
+                var consumers = (approval.NativeImpact?.Consumers ?? [])
+                    .Where(native => preceding.Any(prior => BootstrapProfileManagementService.MatchesRemovalConsumer(prior, native))).ToArray();
+                issue = BootstrapProfileManagementService.PackDeleteIssue(approval, consumers, revision.Generation);
+            }
+            else
+            {
+                if (requested.Address.Kind != ToolResourceKinds.ToolCategory || governance is not { Origin.Kind: ResourceOriginKind.User, IsManaged: false }
+                    || approval.PackDeployment is not null || approval.NativeImpact is not null
+                    || approval.ImpactBasis != BootstrapProfileManagementService.ToolCategoryDeleteImpactBasis) return false;
+                issue = BootstrapProfileManagementService.DeleteImpactIssue(approval.ObservedGraph);
+            }
+            if (issue is not null && !HasBlockingIssue(issues, action.Id, issue)) return false;
+            preceding.Add(action);
+        }
+        return true;
+    }
 
     private static bool HasBlockingIssue(IReadOnlyList<BootstrapDeclarativePlanIssue> issues, string actionId, string code) =>
         issues.Any(issue => issue.BlocksApproval && issue.ActionId == actionId && issue.Code == code);
