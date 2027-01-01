@@ -41,7 +41,13 @@
                     </div>
                     @if (entry.Status != BootstrapApplicationStatus.Succeeded && declaration.Effects.Any(NeedsNewPreview))
                     {
-                        <p class="validation-message" role="status">@T("ApplicationHistoryNewApprovalRequired")</p>
+                        <p class="validation-message" role="status">
+                            @if (declaration.Effects.Any(PinnedInputsUnavailable))
+                            {
+                                <span>@T("ApplicationHistoryPinnedInputsUnavailable")</span>
+                            }
+                            <span>@T("ApplicationHistoryNewApprovalRequired")</span>
+                        </p>
                     }
                 }
                 @if (entry.Resources.Count > 0)
@@ -132,6 +138,12 @@
     private static bool NeedsNewPreview(BootstrapDeclarationEffect effect) =>
         effect.State is BootstrapDeclarativeStepState.AwaitingApproval or BootstrapDeclarativeStepState.Blocked
             or BootstrapDeclarativeStepState.Failed;
+
+    private static bool PinnedInputsUnavailable(BootstrapDeclarationEffect effect) =>
+        effect.State == BootstrapDeclarativeStepState.AwaitingApproval
+        && effect.Code is "bootstrap_plan_approval_stale" or "bootstrap_plan_composition_unavailable"
+            or "bootstrap_plan_dependencies_unavailable" or "bootstrap_plan_native_revision_changed"
+            or "bootstrap_plan_borrowed_revision_changed" or "extension_unavailable";
 
     private string T(string key) => Localizer[key].Value;
 
