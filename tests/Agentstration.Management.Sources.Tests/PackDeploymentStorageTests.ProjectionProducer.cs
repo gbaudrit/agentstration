@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
