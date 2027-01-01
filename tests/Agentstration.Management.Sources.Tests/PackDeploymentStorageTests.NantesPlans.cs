@@ -44,7 +44,8 @@ public sealed partial class PackDeploymentStorageTests
     public Task EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline() =>
         InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true);
 
-    private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false)
+    private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
+        CancellationTokenSource? interruptionAfterWorkspace = null)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -88,6 +89,9 @@ public sealed partial class PackDeploymentStorageTests
             });
             services.AddSingleton<TimeProvider>(clock);
             services.AddAgentstration(root.FullName, enableHostedServices: false);
+            if (interruptionAfterWorkspace is not null)
+                services.Replace(ServiceDescriptor.Singleton<IWorkspaceProvisioner>(provider =>
+                    new NantesWorkspaceInterruption(provider.GetRequiredService<WorkspacePlatformResourceProvisioner>(), interruptionAfterWorkspace)));
             services.AddHttpContextAccessor();
             services.AddAgentstrationLocalIdentity($"Data Source={Path.Combine(root.FullName, "identity.db")}", Path.Combine(root.FullName, "identity-keys"));
             services.AddAgentstrationModelProviders(builder.Configuration);
@@ -225,6 +229,12 @@ public sealed partial class PackDeploymentStorageTests
                 TestContext.WriteLine("A/Ollama and B/Foundry retain the same exact Instance Hindsight publication in their approved-plan candidates.");
             }
             vault.AllowFixtureStatus = useOfflineDocuments;
+            if (interruptionAfterWorkspace is not null)
+            {
+                await AssertNantesConcurrentRecoveryAsync(existing, existingPreview, future, futurePreview, native, clock,
+                    actor, interruptionAfterWorkspace, token);
+                return;
+            }
             var applyACalls = modelInventory.CallCount;
             var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyACalls, "bootstrap-ollama", "A apply and replay");
@@ -273,12 +283,7 @@ public sealed partial class PackDeploymentStorageTests
         IServiceProvider native, TestClock clock, Guid actor, bool useOfflineDiscovery, CancellationToken token)
     {
         var management = native.GetRequiredService<BootstrapProfileManagementService>();
-        var approval = new ApplyBootstrapProfilesRequest([], preview.Digest, selection.Target, RequestId: Guid.NewGuid())
-        {
-            Composition = selection.Composition,
-            DeclarativePlanOptions = selection.DeclarativePlanOptions,
-            Variant = selection.Variant
-        };
+        var approval = NantesApproval(selection, preview);
         if (!preview.DeclarativePlan!.CanApprove)
         {
             var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => management.StartAsync(approval, actor, token));
