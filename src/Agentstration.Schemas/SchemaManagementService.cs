@@ -152,10 +152,27 @@ public sealed class SchemaManagementService(
         };
         var stored = await scopeOperations.WriteAsync(source.Value, scopeRef,
             AuthorizationPermissions.ResourcesWrite,
-            token => store.CreateImmutableAsync(published, token), cancellationToken);
+            token => store is ISchemaPublicationStore publications
+                ? publications.CreateSchemaVersionAsync(source, published, token) : store.CreateImmutableAsync(published, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.SchemaVersionPublished, scopeRef, cancellationToken);
         return stored;
     }
+
+    public async Task<bool> HasPublicationsAsync(ResourceIdentitySnapshot draft, CancellationToken cancellationToken)
+    {
+        const int pageSize = 100;
+        for (var offset = 0; ; offset += pageSize)
+        {
+            var page = await store.ListExactAsync<SchemaVersionResource>(draft.ScopeRef, SchemaResourceKinds.SchemaVersion,
+                offset, pageSize, cancellationToken);
+            if (page.Any(resource => BelongsToDraft(resource.Value, draft))) return true;
+            if (page.Count < pageSize) return false;
+        }
+    }
+
+    public static bool BelongsToDraft(SchemaVersionResource publication, ResourceIdentitySnapshot draft) =>
+        publication.ScopeRef == draft.ScopeRef
+        && (publication.SchemaUid == draft.Uid || publication.SchemaName == draft.Name && publication.SchemaNamespace == draft.Namespace);
 
     public Task ValidateForCreateAsync(SchemaResource resource, CancellationToken cancellationToken) =>
         ValidateAsync(resource, cancellationToken);

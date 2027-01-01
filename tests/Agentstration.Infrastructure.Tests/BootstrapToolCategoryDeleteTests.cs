@@ -524,10 +524,10 @@ public sealed class BootstrapToolCategoryDeleteTests
             _ = await store.PutExactAsync(Owner, saved.Value with
             { Definition = saved.Value.Definition with { DeclarativeExecution = running } }, saved.ETag, false, default);
             var native = category.Value;
-            var receipt = new PackToolCategoryRemovalReceipt(running.ApplicationId, running.Steps.Single().Key, pack.DeploymentUid,
+            var receipt = new PackDefinitionRemovalReceipt(running.ApplicationId, running.Steps.Single().Key, pack.DeploymentUid,
                 pack.ProfileDeploymentUid, deployment.Value.Definition.Active!.ApplicationId, deployment.ETag,
                 new(native.Uid, Owner, native.Namespace, native.Kind, native.Name, native.Generation, null, category.ETag));
-            await tracker.RemoveToolCategoryAsync(pack.Identity, receipt, native.Governance, default);
+            await tracker.RemoveDefinitionAsync(pack.Identity, receipt, native.Governance, default);
         }
 
         private ResourceScopeOperationService Operations(IServiceProvider host, IPlatformAuthorizationService platform)

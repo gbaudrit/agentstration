@@ -4,6 +4,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.SystemGraph;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
@@ -15,6 +16,7 @@ public sealed partial class BootstrapProfileManagementService
     internal const string ToolCategoryDeleteImpactBasis = "tool-category-presentation-only";
     internal const string PackDeleteImpactBasis = "pack-deployment-reverse-impact";
     internal const string PackToolCategoryDeleteImpactBasis = "pack-tool-category-presentation-only";
+    internal const string PackSchemaDraftDeleteImpactBasis = "pack-schema-draft-unpublished";
 
     private async Task<BootstrapCompositionPreview> PreviewDeleteAsync(BootstrapProfileSelection selection,
         BootstrapDeclarativePlanOptions options, Guid actor, CancellationToken cancellationToken)
@@ -57,8 +59,8 @@ public sealed partial class BootstrapProfileManagementService
         BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, string key, Guid actor,
         CancellationToken cancellationToken)
     {
-        if (action.Delete is { ImpactBasis: PackToolCategoryDeleteImpactBasis, PackDeployment: { } pack } packApproval)
-            return await ExecutePackToolCategoryDeleteAsync(application, claim, action, key, actor, packApproval, pack, cancellationToken);
+        if (action.Delete is { PackDeployment: { } pack } packApproval && HasNativePackDeleteImpact(packApproval))
+            return await ExecutePackDefinitionDeleteAsync(application, claim, action, key, actor, packApproval, pack, cancellationToken);
         if (action.Delete is not { ImpactBasis: ToolCategoryDeleteImpactBasis, PackDeployment: null } approval || planToolCategories is null)
             throw new BootstrapApprovedPreflightException("bootstrap_delete_unavailable");
         var target = approval.Target;
@@ -80,14 +82,14 @@ public sealed partial class BootstrapProfileManagementService
         return new(key, address, revision);
     }
 
-    private async Task<BootstrapDeclarativeEffectReceipt> ExecutePackToolCategoryDeleteAsync(BootstrapApplicationResource application,
+    private async Task<BootstrapDeclarativeEffectReceipt> ExecutePackDefinitionDeleteAsync(BootstrapApplicationResource application,
         BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, string key, Guid actor,
         BootstrapDeleteApproval approval, BootstrapPackDeleteEvidence pack, CancellationToken cancellationToken)
     {
         if (packApplication is null || BuildPackRemovalReceipt(application, action, key) is not { } native)
             throw new BootstrapApprovedPreflightException("bootstrap_delete_unavailable");
         var selection = application.Definition.Selection?.Target;
-        var owner = DeleteOwner(selection, approval.Target);
+        var owner = DeleteOwner(selection, approval.Target, pack: true);
         using var actorScope = PushStagedActorScope(owner, actor, await ResolveTargetContextAsync(selection, actor, cancellationToken));
         var (revision, governance, current) = await ReadPackDeleteAsync(approval.Target, pack.Selection, cancellationToken);
         if (revision != action.ExpectedRevision || governance != action.ExpectedGovernance || current.PackDeployment != pack)
@@ -95,7 +97,7 @@ public sealed partial class BootstrapProfileManagementService
         if (current.ImpactBasis != approval.ImpactBasis || PackDeleteIssue(current) is not null || current.ObservedGraph.Digest != approval.ObservedGraph.Digest)
             throw new BootstrapApprovedPreflightException("bootstrap_delete_impact_changed");
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken);
-        await packApplication.RemoveToolCategoryAsync(pack, native, governance, cancellationToken);
+        await packApplication.RemoveDefinitionAsync(pack, native, governance, cancellationToken);
         return new(key, approval.Target.Address, revision);
     }
 
@@ -103,21 +105,21 @@ public sealed partial class BootstrapProfileManagementService
         BootstrapDeclarativePlanAction action, string key, Guid actor, CancellationToken cancellationToken)
     {
         if (packApplication is null || packDeleteScopes is null
-            || action.Delete is not { ImpactBasis: PackToolCategoryDeleteImpactBasis, PackDeployment: { } pack } approval
+            || action.Delete is not { PackDeployment: { } pack } approval || !HasNativePackDeleteImpact(approval)
             || BuildPackRemovalReceipt(application, action, key) is not { } native)
             return null;
         var selection = application.Definition.Selection?.Target;
-        var owner = DeleteOwner(selection, approval.Target);
+        var owner = DeleteOwner(selection, approval.Target, pack: true);
         using var actorScope = PushStagedActorScope(owner, actor, await ResolveTargetContextAsync(selection, actor, cancellationToken));
         if (!await packDeleteScopes.CanWriteAsync(owner, AuthorizationPermissions.ResourcesDelete, cancellationToken)) return null;
-        return await packApplication.HasToolCategoryRemovalAsync(pack, native, cancellationToken)
+        return await packApplication.HasDefinitionRemovalAsync(pack, native, cancellationToken)
             ? new(key, approval.Target.Address, action.ExpectedRevision) : null;
     }
 
-    private static PackToolCategoryRemovalReceipt? BuildPackRemovalReceipt(BootstrapApplicationResource application,
+    private static PackDefinitionRemovalReceipt? BuildPackRemovalReceipt(BootstrapApplicationResource application,
         BootstrapDeclarativePlanAction action, string key) =>
         application.Definition.DeclarativeExecution is { } execution
-        && action.Delete is { Target.Address.Kind: ToolResourceKinds.ToolCategory, PackDeployment: { } pack } approval
+        && action.Delete is { PackDeployment: { } pack } approval && HasNativePackDeleteImpact(approval)
         && action.ExpectedRevision is { Generation: >= 1 } revision && revision.Generation is { } generation && revision.ETag is { } etag
             ? new(execution.ApplicationId, key, pack.Selection.DeploymentUid, pack.Selection.ProfileDeploymentUid, pack.ActiveApplicationUid,
                 pack.DeploymentETag, new(revision.Uid, approval.Target.Address.ScopeRef, approval.Target.Address.Namespace,
@@ -150,9 +152,19 @@ public sealed partial class BootstrapProfileManagementService
             || revision.Uid != target.Uid || string.IsNullOrWhiteSpace(revision.ETag))
             throw new BootstrapApprovedPreflightException("bootstrap_delete_target_changed");
         var evidence = await packApplication.ReadPackDeleteEvidenceAsync(selection, target, revision, current.Governance, cancellationToken);
+        var basis = PackDeleteImpactBasis;
+        if (packApplication.SupportsDefinitionRemoval && address.Kind == ToolResourceKinds.ToolCategory)
+            basis = PackToolCategoryDeleteImpactBasis;
+        if (packApplication.SupportsDefinitionRemoval && address.Kind == SchemaResourceKinds.Schema && planSchemas is not null)
+        {
+            // Native Schema consumers bind to immutable versions. The write transaction checks
+            // this same complete version set while excluding concurrent publication of the draft.
+            if (await planSchemas.HasPublicationsAsync(new(target.Uid, address.ScopeRef, address.Namespace,
+                    address.Kind, address.Name, revision.Generation!.Value, null, revision.ETag!), cancellationToken))
+                throw new BootstrapApprovedPreflightException("bootstrap_delete_in_use");
+            basis = PackSchemaDraftDeleteImpactBasis;
+        }
         var impact = await ReadDeleteImpactAsync(target, revision, cancellationToken);
-        var basis = address.Kind == ToolResourceKinds.ToolCategory && packApplication.SupportsToolCategoryRemoval
-            ? PackToolCategoryDeleteImpactBasis : PackDeleteImpactBasis;
         return (revision, current.Governance, new(target, basis, impact) { PackDeployment = evidence });
     }
 
@@ -198,8 +210,15 @@ public sealed partial class BootstrapProfileManagementService
     internal static string? DeleteImpactIssue(BootstrapUnlistImpact impact) => impact.Truncated || impact.HasCycles
         ? "bootstrap_delete_impact_unknown" : impact.Paths.Count > 0 ? "bootstrap_delete_in_use" : null;
 
+    internal static bool HasNativePackDeleteImpact(BootstrapDeleteApproval approval) => approval switch
+    {
+        { ImpactBasis: PackToolCategoryDeleteImpactBasis, Target.Address.Kind: ToolResourceKinds.ToolCategory } => true,
+        { ImpactBasis: PackSchemaDraftDeleteImpactBasis, Target.Address.Kind: SchemaResourceKinds.Schema } => true,
+        _ => false
+    };
+
     internal static string? PackDeleteIssue(BootstrapDeleteApproval approval) => DeleteImpactIssue(approval.ObservedGraph)
-        ?? (approval.ImpactBasis == PackToolCategoryDeleteImpactBasis && approval.Target.Address.Kind == ToolResourceKinds.ToolCategory
+        ?? (HasNativePackDeleteImpact(approval)
             ? null : !approval.ObservedGraph.GloballyComplete ? "bootstrap_delete_impact_unknown" : "bootstrap_delete_unavailable");
 
     private static BootstrapCompositionDependencyRevision DeleteRevision(StoredResource<ToolCategoryResource> category) =>

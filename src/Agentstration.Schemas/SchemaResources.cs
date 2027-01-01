@@ -50,6 +50,12 @@ public sealed record SchemaVersionResource : Resource, IImmutableResource
     public required DateTimeOffset PublishedAt { get; init; }
 }
 
+public interface ISchemaPublicationStore
+{
+    Task<StoredResource<SchemaVersionResource>> CreateSchemaVersionAsync(StoredResource<SchemaResource> draft,
+        SchemaVersionResource publication, CancellationToken cancellationToken);
+}
+
 public sealed class SchemaValidationException(
     string code,
     string message,

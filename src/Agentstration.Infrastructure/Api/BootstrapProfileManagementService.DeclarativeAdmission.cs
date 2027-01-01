@@ -18,7 +18,7 @@ public sealed partial class BootstrapProfileManagementService
             throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
         var owner = request.DeclarativePlanOptions is { PublishStoreProfile: not null } or { ActivateStoreTool: not null } or { MaterializeAepTool: not null }
             ? ResourceScopeRef.Instance
-            : request.DeclarativePlanOptions.Delete is { } delete ? DeleteOwner(request.Target, delete.Target)
+            : request.DeclarativePlanOptions.Delete is { } delete ? DeleteOwner(request.Target, delete.Target, delete.PackDeployment is not null)
             : request.DeclarativePlanOptions.Unlist is { } unlist ? UnlistOwner(request.Target, unlist.Target) :
             (request.Composition!.Scope, request.DeclarativePlanOptions.PlannedWorkspace, request.Target) switch
             {

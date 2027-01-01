@@ -231,8 +231,7 @@ internal static class BootstrapDeclarativePlanBuilder
         && (deletion.PackDeployment is { } selection
             ? governance is { Origin.Kind: ResourceOriginKind.Pack, IsManaged: true }
                 && (approval.ImpactBasis == BootstrapProfileManagementService.PackDeleteImpactBasis
-                    || approval.ImpactBasis == BootstrapProfileManagementService.PackToolCategoryDeleteImpactBasis
-                    && requested.Address.Kind == ToolResourceKinds.ToolCategory)
+                    || BootstrapProfileManagementService.HasNativePackDeleteImpact(approval))
                 && approval.PackDeployment is { } evidence && evidence.Selection == selection && evidence.ActiveApplicationUid != Guid.Empty
                 && !string.IsNullOrWhiteSpace(evidence.DeploymentETag)
                 && (BootstrapProfileManagementService.PackDeleteIssue(approval) is not { } packCode

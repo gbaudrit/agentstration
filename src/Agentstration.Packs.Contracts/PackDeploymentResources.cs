@@ -83,7 +83,13 @@ public sealed record PackDeploymentProperties(
     PackIdentity Identity, IReadOnlyList<PackProfileDeployment> ProfileDeployments, PackDeploymentActivation? Active, PackDeploymentAttempt LatestAttempt)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<PackToolCategoryRemovalReceipt>? ToolCategoryRemovals { get; init; }
+    public IReadOnlyList<PackDefinitionRemovalReceipt>? ToolCategoryRemovals { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackDefinitionRemovalReceipt>? DefinitionRemovals { get; init; }
+
+    public IEnumerable<PackDefinitionRemovalReceipt> GetRemovalReceipts() =>
+        (ToolCategoryRemovals ?? []).Concat(DefinitionRemovals ?? []);
 
     public bool Borrows(ScopedResourceAddress address) =>
         Active?.Profiles.SelectMany(profile => profile.BorrowedReferences).Any(reference => At(reference.Native, address)) == true

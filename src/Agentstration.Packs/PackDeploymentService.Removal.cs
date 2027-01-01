@@ -6,7 +6,7 @@ namespace Agentstration.Packs;
 
 public sealed partial class PackDeploymentService
 {
-    public bool SupportsToolCategoryRemoval => store is IPackToolCategoryRemovalStore;
+    public bool SupportsDefinitionRemoval => store is IPackDefinitionRemovalStore;
 
     public Task<bool> IsBorrowedAsync(ScopedResourceAddress address, CancellationToken cancellationToken) =>
         scopes.WriteAsync(PackDeploymentResource.ResourceKind, address.ScopeRef, AuthorizationPermissions.ResourcesRead,
@@ -22,7 +22,7 @@ public sealed partial class PackDeploymentService
                 }
             }, cancellationToken);
 
-    public Task RemoveToolCategoryAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
+    public Task RemoveDefinitionAsync(PackIdentity identity, PackDefinitionRemovalReceipt receipt,
         ResourceGovernance expectedGovernance, CancellationToken cancellationToken)
     {
         var native = receipt.Native;
@@ -33,13 +33,13 @@ public sealed partial class PackDeploymentService
         if (expectedGovernance.ManagedBy?.Kind != manager.ManagedBy?.Kind || expectedGovernance.ManagedBy?.Reference != manager.ManagedBy?.Reference
             || expectedGovernance.Origin.Kind != manager.Origin.Kind || expectedGovernance.Origin.Reference != manager.Origin.Reference)
             throw Invalid("pack_deployment_authority_mismatch", "The definition is not managed by the selected Pack profile.");
-        if (store is not IPackToolCategoryRemovalStore removals)
+        if (store is not IPackDefinitionRemovalStore removals)
             throw Invalid("bootstrap_delete_unavailable", "The control-plane store cannot commit an attributed Pack deletion.");
 
         return scopes.WriteAsync(resource.Kind, native.ScopeRef, AuthorizationPermissions.ResourcesDelete, async token =>
         {
             using var resourceAuthority = governance.PushExact(expectedGovernance, resource);
-            await removals.CommitToolCategoryRemovalAsync(identity, receipt, expectedGovernance,
+            await removals.CommitDefinitionRemovalAsync(identity, receipt, expectedGovernance,
                 () => governance.PushExact(Authority, deployment), token);
             return true;
         }, cancellationToken);

@@ -4,13 +4,14 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.Tools;
 
 namespace Agentstration.Web.Hosting;
 
 public sealed partial class BootstrapPackApplication
 {
-    internal bool SupportsToolCategoryRemoval => deployments.SupportsToolCategoryRemoval;
+    internal bool SupportsDefinitionRemoval => deployments.SupportsDefinitionRemoval;
 
     internal async Task<BootstrapPackDeleteEvidence> ReadPackDeleteEvidenceAsync(BootstrapPackDeleteSelection selection,
         ResourceLifecycleTarget target, BootstrapCompositionDependencyRevision revision, ResourceGovernance governance,
@@ -30,7 +31,7 @@ public sealed partial class BootstrapPackApplication
             || managed.Uid != revision.Uid || managed.Generation != revision.Generation || managed.Version != revision.Version
             || managed.ETag != revision.ETag)
             throw new BootstrapApprovedPreflightException("bootstrap_delete_target_changed");
-        if (native.Definition.Borrows(address) || address.Kind == ToolResourceKinds.ToolCategory && SupportsToolCategoryRemoval
+        if (native.Definition.Borrows(address) || address.Kind is (ToolResourceKinds.ToolCategory or SchemaResourceKinds.Schema) && SupportsDefinitionRemoval
             && await deployments.IsBorrowedAsync(address, cancellationToken))
             throw new BootstrapApprovedPreflightException("bootstrap_delete_in_use");
 
@@ -40,19 +41,19 @@ public sealed partial class BootstrapPackApplication
             && native.Kind == address.Kind && native.Name == address.Name;
     }
 
-    internal async Task RemoveToolCategoryAsync(BootstrapPackDeleteEvidence approval, PackToolCategoryRemovalReceipt receipt,
+    internal async Task RemoveDefinitionAsync(BootstrapPackDeleteEvidence approval, PackDefinitionRemovalReceipt receipt,
         ResourceGovernance expectedGovernance, CancellationToken cancellationToken)
     {
-        try { await deployments.RemoveToolCategoryAsync(approval.Selection.Identity, receipt, expectedGovernance, cancellationToken); }
+        try { await deployments.RemoveDefinitionAsync(approval.Selection.Identity, receipt, expectedGovernance, cancellationToken); }
         catch (PackValidationException exception) { throw new BootstrapApprovedPreflightException(exception.Code, exception); }
-        catch (PackToolCategoryInUseException exception) { throw new BootstrapApprovedPreflightException("bootstrap_delete_in_use", exception); }
+        catch (PackDefinitionInUseException exception) { throw new BootstrapApprovedPreflightException("bootstrap_delete_in_use", exception); }
     }
 
-    internal async Task<bool> HasToolCategoryRemovalAsync(BootstrapPackDeleteEvidence approval, PackToolCategoryRemovalReceipt receipt,
+    internal async Task<bool> HasDefinitionRemovalAsync(BootstrapPackDeleteEvidence approval, PackDefinitionRemovalReceipt receipt,
         CancellationToken cancellationToken)
     {
         var stored = await deployments.GetAsync(receipt.Native.ScopeRef, approval.Selection.Identity, cancellationToken);
         return stored?.Value is { } recorded && recorded.Uid == receipt.DeploymentUid
-            && recorded.Definition.ToolCategoryRemovals?.Contains(receipt) == true;
+            && recorded.Definition.GetRemovalReceipts().Contains(receipt);
     }
 }

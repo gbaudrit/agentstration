@@ -68,7 +68,10 @@ public sealed partial class PackDeploymentService(
             { Variant = admission.Variant, VariantTransition = admission.VariantTransition };
             var next = new PackDeploymentProperties(identity, registry.Values.OrderBy(profile => profile.Profile, StringComparer.Ordinal).ToArray(),
                 previous?.Active, attempt)
-            { ToolCategoryRemovals = previous?.ToolCategoryRemovals };
+            {
+                ToolCategoryRemovals = previous?.ToolCategoryRemovals,
+                DefinitionRemovals = previous?.DefinitionRemovals
+            };
             try { return await SaveAsync(address, current, next, token); }
             catch (ResourceConcurrencyException)
             {
@@ -106,7 +109,7 @@ public sealed partial class PackDeploymentService(
                 RequireSingleSupplier(current, evidence.ProfileDeploymentUid, new(native.ScopeRef, native.Namespace, native.Kind, native.Name));
             }
             return current with { LatestAttempt = attempt with { Effects = [.. attempt.Effects, evidence] } };
-        }, cancellationToken);
+        }, cancellationToken, effect.Kind == PackDeploymentEffectKind.Borrowed ? effect.Resource?.Native : null);
     }
 
     public Task<StoredResource<PackDeploymentResource>> FinishAsync(ResourceScopeRef target, PackIdentity identity,
@@ -135,7 +138,7 @@ public sealed partial class PackDeploymentService(
 
     private Task<StoredResource<PackDeploymentResource>> UpdateAttemptAsync(ResourceScopeRef target, PackIdentity identity,
         Guid applicationId, string expectedETag, Func<PackDeploymentProperties, CancellationToken, Task<PackDeploymentProperties>> update,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ResourceIdentitySnapshot? borrowed = null)
     {
         var address = Address(target, identity);
         if (applicationId == Guid.Empty || string.IsNullOrWhiteSpace(expectedETag))
@@ -147,7 +150,7 @@ public sealed partial class PackDeploymentService(
             var updated = await update(definition, token);
             if (ReferenceEquals(definition, updated)) return current;
             if (current.ETag != expectedETag) throw new ResourceConcurrencyException("The Pack deployment receipt has changed.");
-            try { return await SaveAsync(address, current, updated, token); }
+            try { return await SaveAsync(address, current, updated, token, borrowed); }
             catch (ResourceConcurrencyException)
             {
                 var concurrent = await ReadAttemptAsync();
@@ -200,7 +203,7 @@ public sealed partial class PackDeploymentService(
     }
 
     private async Task<StoredResource<PackDeploymentResource>> SaveAsync(ScopedResourceAddress address, StoredResource<PackDeploymentResource>? previous,
-        PackDeploymentProperties properties, CancellationToken cancellationToken)
+        PackDeploymentProperties properties, CancellationToken cancellationToken, ResourceIdentitySnapshot? borrowed = null)
     {
         using var reconciliation = governance.Push(Authority);
         var resource = previous?.Value ?? new PackDeploymentResource
@@ -211,11 +214,14 @@ public sealed partial class PackDeploymentService(
             Metadata = new() { Name = address.Name, Namespace = address.Namespace },
             Definition = properties
         };
-        return await store.PutExactAsync(address.ScopeRef, resource with
+        var desired = resource with
         {
             Generation = checked((previous?.Value.Generation ?? 0) + 1),
             Definition = properties
-        }, previous?.ETag, previous is null, cancellationToken);
+        };
+        return borrowed is not null && previous is not null && store is IPackDefinitionRemovalStore native
+            ? await native.RecordBorrowedDefinitionAsync(desired, previous.ETag, borrowed, cancellationToken)
+            : await store.PutExactAsync(address.ScopeRef, desired, previous?.ETag, previous is null, cancellationToken);
     }
 
     private static PackDeploymentActivation BuildActivation(PackDeploymentAttempt attempt, DateTimeOffset completed)

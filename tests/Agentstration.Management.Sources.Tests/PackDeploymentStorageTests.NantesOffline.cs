@@ -214,6 +214,7 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(activated.ETag, (await deployments.GetAsync(owner, identity, token))?.ETag);
         Assert.HasCount(1, await reopenedStore.ListExactAsync<SchemaResource>(owner, address.Kind, 0, 100, token));
         TestContext.WriteLine("Checkpoint after native Schema creation: reopened the archive and journal, confirmed one managed receipt and one Schema UID/ETag, replay left activation unchanged.");
+        await ExerciseNantesMarkerRemovalAsync(reopened, root, clock, actor, address, markerPin, recoveredSchema, activated, token);
     }
 
     private static async Task<BootstrapPinnedProfile> SeedNantesBuildAsync(IResourceStore store, IPackArtifactStore artifacts, string path,

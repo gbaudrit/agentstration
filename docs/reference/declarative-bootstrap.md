@@ -226,30 +226,32 @@ If the worker cannot confirm the effect after interruption, the action needs
 reconciliation. An absent address alone cannot confirm that this application
 deleted the category.
 
-## Remove a Pack-managed Tool Category
+## Remove a Pack-managed definition
 
-Use the same standalone Workspace preview with the exact native definition in
+Use the standalone Workspace preview with the exact native definition in
 `declarativePlanOptions.delete.target`. Add `delete.packDeployment` with
 `identity` (publisher and name), `deploymentUid` and `profileDeploymentUid`.
 The preview checks Workspace delete permission, the active profile's exact
-managed receipt and the definition's current native generation and ETag.
-References recorded as borrowed by the deployment block removal. The plan pins
-the deployment ETag and active application alongside the native revision and
-authorized graph observation.
+managed receipt and the definition's current native generation and ETag. The
+plan pins the deployment ETag, active application and authorized graph
+observation. Active or recorded Pack borrowers in the Workspace block removal.
 
-A Tool Category only groups member Tools for presentation. Runtime, publications
-and admitted runs never select a category. Bootstrap uses that native impact
-boundary alongside the authorized SystemGraph observation and checks all Pack
-deployment receipts in the same Workspace. A known consumer or an incomplete
-traversal blocks approval. The SystemGraph observation still reports its partial
-coverage. Other Pack-managed definition families need their own complete impact
-proof and remain blocked.
+Two definition families support this operation. Tool Categories group member
+Tools for presentation. Runtime, publications and admitted runs do not select
+them. Schema drafts qualify when they have no immutable publication. Schema
+consumers bind to an immutable version, so any retained publication blocks
+removal of its draft. The authorized graph must resolve the exact target and
+have no consumer paths, cycles or truncation. It reports its own coverage
+independently of these native checks. Removal of other definition families
+requires a complete impact proof for each family.
 
 Approve the preview fingerprint separately at `POST /api/bootstrap/applications`.
-SQLite and PostgreSQL delete the exact category, remove its managed inventory
-entry and save the application receipt in one transaction. Recovery confirms
-the attributed receipt if the Bootstrap checkpoint was interrupted. The member
-Tools, historical references, deployed archive and other Workspaces are preserved.
+SQLite and PostgreSQL delete the definition, update the exact managed inventory
+and save the application receipt in one transaction. Schema publication and
+new borrowed receipts for these definitions synchronize with the same native
+definition. Recovery confirms the attributed receipt if the Bootstrap checkpoint
+was interrupted. The operation retains member Tools, published versions,
+deployment archives and other Workspaces.
 
 ## Publish a retained Store profile
 

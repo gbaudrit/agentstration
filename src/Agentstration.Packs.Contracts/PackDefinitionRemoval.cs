@@ -3,7 +3,7 @@ using Agentstration.Resources;
 
 namespace Agentstration.Packs.Contracts;
 
-public sealed record PackToolCategoryRemovalReceipt(Guid ApplicationUid, string ActionKey, Guid DeploymentUid,
+public sealed record PackDefinitionRemovalReceipt(Guid ApplicationUid, string ActionKey, Guid DeploymentUid,
     Guid ProfileUid, Guid ActiveApplicationUid, string DeploymentETag, ResourceIdentitySnapshot Native)
 {
     public PackDeploymentResource RemoveFrom(StoredResource<PackDeploymentResource> deployment, PackIdentity identity)
@@ -28,17 +28,21 @@ public sealed record PackToolCategoryRemovalReceipt(Guid ApplicationUid, string 
                     Profiles = active.Profiles.Select(profile => profile.Deployment.Uid != ProfileUid ? profile
                         : profile with { ManagedInventory = profile.ManagedInventory.Where(resource => resource != managed).ToArray() }).ToArray()
                 },
-                ToolCategoryRemovals = [.. definition.ToolCategoryRemovals ?? [], this]
+                ToolCategoryRemovals = Native.Kind == "ToolCategory" ? [.. definition.ToolCategoryRemovals ?? [], this] : definition.ToolCategoryRemovals,
+                DefinitionRemovals = Native.Kind == "ToolCategory" ? definition.DefinitionRemovals : [.. definition.DefinitionRemovals ?? [], this]
             }
         };
     }
 }
 
-public interface IPackToolCategoryRemovalStore
+public interface IPackDefinitionRemovalStore
 {
-    Task CommitToolCategoryRemovalAsync(PackIdentity identity, PackToolCategoryRemovalReceipt receipt,
+    Task<StoredResource<PackDeploymentResource>> RecordBorrowedDefinitionAsync(PackDeploymentResource deployment,
+        string expectedETag, ResourceIdentitySnapshot native, CancellationToken cancellationToken);
+
+    Task CommitDefinitionRemovalAsync(PackIdentity identity, PackDefinitionRemovalReceipt receipt,
         ResourceGovernance expectedGovernance, Func<IDisposable> enterDeploymentAuthority, CancellationToken cancellationToken);
 }
 
-public sealed class PackToolCategoryInUseException()
-    : Exception("A profile deployment still records this Tool Category as a dependency.");
+public sealed class PackDefinitionInUseException()
+    : Exception("The Pack definition is still in use or has a retained publication.");

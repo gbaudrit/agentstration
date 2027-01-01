@@ -8,6 +8,7 @@ using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.Security.Contracts;
 using Agentstration.Sources.Contracts;
 using Agentstration.Tools;
@@ -462,13 +463,17 @@ public sealed partial class SqliteResourceStore(
     private async Task<(StoredResource<T> Resource, ResourceCatalogMaterializationReceipt? Receipt)> PutExactCoreAsync<T>(
         ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, ResourceCatalogMaterializationProof? proof,
         CancellationToken cancellationToken, StoreToolActivationProof? activation = null,
-        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null) where T : Resource
+        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null, ResourceIdentitySnapshot? borrowedDefinition = null) where T : Resource
     {
         if (resource is IImmutableResource or AgentRevision or SourceResource or SourceVersionResource or SourceChannelSnapshotResource)
             throw new InvalidOperationException($"Resource kind '{resource.Kind}' is immutable and must be created through CreateImmutableAsync.");
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
         EnsureCanWrite(scopeRef);
+        await using var borrowTransaction = borrowedDefinition is null ? null
+            : await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (borrowedDefinition is not null)
+            await RequireBorrowableDefinitionAsync(context, scope.Id, borrowedDefinition, cancellationToken);
         var namespaceValue = resource.Namespace.Value;
         var existing = await context.Documents.SingleOrDefaultAsync(
             value => value.ScopeId == scope.Id && value.Namespace == namespaceValue && value.Kind == resource.Kind && value.Name == resource.Metadata.Name, cancellationToken);
@@ -533,13 +538,18 @@ public sealed partial class SqliteResourceStore(
             });
         }
         await SaveAsync(context, cancellationToken);
+        if (borrowTransaction is not null) await borrowTransaction.CommitAsync(cancellationToken);
         if (existing is null && versioned.Governance.AppliedBy is not null)
             governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
         return (new StoredResource<T>(versioned, etag, now), receipt);
     }
 
-    public async Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource
+    public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource =>
+        CreateImmutableCoreAsync(resource, null, cancellationToken);
+
+    private async Task<StoredResource<T>> CreateImmutableCoreAsync<T>(T resource, StoredResource<SchemaResource>? draft,
+        CancellationToken cancellationToken) where T : Resource
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var etag = NewETag();
@@ -548,10 +558,12 @@ public sealed partial class SqliteResourceStore(
         var scopeRef = ResolveWriteScopeRef(resource);
         EnsureCanWrite(scopeRef);
         resource = await ApplyGovernanceAsync(scopeRef, resource, null, cancellationToken);
-        await using var transaction = IsSuffixedAgentRevision(resource)
+        await using var transaction = IsSuffixedAgentRevision(resource) || draft is not null
             ? await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken) : null;
         var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
-        if (transaction is not null && resource is AgentRevision revision)
+        if (draft is not null)
+            await RequirePublicationDraftAsync(context, scope.Id, draft, cancellationToken);
+        else if (transaction is not null && resource is AgentRevision revision)
             await EnsureAgentToolSetAdoptionSlotAsync(context, scope, revision, cancellationToken);
         var versioned = ApplySystemState(resource, uid, scopeRef, etag);
         context.Documents.Add(new ControlPlaneDocument
