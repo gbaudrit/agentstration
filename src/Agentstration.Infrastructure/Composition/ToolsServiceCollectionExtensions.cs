@@ -27,6 +27,8 @@ internal static class ToolsServiceCollectionExtensions
         services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceTypeProvisioner>();
         services.AddSingleton<ToolCategoryService>();
         services.AddSingleton<ToolSetService>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ToolSetManifestDefinitionValidator>();
         services.AddSingleton<ToolDefinitionService>();
         services.AddSingleton<ToolRelayExecutor>();
         services.AddSingleton(provider => new Lazy<Agentstration.Secrets.Abstractions.ISecretInputResolver>(

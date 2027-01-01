@@ -124,6 +124,15 @@ public sealed partial class OpenApiExtensionTests
         Assert.AreEqual("1.0.2", definition.GetProperty("discoveryFlow").GetProperty("version").GetString());
         Assert.AreEqual("1.0.0", definition.GetProperty("acquisitionFlow").GetProperty("version").GetString());
         Assert.IsTrue(definition.GetProperty("policies").GetProperty("explicitOperationSelection").GetBoolean());
+
+        var toolSets = inventory.Catalogues.Single(value => value.Version == "1.2.0");
+        var toolSetPin = toolSets.ManifestFiles.Single(file => file.Path == "manifests/openapi-governed.json");
+        using var toolSet = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(toolSets, toolSetPin));
+        Assert.AreEqual("ToolSet", toolSet.RootElement.GetProperty("kind").GetString());
+        var toolSetDefinition = toolSet.RootElement.GetProperty("definition");
+        Assert.IsTrue(toolSetDefinition.GetProperty("publish").GetBoolean());
+        CollectionAssert.AreEqual(new[] { "discover", "invoke" }, toolSetDefinition.GetProperty("members").EnumerateArray()
+            .Select(member => member.GetProperty("tool").GetProperty("binding").GetString()).ToArray());
     }
 
     [TestMethod]

@@ -24,6 +24,7 @@ internal static class BootstrapResourceDependencyFamilies
         new Family("Agent", Agent, new AgentResourceGraphFamily()),
         new Family("DataSource", DataSource, new DataSourceResourceGraphFamily()),
         new Family("DataSourceProfile", DataSourceProfile),
+        new Family(ToolResourceKinds.ToolSet, ToolSet),
         new Family("Projection", Projection, new KnowledgeSourceResourceGraphFamily()),
         new Family("Schema", Schema, new SchemaResourceGraphFamily()),
         new Family("Flow", Flow),
@@ -125,6 +126,25 @@ internal static class BootstrapResourceDependencyFamilies
             }
         }
         return new(dependencies) { Publications = Publications(definition, "version") };
+    }
+
+    private static ResourceGraphDescription ToolSet(JsonElement definition)
+    {
+        var dependencies = new List<ResourceGraphRequirement>();
+        var index = 0;
+        foreach (var member in Items(Field(definition, "members")))
+        {
+            var path = "definition.members[" + index.ToString(CultureInfo.InvariantCulture) + "].tool";
+            index++;
+            var tool = Field(member, "tool");
+            if (Text(tool, "scopeRef") is not null)
+                dependencies.Add(Requirement(path, "Tool bound to the ToolSet member.", ToolResourceKinds.Tool, path, tool));
+        }
+        return new(dependencies)
+        {
+            Publications = Field(definition, "publish").ValueKind == JsonValueKind.True
+                ? Publications(definition, "version") : []
+        };
     }
 
     private static ResourceGraphDescription Projection(JsonElement definition)

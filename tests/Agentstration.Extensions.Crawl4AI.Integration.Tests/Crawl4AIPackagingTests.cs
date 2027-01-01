@@ -52,7 +52,7 @@ public sealed class Crawl4AIPackagingTests
             var inventory = await client.GetDeclarativeCataloguesAsync();
             Assert.IsNotNull(inventory);
             Assert.AreEqual(manifest.Extension.Version, inventory.ExtensionVersion);
-            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0", "1.2.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
+            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0", "1.2.0", "1.3.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
             var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
             Assert.AreEqual("crawl4ai", release.Namespace);
             Assert.AreEqual("sha256:f003fa6e1f3fb88718dbf525304c275ca4c3ea8bfeec3d196e308de11afa5449",
@@ -99,6 +99,15 @@ public sealed class Crawl4AIPackagingTests
             Assert.AreEqual("DataSourceProfile", nativeProfile.RootElement.GetProperty("kind").GetString());
             CollectionAssert.AreEqual(new[] { "crawl", "read", "delete", "provider" },
                 nativeProfile.RootElement.GetProperty("bindings").EnumerateArray().Select(value => value.GetProperty("name").GetString()).ToArray());
+
+            var toolSets = inventory.Catalogues.Single(value => value.Version == "1.3.0");
+            var toolSetPin = toolSets.ManifestFiles.Single(file => file.Path == "manifests/crawl4ai-web-acquisition.json");
+            using var toolSet = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(toolSets, toolSetPin));
+            Assert.AreEqual("ToolSet", toolSet.RootElement.GetProperty("kind").GetString());
+            var definition = toolSet.RootElement.GetProperty("definition");
+            Assert.IsTrue(definition.GetProperty("publish").GetBoolean());
+            CollectionAssert.AreEqual(new[] { "crawl", "read", "delete" }, definition.GetProperty("members").EnumerateArray()
+                .Select(member => member.GetProperty("tool").GetProperty("binding").GetString()).ToArray());
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

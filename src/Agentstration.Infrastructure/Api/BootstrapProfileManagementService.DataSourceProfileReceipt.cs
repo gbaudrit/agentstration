@@ -3,11 +3,43 @@ using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Resources;
+using Agentstration.Tools;
 
 namespace Agentstration.Web.Hosting;
 
 public sealed partial class BootstrapProfileManagementService
 {
+    private Task<BootstrapDeclarativeEffectReceipt?> AddNativePublicationAsync(
+        BootstrapDeclarativeEffectReceipt receipt, ScopedResourceAddress address, CancellationToken cancellationToken) =>
+        address.Kind == ToolResourceKinds.ToolSet
+            ? AddToolSetPublicationAsync(receipt, address, cancellationToken)
+            : AddDataSourceProfilePublicationAsync(receipt, address, cancellationToken);
+
+    private async Task<BootstrapDeclarativeEffectReceipt?> AddToolSetPublicationAsync(
+        BootstrapDeclarativeEffectReceipt receipt, ScopedResourceAddress address, CancellationToken cancellationToken)
+    {
+        var draft = await store.GetExactAsync<ToolSetResource>(address, cancellationToken);
+        if (receipt.Revision is not { } expected || draft is null || draft.Value.Uid != expected.Uid
+            || draft.Value.Generation != expected.Generation || draft.ETag != expected.ETag)
+            return null;
+        if (!draft.Value.Definition.Publish) return receipt;
+
+        var version = draft.Value.Definition.Version;
+        var publicationAddress = new ScopedResourceAddress(address.ScopeRef, address.Namespace,
+            ToolResourceKinds.ToolSetVersion, ToolSetService.VersionResourceName(address.Name, version));
+        var publication = await store.GetExactAsync<ToolSetVersionResource>(publicationAddress, cancellationToken);
+        if (publication is null || publication.Value.Uid == Guid.Empty || string.IsNullOrWhiteSpace(publication.ETag)
+            || publication.Value.ToolSetUid != draft.Value.Uid || publication.Value.ToolSetName != address.Name
+            || publication.Value.ToolSetGeneration != draft.Value.Generation || publication.Value.Version != version)
+            return null;
+
+        return receipt with
+        {
+            ToolSetPublication = new(publicationAddress,
+                new(publication.Value.Uid, publication.Value.Generation, publication.ETag, version))
+        };
+    }
+
     private async Task<BootstrapDeclarativeEffectReceipt?> AddDataSourceProfilePublicationAsync(
         BootstrapDeclarativeEffectReceipt receipt, ScopedResourceAddress address, CancellationToken cancellationToken)
     {

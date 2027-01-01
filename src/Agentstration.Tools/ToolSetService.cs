@@ -445,7 +445,7 @@ public sealed partial class ToolSetService(
         return Convert.ToHexStringLower(SHA256.HashData(bytes));
     }
 
-    private static string VersionResourceName(string name, string version)
+    internal static string VersionResourceName(string name, string version)
     {
         var suffix = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(version)))[..16];
         return $"{name}--{suffix}";

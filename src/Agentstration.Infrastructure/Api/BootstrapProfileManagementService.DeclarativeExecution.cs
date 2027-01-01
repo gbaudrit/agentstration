@@ -268,8 +268,8 @@ public sealed partial class BootstrapProfileManagementService
             var created = await ReadPlanResourceAsync(address, cancellationToken);
             if (created is null || !MatchesCreatedEffect(execution, action, address, created))
                 throw new InvalidOperationException("The approved native effect returned no exact application receipt.");
-            receipt = await AddDataSourceProfilePublicationAsync(new(key, address, created.Revision), address, cancellationToken)
-                ?? throw new InvalidOperationException("The approved Data Source Profile publication has no exact receipt.");
+            receipt = await AddNativePublicationAsync(new(key, address, created.Revision), address, cancellationToken)
+                ?? throw new InvalidOperationException("The approved native publication has no exact receipt.");
             appliedGovernance = created.Governance;
         }
         else
@@ -381,7 +381,7 @@ public sealed partial class BootstrapProfileManagementService
                 else if (await ReadPlanResourceAsync(address, cancellationToken) is { } current
                     && current.Governance.AppliedBy?.ApplicationId == execution.ApplicationId)
                 {
-                    observed = await AddDataSourceProfilePublicationAsync(new(step.Key, address, current.Revision), address, cancellationToken);
+                    observed = await AddNativePublicationAsync(new(step.Key, address, current.Revision), address, cancellationToken);
                     appliedGovernance = current.Governance;
                 }
                 if (observed is not null)
@@ -406,7 +406,7 @@ public sealed partial class BootstrapProfileManagementService
             var address = ExactAddress(execution, action);
             var current = await ReadPlanResourceAsync(address, cancellationToken);
             if (current is not null && MatchesCreatedEffect(execution, action, address, current))
-                observed = await AddDataSourceProfilePublicationAsync(new(step.Key, address, current.Revision), address, cancellationToken);
+                observed = await AddNativePublicationAsync(new(step.Key, address, current.Revision), address, cancellationToken);
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
         {

@@ -13,10 +13,21 @@ internal static class Crawl4AiDataSourceCatalogue
             ["manifests/crawl4ai-web.json"] = Read("crawl4ai-web.json")
         });
 
-    private static byte[] Read(string name)
+    internal static AepDeclarativeCataloguePublication CreateToolSet()
+    {
+        const string release = "1.3.0";
+        return new("crawl4ai", release, "catalogue.json",
+            new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+            {
+                ["catalogue.json"] = Read("catalogue.json", release),
+                ["manifests/crawl4ai-web-acquisition.json"] = Read("crawl4ai-web-acquisition.json", release)
+            });
+    }
+
+    private static byte[] Read(string name, string release = Release)
     {
         using var source = typeof(Crawl4AiDataSourceCatalogue).Assembly
-            .GetManifestResourceStream($"Agentstration.Extensions.Crawl4AI.Catalogue.{Release}.{name}")
+            .GetManifestResourceStream($"Agentstration.Extensions.Crawl4AI.Catalogue.{release}.{name}")
             ?? throw new InvalidOperationException($"Missing Crawl4AI Data Source catalogue file '{name}'.");
         using var content = new MemoryStream();
         source.CopyTo(content);

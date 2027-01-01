@@ -33,10 +33,21 @@ internal static class OpenApiGovernedCatalogue
 
     private static byte[] Encode(string manifest) => Encoding.UTF8.GetBytes(manifest.ReplaceLineEndings("\n"));
 
-    private static byte[] Read(string name)
+    internal static AepDeclarativeCataloguePublication CreateToolSet()
+    {
+        const string release = "1.2.0";
+        return new("openapi", release, "catalogue.json",
+            new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+            {
+                ["catalogue.json"] = Read("catalogue.json", release),
+                ["manifests/openapi-governed.json"] = Read("openapi-governed.json", release)
+            });
+    }
+
+    private static byte[] Read(string name, string release = Release)
     {
         using var source = typeof(OpenApiGovernedCatalogue).Assembly
-            .GetManifestResourceStream($"Agentstration.Extensions.OpenApi.Catalogue.{Release}.{name}")
+            .GetManifestResourceStream($"Agentstration.Extensions.OpenApi.Catalogue.{release}.{name}")
             ?? throw new InvalidOperationException($"Missing governed OpenAPI catalogue file '{name}'.");
         using var content = new MemoryStream();
         source.CopyTo(content);

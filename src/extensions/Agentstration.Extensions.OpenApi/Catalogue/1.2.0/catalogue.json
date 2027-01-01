@@ -1,0 +1,24 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ResourceManifestCatalog",
+  "metadata": {
+    "name": "openapi"
+  },
+  "definition": {
+    "entries": [
+      {
+        "identity": {
+          "kind": "ToolSet",
+          "namespace": "default",
+          "name": "openapi-governed",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/openapi-governed.json",
+        "contentDigest": "sha256:703f8beca780658e46de79ee5abb9237acbbd1023a2d9614d2844cefea442186",
+        "canonicalDigest": "sha256:be785d24d70736e6c9461d33c0d7ca166b1ca9102ea22616b6adaca2eac3d70b",
+        "managementIntent": "editable"
+      }
+    ]
+  }
+}
