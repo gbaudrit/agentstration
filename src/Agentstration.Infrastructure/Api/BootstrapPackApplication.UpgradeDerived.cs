@@ -68,7 +68,7 @@ public sealed partial class BootstrapPackApplication
                     if (outputs is not [var priorOutput] || priorOutput.Address != binding.Ledger.Address
                         || priorOutput.Revision != binding.Ledger.Revision || receipt.OperationUid != binding.BindingUid
                         || activeVariant.Steps.SingleOrDefault(step => step.Id == change.Id) is not
-                            { Key: var variantKey, State: BootstrapDeclarativeStepState.Committed, Receipt: { VariantStoreProducer: { } selected } variantReceipt }
+                        { Key: var variantKey, State: BootstrapDeclarativeStepState.Committed, Receipt: { VariantStoreProducer: { } selected } variantReceipt }
                         || variantReceipt.ActionKey != variantKey)
                         return null;
                     try { BootstrapDeclarativeJournal.ValidateReceipt(activeVariant, change, variantReceipt); }

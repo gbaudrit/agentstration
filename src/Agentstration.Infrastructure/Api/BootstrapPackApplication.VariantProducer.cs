@@ -28,8 +28,10 @@ public sealed partial class BootstrapPackApplication
             var address = action.PackVariant!.Declaration;
             if (address.ScopeRef != workspace || action.ExpectedPack?.Selection.Archive != request.PreviousArchive
                 || execution.Steps.SingleOrDefault(step => step.Id == action.Id) is not
-                    { Key: var key, State: BootstrapDeclarativeStepState.Committed,
-                      Receipt: { Address: { } changed, Revision: { } revision, VariantPublication: { } flow } receipt }
+                {
+                    Key: var key, State: BootstrapDeclarativeStepState.Committed,
+                    Receipt: { Address: { } changed, Revision: { } revision, VariantPublication: { } flow } receipt
+                }
                 || receipt.ActionKey != key || changed != address || flow.Address.ScopeRef != workspace
                 || !active.Profiles.SelectMany(item => item.ManagedInventory).Any(item => item.Native.Uid == revision.Uid
                     && item.Native.Generation == revision.Generation && item.Native.ETag == revision.ETag
@@ -64,7 +66,7 @@ public sealed partial class BootstrapPackApplication
         if (root is not { Kind: BootstrapDeclarativeActionKind.Create }
             || prior!.Steps.SingleOrDefault(step => step.Id == root.Id)?.Receipt?.NativeStateDigest is not { } baseline
             || prior.Steps.SingleOrDefault(step => step.Id == binding!.Id) is not
-                { State: BootstrapDeclarativeStepState.Committed, Receipt: { Derived: { OperationUid: var uid, Outputs: [var output] } } receipt }
+            { State: BootstrapDeclarativeStepState.Committed, Receipt: { Derived: { OperationUid: var uid, Outputs: [var output] } } receipt }
             || uid != bindingUid || output.Address != new ScopedResourceAddress(ledger.ScopeRef, ledger.Namespace, ledger.Kind, ledger.Name) || output.Revision.Uid != ledger.Uid
             || output.Revision.Generation != ledger.Generation || output.Revision.ETag != ledger.ETag)
             return false;

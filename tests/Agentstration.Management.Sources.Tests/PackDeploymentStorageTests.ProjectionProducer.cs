@@ -48,8 +48,11 @@ public sealed partial class PackDeploymentStorageTests
         using (management.PushExact(governance, storeAddress))
             store = await resources.PutExactAsync(owner, new StoreResource
             {
-                ApiVersion = "agentstration.io/v1", Kind = storeAddress.Kind, Metadata = new() { Name = storeAddress.Name, Namespace = ns },
-                Generation = 1, ModelRevisions = [model],
+                ApiVersion = "agentstration.io/v1",
+                Kind = storeAddress.Kind,
+                Metadata = new() { Name = storeAddress.Name, Namespace = ns },
+                Generation = 1,
+                ModelRevisions = [model],
                 Definition = new("Evidence", new(new(owner, ns, "Storage", "retained"), Guid.NewGuid(), 1, "storage"))
             }, null, true, token);
         var destination = new StructuredIngestionDesign(new(storeAddress, store.Value.Uid, model.Uid), model.EntitySets.Single().Uid)
@@ -58,10 +61,14 @@ public sealed partial class PackDeploymentStorageTests
         using (management.PushExact(governance, projectionAddress))
             projection = await resources.PutExactAsync(owner, new ProjectionResource
             {
-                ApiVersion = "agentstration.io/v1", Kind = projectionAddress.Kind, Metadata = new() { Name = projectionAddress.Name, Namespace = ns },
-                Generation = 1, Definition = new()
+                ApiVersion = "agentstration.io/v1",
+                Kind = projectionAddress.Kind,
+                Metadata = new() { Name = projectionAddress.Name, Namespace = ns },
+                Generation = 1,
+                Definition = new()
                 {
-                    DisplayName = "Projection", StructuredOutput = destination,
+                    DisplayName = "Projection",
+                    StructuredOutput = destination,
                     ProjectionFlow = new() { Name = "workflow", Version = "1.0.0", UseActiveVersion = false }
                 }
             }, null, true, token);
