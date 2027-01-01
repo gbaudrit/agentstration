@@ -11,7 +11,7 @@ public sealed partial class FlowService
     {
         ArgumentNullException.ThrowIfNull(patch);
         var current = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
-        await EnsureEditorAsync(current.Value.Governance, cancellationToken);
+        await EnsureEditorAsync(current.Value, cancellationToken);
         RequireMetadataRevision(current.Value, expectedMetadataETag);
         if (patch.IsEmpty) return current;
 
@@ -21,11 +21,12 @@ public sealed partial class FlowService
         return stored;
     }
 
-    internal async Task EnsureEditorAsync(ResourceGovernance governance, CancellationToken cancellationToken)
+    internal async Task EnsureEditorAsync(FlowResource resource, CancellationToken cancellationToken)
     {
-        await EnsureManagerAsync(governance, cancellationToken);
+        await EnsureManagerAsync(resource, cancellationToken);
         // Reconciliations may not take over a user-owned Flow through a metadata or draft operation.
-        _ = ResourceGovernanceEnforcement.PrepareUpdate(governance, ResourceGovernance.User, effectiveGovernanceContext.Current);
+        _ = ResourceGovernanceEnforcement.PrepareUpdate(resource.Governance, ResourceGovernance.User,
+            effectiveGovernanceContext.CurrentFor(FlowAddress(resource)));
     }
 
     internal static void RequireMetadataRevision(FlowResource current, string? expected)
