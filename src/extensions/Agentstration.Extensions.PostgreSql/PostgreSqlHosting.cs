@@ -164,6 +164,7 @@ public static class PostgreSqlHosting
             o.StoreTypes.Add(PostgreSqlStorageTypes.StoreType);
             o.ConnectedServiceTypes.Add(PostgreSqlConnectedServiceType.Contribution);
         });
+        services.AddDeclarativeCatalogue(PostgreSqlCatalogue.Types());
         services.AddAepEnrollmentAuthentication(configuration);
         services.AddSingleton(sp => new AscDocumentAepBindings(sp.GetRequiredService<IAscDocumentAepBindingFactory>(),
             sp.GetRequiredService<IHttpContextAccessor>(), caller => sp.GetRequiredService<IOptionsMonitor<PostgreSqlOptions>>().CurrentValue.Authorizes(caller),
