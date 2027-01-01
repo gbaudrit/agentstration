@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceGraph.Contracts;
@@ -11,7 +12,7 @@ using Agentstration.Resources;
 namespace Agentstration.Web.Hosting;
 
 public sealed partial class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority,
-    IResourceStore? upgradeResources = null, IResourceGraphExternalResolver? upgradeDependencies = null)
+    IResourceStore? upgradeResources = null, IResourceGraphExternalResolver? upgradeDependencies = null, IFlowRepository? upgradeFlows = null)
 {
     internal BootstrapPackResourceAuthority Authority => authority;
 

@@ -220,7 +220,7 @@ public partial class BootstrapProfiles
         {
             Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, pins, []),
             Variant = choice.Variant,
-            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 0) { PackUpgrade = choice.Request }
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 512) { PackUpgrade = choice.Request }
         });
     }
 

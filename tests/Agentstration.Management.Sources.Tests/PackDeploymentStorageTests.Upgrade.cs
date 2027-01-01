@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
@@ -176,11 +179,17 @@ public sealed partial class PackDeploymentStorageTests
 
     [TestMethod]
     [DataRow("succeeded")]
+    [DataRow("additive")]
+    [DataRow("retained-flow")]
     [DataRow("failed")]
+    [DataRow("failed-after-addition")]
     [DataRow("stale")]
     [DataRow("native-drift")]
     public async Task PackArchiveUpgradeRequiresCompleteExactSchemaReceiptsInOneWorkspace(string outcome)
     {
+        var additive = outcome is "additive" or "failed-after-addition";
+        var retainFlow = outcome == "retained-flow";
+        var succeeded = outcome is "additive" or "retained-flow" or "succeeded";
         using var root = new UpgradeDirectory();
         var connection = $"Data Source={Path.Combine(root.Path, "management.db")};Pooling=False";
         var first = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
@@ -197,6 +206,14 @@ public sealed partial class PackDeploymentStorageTests
             new { content, binding = (string?)null }, JsonSerializerOptions.Web));
         var names = new[] { "notes", "rules" };
         var selected = names.Select(name => Profile(nextArchive, name, content)).ToArray();
+        var flowId = new FlowId("review-notes", pack.Namespace);
+        var installedFlows = new Dictionary<ResourceScopeRef, StoredFlow>();
+        await using var flowHost = new ServiceCollection().AddSingleton<TimeProvider>(clock)
+            .AddSqliteFlowStorage($"Data Source={Path.Combine(root.Path, "flows.db")};Pooling=False").BuildServiceProvider();
+        var flows = flowHost.GetRequiredService<IFlowRepository>();
+        if (retainFlow) await flows.InitializeAsync(token);
+        var addition = new ScopedResourceAddress(workspace, pack.Namespace, SchemaResourceKinds.Schema, "new-notes");
+        StoredResource<SchemaResource>? createdAddition = null;
         string otherETag;
         string deploymentETag;
         Guid previousApplication;
@@ -215,7 +232,7 @@ public sealed partial class PackDeploymentStorageTests
             await SeedWorkspaceAsync(identity, second, token);
             var context = host.GetRequiredService<CurrentRequestContext>();
             var service = host.GetRequiredService<PackDeploymentService>();
-            var coordinator = new BootstrapPackApplication(service, null!, store);
+            var coordinator = new BootstrapPackApplication(service, null!, store, upgradeFlows: flows);
             using (context.Push(second))
             {
                 var existing = await SeedActiveAsync(otherWorkspace, names, otherRevisions);
@@ -244,8 +261,22 @@ public sealed partial class PackDeploymentStorageTests
             deploymentETag = previous.ETag;
             previousApplication = previous.Value.Definition.Active!.ApplicationId;
             var request = new BootstrapPackUpgradeRequest(previous.Value.Uid, previousArchive);
-            var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 0) { PackUpgrade = request };
+            var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, additive ? 1 : 0) { PackUpgrade = request };
             var actions = schemaRevisions.Select((schema, index) => Retain(schema, selected[index].Pack!, workspace, content)).ToArray();
+            if (retainFlow)
+            {
+                var existing = installedFlows[workspace];
+                var target = new ScopedResourceAddress(workspace, flowId.Namespace, FlowResourceKinds.Flow, flowId.Value);
+                actions = [.. actions, new(flowId.Value, BootstrapDeclarativeActionKind.Retain, target.Address, workspace,
+                    new(target, content), new(existing.Value.Uid, null, existing.ETag, existing.Value.Version), existing.Value.Governance,
+                    [], ["selected"]) { ExpectedPack = selected[0].Pack }];
+            }
+            if (additive)
+            {
+                actions = [.. actions, new(addition.Name, BootstrapDeclarativeActionKind.Create, addition.Address, workspace,
+                    new(addition, content), null, null, [], ["selected"])
+                { ExpectedPack = selected[0].Pack }];
+            }
             var issues = new List<BootstrapDeclarativePlanIssue>();
             var approvals = await coordinator.DescribeAsync(selected, workspace, "local", issues, token);
             var approved = await coordinator.DescribeUpgradeAsync(request, workspace, true, selected, actions, approvals, issues, token);
@@ -276,13 +307,31 @@ public sealed partial class PackDeploymentStorageTests
             }
             else
             {
-                foreach (var action in outcome == "failed" ? plan.Actions.Take(1) : plan.Actions)
+                var attempted = outcome switch
+                {
+                    "failed" => plan.Actions.Take(1),
+                    "failed-after-addition" => plan.Actions.TakeWhile(action => action.Kind != BootstrapDeclarativeActionKind.Create)
+                        .Append(plan.Actions.Single(action => action.Kind == BootstrapDeclarativeActionKind.Create)),
+                    _ => plan.Actions
+                };
+                foreach (var action in attempted)
                 {
                     execution = BootstrapDeclarativeJournal.Begin(execution, execution.Lease!, action.Id, clock.GetUtcNow());
                     await coordinator.AdmitAsync(execution, action, workspace, token);
                     var step = execution.Steps.Single(item => item.Id == action.Id);
-                    var receipt = new BootstrapDeclarativeEffectReceipt(step.Key, action.Manifest!.Target, action.ExpectedRevision);
-                    await coordinator.RecordAsync(execution, action, receipt, workspace, action.ExpectedGovernance, token);
+                    var revision = action.ExpectedRevision;
+                    var governance = action.ExpectedGovernance;
+                    if (action.Kind == BootstrapDeclarativeActionKind.Create)
+                    {
+                        var provenance = new ResourceBootstrapApplication("notes", "notes", selected[0].Version,
+                            execution.ApplicationId, workspace, "new-notes.yaml");
+                        createdAddition = await service.ReconcileVerifiedProfileResourceAsync(nextArchive, provenance, addition,
+                            null, "local", ct => store.PutExactAsync(workspace, Schema(addition), null, true, ct), token);
+                        revision = new(createdAddition.Value.Uid, createdAddition.Value.Generation, createdAddition.ETag, null);
+                        governance = createdAddition.Value.Governance;
+                    }
+                    var receipt = new BootstrapDeclarativeEffectReceipt(step.Key, action.Manifest!.Target, revision);
+                    await coordinator.RecordAsync(execution, action, receipt, workspace, governance, token);
                     execution = BootstrapDeclarativeJournal.Commit(execution, execution.Lease!, action.Id, receipt, clock.GetUtcNow());
                     Assert.AreEqual(previousApplication, (await service.GetAsync(workspace, pack, token))!.Value.Definition.Active!.ApplicationId);
                 }
@@ -322,8 +371,8 @@ public sealed partial class PackDeploymentStorageTests
                 }
                 else
                 {
-                    await coordinator.FinishAsync(execution, workspace, outcome == "succeeded", token);
-                    if (outcome == "succeeded") await coordinator.FinishAsync(execution, workspace, true, token);
+                    await coordinator.FinishAsync(execution, workspace, succeeded, token);
+                    if (succeeded) await coordinator.FinishAsync(execution, workspace, true, token);
                 }
             }
 
@@ -341,6 +390,26 @@ public sealed partial class PackDeploymentStorageTests
                     revisions.Add(created);
                     var supplier = deployment.Value.Definition.LatestAttempt.Profiles.Single(value => value.Profile == name);
                     var native = new ResourceIdentitySnapshot(created.Value.Uid, owner, address.Namespace, address.Kind, address.Name, created.Value.Generation, null, created.ETag);
+                    deployment = await service.RecordEffectAsync(owner, pack, application,
+                        new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed, new(native, materialization)), deployment.ETag, token);
+                }
+                if (retainFlow)
+                {
+                    var supplier = deployment.Value.Definition.LatestAttempt.Profiles.Single(value => value.Profile == "notes");
+                    var target = new ScopedResourceAddress(owner, flowId.Namespace, FlowResourceKinds.Flow, flowId.Value);
+                    var provenance = new ResourceBootstrapApplication("notes", "notes", "1.0.0", application, owner, "flow.yaml");
+                    var governance = host.GetRequiredService<IResourceGovernanceContext>();
+                    var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "reader"));
+                    var written = await service.ReconcileVerifiedProfileResourceAsync(previousArchive, provenance, target, null, "local",
+                        ct => flows.CreateAsync(new(owner, flowId, flowId.Value, null, "1.0.0", true, null, definition,
+                            new Dictionary<string, string>(), clock.GetUtcNow(), clock.GetUtcNow())
+                        {
+                            Governance = ResourceGovernanceEnforcement.PrepareCreate(ResourceGovernance.User, governance.CurrentFor(target),
+                                governance.GetBootstrapApplication(target))
+                        }, ct), token);
+                    installedFlows.Add(owner, written);
+                    var native = new ResourceIdentitySnapshot(written.Value.Uid, owner, target.Namespace, target.Kind, target.Name, 0,
+                        written.Value.Version, written.ETag);
                     deployment = await service.RecordEffectAsync(owner, pack, application,
                         new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed, new(native, materialization)), deployment.ETag, token);
                 }
@@ -386,9 +455,9 @@ public sealed partial class PackDeploymentStorageTests
         using (reopenedContext.Push(first))
         {
             var active = (await deployments.GetAsync(workspace, pack, token))!.Value.Definition;
-            Assert.AreEqual(outcome == "succeeded" ? "2.0.0" : "1.0.0", active.Active!.Release.Version);
-            Assert.AreEqual(outcome == "succeeded" ? PackDeploymentAttemptStatus.Succeeded : PackDeploymentAttemptStatus.Failed, active.LatestAttempt.Status);
-            if (outcome != "succeeded") Assert.AreEqual(previousApplication, active.Active.ApplicationId);
+            Assert.AreEqual(succeeded ? "2.0.0" : "1.0.0", active.Active!.Release.Version);
+            Assert.AreEqual(succeeded ? PackDeploymentAttemptStatus.Succeeded : PackDeploymentAttemptStatus.Failed, active.LatestAttempt.Status);
+            if (!succeeded) Assert.AreEqual(previousApplication, active.Active.ApplicationId);
             if (outcome == "failed") Assert.HasCount(1, active.LatestAttempt.Effects);
             if (outcome == "native-drift") Assert.HasCount(2, active.LatestAttempt.Effects);
             Assert.HasCount(2, active.Active.Profiles);
@@ -398,9 +467,70 @@ public sealed partial class PackDeploymentStorageTests
                 var exact = await store.GetExactAsync<SchemaResource>(new(workspace, old.Value.Namespace, old.Value.Kind, old.Value.Name), token);
                 Assert.AreEqual(old == schemaRevisions[0] && changedSchemaETag is not null ? changedSchemaETag : old.ETag, exact?.ETag);
                 Assert.AreEqual(old.Value.Governance, exact?.Value.Governance);
-                var managed = active.Active.Profiles.Single(profile => profile.Deployment.Profile == old.Value.Name).ManagedInventory.Single();
+                var managed = active.Active.Profiles.Single(profile => profile.Deployment.Profile == old.Value.Name)
+                    .ManagedInventory.Single(item => item.Native.Name == old.Value.Name);
                 Assert.AreEqual(old.Value.Uid, managed.Native.Uid);
                 Assert.AreEqual(materialization, managed.MaterializationFingerprint);
+            }
+            if (additive)
+            {
+                Assert.IsNotNull(createdAddition);
+                Assert.AreEqual(createdAddition.ETag, (await store.GetExactAsync<SchemaResource>(addition, token))?.ETag);
+                var addedEffect = active.LatestAttempt.Effects.Single(effect => effect.Resource.Native.Name == addition.Name);
+                Assert.AreEqual(createdAddition.Value.Uid, addedEffect.Resource.Native.Uid);
+                Assert.AreEqual(succeeded, active.Active.Profiles.SelectMany(profile => profile.ManagedInventory)
+                    .Any(item => item.Native.Uid == createdAddition.Value.Uid));
+            }
+            if (retainFlow)
+            {
+                var existing = installedFlows[workspace];
+                var effect = active.Active.Profiles.SelectMany(profile => profile.ManagedInventory).Single(item => item.Native.Kind == FlowResourceKinds.Flow);
+                Assert.AreEqual(existing.Value.Uid, effect.Native.Uid);
+                Assert.AreEqual(existing.ETag, effect.Native.ETag);
+                Assert.AreEqual(existing.Value.Version, effect.Native.Version);
+                Assert.AreEqual(existing.ETag, (await flows.GetExactAsync(workspace, flowId, token))?.ETag);
+                Assert.AreEqual(installedFlows[otherWorkspace].ETag, (await flows.GetExactAsync(otherWorkspace, flowId, token))?.ETag);
+            }
+            if (outcome == "failed-after-addition")
+            {
+                Assert.IsNotNull(createdAddition);
+                var failedUid = active.LatestAttempt.ApplicationId;
+                var stored = (await deployments.GetAsync(workspace, pack, token))!;
+                var request = new BootstrapPackUpgradeRequest(stored.Value.Uid, previousArchive);
+                var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 0) { PackUpgrade = request };
+                var actions = schemaRevisions.Select((schema, index) => Retain(schema, selected[index].Pack!, workspace, content))
+                    .Append(Retain(createdAddition, selected[0].Pack!, workspace, content)).ToArray();
+                var coordinator = new BootstrapPackApplication(deployments, null!, store);
+                var issues = new List<BootstrapDeclarativePlanIssue>();
+                var candidate = await coordinator.DescribeAsync(selected, workspace, "local", issues, token, includesArchiveUpgrade: true);
+                var changed = actions.ToArray();
+                changed[^1] = changed[^1] with { ExpectedRevision = changed[^1].ExpectedRevision! with { ETag = "other" } };
+                var refused = await coordinator.DescribeUpgradeAsync(request, workspace, true, selected, changed, candidate, issues, token);
+                Assert.IsNull(refused!.Single().Upgrade);
+                Assert.AreEqual("bootstrap_pack_upgrade_impact_unknown", issues.Single().Code);
+                issues.Clear();
+                var approval = await coordinator.DescribeUpgradeAsync(request, workspace, true, selected, actions, candidate, issues, token);
+                Assert.AreEqual(failedUid, approval!.Single().Upgrade?.RetainedPartialApplicationUid);
+                Assert.HasCount(0, issues);
+                var reviewed = BootstrapDeclarativePlanBuilder.Build(first.PrincipalId, options,
+                    new(BootstrapProfileScope.Workspace, workspace, null), "local", selected, actions, issues, token, packDeployments: approval);
+                Assert.IsTrue(reviewed.CanApprove);
+                var execution = BootstrapDeclarativeJournal.Approve(Guid.NewGuid(), reviewed, reviewed.Fingerprint, first.PrincipalId);
+                execution = BootstrapDeclarativeJournal.Claim(execution, "fixture", clock.GetUtcNow(), TimeSpan.FromMinutes(2));
+                foreach (var action in reviewed.Actions)
+                {
+                    execution = BootstrapDeclarativeJournal.Begin(execution, execution.Lease!, action.Id, clock.GetUtcNow());
+                    await coordinator.AdmitAsync(execution, action, workspace, token);
+                    var step = execution.Steps.Single(item => item.Id == action.Id);
+                    var receipt = new BootstrapDeclarativeEffectReceipt(step.Key, action.Manifest!.Target, action.ExpectedRevision);
+                    await coordinator.RecordAsync(execution, action, receipt, workspace, action.ExpectedGovernance, token);
+                    execution = BootstrapDeclarativeJournal.Commit(execution, execution.Lease!, action.Id, receipt, clock.GetUtcNow());
+                }
+                await coordinator.FinishAsync(execution, workspace, true, token);
+                var recovered = (await deployments.GetAsync(workspace, pack, token))!.Value.Definition.Active!;
+                Assert.AreEqual(execution.ApplicationId, recovered.ApplicationId);
+                Assert.AreEqual(nextArchive.Version, recovered.Release.Version);
+                Assert.AreEqual(createdAddition.ETag, (await store.GetExactAsync<SchemaResource>(addition, token))?.ETag);
             }
         }
         using (reopenedContext.Push(second))
@@ -408,6 +538,8 @@ public sealed partial class PackDeploymentStorageTests
             var unchanged = (await deployments.GetAsync(otherWorkspace, pack, token))!;
             Assert.AreEqual(otherETag, unchanged.ETag);
             Assert.AreEqual("1.0.0", unchanged.Value.Definition.Active?.Release.Version);
+            Assert.IsNull(await reopened.GetRequiredService<IResourceStore>()
+                .GetExactAsync<SchemaResource>(addition with { ScopeRef = otherWorkspace }, token));
             foreach (var old in otherRevisions)
             {
                 var address = new ScopedResourceAddress(otherWorkspace, old.Value.Namespace, old.Value.Kind, old.Value.Name);

@@ -176,7 +176,11 @@ public sealed record BootstrapPackConsumer(PackIdentity Identity, string Profile
 public sealed record BootstrapPackUpgradeRequest(Guid DeploymentUid, PackArchivePin PreviousArchive);
 
 public sealed record BootstrapPackUpgradeEvidence(PackArchivePin PreviousArchive, Guid ActiveApplicationUid,
-    IReadOnlyList<PackProfileDeployment> ActiveProfiles);
+    IReadOnlyList<PackProfileDeployment> ActiveProfiles)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RetainedPartialApplicationUid { get; init; }
+}
 
 public sealed record BootstrapPackVariantModelBinding(ResourceReference ModelProfile, ResourceReference? Provider,
     string? Configuration, string? FixedModel, string? DefaultModel, string? OutputFormat);

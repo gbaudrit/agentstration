@@ -209,7 +209,7 @@ public sealed partial class BootstrapProgressComponentTests
         }).ToArray();
         var plan = MaintenancePlan() with
         {
-            MaximumEffects = 0,
+            MaximumEffects = 512,
             Profiles = evidence,
             PackDeployments = [new(successor, null, ["alpha", "beta"], installation, "\"deployment\"")
             { Upgrade = new(current, Guid.NewGuid(), [leading.Deployment, trailing.Deployment]) }]
@@ -244,6 +244,7 @@ public sealed partial class BootstrapProgressComponentTests
 
         Assert.AreEqual(2, pages);
         Assert.AreEqual(new BootstrapPackUpgradeRequest(installation, current), client.LastSelection?.DeclarativePlanOptions?.PackUpgrade);
+        Assert.AreEqual(512, client.LastSelection?.DeclarativePlanOptions?.MaximumEffects);
         CollectionAssert.AreEqual(new[] { first.Path, secondFrench.Path },
             client.LastSelection?.Composition?.Profiles.Select(profile => profile.Pack?.Selection.Path).ToArray());
         Assert.IsTrue(client.LastSelection?.Composition?.Profiles.All(profile => profile.Pack?.Imported?.CatalogueUid == catalogue) == true);
