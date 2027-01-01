@@ -235,6 +235,8 @@ public sealed class ToolDiagnosticsTests
         [
             new(AepRole.System, [AepContent.FromText("private-system")]),
             new(AepRole.User, [AepContent.FromText("private-user")]),
+            new(AepRole.Assistant, [new AepContent { Kind = AepContentKind.ToolCall,
+                ToolCall = new("previous-id", name, JsonSerializer.SerializeToElement(new { })) }]),
             new(AepRole.Tool, [new AepContent { Kind = AepContentKind.ToolResult,
                 ToolResult = new("previous-id", JsonSerializer.SerializeToElement("private-result")) }])
         ],

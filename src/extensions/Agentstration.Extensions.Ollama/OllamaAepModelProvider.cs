@@ -58,6 +58,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
             cancellationToken.ThrowIfCancellationRequested();
             throw TimedOut(exception);
         }
+        catch (AepServerException) { throw; }
         catch (HttpRequestException exception)
         {
             trace?.Status = "provider_unavailable";
@@ -103,6 +104,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 cancellationToken.ThrowIfCancellationRequested();
                 throw TimedOut(exception);
             }
+            catch (AepServerException) { throw; }
             catch (Exception exception)
             {
                 trace?.Status = "request_failed";

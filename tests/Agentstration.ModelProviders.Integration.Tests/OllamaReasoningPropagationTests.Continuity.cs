@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.Client;
 using Agentstration.Models;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.Extensions.AI;
@@ -112,6 +114,19 @@ public sealed partial class OllamaReasoningPropagationTests
                 JsonElement.DeepEquals(firstMessages[0], messages[0]));
             Assert.AreEqual("user", Role(messages[1]));
             Assert.AreEqual(UserInput, messages[1].GetProperty("content").GetString());
+            var callsById = messages.EnumerateArray().Where(message => Role(message) == "assistant")
+                .Where(message => message.TryGetProperty("tool_calls", out var calls) && calls.ValueKind == JsonValueKind.Array)
+                .SelectMany(message => message.GetProperty("tool_calls").EnumerateArray())
+                .ToDictionary(call => call.GetProperty("id").GetString()!);
+            foreach (var result in messages.EnumerateArray().Where(message => Role(message) == "tool"))
+            {
+                Assert.AreEqual(Lookup, result.GetProperty("tool_name").GetString());
+                var call = callsById[result.GetProperty("tool_call_id").GetString()!];
+                var key = call.GetProperty("function").GetProperty("arguments").GetProperty("key").GetInt32();
+                using var body = JsonDocument.Parse(result.GetProperty("content").GetString()!);
+                Assert.AreEqual(key, body.RootElement.GetProperty("key").GetInt32());
+                Assert.AreEqual(key * 10, body.RootElement.GetProperty("value").GetInt32());
+            }
             Assert.AreEqual(1, messages.EnumerateArray().Count(message =>
                 Role(message) == "user" && message.GetProperty("content").GetString() == UserInput));
         }
@@ -147,6 +162,38 @@ public sealed partial class OllamaReasoningPropagationTests
             cachedInputTokens = response.Usage?.CachedInputTokenCount,
             rounds
         }));
+    }
+
+    [TestMethod]
+    [DataRow("missing")]
+    [DataRow("duplicate")]
+    public async Task ContinuityRejectsUncorrelatedToolResults(string identity)
+    {
+        using var capture = new NativeRequestHandler();
+        await using var extension = new OllamaExtensionFactory(capture);
+        using var http = extension.CreateClient();
+        var provider = new AepClient(http).CreateModelProvider("ollama");
+        var call = new AepContent
+        {
+            Kind = AepContentKind.ToolCall,
+            ToolCall = new("fixture-1", Lookup, JsonSerializer.SerializeToElement(new { key = 1 }))
+        };
+        var result = new AepContent
+        {
+            Kind = AepContentKind.ToolResult,
+            ToolResult = new(identity == "missing" ? "mismatch" : "fixture-1", JsonSerializer.SerializeToElement(new { value = 10 }))
+        };
+        var request = new AepChatRequest("qwen3.5:4b",
+        [
+            new(AepRole.User, [AepContent.FromText(UserInput)]),
+            new(AepRole.Assistant, identity == "duplicate" ? [call, call] : [call]),
+            new(AepRole.Tool, [result])
+        ]);
+
+        var rejected = await Assert.ThrowsExactlyAsync<AepProtocolException>(
+            () => provider.ChatAsync(request, TestContext.CancellationToken));
+        Assert.AreEqual("tool_correlation_invalid", rejected.Code);
+        Assert.AreEqual(0, capture.RequestCount);
     }
 
     private static object DescribeRequest(JsonElement native, JsonElement firstSystem, int round) => new
@@ -192,7 +239,9 @@ public sealed partial class OllamaReasoningPropagationTests
         return new
         {
             shape = result.RootElement.EnumerateObject().Select(property => property.Name).ToArray(),
-            callId = FixtureId(result.RootElement, "callId") ?? FixtureId(result.RootElement, "CallId")
+            callId = FixtureId(result.RootElement, "callId") ?? FixtureId(result.RootElement, "CallId"),
+            key = result.RootElement.TryGetProperty("key", out var key) ? key.GetInt32() : (int?)null,
+            value = result.RootElement.TryGetProperty("value", out var value) ? value.GetInt32() : (int?)null
         };
     }
 
