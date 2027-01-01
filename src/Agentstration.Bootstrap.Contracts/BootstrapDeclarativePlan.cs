@@ -186,12 +186,36 @@ public sealed record BootstrapPackVariantModelBinding(ResourceReference ModelPro
     string? Configuration, string? FixedModel, string? DefaultModel, string? OutputFormat);
 
 public sealed record BootstrapPackVariantModelChange(string Profile, BootstrapModelRole Role,
-    BootstrapPackVariantModelBinding? Active, BootstrapPackVariantModelBinding? Requested);
+    BootstrapPackVariantModelBinding? Active, BootstrapPackVariantModelBinding? Requested)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantResolvedModel? ActiveModel { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BootstrapPackVariantResolvedModel? RequestedModel { get; init; }
+}
+
+public sealed record BootstrapPackVariantNativeRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Revision);
+
+public sealed record BootstrapPackVariantResolvedModel(string Model, string OutputFormat, string Status, string Processing,
+    string? Tools, string? StructuredOutput, bool SupportsRole, string? Contribution, bool? LoopbackExtension,
+    BootstrapPackVariantNativeRevision? ProfileRevision, BootstrapPackVariantNativeRevision? ProviderRevision,
+    BootstrapPackVariantNativeRevision? ModelRevision, BootstrapPackVariantNativeRevision? ExtensionRevision);
+
+public sealed record BootstrapPackVariantConsumerRevision(ScopedResourceAddress Address, BootstrapCompositionDependencyRevision Current,
+    BootstrapPackVariantNativeRevision? Publication, IReadOnlyList<ScopedResourceAddress> Dependencies)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProposedPublicationVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequiresReferenceUpdate { get; init; }
+}
 
 public sealed record BootstrapPackVariantComparison(Guid ActiveApplicationUid, string? ActiveVariant, string? RequestedVariant)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapPackVariantModelChange>? ModelChanges { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BootstrapPackVariantConsumerRevision>? AffectedConsumers { get; init; }
 }
 
 public sealed record BootstrapApprovedPackDeployment(PackArchivePin Archive, string? Variant, IReadOnlyList<string> Profiles,

@@ -114,6 +114,20 @@ public sealed partial class BootstrapProfileManagementService
             else packDeployments = await packApplication.DescribeUpgradeAsync(upgrade, target, dependency.IsComplete, proof.Profiles,
                 actions, packDeployments, issues, cancellationToken);
         }
+        if (target.Kind == ResourceScopeKind.Workspace
+            && packDeployments?.Any(deployment => deployment.VariantComparison?.ModelChanges is { Count: > 0 }) == true)
+        {
+            try
+            {
+                packDeployments = await ReviewPackVariantChangesAsync(request, target, actor, dependency, actions,
+                    packDeployments, cancellationToken);
+            }
+            catch (Exception exception) when (exception is DeclarativeBootstrapException or ResourceValidationException
+                or ResourceScopeAccessDeniedException)
+            {
+                issues.Add(new("bootstrap_pack_variant_evidence_unavailable"));
+            }
+        }
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, options, new(preview.Scope, target, null), preview.ActiveVariant,
             proof.Profiles, actions, issues, cancellationToken, preview.NativePlanEvidenceDigest, packDeployments);
         if (options.AepPolicy is { } policy && plan.CanApprove)

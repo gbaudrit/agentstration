@@ -57,7 +57,7 @@ public sealed partial class PackDeploymentStorageTests
         InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, exerciseCorpus: true);
 
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
-        bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null)
+        bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false)
     {
         var path = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
@@ -289,6 +289,8 @@ public sealed partial class PackDeploymentStorageTests
             var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
+            if (reviewVariant)
+                await AssertNantesVariantReviewAsync(native, actor, existing, appliedA!, appliedB!, token);
             (RequestContext A, RequestContext B)? corpusReaders = null;
             if (hindsight is not null)
             {
