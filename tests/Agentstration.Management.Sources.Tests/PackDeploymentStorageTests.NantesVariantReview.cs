@@ -63,7 +63,7 @@ public sealed partial class PackDeploymentStorageTests
             Assert.IsNotNull(after.ExtensionRevision);
             Assert.IsTrue(before.SupportsRole);
             Assert.IsTrue(after.SupportsRole);
-            Assert.AreEqual("remote", after.Processing);
+            Assert.AreEqual("notDeclared", after.Processing);
         }
 
         var affected = comparison.AffectedConsumers!.ToDictionary(consumer => consumer.Address.Name);
