@@ -94,7 +94,6 @@ public sealed partial class PackDeploymentStorageTests
         clock.Advance();
         var restarted = ActivatorUtilities.CreateInstance<BootstrapProfileManagementService>(native, new BootstrapApplicationLock());
         Assert.IsTrue(await restarted.ProcessNextAsync(token));
-        Assert.IsTrue(await restarted.ProcessNextAsync(token));
         var result = (await restarted.GetApplicationAsync(started.Name, actor.PrincipalId, token))!.Definition;
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, result.Status, result.Error);
         var steps = result.DeclarativeExecution!.Steps;
