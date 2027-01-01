@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using ModelContextProtocol.Client;
 
 namespace Agentstration.Extensions.OpenDal.Tests;
@@ -225,6 +226,7 @@ public sealed partial class OpenDalMcpTests
     [TestMethod]
     public async Task ProgressiveNativeTransferExceedsEightMiBWithBoundedBuffers()
     {
+        factory.Clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var lease = await ConnectAsync(First);
         var block = new byte[32768]; for (var i = 0; i < block.Length; i++) block[i] = (byte)(i % 251);
         using var expected = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -255,7 +257,7 @@ public sealed partial class OpenDalMcpTests
         var http = factory.Authenticated();
         try
         {
-            using var response = await http.PostAsJsonAsync(AepStorageProtocol.BindingPath, Binding(store, envelope), AepProtocol.JsonOptions);
+            using var response = await http.PostAsJsonAsync(AepStorageProtocol.BindingPath, Binding(store, envelope, factory.Clock), AepProtocol.JsonOptions);
             response.EnsureSuccessStatusCode();
             var bound = (await response.Content.ReadFromJsonAsync<AepStorageBindingLease>(AepProtocol.JsonOptions))!;
             http.DefaultRequestHeaders.Add(AepStorageProtocol.BindingHeader, bound.Token);
@@ -266,13 +268,13 @@ public sealed partial class OpenDalMcpTests
         catch { http.Dispose(); throw; }
     }
 
-    private static AepStorageBindingRequest Binding(AscStoreRef store, object? envelope = null)
+    private static AepStorageBindingRequest Binding(AscStoreRef store, object? envelope = null, TimeProvider? clock = null)
     {
         var version = OpenDalStorageTypes.Contributions.Single(c => c.Id == OpenDalStorageTypes.FileSystemId).Versions.Single();
         return new(OpenDalStorageTypes.FileSystemId, version.Version, AepStorageProtocol.Digest(version),
             JsonSerializer.SerializeToElement(store, AscContract.JsonOptions), [], JsonSerializer.SerializeToElement(new { }),
             JsonSerializer.SerializeToElement(envelope ?? new { prefix = "notes/", write = true }, AscContract.JsonOptions),
-            JsonSerializer.SerializeToElement(Policy, AscContract.JsonOptions), new string('a', 64), DateTimeOffset.UtcNow.AddSeconds(25));
+            JsonSerializer.SerializeToElement(Policy, AscContract.JsonOptions), new string('a', 64), (clock ?? TimeProvider.System).GetUtcNow().AddSeconds(25));
     }
     private static AscWriteBlobRequest Write(string key, string value) => new(Guid.NewGuid().ToString("N"), 0, true,
         Convert.ToBase64String(Encoding.UTF8.GetBytes(value)), Options: new(key), NotAfter: DateTimeOffset.UtcNow.AddMinutes(2));
@@ -293,6 +295,7 @@ public sealed partial class OpenDalMcpTests
     private sealed class Factory(string directory) : WebApplicationFactory<OpenDalBindingFactory>
     {
         public MutableOptions Options { get; } = new(new() { RootDirectory = directory, AllowedClients = ["product"] });
+        public TimeProvider Clock { get; set; } = TimeProvider.System;
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -308,6 +311,7 @@ public sealed partial class OpenDalMcpTests
                     options.AddToken("product", "product", Credential);
                     options.AddToken("other", "other", OtherCredential);
                 });
+                services.AddSingleton(Clock);
                 services.AddSingleton<IOptionsMonitor<OpenDalOptions>>(Options);
             });
         }
