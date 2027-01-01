@@ -494,7 +494,9 @@ public sealed partial class KnowledgeMetadataTests
         var management = packManaged ? ResourceGovernance.Pack("fixture/deployment/profile", "fixture/pack", "1.0.0") : current.Governance;
         fixture.Store.Add(current with
         {
-            Status = new() { ProvisioningState = ProvisioningState.Succeeded }, Producers = [producer], Governance = management
+            Status = new() { ProvisioningState = ProvisioningState.Succeeded },
+            Producers = [producer],
+            Governance = management
         });
         var first = fixture.Snapshot.Artifacts.Single();
         var reference = first.Content!;
@@ -534,8 +536,9 @@ public sealed partial class KnowledgeMetadataTests
         scopes.Setup(api => api.DefaultScopeRef(StoreResourceKinds.Store)).Returns(scope);
         var stores = new StoreService(fixture.Store, scopes.Object, null!, null!, access.Object, null!, [], clock);
         var governance = new Mock<IResourceGovernanceContext>(MockBehavior.Strict);
+        var authorityScope = new Mock<IDisposable>();
         if (packManaged)
-            governance.Setup(context => context.PushExact(management, plan.Destination.Address)).Returns(Mock.Of<IDisposable>());
+            governance.Setup(context => context.PushExact(management, plan.Destination.Address)).Returns(authorityScope.Object);
         var ingestion = new StructuredContentIngestion(stores, null!, null!, null!, null!, null!, null!, scopes.Object,
             fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store, governance.Object);
         var projections = new KnowledgeProjectionService(fixture.Store, scopes.Object, fixture.Context, fixture.Context,
@@ -563,7 +566,10 @@ public sealed partial class KnowledgeMetadataTests
         Assert.AreEqual(current.Definition, store.Definition);
         Assert.AreEqual(management, store.Governance);
         if (packManaged)
+        {
             governance.Verify(context => context.PushExact(management, plan.Destination.Address), Times.Once);
+            authorityScope.Verify(lease => lease.Dispose(), Times.Once);
+        }
         governance.VerifyNoOtherCalls();
         if (multiple)
         {
