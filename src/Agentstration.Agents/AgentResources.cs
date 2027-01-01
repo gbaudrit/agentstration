@@ -30,6 +30,7 @@ public record AgentProperties
     public required ResourceReference ModelProfile { get; init; }
     public ResourceReference RuntimeProfile { get; init; } = new("maf-builtin", @namespace: ResourceNamespace.Default);
     public IReadOnlyList<ResourceReference> Tools { get; init; } = [];
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
     // An absent entry delegates to the Flow, false explicitly permits an optional call, and true requires it.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
@@ -135,6 +136,7 @@ public sealed record ResolvedAgentDefinition
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public ResolvedResourceDependency? RuntimeProfilePin { get; init; }
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public IReadOnlyCollection<ResolvedResourceDependency> ToolPins { get; init; } = [];

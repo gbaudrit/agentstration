@@ -12,6 +12,9 @@ public static class ProjectionKinds
     public const string Run = "ProjectionRun";
 }
 
+/// <summary>Names a private dictionary and the top-level string fields in retained JSON records.</summary>
+public sealed record KnowledgeFragmentProtection(ResourceReference Dictionary, string RuleId, IReadOnlyList<string> Fields);
+
 public record ProjectionDefinition
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -24,6 +27,8 @@ public record ProjectionDefinition
     public KnowledgeFlowTarget? ProjectionFlow { get; init; }
     public KnowledgeFlowTarget? RetrievalFlow { get; init; }
     public KnowledgeOutputStorage? Output { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeFragmentProtection? ProtectedFragments { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StructuredIngestionDesign? StructuredOutput { get; init; }
     public KnowledgeProjectionPolicy? Lifecycle { get; init; }

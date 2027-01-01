@@ -42,6 +42,10 @@ public partial class FlowDetails
     private bool retainToolArguments;
     private bool retainToolResponses;
     private bool retainModelPrompt;
+    private bool retainBeforeReplacement;
+    private ModelInputOverrides? modelInputOverrides;
+    private Task<ModelInputOverrideCatalog> ProcessorOptions(CancellationToken ct) =>
+        ((IReferencePoliciesClient)Services.GetRequiredService(typeof(IReferencePoliciesClient))).ReadExecutionOptionsAsync(ct);
 
     public FlowDetails() => lifetimeToken = cancellation.Token;
     private string ContextKey => $"{FlowId}|{RequestedNamespace}|{ScopeRefValue}|{ResourceOwnershipContext.TryGetCurrent(Services)}|{ContextState.Current?.WorkspaceId}|{ContextState.Current?.UserId}";
@@ -68,7 +72,7 @@ public partial class FlowDetails
     private string DefinitionFingerprint => JsonSerializer.Serialize(new { DisplayName = definitionModel.DisplayName.Trim(), Description = NormalizeDescription(definitionModel.Description) });
     private bool HasDefinitionDraft => DefinitionDirty || definitionInvalid || definitionContext?.GetValidationMessages().Any() == true || orchestrationDirty || orchestrationEditor?.HasUnsavedChanges == true;
     private bool HasNewerSnapshot => newerSnapshot is not null || newerDefinitionDraft is not null;
-    private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolArguments || retainToolResponses || retainModelPrompt);
+    private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolArguments || retainToolResponses || retainModelPrompt || retainBeforeReplacement || modelInputOverrides?.HasExclusions == true);
     private bool CanEditDefinition => IsEditable && definitionDraft is not null;
     private ResourceReadOnlyReason? ReadOnlyReason => flow is null ? null : !IsOwnerContext ? ResourceReadOnlyReason.Inherited
         : flow.Governance.IsManaged ? ResourceReadOnlyReason.Managed : !ContextState.HasPermission("resources/write") ? ResourceReadOnlyReason.InsufficientPermissions
@@ -436,7 +440,7 @@ public partial class FlowDetails
             catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
         }
     }
-    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; runInput = ParseInput(flow.Configuration.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
+    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; retainModelPrompt = false; retainBeforeReplacement = false; modelInputOverrides = null; runInput = ParseInput(flow.Configuration.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
     private void ChangeRunVersion(string? value) { runVersion = value ?? string.Empty; error = null; }
     private Task UpdateRunInputValidation(JsonSchema.JsonSchemaInputValidationState value) { runInputValid = value.IsValid; return Task.CompletedTask; }
     private async Task SubmitRunAsync()
@@ -445,7 +449,7 @@ public partial class FlowDetails
         var revision = loadVersion; var key = loadedKey; var current = flow; submitting = true; error = null;
         try
         {
-            var run = await Client.CreateFlowRunAsync(current.Namespace, current.Id, new(runInput.Clone(), runVersion, "local", FlowRunTrigger.Manual) { DefinitionScopeRef = current.ScopeRef, PersistToolArguments = retainToolArguments, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt }, lifetimeToken);
+            var run = await Client.CreateFlowRunAsync(current.Namespace, current.Id, new(runInput.Clone(), runVersion, "local", FlowRunTrigger.Manual) { DefinitionScopeRef = current.ScopeRef, PersistToolArguments = retainToolArguments, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt, PersistModelInputBeforeReplacement = retainBeforeReplacement, ModelInputOverrides = modelInputOverrides }, lifetimeToken);
             if (Current(revision, key))
             {
                 showRun = false;

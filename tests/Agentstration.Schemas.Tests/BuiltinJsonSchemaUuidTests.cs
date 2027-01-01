@@ -29,6 +29,19 @@ public sealed class BuiltinJsonSchemaUuidTests
     }
 
     [TestMethod]
+    [DataRow("string", "reference", true)]
+    [DataRow("string", "value", true)]
+    [DataRow("string", "auto", true)]
+    [DataRow("integer", "reference", false)]
+    [DataRow("string", "other", false)]
+    public async Task PresentationHintsAreStrictStringAnnotations(string type, string hint, bool valid)
+    {
+        var handler = new BuiltinJsonSchemaFormatHandler();
+        var schema = Json($$"""{"type":"{{type}}","x-agentstration.presentation":"{{hint}}"}""");
+        Assert.AreEqual(valid, (await handler.ValidateDefinitionAsync(schema, null, default)).IsValid);
+    }
+
+    [TestMethod]
     public async Task QueryFilterCompositionAcceptsTheUuidBranchAndRetainsOtherBranchConstraints()
     {
         var handler = new BuiltinJsonSchemaFormatHandler();

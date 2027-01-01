@@ -15,8 +15,19 @@
             <FormCheckbox role="switch" @bind-Value:get="Prompt" @bind-Value:set="SetPromptAsync" disabled="@Disabled" />
             <span>@Localizer["ToolCapture.Prompt"]</span>
         </label>
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value:get="BeforeReplacement" @bind-Value:set="SetBeforeAsync" disabled="@Disabled" />
+            <span>@Localizer["ToolCapture.Before"]</span>
+        </label>
     </div>
-    <p class="muted" id="@helpId">@Localizer["ToolCapture.Help"]</p>
+    <div id="@helpId" class="muted">
+        <p>@Localizer["ToolCapture.Help"]</p>
+        <p>@Localizer["ToolCapture.BeforeHelp"]</p>
+        @if (BeforeReplacement && !Prompt && !Responses)
+        {
+            <p role="status">@Localizer["ToolCapture.NoCategory"]</p>
+        }
+    </div>
 </fieldset>
 
 @code {
@@ -26,11 +37,14 @@
     [Parameter] public EventCallback<bool> ResponsesChanged { get; set; }
     [Parameter] public bool Prompt { get; set; }
     [Parameter] public EventCallback<bool> PromptChanged { get; set; }
+    [Parameter] public bool BeforeReplacement { get; set; }
+    [Parameter] public EventCallback<bool> BeforeReplacementChanged { get; set; }
     [Parameter] public bool Disabled { get; set; }
 
     private readonly string helpId = $"capture-help-{Guid.NewGuid():N}";
 
     private Task SetArgumentsAsync(bool value) => ArgumentsChanged.InvokeAsync(value);
     private Task SetResponsesAsync(bool value) => ResponsesChanged.InvokeAsync(value);
+    private Task SetBeforeAsync(bool value) => BeforeReplacementChanged.InvokeAsync(value);
     private Task SetPromptAsync(bool value) => PromptChanged.InvokeAsync(value);
 }

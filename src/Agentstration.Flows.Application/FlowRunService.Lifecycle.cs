@@ -112,6 +112,7 @@ public sealed partial class FlowRunService
         var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = (verifiedOrigin?.WithCurrentContext(LogicalContextKind.FlowRun, runId)
                 ?? ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun)) with
             { Delegation = scope.Delegation },
@@ -145,11 +146,19 @@ public sealed partial class FlowRunService
         return stored;
     }
 
-    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false)
+    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false, bool persistModelInputBeforeReplacement = false, ModelInputOverrides? modelInputOverrides = null)
     {
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
             throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
+        if (modelInputOverrides?.HasExclusions == true)
+        {
+            if (overrideAdmission is null)
+                throw new ModelInputOverrideException("model_input_override_denied", "Processor overrides are unavailable.");
+            modelInputOverrides = await overrideAdmission.AdmitAsync(modelInputOverrides, scope.Exact,
+                scope.AccessScopeRef, scope.Delegation is not null, cancellationToken);
+        }
+        else modelInputOverrides = null;
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
         var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition),
             new Dictionary<string, string>(draft.Configuration, StringComparer.Ordinal),
@@ -168,6 +177,7 @@ public sealed partial class FlowRunService
         var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun) with { Delegation = scope.Delegation },
             WorkspaceId = scope.WorkspaceId,
             Id = runId,
@@ -180,6 +190,8 @@ public sealed partial class FlowRunService
             PersistToolArguments = persistToolArguments,
             PersistToolResponses = persistToolResponses,
             PersistModelPrompt = persistModelPrompt,
+            PersistModelInputBeforeReplacement = persistModelInputBeforeReplacement,
+            ModelInputOverrides = modelInputOverrides,
             DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",
             DeploymentResourceId = "designer",

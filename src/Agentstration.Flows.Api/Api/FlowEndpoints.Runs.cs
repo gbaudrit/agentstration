@@ -43,7 +43,9 @@ public static partial class FlowEndpoints
             ExecutionScopeRef = scope.ScopeRef,
             PersistToolArguments = body.PersistToolArguments,
             PersistToolResponses = body.PersistToolResponses,
-            PersistModelPrompt = body.PersistModelPrompt
+            PersistModelPrompt = body.PersistModelPrompt,
+            ModelInputOverrides = body.ModelInputOverrides,
+            PersistModelInputBeforeReplacement = body.PersistModelInputBeforeReplacement
         }, token);
         response.Headers.Location = $"/api/flowRuns/{submission.FlowRun.Run.Id}";
         response.Headers.ETag = submission.FlowRun.ETag;

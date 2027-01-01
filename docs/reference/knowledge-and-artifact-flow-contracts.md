@@ -133,6 +133,40 @@ Conflicting reuse is refused. Pending attempts retain exact input evidence and
 resume through the ordinary Flow service. See
 [ADR-0207](../decisions/0207-knowledge-publishes-retained-storage-content.md).
 
+### Protect strings in an owned JSON publication
+
+Direct acquisition Queries remain available without a Projection. For retained
+JSON records, an optional `protectedFragments` property on the Projection
+definition identifies top-level string fields and an installed reference rule.
+For example, the following configuration protects the `message` field.
+
+```json
+{
+  "protectedFragments": {
+    "dictionary": { "name": "customer-fragments" },
+    "ruleId": "private.names",
+    "fields": ["message"]
+  }
+}
+```
+
+Provide the dictionary as a private JSON Secret available to the Projection.
+Set `sourceUid` to the exact Projection UID and `fragments` to an object mapping
+stable names such as `NAME_1` and `MAIL_1` to distinct strings. Set `recipients`
+to the allowed principal UIDs and `toolUids` to the allowed destination Tool
+UIDs. Both lists default to empty. Keep the dictionary out of manifests and
+diagnostic samples. The deterministic replacement uses ordinal matching and
+prefers the longest phrase at each position. The protected fields must remain
+valid under their declared record contract.
+
+The Snapshot pins an encrypted mapping receipt. Native reads and regex
+excerpts expose relative markers such as `[[d:/NAME_1]]`. Only complete markers
+inside an authorized excerpt can be qualified for a model call. The Runtime
+checks the exact Snapshot, document and current permission again on delivery.
+Removing a recipient or retiring the Snapshot prevents further disclosure.
+This publication path requires a Projection-owned Storage output. It rejects
+borrowed publications and structured Store ingestion.
+
 ### Freshness, direct inputs, and history
 
 The optional native dataset `lifecycle` controls acquisition TTL from successful

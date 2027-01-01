@@ -14,7 +14,11 @@ public sealed record SnapshotAdmission(string Release, string ReleaseDigest, str
     bool Current, bool Exact, bool Discovery, string Authority);
 
 public sealed record SnapshotTarget(StoreMaterializationReference Publication, StorageResolutionContext Consumer,
-    DataSourceSnapshotEvidence Evidence);
+    DataSourceSnapshotEvidence Evidence)
+{
+    // Only native, unprotected direct members can issue field references. Keep the public cursor digest unchanged.
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? ReferenceSnapshotUid { get; init; }
+}
 
 /// <summary>Connects a published Query to verified Knowledge evidence. Only Core constructs targets.</summary>
 public interface IDataSourceSnapshotGateway

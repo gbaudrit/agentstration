@@ -346,7 +346,11 @@ else
                     <JsonSchemaInputEditor Schema="EffectiveInputSchema" Value="runInput" ValueChanged="value => runInput = value" ValidationChanged="UpdateRunInputValidation" Disabled="runningDraft" />
                 }
             </div>
-            <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="retainToolResponses" @bind-Prompt="retainModelPrompt" Disabled="runningDraft" />
+            <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="retainToolResponses" @bind-Prompt="retainModelPrompt" @bind-BeforeReplacement="retainBeforeReplacement" Disabled="runningDraft" />
+            @if (!IsReadOnly && ExecutionAllowed == true && ConsumerScopeRef is { } executionScope && LoadProcessorOptions is not null)
+            {
+                <ModelInputOverrideFields Scope="executionScope" LoadOptions="LoadProcessorOptions" @bind-Value="modelInputOverrides" Disabled="runningDraft" />
+            }
             @if (runError is not null) { <p class="error-panel" role="alert">@runError</p> }
             <FormActions Class="dialog-actions">
                 <button type="button" class="button-secondary" disabled="@runningDraft" @onclick="() => showRun = false">@T("Cancel")</button>

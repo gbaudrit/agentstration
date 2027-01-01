@@ -87,6 +87,9 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
         if (agent.OutputContract is not null) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.OutputContract)];
         if (agent.Knowledge.Count > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.Knowledge)];
         if (agent.PrivateStores.Count > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.PrivateStores)];
+        var presentations = agent.ToolPresentations.OrderBy(item => item.ToolId, StringComparer.Ordinal)
+            .ThenBy(item => item.Path, StringComparer.Ordinal).ToArray();
+        if (presentations.Length > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(presentations)];
         var hash = Convert.ToHexString(SHA256.HashData(canonicalBytes)).ToLowerInvariant();
 
         return new ResolvedAgentDefinition
@@ -104,6 +107,7 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             RuntimeProfileNamespace = deployment.RuntimeProfileNamespace,
             RuntimeProfilePin = runtimeProfilePin,
             EffectiveToolNames = tools,
+            ToolPresentations = presentations,
             ToolCallPolicies = agent.ToolCallPolicies is { Count: > 0 } configured
                 ? new SortedDictionary<string, bool>(configured.ToDictionary(), StringComparer.Ordinal) : null,
             ToolPins = toolPins ?? [],

@@ -140,7 +140,7 @@ public sealed partial class ToolDefinitionService
         }
         if (relayDepth is < 0 or > 8)
             throw new ToolDefinitionValidationException("tool_definition_relay_depth", "Relay composition is limited to eight levels.");
-        foreach (var binding in properties.Bindings)
+        foreach (var (binding, alias) in ToolRelayArguments.ConfiguredBindings(properties.Bindings))
         {
             switch (binding)
             {
@@ -169,7 +169,7 @@ public sealed partial class ToolDefinitionService
             };
             if (address is null) continue;
             var identity = await BindingIdentityAsync(address.Value, cancellationToken);
-            identities.Add(new(binding.Path, identity));
+            identities.Add(new(binding.Path, identity, alias));
         }
         var existing = await GetPublicationAsync(VersionName(name, version), @namespace, scope, cancellationToken);
         ToolDefinitionVersionResource publication;

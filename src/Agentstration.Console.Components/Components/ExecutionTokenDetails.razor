@@ -131,6 +131,14 @@
                     else
                     {
                         <div class="token-model-detail">
+                            <h4>@T("CompareTitle")</h4>
+                            @if (row.RetainedReplacementCount is { } count && row.ModelCallId is { } comparisonId)
+                            {
+                                <ToolResponseViewer @key="comparisonId" ModelCallId="comparisonId" RetainedReplacementCount="count" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            }
+                            else { <p class="muted">@T("CompareNotRetained")</p> }
+                        </div>
+                        <div class="token-model-detail">
                             <div>
                                 <h4>@T("ModelPrompt")</h4>
                                 @if (row.ModelPrompt is null)

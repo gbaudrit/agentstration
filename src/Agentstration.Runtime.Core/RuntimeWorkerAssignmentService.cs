@@ -414,20 +414,23 @@ public sealed partial class RuntimeWorkerAssignmentService(
     public Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
-        CancellationToken cancellationToken) => CompleteAsync(proof, command, null, cancellationToken);
+        CancellationToken cancellationToken,
+        RuntimeReferenceFinalizer? referenceFinalizer = null) =>
+        CompleteAsync(proof, command, null, cancellationToken, referenceFinalizer);
 
     internal async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
         Func<RuntimeWorkerAssignment, CancellationToken, Task>? validateSuccess,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RuntimeReferenceFinalizer? referenceFinalizer = null)
     {
         EnsureAdmitted(proof);
         var digest = Digest(proof.OwnershipToken);
         var result = await RetryAssignmentMutationAsync(async () =>
         {
             var validated = command;
-            if (command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded && validateSuccess is not null)
+            if (command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded && (validateSuccess is not null || referenceFinalizer is not null))
             {
                 RuntimeAssignmentAuthorization authorization;
                 try
@@ -445,9 +448,15 @@ public sealed partial class RuntimeWorkerAssignmentService(
                 }
 
                 if (!authorization.CancellationRequested)
-                    await validateSuccess(authorization.Assignment, cancellationToken);
+                {
+                    if (validateSuccess is not null)
+                        await validateSuccess(authorization.Assignment, cancellationToken);
+                    if (referenceFinalizer is not null &&
+                        await referenceFinalizer.RequiresValidationAsync(authorization.Assignment, command, cancellationToken))
+                        validated = await referenceFinalizer.ValidateAsync(authorization.Assignment, command, cancellationToken);
+                }
                 // The store verifies that the append-only coordinates do not change between validation and completion.
-                validated = command with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
+                validated = validated with { ValidatedExecution = RuntimeAssignmentExecutionFence.From(authorization.Assignment) };
             }
             return await assignments.CompleteAsync(proof, digest, validated, timeProvider.GetUtcNow(), cancellationToken);
         }, cancellationToken);

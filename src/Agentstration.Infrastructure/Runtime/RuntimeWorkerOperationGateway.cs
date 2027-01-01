@@ -9,6 +9,7 @@ using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Schemas;
 using Agentstration.Stores;
 using Agentstration.Tools;
@@ -102,6 +103,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var options = ToOptions(request);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
+        request = ObserveClientInput(request, call, messages);
+        var toolInput = ObserveModelToolInput(request, messages);
         ChatResponse response;
         try
         {
@@ -128,7 +131,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
             RequestedToolCallIds = RequestedToolIds(contents),
             Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
-        }, messages, options, cancellationToken);
+        }, messages, options, toolInput, cancellationToken);
         return result;
     }
 
@@ -144,6 +147,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var call = StartModelCall(request, metadata?.ContributionId);
         var messages = ToMessages(request);
         var options = ToOptions(request);
+        request = ObserveClientInput(request, call, messages);
+        var toolInput = ObserveModelToolInput(request, messages);
         var toolCallIds = new HashSet<Guid>();
         try
         {
@@ -169,7 +174,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         {
             if (!call.Succeeded) await RecordInterruptedModelCallAsync(request, call with { RequestedToolCallIds = toolCallIds.ToArray() }, messages, options);
         }
-        await RecordModelCallAsync(request, call, messages, options, cancellationToken);
+        await RecordModelCallAsync(request, call, messages, options, toolInput, cancellationToken);
     }
 
     private RuntimeModelCall StartModelCall(RuntimeGovernedModelRequest request, string? provider) =>
@@ -191,7 +196,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
         contents.OfType<RuntimeGovernedModelToolCall>().Select(call => RuntimeToolCallIdentity.FromModelCallId(call.CallId))
             .Distinct().ToArray();
 
-    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, ChatOptions options, CancellationToken cancellationToken)
+    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages,
+        ChatOptions options, StoredToolCapture? toolInput, CancellationToken cancellationToken)
     {
         if (request.RunId is not { } runId) return;
         var completedAt = timeProvider.GetUtcNow();
@@ -201,11 +207,12 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 messages[request.PreparedContext.Count..], options, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
         }
-        if (call.Succeeded)
+        if (call.Succeeded && toolInput is not null)
         {
-            var captured = await CaptureModelToolInputAsync(request, runId, call.Id, messages, completedAt, cancellationToken);
+            var captured = await CaptureModelToolInputAsync(request, runId, call.Id, toolInput, completedAt, cancellationToken);
             call = call with { HasToolInput = captured };
         }
+        call = await StoreComparisonAsync(request, call, runId, completedAt, cancellationToken);
         if (request.StepName is { } stepName)
         {
             var entry = await flowRunRepository.AppendRunEventAsync(new FlowRunEvent(request.ExecutionScopeRef, runId, 0,
@@ -227,23 +234,72 @@ public sealed partial class RuntimeWorkerOperationGateway(
         }
     }
 
-    private async Task<bool> CaptureModelToolInputAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
-        ChatMessage[] messages, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    private StoredToolCapture? ObserveModelToolInput(RuntimeGovernedModelRequest request, ChatMessage[] messages)
     {
         if (captures is null || captureOptions is null || !request.AllowToolInputCapture
             || !(request.Options.PersistToolResponses ?? captureOptions.PersistResponses))
-            return false;
+            return null;
 
-        var toolInput = messages.Where(message => message.Role == ChatRole.Tool)
-            .SelectMany(message => message.Contents.OfType<FunctionResultContent>())
-            .Select(result => new { result.CallId, result.Result }).ToArray();
-        if (toolInput.Length == 0) return false;
+        try { return CaptureToolInput(request, messages, captureOptions.MaximumResponseLength); }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning("Tool input for run {RunId} could not be observed: {ErrorType}", request.RunId, exception.GetType().Name);
+            return null;
+        }
+    }
 
+    private static StoredToolCapture? CaptureToolInput(RuntimeGovernedModelRequest request, ChatMessage[] messages, int maximumLength)
+    {
+        var segments = new List<ToolCaptureQuerySegment>();
+        var content = new System.Text.StringBuilder();
+        var originalLength = 0;
+        var hasResults = false;
+        var newline = CaptureJson.NewLine;
+        var indent = new string(' ', CaptureJson.IndentSize);
+        Append("[" + newline);
+        for (var index = 0; index < request.Messages.Count; index++)
+        {
+            var sent = messages[request.PreparedContext.Count + index];
+            if (sent.Role != ChatRole.Tool) continue;
+            var input = request.Messages[index];
+            for (var part = 0; part < sent.Contents.Count; part++)
+            {
+                if (sent.Contents[part] is not FunctionResultContent result) continue;
+                if (hasResults) Append("," + newline);
+                hasResults = true;
+                var text = indent + JsonSerializer.Serialize(new { result.CallId, result.Result }, CaptureJson)
+                    .Replace(newline, newline + indent, StringComparison.Ordinal);
+                var source = input.Contents[part] as RuntimeGovernedModelToolResult;
+                if (source is { RequiresQuerySource: true } ||
+                    source is not null && RuntimeReferenceRegistry.IsQueryResult(source.Result))
+                    segments.Add(new(originalLength + indent.Length, text.Length - indent.Length, source?.QueryReceipt));
+                Append(text);
+            }
+        }
+        if (!hasResults) return null;
+        Append(newline + "]");
+        var payload = ToolResponseCapture.Bounded(content.ToString(), maximumLength) with { OriginalLength = originalLength };
+        return new(payload)
+        {
+            QuerySegments = segments.Where(segment => segment.Start < payload.Content.Length)
+                .Select(segment => segment with { Length = Math.Min(segment.Length, payload.Content.Length - segment.Start) }).ToArray()
+        };
+
+        void Append(string text)
+        {
+            content.Append(text.AsSpan(0, Math.Clamp(maximumLength - originalLength, 0, text.Length)));
+            originalLength += text.Length;
+        }
+    }
+
+    private async Task<bool> CaptureModelToolInputAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
+        StoredToolCapture capture, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        if (captures is null) return false;
         var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
-        var payload = ToolResponseCapture.Bounded(JsonSerializer.Serialize(toolInput, CaptureJson), captureOptions.MaximumResponseLength);
         try
         {
-            await captures.StoreModelInputAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
+            await captures.StoreModelInputAsync(owner, request.ExecutionScopeRef, runId, modelCallId, capture, completedAt, cancellationToken);
             return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -286,7 +342,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call,
         ChatMessage[] messages, ChatOptions options)
     {
-        try { await RecordModelCallAsync(request, call, messages, options, CancellationToken.None); }
+        try { await RecordModelCallAsync(request, call, messages, options, null, CancellationToken.None); }
         catch (Exception exception)
         {
             logger.LogWarning("Model call {ModelCallId} in run {RunId} could not be recorded: {ErrorType}",
@@ -303,7 +359,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
 
     public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
     {
-        try { ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments)); }
+        try
+        {
+            ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments),
+                acceptsPlaceholder: RuntimeToolReferenceBinding.IsDeferredPlaceholder);
+        }
         catch (ToolInputValidationException exception)
         {
             throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
@@ -558,8 +618,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 AgentGeneration = request.Agent.Generation,
                 AgentRevisionId = request.Agent.RevisionId,
                 TransientPayloads = request.TransientPayloads,
-                HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
-                RedactFailureDetails = request.DeferredInvocationId is not null,
+                HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs || request.HasReferenceInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null || request.HasReferenceInputs,
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
                 AgentTurnAttemptId = request.ContextPreparation is null ? request.TurnAttemptId : null,
@@ -596,6 +656,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
             && exception is KnowledgeProjectionException or StoreException)
         {
             throw ContextUnavailable();
+        }
+        catch (Exception exception) when (request.HasReferenceInputs && exception is not OperationCanceledException)
+        {
+            throw new RuntimeGovernedOperationException("tool_reference_dispatch_failed",
+                "The Tool call with reference inputs could not be completed.");
         }
         catch (ToolInputValidationException exception)
         {
@@ -758,6 +823,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
                     "The assigned StepDefinition is not a Tool or ToolRoute step.");
         }
 
+        var canCapture = await FlowRunService.CanCaptureToolPayloadsAsync(flowRunRepository, run, cancellationToken);
         FlowToolExecutionResult result;
         try
         {
@@ -776,8 +842,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 SecretInputs = run.SecretInputs,
                 TransientPayloads = run.TransientPayloads,
                 VerifiedOrigin = run.VerifiedOrigin,
-                PersistToolResponses = run.PersistToolResponses,
-                PersistToolArguments = run.PersistToolArguments
+                PersistToolResponses = canCapture ? run.PersistToolResponses : false,
+                PersistToolArguments = canCapture ? run.PersistToolArguments : false
             }, cancellationToken);
             if (step is ToolFlowStepDefinition { FunctionBinding: not null, FunctionOutputSchema: { } expectedOutput } && result.Output is { } functionOutput)
                 Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(expectedOutput, "function-output"), functionOutput, "function-output", run.Id, step.Name);
@@ -991,7 +1057,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {
         var tools = request.Agent.Tools.Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(
-            tool.Name, tool.Description, tool.InputSchema)).ToList();
+            tool.Name, tool.Description, ReferencePresentationSchema.Intermediate(tool.InputSchema))).ToList();
         var names = request.Agent.Tools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
         tools.AddRange(request.Tools
             .Where(tool => names.Add(tool.Name))

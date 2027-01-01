@@ -109,7 +109,8 @@ internal sealed class PublishedSnapshotGateway(KnowledgeDefinitionService defini
             policy.Projection, selected.Snapshot.Name, selected.ProducingVersion, retained.Contribution.BindingName,
             retained.ArtifactId, publication.PublicationDigest,
             version.Definition.Selection.ReadModelRevisionUid ?? publication.ModelRevisionUid, caller?.ToolName, caller?.ToolVersion);
-        return new SnapshotTarget(publication, retained.Content.Target.Consumer, evidence);
+        return new SnapshotTarget(publication, retained.Content.Target.Consumer, evidence)
+        { ReferenceSnapshotUid = retained.ProtectedFragments is null ? selected.Snapshot.Uid : null };
     });
 
     public Task<JsonElement> ListAsync(DataSourceQueryVersionResource version, SnapshotAdmission admission,

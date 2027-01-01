@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Runtime;
@@ -13,6 +14,89 @@ namespace Agentstration.Runtime.Tests;
 
 public sealed partial class RuntimeWorkerAssignmentTests
 {
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AuthorizedModelCallsApplyTheSameInputPipeline(bool streaming)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(false);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var assignment = claim.Assignment;
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, []);
+        var material = new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+            assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, Guid.NewGuid(), assignment.TargetRunId,
+            new() { Messages = [new(RuntimeMessageRole.User, "original")] },
+            new() { PersistModelInputBeforeReplacement = true }, agent);
+        using var model = new ToolThenFailureModel();
+        var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, null!, null!, null!, null!, null!, null!,
+            fixture.Clock, new CurrentRequestContext(), NullLogger<RuntimeWorkerOperationGateway>.Instance, runtimeRuns: fixture.Runs);
+        var processor = new TestModelInputProcessor();
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, new ControlledSuspensionMaterials(material, null), gateway,
+            new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock, modelInputs: new([processor]));
+        var turn = await fixture.Service.OpenTurnAsync(claim.Ownership, fixture.RunId, null, agent.ParticipantId, default);
+        var user = new RuntimeGovernedModelMessage(RuntimeMessageRole.User, [new RuntimeGovernedModelText("original")]);
+
+        if (streaming)
+        {
+            var updates = await execution.StreamModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, [user], [], default);
+            await foreach (var _ in updates) { }
+        }
+        else
+        {
+            await execution.InvokeModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, [user], [], default);
+        }
+
+        Assert.AreEqual("processed", model.LastInput);
+        Assert.AreEqual("original", ((RuntimeGovernedModelText)user.Contents.Single()).Text);
+        Assert.IsNotNull(processor.Context);
+        Assert.AreEqual(assignment.ExecutionScopeRef, processor.Context.Scope);
+        Assert.AreEqual(assignment.TargetRunId, processor.Context.RootRunId);
+        Assert.AreEqual(turn.AttemptId, processor.Context.TurnAttemptId);
+        var call = (await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default))
+            .Select(entry => entry.ModelCall).OfType<RuntimeModelCall>().Single();
+        Assert.IsFalse(call.HasPrompt);
+        Assert.IsFalse(call.HasToolInput);
+    }
+
+    [TestMethod]
+    [DataRow(false, true, true, false)]
+    [DataRow(true, false, false, false)]
+    [DataRow(true, true, false, true)]
+    [DataRow(true, false, true, true)]
+    [DataRow(true, true, true, true)]
+    public async Task BeforeReplacementRetentionRequiresAnExplicitCaptureCategory(
+        bool before, bool prompts, bool responses, bool expected)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(false);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var assignment = claim.Assignment;
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", ResourceNamespace.Default, []);
+        var material = new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+            assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, Guid.NewGuid(), assignment.TargetRunId,
+            new() { Messages = [new(RuntimeMessageRole.User, "original")] },
+            new() { PersistModelInputBeforeReplacement = before, PersistModelPrompt = prompts, PersistToolResponses = responses }, agent);
+        fixture.Operations.ModelResponse = request =>
+        {
+            Assert.AreEqual(expected, request.Options.PersistModelInputBeforeReplacement);
+            Assert.AreEqual(prompts, request.Options.PersistModelPrompt);
+            Assert.AreEqual<bool?>(responses, request.Options.PersistToolResponses);
+            return new RuntimeGovernedModelResponse([], null, null, null, null);
+        };
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, new ControlledSuspensionMaterials(material, null),
+            fixture.Operations, new(), fixture.LeaseGuards, clock: fixture.Clock);
+        var turn = await fixture.Service.OpenTurnAsync(claim.Ownership, fixture.RunId, null, agent.ParticipantId, default);
+        var user = new RuntimeGovernedModelMessage(RuntimeMessageRole.User, [new RuntimeGovernedModelText("original")]);
+
+        await execution.InvokeModelAsync(claim.Ownership, agent.ParticipantId, turn.Id, turn.AttemptId, [user], [], default);
+        Assert.AreEqual(before, material.Execution.PersistModelInputBeforeReplacement);
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -72,6 +156,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
     private sealed class ToolThenFailureModel : IChatClientResolver, IChatClient
     {
+        public string? LastInput { get; private set; }
+
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
 
@@ -81,6 +167,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             if (messages.Last().Role == ChatRole.Tool)
                 throw new InvalidOperationException("Deterministic second model failure.");
 
+            LastInput = messages.Last().Text;
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
                 [new FunctionCallContent("fixture-call", "fixture-tool")]))
             {
@@ -89,11 +176,34 @@ public sealed partial class RuntimeWorkerAssignmentTests
             });
         }
 
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var response = await GetResponseAsync(messages, options, cancellationToken);
+            foreach (var message in response.Messages)
+                yield return new ChatResponseUpdate { Role = message.Role, Contents = message.Contents };
+        }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
         public void Dispose() { }
+    }
+
+    private sealed class TestModelInputProcessor : IRuntimeModelInputProcessor
+    {
+        public string Id => "test";
+        public int Order => 0;
+        public RuntimeModelInputContext? Context { get; private set; }
+
+        public ValueTask<RuntimeModelInput> ProcessAsync(RuntimeModelInput input, RuntimeModelInputContext context,
+            CancellationToken cancellationToken)
+        {
+            Context = context;
+            return ValueTask.FromResult(input with
+            {
+                Messages = [input.Messages.Single() with { Contents = [new RuntimeGovernedModelText("processed")] }]
+            });
+        }
     }
 }

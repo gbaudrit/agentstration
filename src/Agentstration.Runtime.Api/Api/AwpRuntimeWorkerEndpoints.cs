@@ -321,6 +321,7 @@ public static class AwpRuntimeWorkerEndpoints
         ClaimsPrincipal principal,
         RuntimeWorkerDispatchService dispatch,
         RuntimeWorkerExecutionService execution,
+        RuntimeReferenceFinalizer referenceFinalizer,
         TimeProvider timeProvider,
         CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
     {
@@ -331,7 +332,8 @@ public static class AwpRuntimeWorkerEndpoints
         var result = await execution.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Succeeded, request.CommandId.Value,
             request.Output is { ValueKind: System.Text.Json.JsonValueKind.String } output
-                ? output.GetString() : request.Output?.GetRawText()), cancellationToken);
+                ? output.GetString() : request.Output?.GetRawText())
+        { Candidate = request.Output }, cancellationToken, referenceFinalizer);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpTerminalResponse(now, ToContract(result.RunState),
             result.Assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0));
@@ -848,7 +850,7 @@ public static class AwpRuntimeWorkerEndpoints
             direct.Input.Context,
             new AwpExecutionOptions(direct.Execution.TimeoutSeconds, direct.Execution.Streaming.ToString(),
                 direct.Execution.PersistToolArguments, direct.Execution.Parameters),
-            ToContract(direct.Agent))
+            ToContract(direct.Agent, relaxOutput: true))
         {
             RunDeadline = direct.RunDeadline,
             Origin = ToContract(direct.VerifiedOrigin),
@@ -868,7 +870,7 @@ public static class AwpRuntimeWorkerEndpoints
             flow.FlowDefinitionHash,
             flow.Input,
             flow.Definition,
-            flow.Agents.Select(ToContract).ToArray(),
+            flow.Agents.Select(agent => ToContract(agent)).ToArray(),
             flow.PrincipalId,
             flow.Resume is null ? null : new AwpFlowResumeMaterial(
                 flow.Resume.RuntimeType, flow.Resume.StateId, flow.Resume.InputRequestId,
@@ -898,7 +900,7 @@ public static class AwpRuntimeWorkerEndpoints
     private static AwpExecutionOrigin? ToContract(ExecutionOriginEvidence? origin) => origin is null ? null
         : new(new((AwpInitiatorKind)origin.Identity.Kind, origin.Identity.Uid), new((AwpInitiatorKind)origin.Occurrence.Kind, origin.Occurrence.Uid));
 
-    private static AwpExecutionAgentMaterial ToContract(RuntimeExecutionAgentMaterial agent) => new(
+    private static AwpExecutionAgentMaterial ToContract(RuntimeExecutionAgentMaterial agent, bool relaxOutput = false) => new(
         agent.MaterialId,
         agent.ParticipantId,
         agent.AgentId,
@@ -917,7 +919,8 @@ public static class AwpRuntimeWorkerEndpoints
             value.Namespace.ToString(),
             value.Name,
             value.Description,
-            value.InputSchema,
+            ReferencePresentationSchema.HasReferenceFields(value.InputSchema)
+                ? ReferencePresentationSchema.Intermediate(value.InputSchema) : value.InputSchema,
             value.OutputSchema,
             value.RequiresApproval)
         {
@@ -933,7 +936,8 @@ public static class AwpRuntimeWorkerEndpoints
         HasRequiredTools = agent.ToolCallPolicies?.Values.Contains(true) == true,
         DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
-        OutputSchema = agent.OutputSchema,
+        OutputSchema = relaxOutput && agent.OutputSchema is { } schema && ReferencePresentationSchema.HasReferenceFields(schema, includePresentation: true)
+            ? ReferencePresentationSchema.Intermediate(schema, includePresentation: true) : agent.OutputSchema,
         OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),
         ModelProfileScopeRef = agent.ModelProfileScopeRef?.ToString(),
         RuntimeProfileName = agent.RuntimeProfileName,

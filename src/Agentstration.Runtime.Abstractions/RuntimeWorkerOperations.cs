@@ -14,7 +14,11 @@ namespace Agentstration.Runtime.Abstractions;
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
-public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent;
+public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent
+{
+    [JsonIgnore] public bool RequiresQuerySource { get; init; }
+    [JsonIgnore] public ModelInputQueryReceipt? QueryReceipt { get; init; }
+}
 public sealed record RuntimeGovernedModelMessage(RuntimeMessageRole Role, IReadOnlyList<RuntimeGovernedModelContent> Contents);
 public sealed record RuntimeGovernedModelTool(string Name, string? Description, JsonElement Parameters);
 
@@ -36,6 +40,8 @@ public sealed record RuntimeGovernedModelRequest(
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
+    // Server-only handoff. Never serialize the retained sides into Worker execution material.
+    [JsonIgnore] public ModelInputComparison? ReplacementObservation { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
@@ -55,6 +61,8 @@ public sealed record RuntimeModelCall(
     public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
+    // Null means there is no retained comparison. Zero can still be a partial observation.
+    public int? RetainedReplacementCount { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 }
@@ -113,6 +121,7 @@ public sealed record RuntimeGovernedToolRequest(
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }
+    [JsonIgnore] public bool HasReferenceInputs { get; init; }
     public bool TransientPayloads { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)

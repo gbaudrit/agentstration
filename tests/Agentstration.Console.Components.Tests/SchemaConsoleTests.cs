@@ -247,12 +247,14 @@ public sealed partial class SchemaConsoleTests
 
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         rendered.Find("[data-testid='schema-property-name']").Change("customerName");
+        rendered.Find("[data-testid='field-presentation']").Change("reference");
         rendered.Find("form").Submit();
 
         rendered.WaitForAssertion(() =>
         {
             var updated = client.UpdatedProperties!.Content;
-            Assert.IsTrue(updated.GetProperty("properties").TryGetProperty("customerName", out _));
+            Assert.IsTrue(updated.GetProperty("properties").TryGetProperty("customerName", out var customer));
+            Assert.AreEqual("reference", customer.GetProperty("x-agentstration.presentation").GetString());
             Assert.IsFalse(updated.GetProperty("properties").TryGetProperty("field1", out _));
             CollectionAssert.AreEqual(new[] { "customerName" }, updated.GetProperty("required")
                 .EnumerateArray().Select(value => value.GetString()).ToArray());
@@ -479,12 +481,31 @@ public sealed partial class SchemaConsoleTests
     {
         using var culture = new TestCultureScope(locale);
         using var context = Context(new SchemaClientStub([]));
-        var ready = context.JSInterop.SetupVoid("agentstrationMonaco.ready");
+        var ready = context.JSInterop.Setup<bool?>("agentstrationMonaco.ready");
         var rendered = context.Render<SchemaSourceEditor>(p => p.Add(v => v.Value, "<schema />").Add(v => v.Language, "xml"));
         Assert.Contains(loading, rendered.Markup);
         Assert.IsEmpty(rendered.FindComponents<BlazorMonaco.Editor.StandaloneCodeEditor>());
-        ready.SetVoidResult();
+        ready.SetResult(true);
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindComponents<BlazorMonaco.Editor.StandaloneCodeEditor>()));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NativeSourceEditorKeepsSourceAvailableWhenMonacoCannotLoad(bool readOnly)
+    {
+        using var context = Context(new SchemaClientStub([]));
+        context.JSInterop.Setup<bool?>("agentstrationMonaco.ready").SetResult(false);
+        string? changed = null;
+        var rendered = context.Render<SchemaSourceEditor>(p => p
+            .Add(v => v.Value, "<schema />").Add(v => v.Language, "xml").Add(v => v.ReadOnly, readOnly)
+            .Add(v => v.ValueChanged, value => changed = value));
+        Assert.IsEmpty(rendered.FindComponents<BlazorMonaco.Editor.StandaloneCodeEditor>());
+        var source = rendered.Find("textarea");
+        Assert.AreEqual("<schema />", source.GetAttribute("value") ?? source.TextContent);
+        Assert.AreEqual(readOnly, source.HasAttribute("readonly"));
+        await source.InputAsync("<replacement />");
+        Assert.AreEqual(readOnly ? null : "<replacement />", changed);
     }
 
     private sealed class ExposureContext(bool canWrite) : IConsoleContextProvider

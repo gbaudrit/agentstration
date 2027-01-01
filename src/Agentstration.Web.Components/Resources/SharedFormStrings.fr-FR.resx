@@ -286,6 +286,18 @@
   <data name="ToolCapture.Help" xml:space="preserve"><value>Les prompts incluent les instructions et les messages texte envoyés à chaque appel du modèle. La conservation des réponses inclut les résultats d’outils transmis au modèle. Les limites de capture de l’hôte s’appliquent.</value></data>
   <data name="GoToResourceList" xml:space="preserve"><value>Allez à la liste des ressources</value></data>
   <data name="ToolCapture.Prompt" xml:space="preserve"><value>Conserver les prompts du modèle</value></data>
+  <data name="ToolCapture.Before" xml:space="preserve"><value>Conserver les entrées avant remplacement par référence</value></data>
+  <data name="ToolCapture.BeforeHelp" xml:space="preserve"><value>La comparaison conserve une copie supplémentaire des prompts et résultats d’outils autorisés pour chaque appel. Les contenus protégés restent exclus.</value></data>
+  <data name="ToolCapture.NoCategory" xml:space="preserve"><value>Activez la conservation des prompts ou des réponses des outils pour pouvoir comparer les entrées.</value></data>
+  <data name="ModelInputOverride.Title" xml:space="preserve"><value>Processeurs pour cette exécution</value></data>
+  <data name="ModelInputOverride.LoadError" xml:space="preserve"><value>Impossible de charger les options des processeurs.</value></data>
+  <data name="ModelInputOverride.Empty" xml:space="preserve"><value>Aucun processeur ni aucune règle active dans ce périmètre.</value></data>
+  <data name="ModelInputOverride.Help" xml:space="preserve"><value>Désactivez les processeurs ou règles facultatifs pour cette exécution et ses sous-exécutions.</value></data>
+  <data name="ModelInputOverride.DisableAll" xml:space="preserve"><value>Désactiver tous les éléments facultatifs</value></data>
+  <data name="ModelInputOverride.Reset" xml:space="preserve"><value>Appliquer la politique enregistrée</value></data>
+  <data name="ModelInputOverride.Required" xml:space="preserve"><value>Imposé par la politique</value></data>
+  <data name="ModelInputOverride.References" xml:space="preserve"><value>Remplacement par référence</value></data>
+  <data name="ModelInputOverride.Saved" xml:space="preserve"><value>Exclusions demandées pour cette exécution</value></data>
   <data name="CloseEditor" xml:space="preserve"><value>Fermer l’éditeur</value></data>
   <data name="Markdown" xml:space="preserve"><value>Markdown</value></data>
   <data name="PlainText" xml:space="preserve"><value>Texte brut</value></data>

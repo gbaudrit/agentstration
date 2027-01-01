@@ -85,6 +85,12 @@ public static partial class FlowEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (ModelInputOverrideException exception)
+        {
+            return Results.Problem(statusCode: exception.Code == "model_input_override_denied" ? 403 : 400,
+                title: exception.Code, detail: exception.Message,
+                extensions: new Dictionary<string, object?> { ["code"] = exception.Code });
+        }
         catch (FlowNotFoundException exception) { return Results.Problem(statusCode: 404, title: "flow_not_found", detail: exception.Message); }
         catch (FlowRunNotFoundException exception) { return Results.Problem(statusCode: 404, title: "flow_run_not_found", detail: exception.Message); }
         catch (FlowRunNotTerminalException exception) { return Results.Problem(statusCode: 409, title: "flow_run_not_terminal", detail: exception.Message); }

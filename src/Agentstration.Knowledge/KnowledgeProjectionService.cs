@@ -520,7 +520,8 @@ public sealed partial class KnowledgeProjectionService(
                     InputIssues = inputIssues.ToArray(),
                     State = KnowledgeProjectionState.Succeeded,
                     CompletedAt = timeProvider.GetUtcNow(),
-                    Manifest = prepared.Any(value => value.DirectInput is not null) ? manifest with { Artifacts = manifest.Artifacts.Select(value => value with { ContentBase64 = null }).ToArray() } : manifest,
+                    Manifest = source.Value.Definition.ProtectedFragments is not null || prepared.Any(value => value.DirectInput is not null)
+                        ? manifest with { Artifacts = manifest.Artifacts.Select(value => value with { ContentBase64 = null }).ToArray() } : manifest,
                     SnapshotName = snapshot.Value.Name,
                     ProducerPublicationPending = stored.Value.StructuredOutput?.ProducerRevision is not null
                         && snapshot.Value.Artifacts.Any(artifact => !artifact.BorrowedPublication),
@@ -1012,6 +1013,9 @@ public sealed partial class KnowledgeProjectionService(
             };
         }).ToArray();
         KnowledgePublicationLimitWarning? warning = null;
+        if (source.Definition.ProtectedFragments is not null &&
+            (projection.Output is null || projection.StructuredOutput is not null || normalized.Any(a => a.BorrowedPublication)))
+            throw Error("knowledge_protection_unsupported", "Protected fragments require owned JSON record output.");
         if (projection.Output is not null || projection.StructuredOutput is not null)
         {
             var retained = normalized.Where(artifact => artifact.BorrowedPublication).ToArray();
@@ -1028,6 +1032,9 @@ public sealed partial class KnowledgeProjectionService(
                 var publishedOutput = await outputPublisher.PublishAsync(source, projection,
                     manifest with { Artifacts = unpublished }, progress, cancellationToken);
                 normalized = [.. retained, .. publishedOutput.Artifacts];
+                if (source.Definition.ProtectedFragments is not null &&
+                    (normalized.Count != manifest.Artifacts.Count || normalized.Any(a => a.ProtectedFragments is null)))
+                    throw Error("knowledge_protection_incomplete", "The protected publication is incomplete.");
                 warning = publishedOutput.Warning;
             }
         }

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Runtime processors</value></data>
+  <data name="Description" xml:space="preserve"><value>Manage which model inputs are replaced by short references. Smaller priorities run first.</value></data>
+  <data name="SwitchHelp" xml:space="preserve"><value>The Instance switch applies at the next model call. Existing handles and disclosure checks remain in force.</value></data>
+  <data name="References" xml:space="preserve"><value>Reference replacement</value></data>
+  <data name="Order" xml:space="preserve"><value>Processing order</value></data>
+  <data name="Inherit" xml:space="preserve"><value>Inherit</value></data>
+  <data name="Enable" xml:space="preserve"><value>Enable</value></data>
+  <data name="Disable" xml:space="preserve"><value>Disable</value></data>
+  <data name="Require" xml:space="preserve"><value>Require</value></data>
+  <data name="Exclude" xml:space="preserve"><value>Exclude</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Discard" xml:space="preserve"><value>Discard changes</value></data>
+  <data name="NoRules" xml:space="preserve"><value>No rules</value></data>
+  <data name="Create" xml:space="preserve"><value>Create a rule</value></data>
+  <data name="TestAll" xml:space="preserve"><value>Test effective rules</value></data>
+  <data name="Configure" xml:space="preserve"><value>Inspect and configure</value></data>
+  <data name="Test" xml:space="preserve"><value>Test this rule</value></data>
+  <data name="RuleId" xml:space="preserve"><value>Rule ID</value></data>
+  <data name="Name" xml:space="preserve"><value>Display name</value></data>
+  <data name="Priority" xml:space="preserve"><value>Priority</value></data>
+  <data name="Pattern" xml:space="preserve"><value>Regular expression</value></data>
+  <data name="PatternHelp" xml:space="preserve"><value>Use a bounded expression of up to 256 characters. The ID is permanent.</value></data>
+  <data name="OriginsHelp" xml:space="preserve"><value>An active rule covers each origin unless explicitly excluded. A parent decision locks that setting.</value></data>
+  <data name="Close" xml:space="preserve"><value>Close</value></data>
+  <data name="TestDraft" xml:space="preserve"><value>Test draft</value></data>
+  <data name="TestTitle" xml:space="preserve"><value>Test on a sample</value></data>
+  <data name="Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="TestHelp" xml:space="preserve"><value>Use synthetic data. This sample is processed without saving it or calling a model. Effective mode uses the saved policy.</value></data>
+  <data name="Mode" xml:space="preserve"><value>Test mode</value></data>
+  <data name="Effective" xml:space="preserve"><value>All effective rules</value></data>
+  <data name="DraftTest" xml:space="preserve"><value>Draft</value></data>
+  <data name="Origin" xml:space="preserve"><value>Input origin</value></data>
+  <data name="Json" xml:space="preserve"><value>Require valid JSON</value></data>
+  <data name="Field" xml:space="preserve"><value>Field presentation</value></data>
+  <data name="Binding" xml:space="preserve"><value>Agent–Tool preference</value></data>
+  <data name="Hypothetical" xml:space="preserve"><value>Isolated test, ignoring activation and live suspension</value></data>
+  <data name="Before" xml:space="preserve"><value>Original sample</value></data>
+  <data name="After" xml:space="preserve"><value>Simulated output</value></data>
+  <data name="RunTest" xml:space="preserve"><value>Run test</value></data>
+  <data name="Matches" xml:space="preserve"><value>Occurrences replaced</value></data>
+  <data name="Owner" xml:space="preserve"><value>Owner</value></data>
+  <data name="Detector" xml:space="preserve"><value>Detector</value></data>
+  <data name="Builtin" xml:space="preserve"><value>Built-in</value></data>
+  <data name="Activation" xml:space="preserve"><value>Activation</value></data>
+  <data name="Instance" xml:space="preserve"><value>Instance</value></data>
+  <data name="Workspace" xml:space="preserve"><value>Workspace</value></data>
+  <data name="Tenant" xml:space="preserve"><value>Tenant</value></data>
+  <data name="On" xml:space="preserve"><value>On</value></data>
+  <data name="Off" xml:space="preserve"><value>Off</value></data>
+  <data name="Locked" xml:space="preserve"><value>Locked by parent</value></data>
+  <data name="Conflict" xml:space="preserve"><value>The policy changed. Your edits are still visible. Copy them, discard the draft, refresh and review again.</value></data>
+  <data name="Pending" xml:space="preserve"><value>Save or discard your pending edits before refreshing or changing the live switch.</value></data>
+  <data name="InvalidPattern" xml:space="preserve"><value>Use a valid non-empty expression without lookarounds or backreferences.</value></data>
+  <data name="InvalidDefinition" xml:space="preserve"><value>Check the unique ID, display name and priority. IDs start with a lowercase letter. The builtin prefix is reserved.</value></data>
+  <data name="Blocked" xml:space="preserve"><value>An existing decision requires this setting. Check the owner and affected origins.</value></data>
+  <data name="InvalidJson" xml:space="preserve"><value>Enter valid JSON without duplicate keys.</value></data>
+  <data name="EmptyInput" xml:space="preserve"><value>Enter text or JSON to test.</value></data>
+  <data name="Limit" xml:space="preserve"><value>The sample exceeds the size, time or match limit. Try a smaller input.</value></data>
+  <data name="Error" xml:space="preserve"><value>The operation failed. Check access and try again.</value></data>
+  <data name="Saved" xml:space="preserve"><value>Policy saved.</value></data>
+  <data name="ToolResults" xml:space="preserve"><value>Tool results</value></data>
+  <data name="Knowledge" xml:space="preserve"><value>Knowledge excerpts</value></data>
+  <data name="ContextProviders" xml:space="preserve"><value>Context Providers</value></data>
+  <data name="FlowInputs" xml:space="preserve"><value>Flow inputs</value></data>
+  <data name="UserMessages" xml:space="preserve"><value>User messages</value></data>
+  <data name="History" xml:space="preserve"><value>Conversation history</value></data>
+  <data name="Auto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Reference" xml:space="preserve"><value>Reference</value></data>
+  <data name="Value" xml:space="preserve"><value>Inline value</value></data>
+  <data name="default_on" xml:space="preserve"><value>On by default</value></data>
+  <data name="default_off" xml:space="preserve"><value>Off by default</value></data>
+  <data name="isolated" xml:space="preserve"><value>Isolated</value></data>
+  <data name="required" xml:space="preserve"><value>Required</value></data>
+  <data name="enabled" xml:space="preserve"><value>Explicitly enabled</value></data>
+  <data name="disabled" xml:space="preserve"><value>Explicitly disabled</value></data>
+  <data name="excluded" xml:space="preserve"><value>Excluded</value></data>
+  <data name="all_origins" xml:space="preserve"><value>Included by default</value></data>
+  <data name="group" xml:space="preserve"><value>Built-in group policy</value></data>
+  <data name="retired" xml:space="preserve"><value>Retired</value></data>
+  <data name="draft" xml:space="preserve"><value>Unsaved rule</value></data>
+  <data name="suspended" xml:space="preserve"><value>Suspended by the Instance</value></data>
+  <data name="processor_disabled" xml:space="preserve"><value>Processor disabled for this input</value></data>
+  <data name="inline_preference" xml:space="preserve"><value>Inline value requested</value></data>
+  <data name="overlap" xml:space="preserve"><value>Match covered or superseded by another rule</value></data>
+  <data name="no_match" xml:space="preserve"><value>No matching text</value></data>
+  <data name="empty_input" xml:space="preserve"><value>Empty value</value></data>
+  <data name="PolicySettings" xml:space="preserve"><value>Processor settings</value></data>
+  <data name="Issuance" xml:space="preserve"><value>Issue new references</value></data>
+  <data name="RuleType" xml:space="preserve"><value>Runtime rule</value></data>
+  <data name="Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Identity" xml:space="preserve"><value>Identity</value></data>
+  <data name="Configuration" xml:space="preserve"><value>Configuration</value></data>
+  <data name="SelectedRules" xml:space="preserve"><value>Selected rules</value></data>
+  <data name="IsolatedRule" xml:space="preserve"><value>Isolated rule</value></data>
+  <data name="EffectiveRule" xml:space="preserve"><value>Rule with saved settings</value></data>
+  <data name="Execution" xml:space="preserve"><value>Execution</value></data>
+  <data name="ProcessingLimits" xml:space="preserve"><value>Processing limits</value></data>
+  <data name="ProcessingLimitsHelp" xml:space="preserve"><value>Changes apply to the next model call or simulation. Clear a value to use the deployment default shown in the field.</value></data>
+  <data name="InheritedLimitsHelp" xml:space="preserve"><value>These limits are set at Instance level.</value></data>
+  <data name="InvalidLimits" xml:space="preserve"><value>Enter a positive integer within the supported range for each override.</value></data>
+  <data name="Limit.MaximumInputLength" xml:space="preserve"><value>Maximum text length (UTF-16 units)</value></data>
+  <data name="Limit.MaximumMatches" xml:space="preserve"><value>Maximum matches</value></data>
+  <data name="Limit.MaximumEntriesPerRun" xml:space="preserve"><value>Maximum references per run</value></data>
+  <data name="Limit.MaximumValueBytes" xml:space="preserve"><value>Maximum bytes per reference value</value></data>
+  <data name="Limit.MaximumStoredValueBytesPerRun" xml:space="preserve"><value>Maximum value bytes per run</value></data>
+  <data name="Limit.MaximumSimulationLeaves" xml:space="preserve"><value>Maximum text fields per simulation</value></data>
+  <data name="Limit.RegexTimeoutMilliseconds" xml:space="preserve"><value>Regular expression timeout (ms)</value></data>
+  <data name="Limit.MatchTimeoutMilliseconds" xml:space="preserve"><value>Matching timeout per text value (ms)</value></data>
+  <data name="Limit.SimulationTimeoutMilliseconds" xml:space="preserve"><value>Simulation timeout (ms)</value></data>
+  <data name="LimitRange" xml:space="preserve"><value>Enter a value between 1 and {0:N0}.</value></data>
+</root>

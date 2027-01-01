@@ -124,7 +124,7 @@ model {
           }
 
           runtimeApi = component 'Runtime.Api' {
-            description 'Runtime profiles, readiness, Runs, Tool approval inputs and AWP assignment operations'
+            description 'Runtime profiles, readiness, Runs, Tool approval inputs, private reference operations and AWP assignments'
           }
 
           toolsApi = component 'Tools.Api' {
@@ -166,7 +166,7 @@ model {
       }
 
       runtime = component 'Runtime execution' {
-        description 'Durable Runs, AWP assignments, verified origin, Agent admission, context preparation, model calls and checkpoint recovery'
+        description 'Durable Runs, AWP assignments, verified origin, Agent admission, context preparation, model calls, Run reference processing and checkpoint recovery'
       }
 
       tools = component 'Tool execution pipeline' {
@@ -320,7 +320,7 @@ model {
   agentstration.server.resources -> agentstration.controlPlaneData 'Reads and writes'
   agentstration.server.work -> agentstration.workData 'Reads and writes'
   agentstration.server.flow -> agentstration.flowData 'Reads and writes'
-  agentstration.server.runtime -> agentstration.runtimeData 'Persists assignments, receipts and checkpoints'
+  agentstration.server.runtime -> agentstration.runtimeData 'Persists assignments, receipts, checkpoints, protected Run references and optional comparison evidence'
   agentstration.server.identity -> identityProvider 'Uses configured OIDC authentication'
   agentstration.server.resources -> aepExtensions 'Enrolls and catalogs contributions'
   agentstration.server.runtime -> aepExtensions 'Invokes model contributions'

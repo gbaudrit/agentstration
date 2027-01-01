@@ -511,3 +511,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 363. [ADR-0363 — Query verified execution links separately](0363-query-verified-execution-links-separately.md)
 
 364. [ADR-0364 — Required Tool calls use governed execution evidence](0364-required-tool-calls-use-governed-execution-evidence.md)
+
+365. [ADR-0365 — Reauthorize governed Query captures on read](0365-reauthorize-governed-query-captures-on-read.md)

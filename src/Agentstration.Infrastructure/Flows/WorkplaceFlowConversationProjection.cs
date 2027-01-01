@@ -5,6 +5,7 @@ using Agentstration.Application.Work;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Work;
 using Agentstration.Work.Contracts;
 using Agentstration.Work.Storage.Abstractions;
@@ -65,6 +66,12 @@ public sealed class WorkplaceFlowConversationProjectionSink(
                         && string.Equals(value.StepId, completed.StepId, StringComparison.Ordinal))
                     .Select(Content));
                 if (string.IsNullOrWhiteSpace(content)) continue;
+                if (completed.RequiresResponsePresentation)
+                {
+                    // Stored conversations are shared across recipients. Keep a safe projection.
+                    var output = new RuntimeReferenceOutputReader((_, _) => Task.FromResult<string?>(null));
+                    content = await output.ReadAsync(content, final: true, cancellationToken);
+                }
 
                 var binding = stored.Value.RuntimeBindings.FirstOrDefault(value => string.Equals(value.ParticipantId, completed.StepId, StringComparison.Ordinal));
                 var messageMetadata = new Dictionary<string, string>(StringComparer.Ordinal)

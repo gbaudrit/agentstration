@@ -32,12 +32,17 @@ public sealed record FlowRunCausalityNode(
     IReadOnlyList<FlowRunAgentExecution> AgentExecutions,
     IReadOnlyList<FlowRunToolCall> ToolCalls)
 {
+    public IReadOnlyList<FlowModelComparisonLink> ModelComparisons { get; init; } = [];
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }
     public FlowFailureOrigin? ErrorOrigin { get; init; }
     public string? ActiveStepName { get; init; }
     public FlowRunTokenUsage? TokenUsage { get; init; }
     public IReadOnlyDictionary<string, FlowProcessAdmission> Processes { get; init; } = new Dictionary<string, FlowProcessAdmission>();
 }
+
+// Only identifiers and availability travel in the causal projection. Content stays in the capture store.
+public sealed record FlowModelComparisonLink(
+    Guid CallId, Guid? TurnAttemptId, string? StepName, int RetainedReplacementCount);
 
 public sealed record FlowRunAgentExecution(
     string StepName,

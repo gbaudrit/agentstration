@@ -75,7 +75,11 @@ public sealed class AgentRunnerScreenTests
         using var context = Context(handler, navigationContext: navigationContext); var rendered = NewRunner(context);
         rendered.WaitForElement("[data-testid=agent-run-prompt]").Change("Deterministic fixture request");
         rendered.Find("form .text-button").Click();
+        Assert.HasCount(4, rendered.FindAll(".tool-capture-fields input[role=switch]"));
+        rendered.FindAll(".tool-capture-fields input[role=switch]")[3].Change(true);
+        Assert.IsNotNull(rendered.Find(".tool-capture-fields [role=status]"));
         rendered.FindAll(".tool-capture-fields input[role=switch]")[2].Change(true);
+        Assert.IsEmpty(rendered.FindAll(".tool-capture-fields [role=status]"));
         rendered.Find("form").Submit();
         rendered.WaitForAssertion(() => Assert.IsNotNull(handler.Created));
         Assert.AreEqual(Owner, handler.Created!.Agent.ScopeRef);
@@ -84,6 +88,8 @@ public sealed class AgentRunnerScreenTests
         Assert.AreEqual(7, handler.Created.Agent.Version);
         Assert.IsNull(handler.Created.ExecutionScopeRef);
         Assert.IsTrue(handler.Created.Execution.PersistModelPrompt);
+        Assert.IsTrue(handler.Created.Execution.PersistModelInputBeforeReplacement);
+        Assert.IsFalse(handler.Created.Execution.PersistToolResponses == true);
         Assert.IsFalse(rendered.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
         rendered.WaitForAssertion(() => Assert.AreEqual("execution/response", rendered.FindComponent<ResourceNavigation>().Instance.CurrentPath));
         navigationContext.ScopeRef = Execution.Value;

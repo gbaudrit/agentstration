@@ -14,7 +14,8 @@ public sealed class RuntimeDeferredToolExecutor(
     RuntimeAssignmentLeaseGuardRegistry leases,
     IRuntimeRunExecutionScope executionScopes,
     TimeProvider clock,
-    ILogger<RuntimeDeferredToolExecutor> logger)
+    ILogger<RuntimeDeferredToolExecutor> logger,
+    RuntimeReferenceRegistry? references = null)
 {
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
@@ -155,9 +156,13 @@ public sealed class RuntimeDeferredToolExecutor(
             var toolCallId = tool.KnowledgeDataSource is null ? claim.Id : RuntimeToolCallIdentity.FromModelCallId(claim.CallId);
             exposeQueryDiagnostic = provider is null && (tool.UsesDataSourceQueryCursor || tool.KnowledgeDataSource is not null);
             EnsureAttemptActive();
+            var binding = await RuntimeToolReferenceBinding.ResolveAsync(references,
+                RuntimeReferenceRun.Authorized(assignment, material), tool, arguments, executionToken);
+            EnsureAttemptActive();
+            using var nativeRead = RuntimeDocumentReadCapture.Begin();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, toolCallId, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
-                material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
+                material.WorkspaceId, material.PrincipalId, material.RunId, binding.Arguments, binding.Resolved ? false : capture.PersistArguments)
             {
                 ExecutionScopeRef = material.ScopeRef,
                 Delegation = material.VerifiedOrigin?.Delegation,
@@ -166,6 +171,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = capture.PersistResponse,
                 HasSecretInputs = capture.HasSecretInputs,
+                HasReferenceInputs = binding.Resolved,
                 TransientPayloads = assignment.TransientPayloads,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId,
@@ -174,7 +180,12 @@ public sealed class RuntimeDeferredToolExecutor(
                 InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)
             }, executionToken);
             EnsureAttemptActive();
-            return (result ?? JsonSerializer.SerializeToElement<object?>(null), null, false);
+            var protectedOutput = await binding.ProtectOutputAsync(result, executionToken);
+            await nativeRead.CompleteAsync(references,
+                new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads),
+                agent, tool, claim.StepExecutionId, RuntimeToolCallIdentity.FromModelCallId(claim.CallId), protectedOutput, executionToken);
+            EnsureAttemptActive();
+            return (protectedOutput ?? JsonSerializer.SerializeToElement<object?>(null), null, false);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {

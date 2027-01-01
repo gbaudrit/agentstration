@@ -39,6 +39,10 @@ public sealed record EnsureRootFlowRunCommand(
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AcceptedCompositionSchemas { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
@@ -86,6 +90,7 @@ public sealed partial class FlowRunService
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
+            FullResponseProcessorIds = outputPresentation?.FullResponseProcessorIds,
             VerifiedOrigin = verified.WithCurrentContext(LogicalContextKind.FlowRun, command.RunId),
             ProtectedPayloadOwner = command.ProtectedPayloadOwner,
             ProtectedPayloadFlowRunId = command.ProtectedPayloadOwner is null ? null : command.RunId,
@@ -98,6 +103,8 @@ public sealed partial class FlowRunService
             PersistToolArguments = command.PersistToolArguments,
             PersistToolResponses = command.PersistToolResponses,
             PersistModelPrompt = command.PersistModelPrompt,
+            PersistModelInputBeforeReplacement = command.PersistModelInputBeforeReplacement,
+            ModelInputOverrides = command.ModelInputOverrides,
             WorkspaceId = command.Scope.WorkspaceId,
             Id = command.RunId,
             FlowId = command.FlowId,
@@ -175,6 +182,9 @@ public sealed partial class FlowRunService
             || run.PersistToolArguments != command.PersistToolArguments
             || run.PersistToolResponses != command.PersistToolResponses
             || run.PersistModelPrompt != command.PersistModelPrompt
+            || run.PersistModelInputBeforeReplacement != command.PersistModelInputBeforeReplacement
+            || !(run.ModelInputOverrides?.DisabledProcessors ?? []).SequenceEqual(command.ModelInputOverrides?.DisabledProcessors ?? [], StringComparer.Ordinal)
+            || !(run.ModelInputOverrides?.DisabledRules ?? []).SequenceEqual(command.ModelInputOverrides?.DisabledRules ?? [], StringComparer.Ordinal)
             || run.FlowId != command.FlowId
             || run.RootFlowRunId is not null
             || run.NestingDepth != 0

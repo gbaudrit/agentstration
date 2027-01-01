@@ -135,6 +135,8 @@ public sealed record AgentRuntimeContext
     public IToolCatalog Tools { get; }
     public IToolExecutionPipeline ToolExecution { get; } = UnavailableToolExecutionPipeline.Instance;
 }
+public sealed record RuntimeToolFieldPresentation(string ToolId, string Path, string Preference);
+
 public sealed record ExecutableAgentDefinition
 {
     public required Guid AgentId { get; init; }
@@ -148,6 +150,7 @@ public sealed record ExecutableAgentDefinition
     public required string RuntimeProfileName { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
@@ -444,7 +447,9 @@ public sealed record ToolExecutionCaptureOptions
 
 public sealed record ToolResponseCapture(string Content, int OriginalLength)
 {
-    public bool IsTruncated => Content.Length < OriginalLength;
+    public int UnavailableParts { get; init; }
+    public bool? TruncatedAtCapture { get; init; }
+    public bool IsTruncated => TruncatedAtCapture ?? Content.Length < OriginalLength;
 
     public static ToolResponseCapture Bounded(string content, int maximumLength)
     {
@@ -503,6 +508,8 @@ public sealed record ToolExecutionCompleted(
 {
     public int? EstimatedResultTokens { get; init; }
     public ToolResponseCapture? Response { get; init; }
+    [JsonIgnore] public bool RequiresQuerySource { get; init; }
+    [JsonIgnore] public RuntimeQueryCaptureSource? QuerySource { get; init; }
 }
 
 public sealed record ToolExecutionFailed(

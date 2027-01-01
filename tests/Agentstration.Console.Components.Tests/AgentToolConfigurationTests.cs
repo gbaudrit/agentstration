@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
@@ -11,6 +13,61 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class AgentToolConfigurationTests
 {
+    [TestMethod]
+    public void BindingUsesOnlyOutputStringLeavesAndKeepsOtherToolsIntact()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"id":{"type":"string","x-agentstration.presentation":"reference"},
+                "count":{"type":"integer"}}}
+            """);
+        IReadOnlyList<RuntimeToolFieldPresentation> assigned = [new("other", "/id", "reference")];
+        var rendered = context.Render<AgentToolPresentations>(parameters => parameters
+            .Add(component => component.ToolId, "lookup")
+            .Add(component => component.Schema, schema)
+            .Add(component => component.Value, assigned)
+            .Add(component => component.ValueChanged, values => assigned = values));
+        var select = rendered.FindAll("[data-testid='field-presentation']").Single();
+        select.Change("value");
+        Assert.HasCount(2, assigned);
+        Assert.AreEqual(new RuntimeToolFieldPresentation("lookup", "/id", "value"), assigned[1]);
+        var readOnly = context.Render<AgentToolPresentations>(parameters => parameters
+            .Add(component => component.ToolId, "lookup").Add(component => component.Schema, schema)
+            .Add(component => component.Value, assigned).Add(component => component.ReadOnly, true));
+        Assert.IsEmpty(readOnly.FindAll("select"));
+    }
+
+    [TestMethod]
+    public async Task UnifiedToolCatalogUpdatesTheAssignedToolFieldPresentation()
+    {
+        using var context = new BunitContext().WithCollectionPresentation();
+        using var http = new HttpClient();
+        context.Services.AddSingleton(new KnowledgeDefinitionsApiClient(http));
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var tool = Tool("lookup", "Lookup", "local", scopeRef: ResourceScopeRef.Instance);
+        tool = tool with
+        {
+            Definition = tool.Definition with
+            {
+                Schema = new ToolSchema
+                {
+                    Input = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}"""),
+                    Output = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"id":{"type":"string"}}}""")
+                }
+            }
+        };
+        var draft = new AgentEditorModel { Tools = [new(tool.Name, tool.ScopeRef, tool.Namespace)] };
+        var page = context.Render<AgentBoundTools>(p => p.Add(c => c.Model, draft).Add(c => c.Scope, ResourceScopeRef.Instance)
+            .Add(c => c.Tools, [tool]).Add(c => c.PresentationsChanged, values => draft.ToolPresentations = values));
+
+        await page.Find("#agent-tools-individual").ClickAsync(new());
+        await page.Find("[data-testid=field-presentation]").ChangeAsync("reference");
+
+        Assert.AreEqual(new RuntimeToolFieldPresentation(ToolResourceIdentity.CatalogId(tool.Namespace, tool.Name), "/id", "reference"),
+            draft.ToolPresentations.Single());
+    }
+
     [TestMethod]
     public void ScopedProviderAndToolNamesRenderWithoutCatalogCollision()
     {

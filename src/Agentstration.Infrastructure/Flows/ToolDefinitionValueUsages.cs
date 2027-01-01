@@ -13,7 +13,8 @@ public sealed class ToolDefinitionValueUsages(IResourceStore store, IRequestCont
     async Task<IReadOnlyList<ParameterUsage>> IParameterUsageProvider.GetUsagesAsync(ScopedResourceAddress parameter, CancellationToken cancellationToken)
     {
         using var system = scopes.PushSystem();
-        return (await DefinitionsAsync(cancellationToken)).Where(value => value.Resource.Definition.Bindings.OfType<ParameterToolArgumentBinding>()
+        return (await DefinitionsAsync(cancellationToken)).Where(value => ToolRelayArguments.ConfiguredBindings(value.Resource.Definition.Bindings)
+                .Select(binding => binding.Binding).OfType<ParameterToolArgumentBinding>()
                 .Any(binding => binding.Parameter.ScopeRef == parameter.ScopeRef && binding.Parameter.Address == parameter.Address))
             .Select(value => new ParameterUsage(value.Resource.Kind, value.Resource.Name, value.Resource.Definition.DisplayName, Url(value))).ToArray();
     }
@@ -21,7 +22,8 @@ public sealed class ToolDefinitionValueUsages(IResourceStore store, IRequestCont
     async Task<IReadOnlyList<SecretUsage>> ISecretUsageProvider.GetUsagesAsync(ScopedResourceAddress secret, CancellationToken cancellationToken)
     {
         using var system = scopes.PushSystem();
-        return (await DefinitionsAsync(cancellationToken)).Where(value => value.Resource.Definition.Bindings.OfType<SecretToolArgumentBinding>()
+        return (await DefinitionsAsync(cancellationToken)).Where(value => ToolRelayArguments.ConfiguredBindings(value.Resource.Definition.Bindings)
+                .Select(binding => binding.Binding).OfType<SecretToolArgumentBinding>()
                 .Any(binding => binding.Secret.ScopeRef == secret.ScopeRef && binding.Secret.Address == secret.Address))
             .Select(value => new SecretUsage(value.Resource.Kind, value.Resource.Name, value.Resource.Definition.DisplayName)).ToArray();
     }

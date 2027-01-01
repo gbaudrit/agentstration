@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
@@ -8,6 +9,7 @@ using Agentstration.Infrastructure.Runtime;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
@@ -23,6 +25,194 @@ public sealed class ToolGovernanceAuditReaderTests
     private static readonly WorkspaceId Workspace = new(Guid.Parse("22222222-2222-2222-2222-222222222222"));
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnavailableQueryDoesNotHideOtherCapturedToolResults(bool clipped)
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var run = (await runtimeRuns.CreateAsync(RuntimeRun(), default)).Value;
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var context = CurrentContext();
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            var callId = Guid.NewGuid();
+            const string restricted = """{"callId":"query","result":{"items":["fixture-query"]}}""";
+            const string ordinary = """{"callId":"http","result":{"items":["fixture-http"]}}""";
+            var content = $"[{ordinary},{restricted}]";
+            var restrictedStart = ordinary.Length + 2;
+            var retainedLength = clipped ? restrictedStart + 2 : content.Length;
+            var stored = new StoredToolCapture(ToolResponseCapture.Bounded(content, retainedLength))
+            {
+                QuerySegments = [new(restrictedStart, clipped ? 2 : restricted.Length, null)]
+            };
+            await captures.StoreModelInputAsync(ToolExecutionOwnerKind.RuntimeRun, run.ExecutionScopeRef, run.Id, callId,
+                stored, DateTimeOffset.UnixEpoch, default);
+
+            var read = await reader.GetModelInputAsync(new()
+            {
+                OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+                ScopeRef = run.ExecutionScopeRef,
+                RunId = run.Id
+            }, callId);
+
+            Assert.IsNotNull(read);
+            Assert.AreEqual(1, read.UnavailableParts);
+            Assert.AreEqual(clipped, read.IsTruncated);
+            Assert.AreEqual(read.Content.Length, read.OriginalLength);
+            Assert.IsTrue(read.Content.Length <= retainedLength);
+            Assert.DoesNotContain("fixture-query", read.Content);
+            Assert.Contains(ordinary, read.Content);
+            if (!clipped)
+            {
+                using var disclosed = JsonDocument.Parse(read.Content);
+                Assert.IsTrue(disclosed.RootElement[1].GetProperty("contentUnavailable").GetBoolean());
+            }
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, null)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, null)]
+    public async Task FlowGraphToolCapturesHonorTheParentProtection(bool isProtected, bool routed, bool? optIn)
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var parent = FlowRun() with
+            {
+                ProtectedPayloadOwner = isProtected
+                    ? ResourceAddress.Create(ResourceNamespace.Default, "KnowledgeSource", "fixture") : null
+            };
+            await flowRuns.CreateRunAsync(parent, default);
+            const string stepName = "lookup";
+            var toolReference = new FlowToolReference("lookup");
+            FlowStepDefinition step = routed
+                ? new ToolRouteFlowStepDefinition { Name = stepName, ToolSet = new("queries", "1.0.0"), Capability = "read" }
+                : new ToolFlowStepDefinition { Name = stepName, Tool = toolReference };
+            var template = FlowRun();
+            var child = template with
+            {
+                Id = "capture-child",
+                ParentFlowRunId = parent.Id,
+                RootFlowRunId = parent.Id,
+                PersistToolArguments = optIn,
+                PersistToolResponses = optIn,
+                DefinitionSnapshot = template.DefinitionSnapshot with { Graph = new() { EntryStep = stepName, Steps = [step] } },
+                Steps = [new() { StepName = stepName, StepType = routed ? "toolRoute" : "tool" }]
+            };
+            await flowRuns.CreateRunAsync(child, default);
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var context = CurrentContext();
+            var executor = new GraphToolFixture(toolReference, child.ExecutionScopeRef);
+            using var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, states, flowRuns, executor,
+                executor, null!, null!, TimeProvider.System, context, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            var arguments = JsonSerializer.SerializeToElement(new { text = "fixture arguments" });
+            await gateway.InvokeFlowToolAsync(child.ExecutionScopeRef, child.WorkspaceId, child.Id, stepName, arguments, default);
+            Assert.IsNotNull(executor.Request);
+            Assert.AreEqual(isProtected ? false : optIn, executor.Request.PersistToolArguments);
+            Assert.AreEqual(isProtected ? false : optIn, executor.Request.PersistToolResponses);
+            Assert.IsTrue(JsonElement.DeepEquals(arguments, executor.Request.Arguments));
+
+            // An earlier stored capture and argument remain subject to the same protection on read.
+            var tool = new ToolExecutionContext
+            {
+                OwnerKind = ToolExecutionOwnerKind.FlowRun,
+                RunId = child.Id,
+                ScopeRef = child.ExecutionScopeRef,
+                ToolId = "lookup",
+                ToolName = "lookup",
+                ToolCallId = "lookup",
+                InvocationId = "first"
+            };
+            await captures.PublishAsync(new ToolExecutionCompleted(tool, DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+            {
+                Response = new("fixture content", 15)
+            }, default);
+            await flowRuns.AppendRunEventAsync(new FlowRunEvent(Workspace, child.Id, 0,
+                FlowRunEventType.ToolCallGovernanceEvaluated, stepName, JsonSerializer.SerializeToElement(new
+                {
+                    tool.ToolCallId,
+                    tool.InvocationId,
+                    tool.ToolId,
+                    tool.ToolName,
+                    Arguments = arguments.GetRawText()
+                }), DateTimeOffset.UnixEpoch), default);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = tool.OwnerKind,
+                ScopeRef = child.ExecutionScopeRef,
+                RunId = child.Id,
+                ToolCallId = tool.ToolCallId,
+                InvocationId = tool.InvocationId
+            };
+            Assert.IsNotNull(await captures.ReadAsync(query, default));
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            if (isProtected)
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+            else
+                Assert.AreEqual("fixture content", (await reader.GetResponseAsync(query))!.Content);
+            Assert.AreEqual(isProtected ? null : arguments.GetRawText(), (await reader.ListAsync(query)).Items.Single().Arguments);
+        });
+    }
+
+    [TestMethod]
+    public async Task FlowModelPromptReadRequiresTheRecordedLogicalScope()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var template = FlowRun();
+            var flow = (await flowRuns.CreateRunAsync(template with
+            {
+                Scope = template.Scope with { LogicalScopeRef = ResourceScopeRef.Tenant(Tenant) }
+            }, default)).Value;
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var callId = Guid.NewGuid();
+            const string text = "fixture prompt";
+            await captures.StoreModelPromptAsync(ToolExecutionOwnerKind.FlowRun, flow.ExecutionScopeRef, flow.Id,
+                callId, new(text, text.Length), DateTimeOffset.UnixEpoch, default);
+            var context = CurrentContext();
+            var actor = new RequestContext(Principal, Tenant, Workspace.Value);
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal), captures);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ToolExecutionOwnerKind.FlowRun,
+                ScopeRef = flow.ExecutionScopeRef,
+                RunId = flow.Id
+            };
+
+            using (context.PushTenantAdministration(actor))
+            {
+                var capture = await reader.GetModelPromptAsync(query, callId);
+                Assert.IsNotNull(capture);
+                Assert.AreEqual(text, capture.Content);
+            }
+            using (context.Push(actor))
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetModelPromptAsync(query, callId));
+        });
+    }
+
+    private sealed class GraphToolFixture(FlowToolReference tool, ResourceScopeRef scope) : IFlowToolExecutor, IFlowToolSetResolver
+    {
+        public FlowToolExecutionRequest? Request { get; private set; }
+
+        public Task<FlowToolExecutionResult> ExecuteAsync(FlowToolExecutionRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            return Task.FromResult(new FlowToolExecutionResult(request.Arguments, tool.ResourceId, ResourceNamespace.Default,
+                Guid.NewGuid(), 1, "provider", ResourceNamespace.Default, "fixture", tool.ResourceId));
+        }
+
+        public Task<ResolvedFlowToolRoute> ResolveAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef,
+            ResourceNamespace ownerNamespace, ToolRouteFlowStepDefinition step, CancellationToken cancellationToken) =>
+            Task.FromResult(new ResolvedFlowToolRoute(tool, step.ToolSet.ResourceId, ownerNamespace, step.ToolSet.Version,
+                step.Capability, "fixture", scope, Guid.NewGuid(), 1, "provider", ownerNamespace, scope, Guid.NewGuid(), 1,
+                JsonSerializer.SerializeToElement(new { type = "object" }), null, false));
+    }
 
     [TestMethod]
     public async Task RuntimeAuditFiltersAndPaginatesDurableGovernanceEvents()
@@ -258,6 +448,118 @@ public sealed class ToolGovernanceAuditReaderTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task RetainsOnlyEligiblePartsOfOnePhysicalModelAttempt(bool streaming, bool interrupted)
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var runtime = await runtimeRuns.CreateAsync(RuntimeRun(), default);
+            var flow = await flowRuns.CreateRunAsync(FlowRun(), default);
+            var runId = streaming ? flow.Value.Id : runtime.Value.Id;
+            var context = CurrentContext();
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            using var model = new ToolInputModel();
+            using var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, states, flowRuns, null!, null!, null!, null!,
+                TimeProvider.System, context, NullLogger<RuntimeWorkerOperationGateway>.Instance,
+                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new());
+            var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1, "revision",
+                "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);
+            var options = new RuntimeExecutionOptions
+            {
+                PersistToolResponses = true,
+                PersistModelPrompt = true,
+                PersistModelInputBeforeReplacement = true
+            };
+            static RuntimeModelInput Example(string link, string text) => new([
+                new(RuntimeMessageRole.User, [new RuntimeGovernedModelText(text)]),
+                new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("tool-1",
+                    JsonSerializer.SerializeToElement(new { links = new[] { link, link } }))])
+            ], ["excluded-context"]);
+            var before = Example("https://example.test/a", "safe-text");
+            var after = Example("[[d:17/url]]", "safe-text");
+            var sent = Example("[[d:17/url]]", "later-processor");
+            var observation = new RuntimeModelInputObservation(options, 4096);
+            observation.Begin(before, true, "revision-1");
+            observation.Record(1, 0, "/links/0", "builtin.url", "[[d:17/url]]");
+            observation.Record(1, 0, "/links/1", "builtin.url", "[[d:17/url]]");
+            observation.End(after);
+            var request = new RuntimeGovernedModelRequest(agent, sent.Messages, [], options, Tenant, Workspace, Principal)
+            {
+                RunId = runId,
+                StepName = streaming ? "agent" : null,
+                TurnAttemptId = Guid.NewGuid(),
+                PreparedContext = sent.PreparedContext,
+                AllowToolInputCapture = true,
+                ReplacementObservation = observation.Snapshot
+            };
+            Assert.DoesNotContain("example.test", JsonSerializer.Serialize(request));
+            if (streaming)
+            {
+                await foreach (var _ in gateway.StreamModelAsync(request, default))
+                {
+                    if (interrupted) break;
+                }
+            }
+            else await gateway.InvokeModelAsync(request, default);
+
+            var entry = streaming
+                ? (await flowRuns.ListRunEventsExactAsync(flow.Value.ExecutionScopeRef, runId, 0, default))
+                    .Single(item => item.Type == FlowRunEventType.ModelCallCompleted).Payload!.Value
+                : JsonSerializer.SerializeToElement((await runtimeRuns.ListEventsExactAsync(runtime.Value.ExecutionScopeRef, runId, 0, default))
+                    .Single(item => item.Kind == RuntimeRunEventKind.ModelCallCompleted).ModelCall);
+            var call = entry.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web)!;
+            Assert.AreEqual(interrupted ? 0 : 2, call.RetainedReplacementCount);
+            Assert.DoesNotContain("example.test", entry.GetRawText());
+            Assert.DoesNotContain("later-processor", entry.GetRawText());
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = streaming ? ToolExecutionOwnerKind.FlowRun : ToolExecutionOwnerKind.RuntimeRun,
+                RunId = runId,
+                ScopeRef = ResourceScopeRef.Workspace(Workspace.Value)
+            };
+            var other = Guid.NewGuid();
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal, other), captures);
+            using (context.Push(new RequestContext(other, Tenant, Workspace.Value)))
+            {
+                if (streaming)
+                    await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetModelComparisonAsync(query, call.Id));
+                else
+                {
+                    var promptOnly = await reader.GetModelComparisonAsync(query, call.Id);
+                    Assert.IsNotNull(promptOnly);
+                    Assert.IsNull(promptOnly.Parts.Single().ToolCallId);
+                    Assert.DoesNotContain("example.test", JsonSerializer.Serialize(promptOnly));
+                }
+            }
+            using var caller = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var comparison = await reader.GetModelComparisonAsync(query, call.Id);
+            Assert.IsNotNull(comparison);
+            Assert.AreEqual(request.TurnAttemptId, comparison.TurnAttemptId);
+            Assert.AreEqual(interrupted, comparison.Interrupted);
+            Assert.IsTrue(comparison.Partial);
+            Assert.DoesNotContain("excluded-context", JsonSerializer.Serialize(comparison));
+            Assert.AreEqual("safe-text", comparison.Parts[0].Before);
+            Assert.AreEqual(model.ReceivedText, comparison.Parts[0].Sent);
+            Assert.IsTrue(comparison.Parts[0].ChangedAfterReplacement);
+            if (interrupted) Assert.HasCount(1, comparison.Parts);
+            else
+            {
+                var tools = comparison.Parts[1];
+                Assert.AreEqual("tool-1", tools.ToolCallId);
+                Assert.Contains("example.test", tools.Before);
+                Assert.AreEqual(model.ReceivedToolResult.GetRawText(), tools.Sent);
+                CollectionAssert.AreEqual(new[] { "/links/0", "/links/1" }, tools.Changes.Select(item => item.Path).ToArray());
+            }
+            Assert.IsNull(await reader.GetModelComparisonAsync(query, Guid.NewGuid()));
+            if (streaming) await flowRuns.DeleteRunExactAsync(query.ScopeRef, runId, flow.ETag, default);
+            else await runtimeRuns.DeleteExactAsync(query.ScopeRef, runId, runtime.ETag, default);
+            await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetModelComparisonAsync(query, call.Id));
+        });
+    }
+
+    [TestMethod]
     [DataRow(ToolExecutionOwnerKind.RuntimeRun)]
     [DataRow(ToolExecutionOwnerKind.FlowRun)]
     public async Task CaptureIsReadByExactRunAndInvocationAndDeletedWithTheRun(ToolExecutionOwnerKind owner)
@@ -386,6 +688,7 @@ public sealed class ToolGovernanceAuditReaderTests
     private sealed class ToolInputModel : IChatClientResolver, IChatClient
     {
         public JsonElement ReceivedToolResult { get; private set; }
+        public string? ReceivedText { get; private set; }
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -393,13 +696,19 @@ public sealed class ToolGovernanceAuditReaderTests
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
-            var result = messages.Single(message => message.Role == ChatRole.Tool).Contents.OfType<FunctionResultContent>().Single();
+            var observed = messages.ToArray();
+            ReceivedText = observed.Last(message => message.Role == ChatRole.User).Text;
+            var result = observed.Single(message => message.Role == ChatRole.Tool).Contents.OfType<FunctionResultContent>().Single();
             ReceivedToolResult = JsonSerializer.SerializeToElement(result.Result);
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "done")));
         }
 
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await GetResponseAsync(messages, options, cancellationToken);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "done");
+        }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }

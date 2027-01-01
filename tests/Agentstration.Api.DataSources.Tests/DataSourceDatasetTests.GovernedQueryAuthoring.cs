@@ -14,6 +14,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
@@ -33,8 +34,15 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(true, true, QueryArgumentsShape.Wrapped)]
     [DataRow(true, false, QueryArgumentsShape.DoubleWrapped)]
     [DataRow(true, false, QueryArgumentsShape.Flat)]
-    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails,
-        QueryArgumentsShape argumentsShape)
+    public Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails,
+        QueryArgumentsShape argumentsShape) => RunQueryOfferThroughAwpAsync(retained, acquisitionFails, argumentsShape, invokeDirect: false);
+
+    [TestMethod]
+    public Task DirectQueryPresentsOnlyBusinessReferencesToTheModelAndRevalidatesAtDelivery() =>
+        RunQueryOfferThroughAwpAsync(false, false, QueryArgumentsShape.Wrapped, invokeDirect: true);
+
+    private static async Task RunQueryOfferThroughAwpAsync(bool retained, bool acquisitionFails,
+        QueryArgumentsShape argumentsShape, bool invokeDirect)
     {
         var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
         try
@@ -94,21 +102,26 @@ public sealed partial class DataSourceDatasetTests
                       version: 1.0.0
                       operations: [{ unit: feed, name: query }]
                 """);
-            var model = new QueryOfferProbeModel(retained, argumentsShape);
+            var model = new QueryOfferProbeModel(retained || invokeDirect, argumentsShape, invokeDirect);
             await using var factory = Factory().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
                 builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
-                if (retained) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+                if (retained || invokeDirect) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
                 builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
             });
             await using var worker = await AwpTestWorker.StartAsync(factory);
+            await using var acquisitionWorker = invokeDirect ? await AwpTestWorker.StartAsync(factory) : null;
             var services = factory.Services;
-            var schema = StructuredStorageFixture.Json("""
+            var schema = invokeDirect ? StructuredStorageFixture.Json("""
+                {"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}
+                """) : StructuredStorageFixture.Json("""
                 {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}
                 """);
-            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
-                operationResult: retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
+            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: invokeDirect,
+                declareAcquisitionOutput: !invokeDirect,
+                operationResult: invokeDirect ? StructuredStorageFixture.Json("""[{"title":"https://example.test/news"}]""")
+                    : retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
                 operationOutputSchema: schema);
             var desired = Source("bootstrap-query-source", fixture, Empty);
             using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -191,13 +204,32 @@ public sealed partial class DataSourceDatasetTests
                 }
                 return;
             }
-            Assert.AreEqual("news_feed_query", run.Status.Response);
+            if (invokeDirect)
+            {
+                var page = model.Pages.Single().GetProperty("result").GetProperty("page");
+                var document = page.GetProperty("documents")[0];
+                var handle = document.GetProperty("value").GetProperty("title").GetString()!;
+                Assert.StartsWith("[[d:", handle);
+                Assert.EndsWith("/title]]", handle);
+                Assert.AreEqual(handle, run.Status.Response);
+                Assert.DoesNotContain("https://example.test/news", page.GetRawText());
+                Assert.DoesNotContain("[[", document.GetProperty("id").GetString()!);
+                var delivered = await storageClient.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance");
+                Assert.AreEqual("https://example.test/news", delivered!.Status.Response);
+            }
+            else Assert.AreEqual("news_feed_query", run.Status.Response);
 
             var query = await services.GetRequiredService<DataSourceQueryService>()
                 .EnsureDefaultAsync(Owner, new(source.Name, Owner, source.Namespace), source.Uid, default);
             Assert.IsNotNull(query);
             var exposure = await services.GetRequiredService<DataSourceQueryToolService>().SetExposureAsync(query, false, null, default);
             Assert.IsFalse(exposure.Enabled);
+            if (invokeDirect)
+            {
+                var revoked = await storageClient.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance");
+                Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, revoked!.Status.Response);
+                return;
+            }
             var failed = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed", Owner, RuntimeRunState.Failed);
             Assert.AreEqual("knowledge_tool_changed", failed.Status.ErrorCode);
             Assert.AreEqual("A reviewed Knowledge Tool contract has changed.", failed.Status.Error);
@@ -207,7 +239,7 @@ public sealed partial class DataSourceDatasetTests
 
     public enum QueryArgumentsShape { Wrapped, DoubleWrapped, Flat }
 
-    private sealed class QueryOfferProbeModel(bool invokeTool, QueryArgumentsShape argumentsShape) : IChatClientResolver, IChatClient
+    private sealed class QueryOfferProbeModel(bool invokeTool, QueryArgumentsShape argumentsShape, bool echoReference = false) : IChatClientResolver, IChatClient
     {
         public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
 
@@ -231,7 +263,9 @@ public sealed partial class DataSourceDatasetTests
                     return Call("read-next", new { cursor = next.GetString() });
 
                 Pages = results;
-                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the Knowledge Tool result"))
+                var answer = echoReference ? results.Single().GetProperty("result").GetProperty("page").GetProperty("documents")[0]
+                    .GetProperty("value").GetProperty("title").GetString()! : "Received the Knowledge Tool result";
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer))
                 { FinishReason = ChatFinishReason.Stop });
             }
             return Call("read-feed", new { pageSize = 1 });
@@ -335,6 +369,29 @@ public sealed partial class DataSourceDatasetTests
         var tool = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
             new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, exposure.Tool.Name), default))!.Value;
         Assert.AreEqual(tool.Definition.DisplayName, exposure.ToolDisplayName);
+        Assert.IsNotNull(first.Result.DirectPageEvidence);
+        Assert.DoesNotContain(first.Result.DirectPageEvidence, JsonSerializer.Serialize(first));
+        Assert.DoesNotContain(first.Result.DirectPageEvidence, first.ToString());
+        var authority = factory.Services.GetRequiredService<IRuntimeDirectQueryAuthority>();
+        var provider = tool.Definition.Provider;
+        Assert.IsNotNull(provider);
+        var currentProvider = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolProviderResource>(
+            new(provider.ScopeRef!.Value, provider.Namespace!.Value, ToolResourceKinds.ToolProvider, provider.Name), default))!.Value;
+        var sourceTool = new RuntimeQuerySourceTool(Owner, tool.Namespace, tool.Name, tool.Uid, tool.Generation,
+            currentProvider.Uid, currentProvider.Generation);
+        var evidence = new RuntimeDirectQueryRead(fixture.Context.TenantId, fixture.Context.WorkspaceId,
+            fixture.Context.PrincipalId, Owner, JsonSerializer.Serialize(first.Query, JsonSerializerOptions.Web),
+            first.QueryVersionUid, first.DefinitionDigest, first.ContractDigest, first.Result.AcquisitionId,
+            first.Result.AcquisitionUid, first.Result.PublicationId, first.Result.DirectPageEvidence);
+        var authorized = await authority.ReadAsync(evidence, sourceTool, default);
+        Assert.IsNotNull(authorized);
+        Assert.DoesNotContain("Second", authorized.ToString());
+        Assert.AreEqual("Second", authorized.Documents[0].GetProperty("value").GetProperty("title").GetString());
+        Assert.IsFalse(authorized.Documents[0].GetProperty("value").TryGetProperty("privateNote", out _));
+        Assert.IsNull(await authority.ReadAsync(evidence with { AcquisitionUid = Guid.NewGuid() }, sourceTool, default));
+        Assert.IsNull(await authority.ReadAsync(evidence with { Principal = Guid.NewGuid() }, sourceTool, default));
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with { Uid = Guid.NewGuid() }, default));
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with { ProviderUid = Guid.NewGuid() }, default));
         var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
         var descendant = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
         var toolIdentity = new ResourceAccessIdentity(tool.Uid, Owner, tool.Namespace, tool.Kind);
@@ -356,6 +413,7 @@ public sealed partial class DataSourceDatasetTests
 
         var disabled = await tools.SetExposureAsync(draft.Value, false, null, default);
         Assert.IsFalse(disabled.Enabled);
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool, default));
         using var rejected = await client.PostAsJsonAsync($"/api/tools/{exposure.Tool.Name}/run?scopeRef=/instance",
             new RunToolRequest(Empty, ToolRunMode.Execute));
         Assert.IsFalse(rejected.IsSuccessStatusCode);
@@ -416,6 +474,11 @@ public sealed partial class DataSourceDatasetTests
         planning.Register("DataSourceQueryExposure", source.Name, source.Namespace.Value);
         Assert.AreEqual(BootstrapResourceDisposition.Create, (await bindingHandler.PlanAsync(binding, operation, planning, default)).Disposition);
         var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
+        var other = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, defaultTool.Tool!.Name), default))!.Value;
+        Assert.AreEqual(provider, other.Definition.Provider);
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with
+        { Name = other.Name, Uid = other.Uid, Generation = other.Generation }, default));
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, operation, default));
         var bound = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<KnowledgeBindingResource>(
             new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, binding.Metadata.Name), default))!.Value;

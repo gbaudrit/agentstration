@@ -49,6 +49,9 @@ public sealed record RuntimeExecutionToolMaterial(
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
     public RuntimeToolExecutionPolicy? Execution { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string> ReferencePresentationPreference { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    [System.Text.Json.Serialization.JsonIgnore] public bool SupportsSymbolicToolBindings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool UsesDataSourceQueryCursor { get; init; }
@@ -166,7 +169,13 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public bool HasSecretInputs { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasProtectedPayloads { get; init; }
     public InvocationDataContracts? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }

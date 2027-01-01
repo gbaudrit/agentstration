@@ -18,9 +18,16 @@
   <data name="Issue.transformation_definition_invalid" xml:space="preserve"><value>Provide exact engine and input/output Schema versions, namespace aliases and bounded mapping rules.</value></data>
   <data name="NativeDefinitionSource" xml:space="preserve"><value>Native definition</value></data>
   <data name="LoadingEditor" xml:space="preserve"><value>Loading the source editor…</value></data>
+  <data name="PlainSourceEditor" xml:space="preserve"><value>The code editor is unavailable. The source is displayed as plain text.</value></data>
   <data name="Issue.json_schema_instance_format"><value>The value does not match the declared format.</value></data>
   <data name="Issue.json_schema_instance_type"><value>Use a value of the declared type.</value></data>
   <data name="Issue.json_schema_instance_required"><value>This property is required.</value></data>
   <data name="Issue.json_schema_instance_enum"><value>Select one of the allowed values.</value></data>
   <data name="Issue.json_schema_instance_oneof"><value>The value must match exactly one alternative.</value></data>
+  <data name="Presentation" xml:space="preserve"><value>Model presentation</value></data>
+  <data name="PresentationAuto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="PresentationReference" xml:space="preserve"><value>By reference</value></data>
+  <data name="PresentationValue" xml:space="preserve"><value>Inline value</value></data>
+  <data name="PresentationInherited" xml:space="preserve"><value>Inherit · {0}</value></data>
+  <data name="PresentationHelp" xml:space="preserve"><value>Runtime policy and protected fields take precedence.</value></data>
 </root>

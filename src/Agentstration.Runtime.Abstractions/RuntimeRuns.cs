@@ -86,6 +86,10 @@ public sealed record RuntimeExecutionOptions
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
@@ -95,6 +99,12 @@ public sealed record RuntimeRunProperties : IExecutionOriginRecord
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BufferReferenceResponse { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? FullResponseProcessorIds { get; init; }
+    [JsonIgnore]
+    public bool RequiresFullResponse => BufferReferenceResponse || FullResponseProcessorIds is { Count: > 0 };
     public IReadOnlyList<RuntimeToolReference> DeferredTools { get; init; } = [];
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";
@@ -200,6 +210,8 @@ public sealed record RuntimeRunEvent : IExecutionCausalEvidenceRecord
     public string? Step { get; init; }
     public string? Message { get; init; }
     public string? Content { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ResponseTail { get; init; }
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }
@@ -276,6 +288,10 @@ public interface IRuntimeExecutionStateStore
     Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken);
     Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This Runtime state store does not support immutable admission receipts.");
+    Task<bool> TryReplaceAsync(RuntimeExecutionState state, string expectedPayload, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support conditional replacement.");
+    Task<int> DeleteOlderThanAsync(string runtimeType, DateTimeOffset cutoff, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support expiration.");
     Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeExecutionState>> ListAsync(WorkspaceId workspaceId, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken);
     Task DeleteAsync(WorkspaceId workspaceId, string runId, string? runtimeType, CancellationToken cancellationToken);
@@ -304,6 +320,8 @@ public interface IRuntimeRunExecutionScope
     ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
     ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         ValidateAsync(scope, cancellationToken);
+    ValueTask ValidateProcessorOverrideAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValueTask.FromException(new RuntimeRunValidationException("runtime_run_authorization_denied", "Processor overrides are unavailable."));
     IDisposable Enter(RuntimeRunScope scope);
 }
 

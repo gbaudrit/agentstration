@@ -272,6 +272,15 @@ public sealed partial class DataSourceDatasetTests
             if (ollamaModel is null)
                 Assert.IsTrue(JsonElement.DeepEquals(probe.Arguments["immediate"], probe.Arguments["deferred"]));
             Assert.AreEqual(DocumentValue(probe.Results["immediate"].Value), DocumentValue(probe.Results["deferred"].Value));
+            foreach (var mode in new[] { "immediate", "deferred" })
+            {
+                var response = probe.Results[mode].Value;
+                Assert.AreEqual(source.Native.SourceUid.ToString("D"), response.GetProperty("sourceUid").GetString());
+                var document = response.GetProperty("documentPage").GetProperty("documents")[0];
+                var expected = source.Native.DocumentPage!.Documents.Single();
+                Assert.AreEqual(expected.Id, document.GetProperty("id").GetString());
+                Assert.AreEqual(expected.Revision, document.GetProperty("revision").GetString());
+            }
             Assert.IsTrue(JsonElement.DeepEquals(
                 probe.Results["immediate"].Value.GetProperty("documentPage").GetProperty("documents"),
                 probe.Results["deferred"].Value.GetProperty("documentPage").GetProperty("documents")));
@@ -497,7 +506,7 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
+    private static async Task<(ProjectionId Id, string Snapshot, KnowledgeAccessResult Native)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
         Fixture input, StructuredStorageFixture storage, CancellationToken ct)
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
@@ -541,7 +550,7 @@ public sealed partial class DataSourceDatasetTests
         var first = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, ct),
             pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, ct));
         Assert.AreEqual("ready", first.State);
-        return (id, first.SnapshotId!);
+        return (id, first.SnapshotId!, first);
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,

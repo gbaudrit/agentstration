@@ -136,9 +136,20 @@ else { @CreatorOutlets }
                 @foreach (var row in VisibleRows)
                 {
                     <div class="relay-binding" data-binding-path="@row.Path" @key="row.Path">
+                        @if (row.Selection is { } selection)
+                        {
+                            <code>@row.Path</code>
+                            @foreach (var choice in selection.Choices)
+                            {
+                                <span class="status-badge"><code>@Agentstration.Runtime.Abstractions.RuntimeSymbolicToolBinding.Marker(choice.Alias, choice.Secret is not null)</code></span>
+                            }
+                        }
+                        else
+                        {
                         <ValueBindingRequirementEditor Requirement="@BindingRequirement(row)" AllowedSources="@BindingSources(row)"
                             Options="@BindingOptions(row)" Selection="@BindingSelection(row)" SelectionChanged="value => BindingChanged(row, value)"
                             CreationContext="@BindingCreationContext(row)" CreationChanged="value => CreatorChanged(row, value)" DialogSectionId="@row.DialogSectionId" ResourceCreated="ValueCreatedAsync" Disabled="@(!CanMutate)" TestIdPrefix="relay" />
+                        }
                     </div>
                 }
                 </CascadingValue>
@@ -351,6 +362,7 @@ else { @CreatorOutlets }
             switch (binding)
             {
                 case OmittedToolArgumentBinding: row.Kind = "omitted"; break;
+                case SelectableToolArgumentBinding selection: row.Kind = "selection"; row.Selection = selection; break;
                 case LiteralToolArgumentBinding literal: row.Kind = "literal"; row.Literal = literal.Value.Clone(); break;
                 case ParameterToolArgumentBinding parameter: row.Kind = "parameter"; row.Resource = ScopedResourceAddress.Create(parameter.Parameter.ScopeRef, parameter.Parameter.Address.Namespace, parameter.Parameter.Address.Kind, parameter.Parameter.Address.Name); break;
                 case SecretToolArgumentBinding secret when secret.Secret.ScopeRef is { } owner: row.Kind = "secret"; row.Resource = ScopedResourceAddress.Create(owner, secret.Secret.Address.Namespace, secret.Secret.Address.Kind, secret.Secret.Address.Name); break;
@@ -374,6 +386,7 @@ else { @CreatorOutlets }
 
     private IReadOnlyList<ToolArgumentBinding> BuildBindings() => VisibleRows.Where(row => row.Kind != "caller").Select<BindingRow, ToolArgumentBinding>(row => row.Kind switch
     {
+        "selection" when row.Selection is { } selection => selection,
         "omitted" when !row.Required && !row.Missing => new OmittedToolArgumentBinding { Path = row.Path },
         "literal" when row.Literal is { ValueKind: not JsonValueKind.Undefined } value => new LiteralToolArgumentBinding { Path = row.Path, Value = value.Clone() },
         "parameter" when parameters.FirstOrDefault(parameter => ResourceAddress(parameter) == row.Resource && CompatibleParameter(parameter, row.Schema)) is { } parameter => new ParameterToolArgumentBinding { Path = row.Path, Parameter = new(parameter.Address, parameter.ScopeRef!.Value) },
@@ -514,6 +527,7 @@ else { @CreatorOutlets }
         public string Kind { get; set; } = "caller";
         public ScopedResourceAddress? Resource { get; set; }
         public JsonElement? Literal { get; set; }
+        public SelectableToolArgumentBinding? Selection { get; set; }
         public bool Missing { get; init; }
         public bool Required { get; init; }
     }

@@ -1,0 +1,6 @@
+.model-input-overrides { display: grid; justify-items: start; gap: .75rem; margin-block: .75rem; }
+.model-input-override-options { display: grid; gap: .75rem; width: 100%; }
+.model-input-override-options p { margin: 0; }
+.model-input-override-options ::deep .form-grid > div { display: grid; gap: .25rem; }
+
+.model-input-override-options ::deep .resource-enabled-toggle { display: inline-flex; }

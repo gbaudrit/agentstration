@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
+using Agentstration.Http.Diagnostics;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -489,6 +490,8 @@ public sealed class McpToolInvoker(
         ToolExecutionContext context, DateTimeOffset deadline, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        using var protectedDiagnostics = context.HasSensitiveArguments || context.SecretInputs.Count > 0
+            ? HttpDiagnosticPayloadScope.Suppress() : null;
         if (context.BoundExposure is not null)
             return new ToolInvocationResult(await BoundTools().InvokeAsync(context, deadline, cancellationToken), null);
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
@@ -571,6 +574,8 @@ public sealed class McpToolInvoker(
 
     public async ValueTask<ToolInvocationResult> SimulateDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
+        using var protectedDiagnostics = context.HasSensitiveArguments || context.SecretInputs.Count > 0
+            ? HttpDiagnosticPayloadScope.Suppress() : null;
         if (context.BoundExposure is not null)
             throw new ToolResolutionException("bound_tool_simulation_unavailable", "A bound Tool requires admitted execution.");
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
@@ -686,6 +691,7 @@ public sealed class McpToolInvoker(
         VerifiedOrigin = context.VerifiedOrigin,
         QueryDispatch = context.QueryDispatch,
         ContextPreparationId = context.ContextPreparationId,
+        PersistResponse = context.PersistResponse,
         ExecutionScopeRef = context.ScopeRef ?? context.InvocationOwner?.AssignmentScope,
         TransientPayloads = context.TransientPayloads,
         ExposedTools = context.ExposedTools,

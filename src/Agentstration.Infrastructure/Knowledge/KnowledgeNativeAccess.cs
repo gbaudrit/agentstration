@@ -8,6 +8,7 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Core;
 using Agentstration.Storage.Contracts;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.DataProtection;
@@ -102,7 +103,7 @@ public sealed class KnowledgeAccessToolResolver(InternalMcpToolProjectionService
 }
 
 public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
-    ICurrentRequestContext current) : IInternalMcpToolHandler
+    ICurrentRequestContext current, KnowledgeProtectedFragments? fragments = null) : IInternalMcpToolHandler
 {
     protected abstract KnowledgeSourceOperation Operation { get; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -147,7 +148,15 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Proj
                 KnowledgeSourceOperation.SearchRegex => await access.SearchRegexAsync(id, request.Deserialize<KnowledgeRegexRequest>(Json)!, cancellationToken),
                 _ => await access.GetStatusAsync(id, request.Deserialize<KnowledgeStatusRequest>(Json)!, cancellationToken)
             };
-            return JsonSerializer.SerializeToElement(result, result.GetType(), Json);
+            var serialized = JsonSerializer.SerializeToElement(result, result.GetType(), Json);
+            if (agent && !invocation.Simulation && RuntimeDocumentReadCapture.IsActive &&
+                result is KnowledgeAccessResult { ProtectedSnapshot: not null } native)
+            {
+                if (fragments is null) throw new KnowledgeAccessException("knowledge_protection_unavailable", "Protected content is unavailable.");
+                var reads = await fragments.DescribeAsync(stored.Value, native, current.Current, cancellationToken);
+                RuntimeDocumentReadCapture.Observe(serialized, reads);
+            }
+            return serialized;
         }
         catch (KnowledgeAccessException exception)
         {
@@ -163,10 +172,10 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Proj
     }
 }
 public sealed class KnowledgeContentReadMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
-    ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
+    ICurrentRequestContext current, KnowledgeProtectedFragments? fragments = null) : KnowledgeAccessMcpTool(access, sources, current, fragments)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.Read; }
 public sealed class KnowledgeContentRegexMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
-    ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
+    ICurrentRequestContext current, KnowledgeProtectedFragments? fragments = null) : KnowledgeAccessMcpTool(access, sources, current, fragments)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.SearchRegex; }
 public sealed class KnowledgeContentStatusMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)

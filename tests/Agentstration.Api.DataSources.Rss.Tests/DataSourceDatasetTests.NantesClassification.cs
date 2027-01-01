@@ -56,7 +56,8 @@ public sealed partial class DataSourceDatasetTests
     private static async Task RunNantesProfileAsync(bool postgres, bool publishCorpus, bool withTool = false)
     {
         if (postgres) StructuredStorageFixture.RequirePostgreSql();
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var scenarioTimeout = TimeSpan.FromMinutes(publishCorpus ? 5 : 3);
+        using var limit = new CancellationTokenSource(scenarioTimeout);
         var ct = limit.Token;
         const string profileName = "rss-2-0-complete";
         using var catalog = new NantesBootstrapCatalog(profileName);
@@ -86,8 +87,10 @@ public sealed partial class DataSourceDatasetTests
         });
         var services = factory.Services;
         var pause = !publishCorpus && !withTool ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        // A single publication assignment runs the nested classification of both collections.
+        // Keep it within the scenario deadline even when concurrent integration suites slow the Worker.
         await using var worker = await AwpTestWorker.StartAsync(factory, pause is null ? null : inner => new HoldCollectionPage(inner, pause),
-            clock: publishCorpus ? clock : null);
+            clock: publishCorpus ? clock : null, assignmentTimeout: publishCorpus ? scenarioTimeout : null);
         var profile = RssTransformationTestData.Read(profileName)
             .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;

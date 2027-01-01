@@ -15,7 +15,7 @@ internal static class RuntimeToolCapturePolicy
                 (flow.PersistToolArguments, flow.PersistToolResponses, flow.HasSecretInputs),
             _ => ((bool?)null, (bool?)null, false)
         };
-        return transientPayloads || hasSecretInputs
+        return transientPayloads || hasSecretInputs || material is RuntimeRootFlowExecutionMaterial { HasProtectedPayloads: true }
             ? (false, false, hasSecretInputs)
             : (persistArguments, persistResponse, hasSecretInputs);
     }

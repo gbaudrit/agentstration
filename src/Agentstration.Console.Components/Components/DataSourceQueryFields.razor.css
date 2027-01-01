@@ -42,3 +42,7 @@
         padding-inline: .35rem;
     }
 }
+
+.query-field-grid ::deep .data-grid td:last-child {
+    min-width: 10rem;
+}

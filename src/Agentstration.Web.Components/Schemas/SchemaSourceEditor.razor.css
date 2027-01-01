@@ -1,12 +1,28 @@
 .schema-source-monaco {
     border: 1px solid var(--border);
     border-radius: .75rem;
+    min-width: 0;
     min-height: 30rem;
     overflow: hidden;
+    position: relative;
 }
 
-.schema-source-monaco ::deep #schema-document-source-monaco,
 .schema-source-monaco ::deep .monaco-editor-container {
     width: 100%;
     min-height: 30rem;
+}
+
+.schema-source-fallback-notice {
+    margin: .75rem;
+    color: var(--muted);
+}
+
+.schema-source-monaco ::deep textarea.schema-source-fallback {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 30rem;
+    font: .9rem/1.5 var(--font-mono);
+    resize: vertical;
 }

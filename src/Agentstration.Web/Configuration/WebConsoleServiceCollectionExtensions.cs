@@ -56,6 +56,7 @@ public static class WebConsoleServiceCollectionExtensions
         AgentstrationWebOptions configured)
     {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi);
+        AddClient<ReferencePoliciesApiClient, IReferencePoliciesClient>(services, configured.RuntimeApi);
         AddClient<ExecutionComparisonApiClient, IExecutionComparisonApiClient>(services, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi);

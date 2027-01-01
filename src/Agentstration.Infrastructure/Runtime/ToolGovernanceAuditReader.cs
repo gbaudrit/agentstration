@@ -1,9 +1,12 @@
+using System.Text;
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 
 namespace Agentstration.Infrastructure.Runtime;
 
@@ -12,7 +15,10 @@ public sealed class ToolGovernanceAuditReader(
     IFlowRepository flowRuns,
     ICurrentRequestContext requestContext,
     IRuntimeRunExecutionScope runtimeExecutionScope,
-    ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
+    ToolResponseCaptures? captures = null,
+    RuntimeReferenceRegistry? references = null,
+    IRuntimeWorkerAssignmentStore? assignments = null,
+    IRuntimeDirectQueryAuthority? queryAuthority = null) : IToolGovernanceAuditReader
 {
     public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
     {
@@ -20,7 +26,17 @@ public sealed class ToolGovernanceAuditReader(
         if (query.ToolCallId is not { Length: > 0 and <= 1024 } || query.InvocationId is not { Length: > 0 and <= 1024 })
             throw new ToolGovernanceAuditValidationException("tool_call_required", "A Tool call and invocation are required.");
         query = await AuthorizeCaptureAsync(query, cancellationToken);
-        return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
+        if (captures is null || await captures.ReadAsync(query, cancellationToken) is not { } retained) return null;
+        if (retained.RequiresQuerySource)
+        {
+            var source = captures.ReadQuerySource(query, retained);
+            if (source is null || !await CanReadRawQueryAsync(source, cancellationToken)) return Withhold(retained.Capture);
+        }
+        else if (retained.IsLegacy && RequiresLegacyQueryProof(retained.Capture, modelInput: false))
+        {
+            return Withhold(retained.Capture);
+        }
+        return retained.Capture;
     }
 
     public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
@@ -31,6 +47,82 @@ public sealed class ToolGovernanceAuditReader(
         CancellationToken cancellationToken = default) =>
         ReadModelCaptureAsync(query, modelCallId, prompt: true, cancellationToken);
 
+    public async Task<ModelInputComparison?> GetModelComparisonAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default)
+    {
+        Validate(query);
+        if (modelCallId == Guid.Empty)
+            throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
+        // The authorized prompt reader may differ from the owner of the retained Tool lane.
+        var scoped = await AuthorizeCaptureAsync(query, cancellationToken, prompt: true);
+        if (captures is null) return null;
+        var comparison = await captures.ReadComparisonAsync(scoped, modelCallId, cancellationToken);
+        if (comparison is null || comparison.ModelCallId != modelCallId) return null;
+        if (comparison.Parts.Any(part => part.ToolCallId is not null))
+        {
+            try { await AuthorizeCaptureAsync(query, cancellationToken); }
+            catch (ToolGovernanceAuditRunNotFoundException)
+            {
+                var permitted = comparison.Parts.Where(part => part.ToolCallId is null).ToArray();
+                if (permitted.Length == 0) throw;
+                return comparison with { Parts = permitted, Partial = true };
+            }
+        }
+        var disclosed = new List<ModelInputComparisonPart>();
+        foreach (var part in comparison.Parts)
+        {
+            if (part.QueryReceipt is { } receipt)
+            {
+                if (await CanReadQueryCaptureAsync(scoped, receipt, cancellationToken))
+                    disclosed.Add(part with { QueryReceipt = null });
+            }
+            else if (!WasUntrackedQuery(part))
+            {
+                disclosed.Add(part);
+            }
+        }
+        return comparison with { Parts = disclosed, Partial = comparison.Partial || disclosed.Count != comparison.Parts.Count };
+    }
+
+    private async Task<bool> CanReadQueryCaptureAsync(ToolGovernanceAuditQuery query, ModelInputQueryReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        if (references is null || assignments is null) return false;
+        var kind = query.OwnerKind == ToolExecutionOwnerKind.FlowRun ? RuntimeAssignmentTargetKind.FlowRun : RuntimeAssignmentTargetKind.RuntimeRun;
+        var principal = requestContext.Current.PrincipalId;
+        if (kind == RuntimeAssignmentTargetKind.FlowRun)
+        {
+            var run = await flowRuns.GetRunExactAsync(query.ScopeRef, query.RunId, cancellationToken);
+            if (run?.Value is not { } flow || flow.Scope.PrincipalId != principal || flow.Status == FlowRunStatus.Cancelled
+                || (receipt.RunId != flow.Id && receipt.RunId != flow.RootFlowRunId)) return false;
+        }
+        else
+        {
+            if (receipt.RunId != query.RunId) return false;
+            var run = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
+            if (run?.Value is not { } runtime || runtime.Scope.PrincipalId != principal || runtime.Status.State == RuntimeRunState.Cancelled)
+                return false;
+        }
+        var assigned = await assignments.GetByTargetExactAsync(query.ScopeRef, kind, receipt.RunId, cancellationToken);
+        if (assigned is null || !RuntimeReferenceDelivery.CanDisclose(assigned.Value)) return false;
+        return await references.CanReadQueryCaptureAsync(new(query.ScopeRef, receipt.RunId, assigned.Value.Id, principal,
+            assigned.Value.TransientPayloads), receipt.Location, cancellationToken);
+    }
+
+    private static bool WasUntrackedQuery(ModelInputComparisonPart part)
+    {
+        if (part.ToolCallId is null) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(part.Before);
+            return RuntimeReferenceRegistry.IsQueryResult(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+    }
+
     private async Task<ToolResponseCapture?> ReadModelCaptureAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
         bool prompt, CancellationToken cancellationToken)
     {
@@ -39,8 +131,79 @@ public sealed class ToolGovernanceAuditReader(
             throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
         query = await AuthorizeCaptureAsync(query, cancellationToken, prompt);
         if (captures is null) return null;
-        return prompt ? await captures.ReadModelPromptAsync(query, modelCallId, cancellationToken)
-            : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
+        if (prompt) return await captures.ReadModelPromptAsync(query, modelCallId, cancellationToken);
+        var retained = await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
+        if (retained is null) return null;
+        if (retained.IsLegacy && RequiresLegacyQueryProof(retained.Capture, modelInput: true)) return Withhold(retained.Capture);
+        return await FilterModelToolInputAsync(query, retained, cancellationToken);
+    }
+
+    private async Task<bool> CanReadRawQueryAsync(RuntimeQueryCaptureSource source, CancellationToken ct)
+    {
+        if (queryAuthority is null) return false;
+        try { return await queryAuthority.ReadAsync(source.Read, source.Tool, ct) is not null; }
+        catch (Exception exception) when (exception is not OperationCanceledException) { return false; }
+    }
+
+    private async Task<ToolResponseCapture> FilterModelToolInputAsync(ToolGovernanceAuditQuery query, StoredToolCapture retained,
+        CancellationToken ct)
+    {
+        var capture = retained.Capture;
+        StringBuilder? contents = null;
+        var position = 0;
+        var unavailable = 0;
+        var hasVisibleResult = false;
+        const string marker = """{"contentUnavailable":true}""";
+        foreach (var segment in retained.QuerySegments)
+        {
+            if (segment.Receipt is { } receipt && await CanReadQueryCaptureAsync(query, receipt, ct)) continue;
+            contents ??= new StringBuilder(capture.Content.Length);
+            var visible = capture.Content.AsSpan(position, segment.Start - position);
+            hasVisibleResult |= visible.Contains('{');
+            contents.Append(visible);
+            // A capture can end inside this result. Never grow the retained prefix during redaction.
+            if (segment.Length >= marker.Length) contents.Append(marker);
+            position = segment.Start + segment.Length;
+            unavailable++;
+        }
+        if (contents is null) return capture;
+        var tail = capture.Content.AsSpan(position);
+        // The serialized capture is an array of result objects. Delimiters and withheld markers
+        // alone do not constitute an available result, including when the prefix was truncated.
+        hasVisibleResult |= tail.Contains('{');
+        var disclosed = hasVisibleResult ? contents.Append(tail).ToString() : string.Empty;
+        return capture with
+        {
+            Content = disclosed,
+            OriginalLength = disclosed.Length,
+            UnavailableParts = unavailable,
+            TruncatedAtCapture = capture.IsTruncated
+        };
+    }
+
+    private static ToolResponseCapture Withhold(ToolResponseCapture capture) => capture with
+    {
+        Content = string.Empty,
+        OriginalLength = 0,
+        UnavailableParts = 1,
+        TruncatedAtCapture = capture.IsTruncated
+    };
+
+    private static bool RequiresLegacyQueryProof(ToolResponseCapture capture, bool modelInput)
+    {
+        // Old truncated text cannot reliably be classified. New captures carry explicit boundaries.
+        if (capture.IsTruncated) return true;
+        try
+        {
+            using var document = JsonDocument.Parse(capture.Content);
+            if (!modelInput) return RuntimeReferenceRegistry.IsQueryResult(document.RootElement);
+            return document.RootElement.ValueKind == JsonValueKind.Array && document.RootElement.EnumerateArray().Any(part =>
+                RuntimeReferenceJson.Property(part, "result") is { } result && RuntimeReferenceRegistry.IsQueryResult(result));
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
     }
 
     private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken, bool prompt = false)
@@ -60,7 +223,9 @@ public sealed class ToolGovernanceAuditReader(
         if (query.OwnerKind == ToolExecutionOwnerKind.FlowRun)
         {
             var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
-            if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+            var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
+            if (stored is null || stored.Value.Scope.AccessScopeRef != scope.AccessScopeRef
+                || !await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken))
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         else
@@ -121,8 +286,10 @@ public sealed class ToolGovernanceAuditReader(
         CancellationToken cancellationToken)
     {
         var scope = FlowScope(query.ScopeRef);
-        if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+        var stored = await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken);
+        if (stored is null)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        var discloseArguments = await FlowRunService.CanCaptureToolPayloadsAsync(flowRuns, stored.Value, cancellationToken);
         var events = await flowRuns.ListRunEventsExactAsync(
             query.ScopeRef,
             query.RunId,
@@ -130,7 +297,7 @@ public sealed class ToolGovernanceAuditReader(
             cancellationToken);
         return events
             .Where(runEvent => runEvent.Type == FlowRunEventType.ToolCallGovernanceEvaluated && runEvent.Payload is not null)
-            .Select(runEvent => FromFlow(runEvent, query.OwnerKind))
+            .Select(runEvent => FromFlow(runEvent, query.OwnerKind, discloseArguments))
             .ToArray();
     }
 
@@ -155,7 +322,7 @@ public sealed class ToolGovernanceAuditReader(
         };
     }
 
-    private static ToolGovernanceAuditRecord FromFlow(FlowRunEvent runEvent, ToolExecutionOwnerKind ownerKind)
+    private static ToolGovernanceAuditRecord FromFlow(FlowRunEvent runEvent, ToolExecutionOwnerKind ownerKind, bool discloseArguments)
     {
         var payload = runEvent.Payload!.Value;
         return new ToolGovernanceAuditRecord
@@ -172,7 +339,7 @@ public sealed class ToolGovernanceAuditReader(
             ExternalToolId = OptionalString(payload, "ExternalToolId"),
             AgentId = OptionalString(payload, "AgentId"),
             CorrelationId = OptionalString(payload, "CorrelationId"),
-            Arguments = OptionalString(payload, "Arguments"),
+            Arguments = discloseArguments ? OptionalString(payload, "Arguments") : null,
             Evaluations = Property(payload, "Governance") is { ValueKind: JsonValueKind.Array } governance
                 ? governance.Deserialize<ToolExecutionHookEvaluation[]>() ?? []
                 : []

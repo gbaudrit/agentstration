@@ -2,7 +2,7 @@ namespace Agentstration.Web.Components.Models;
 
 public enum UiStatus { Neutral, Info, Success, Warning, Danger }
 
-public sealed record EventListItem(
+public record EventListItem(
     DateTimeOffset Timestamp,
     string Level,
     string Source,

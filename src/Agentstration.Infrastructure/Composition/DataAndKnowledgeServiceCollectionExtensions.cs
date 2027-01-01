@@ -37,6 +37,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<DataSourceDocumentAccessService>();
         services.AddSingleton<IDataSourceQueryProfile, ODataDataSourceQueryProfile>();
         services.AddSingleton<DataSourceQueryService>();
+        services.AddSingleton<Agentstration.Runtime.Core.IRuntimeDirectQueryAuthority, DirectQueryReferenceAuthority>();
         services.AddSingleton<DataSourceQueryToolService>();
         services.AddSingleton<IDataSourceQueryToolResolver, DataSourceQueryToolResolver>();
         services.AddSingleton<Agentstration.Tools.IToolRelayContract, DataSourceQueryRelayContract>();
@@ -74,6 +75,10 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<KnowledgeRetrievalService>();
         services.AddSingleton(context.Options.KnowledgeAccess);
         services.AddSingleton<KnowledgeAccessService>();
+        services.AddSingleton<KnowledgeProtectedFragments>();
+        services.AddSingleton<IKnowledgeFragmentAuthority, KnowledgeFragmentAuthority>();
+        services.AddSingleton<Agentstration.Runtime.Core.IRuntimeDocumentDisclosure>(provider =>
+            provider.GetRequiredService<KnowledgeProtectedFragments>());
         services.AddSingleton<KnowledgeToolMetadataService>();
         services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeAgentPresentationEnricher, KnowledgeAgentPresentationEnricher>();
         services.AddSingleton<KnowledgeAccessTokenProtector>();

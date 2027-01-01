@@ -1,6 +1,5 @@
 @using System.Globalization
 @using System.Text
-@using System.Text.Json
 @implements IAsyncDisposable
 @inject IToolGovernanceAuditClient AuditClient
 @inject IJSRuntime JS
@@ -9,7 +8,11 @@
 
 <div class="tool-response-viewer">
     <button type="button" class="button-secondary response-trigger" aria-haspopup="dialog" @onclick="OpenAsync">
-        @if (CompactTrigger)
+        @if (RetainedReplacementCount is { } count && ModelCallId is { } callId)
+        {
+            <UiIcon Name="document" />@T("CompareInput", Count(count), callId.ToString("N")[..8])
+        }
+        else if (CompactTrigger)
         {
             @T("ShowCaptureData")
         }
@@ -20,12 +23,13 @@
     </button>
     <ModalFrame IsOpen="isOpen" TitleId="@titleId" OnClose="Close" Class="tool-response-dialog">
         <div class="response-window">
-            <header class="response-header">
+            <header class="response-header @(RetainedReplacementCount.HasValue ? "comparison-header" : null)">
                 <div>
-                    <h2 id="@titleId">@T(CaptureTitle)</h2>
+                    <h2 id="@titleId">@T(IsModelCapture && CompactTrigger ? "ShowCaptureData" : CaptureTitle)</h2>
+                    @if (IsModelCapture && CompactTrigger) { <p>@T(CaptureTitle)</p> }
                     @if (Call is { } call) { <code>@call.Name</code> }
                 </div>
-                <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @onclick="Close">
+                <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @ref="closeButton" @onclick="Close">
                     <UiIcon Name="close" />
                 </button>
             </header>
@@ -33,33 +37,79 @@
             {
                 <p class="response-feedback" role="status">@T("Loading")</p>
             }
+            else if (comparison is not null)
+            {
+                <ModelComparisonDetail Comparison="comparison" />
+            }
             else if (capture is null)
             {
                 <div class="response-feedback">
-                    <p role="status">@T(ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
-                    <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
+                    <p role="status">@T(RetainedReplacementCount.HasValue ? "ComparisonUnavailable" : ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
+                    <button type="button" class="button-secondary" @ref="retryButton" @onclick="RetryAsync">@T("RetryCapture")</button>
+                </div>
+            }
+            else if (capture is { UnavailableParts: > 0, Content.Length: 0 })
+            {
+                <div class="response-feedback">
+                    <p role="status">@T("CaptureContentUnavailable")</p>
+                    <button type="button" class="button-secondary" @ref="retryButton" @onclick="RetryAsync">@T("RetryCapture")</button>
                 </div>
             }
             else
             {
-                <div class="response-toolbar">
-                    <div class="response-info">
-                        <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
-                        @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
+                @if (IsModelCapture)
+                {
+                    <div class="inspection-tabs">
+                        <ResourcePageTabs Items="CaptureTabs" Value="@CaptureView" ValueChanged="SelectCaptureViewAsync"
+                                          Label="@T(CaptureTitle)" IdPrefix="@CaptureTabId" PanelId="@CapturePanelId" />
                     </div>
-                    <div class="response-actions">
-                        @if (formatted is not null)
-                        {
-                            <button type="button" class="button-secondary" aria-pressed="@showRaw.ToString().ToLowerInvariant()" @onclick="() => showRaw = !showRaw">
-                                <TablerIcon Name="code" />@T("RawCapture")
-                            </button>
-                        }
-                        <button type="button" class="button-secondary" @onclick="CopyAsync"><UiIcon Name="copy" />@T("CopyCapture")</button>
-                        <button type="button" class="button-secondary" @onclick="DownloadAsync"><UiIcon Name="download" />@T("Download")</button>
-                    </div>
+                }
+                <div @key="CaptureView" class="capture-panel" id="@CapturePanelId" role="@(IsModelCapture ? "tabpanel" : null)"
+                     aria-labelledby="@(IsModelCapture ? $"{CaptureTabId}-{CaptureView}" : null)">
+                    @if (showReferences)
+                    {
+                        <div class="captured-references" tabindex="0" data-testid="captured-references">
+                            @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
+                            @if (capture.UnavailableParts > 0) { <p class="muted" role="status">@T("CapturePartsUnavailable")</p> }
+                            @if (loadingReferences)
+                            {
+                                <p role="status">@T("Loading")</p>
+                            }
+                            else if (capturedReferences.Count == 0)
+                            {
+                                <p class="capture-empty muted" role="status">@T("NoCapturedReferences")</p>
+                            }
+                            else
+                            {
+                                <ModelInputReferenceList Fields="referencedFields" Unpaired="unpairedReferences" />
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="response-toolbar">
+                            <div class="response-info">
+                                <span>@(capture.UnavailableParts > 0
+                                    ? T("AvailableResponseSize", Count(capture.Content.Length))
+                                    : T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength)))</span>
+                                @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
+                                @if (capture.UnavailableParts > 0) { <p role="status">@T("CapturePartsUnavailable")</p> }
+                            </div>
+                            <div class="response-actions">
+                                @if (formatted is not null)
+                                {
+                                    <button type="button" class="button-secondary" aria-pressed="@showRaw.ToString().ToLowerInvariant()" @onclick="() => showRaw = !showRaw">
+                                        <TablerIcon Name="code" />@T("RawCapture")
+                                    </button>
+                                }
+                                <button type="button" class="button-secondary" @onclick="CopyAsync"><UiIcon Name="copy" />@T("CopyCapture")</button>
+                                <button type="button" class="button-secondary" @onclick="DownloadAsync"><UiIcon Name="download" />@T("Download")</button>
+                            </div>
+                        </div>
+                        @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
+                        <pre class="response-raw" tabindex="0" aria-label="@T(ShowPrompt || ModelCallId is not null ? CaptureTitle : "ResponsePreview")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
+                    }
                 </div>
-                @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
-                <pre tabindex="0" aria-label="@T(ShowPrompt || ModelCallId is not null ? CaptureTitle : "ResponsePreview")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
             }
         </div>
     </ModalFrame>
@@ -68,25 +118,56 @@
 @code {
     [Parameter] public InspectionToolCall? Call { get; set; }
     [Parameter] public Guid? ModelCallId { get; set; }
+    [Parameter] public int? RetainedReplacementCount { get; set; }
     [Parameter] public bool ShowPrompt { get; set; }
     [Parameter] public bool CompactTrigger { get; set; }
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
 
-    private static readonly JsonSerializerOptions FormattedJson = new()
-    {
-        WriteIndented = true,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
     private readonly string titleId = $"tool-response-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
     private ToolResponseCapture? capture;
+    private ModelInputComparison? comparison;
+    private long loadVersion;
     private string? formatted;
     private string? feedback;
-    private bool isOpen, loading, showRaw;
-    private string CaptureTitle => ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
+    private bool isOpen, loading, showRaw, showReferences, loadingReferences, loadedReferences;
+    private bool restoreFocus;
+    private ElementReference closeButton, retryButton;
+    private (ToolExecutionOwnerKind Owner, ResourceScopeRef Scope, string Run, Guid? ModelCall, bool Prompt,
+        bool Compare, string? ToolCall, string? Invocation) identity;
+    private IReadOnlyList<CapturedReference> capturedReferences = [];
+    private IReadOnlyList<CapturedReference> unpairedReferences = [];
+    private IReadOnlyList<ModelInputField> referencedFields = [];
+    private bool IsModelCapture => ModelCallId.HasValue && !RetainedReplacementCount.HasValue;
+    private string CaptureTitle => RetainedReplacementCount.HasValue ? "CompareTitle" : ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
+    private string CaptureTabId => $"{titleId}-tab";
+    private string CapturePanelId => $"{titleId}-panel";
+    private string CaptureView => showReferences ? ReferencesView : SentView;
+    private const string SentView = "sent";
+    private const string ReferencesView = "references";
+    private IReadOnlyList<ResourcePageTab> CaptureTabs =>
+        [new(SentView, T("CompareSent")), new(ReferencesView, T("ReferencedValuesCount", Count(capturedReferences.Count)))];
     private IJSObjectReference? module;
+
+    protected override void OnParametersSet()
+    {
+        var next = (Owner, Scope, RunId, ModelCallId, ShowPrompt, RetainedReplacementCount.HasValue, Call?.CallId, Call?.InvocationId);
+        if (identity == next) return;
+        identity = next;
+        Close();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!isOpen || !restoreFocus || loading) return;
+        restoreFocus = false;
+        var target = comparison is null && (capture is null || capture is { UnavailableParts: > 0, Content.Length: 0 })
+            ? retryButton : closeButton;
+        try { await target.FocusAsync(preventScroll: true); }
+        catch (JSDisconnectedException) { }
+    }
 
     private async Task OpenAsync()
     {
@@ -95,37 +176,94 @@
         if (capture is null && !loading) await LoadAsync();
     }
 
-    private void Close() => isOpen = false;
+    private void Close()
+    {
+        isOpen = false;
+        comparison = null;
+        capture = null;
+        formatted = null;
+        feedback = null;
+        capturedReferences = unpairedReferences = [];
+        referencedFields = [];
+        loading = showRaw = showReferences = loadingReferences = loadedReferences = false;
+        restoreFocus = false;
+        loadVersion++;
+    }
+
+    private async Task RetryAsync()
+    {
+        restoreFocus = true;
+        await LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
         loading = true;
+        var version = ++loadVersion;
         try
         {
-            capture = ModelCallId switch
+            if (RetainedReplacementCount.HasValue && ModelCallId is { } callId)
             {
-                { } id when ShowPrompt => await AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
-                { } id => await AuditClient.GetModelInputAsync(Owner, RunId, Scope, id, lifetime.Token),
-                _ => await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token)
-            };
-            formatted = FormatJson(capture);
+                var response = await AuditClient.GetModelComparisonAsync(Owner, RunId, Scope, callId, lifetime.Token);
+                if (version == loadVersion && response.ModelCallId == callId) comparison = response;
+                return;
+            }
+
+            var received = await ReadCaptureAsync();
+            if (version == loadVersion) ApplyCapture(received);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { }
-        finally { loading = false; }
+        finally { if (version == loadVersion) loading = false; }
     }
 
-    private static string? FormatJson(ToolResponseCapture response)
+    private Task<ToolResponseCapture> ReadCaptureAsync() => ModelCallId switch
     {
-        if (response.IsTruncated || response.Content.Length > 65_536) return null;
+        { } id when ShowPrompt => AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
+        { } id => AuditClient.GetModelInputAsync(Owner, RunId, Scope, id, lifetime.Token),
+        _ => AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token)
+    };
+
+    private void ApplyCapture(ToolResponseCapture received)
+    {
+        capture = received;
+        formatted = ModelInputInspection.FormatCapture(received);
+        capturedReferences = unpairedReferences = ModelCallId is not null ? ModelInputInspection.ScanCapture(received, ShowPrompt) : [];
+        referencedFields = [];
+        loadedReferences = loadingReferences = false;
+    }
+
+    private async Task SelectCaptureViewAsync(string view)
+    {
+        showReferences = view == ReferencesView;
+        if (!showReferences || capturedReferences.Count == 0 || loadedReferences || loadingReferences ||
+            capture is not { IsTruncated: false } retained || ModelCallId is not { } callId) return;
+
+        loadingReferences = true;
+        var version = loadVersion;
         try
         {
-            using var json = JsonDocument.Parse(response.Content);
-            return json.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array
-                ? JsonSerializer.Serialize(json.RootElement, FormattedJson)
-                : null;
+            var evidence = await AuditClient.GetModelComparisonAsync(Owner, RunId, Scope, callId, lifetime.Token);
+            if (version != loadVersion || !ReferenceEquals(capture, retained) || evidence.ModelCallId != callId) return;
+            referencedFields = ModelInputInspection.CapturedFields(retained, evidence, ShowPrompt);
+            var paired = referencedFields.SelectMany(field => field.References.Select(alias => (Alias: alias, field.Path)))
+                .ToLookup(item => item.Alias, item => item.Path, StringComparer.Ordinal);
+            unpairedReferences = capturedReferences.Where(item => item.Path is null || !paired[item.Alias].Any(path =>
+                path == item.Path || (ShowPrompt && path.StartsWith(item.Path + "/", StringComparison.Ordinal)))).ToArray();
         }
-        catch (JsonException) { return null; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            // The retained model input can still be inspected when the before capture is unavailable.
+        }
+        finally
+        {
+            if (version == loadVersion && ReferenceEquals(capture, retained))
+            {
+                loadingReferences = false;
+                loadedReferences = true;
+            }
+        }
     }
 
     private Task CopyAsync() => SendCaptureAsync(copy: true);
@@ -133,18 +271,36 @@
 
     private async Task SendCaptureAsync(bool copy)
     {
-        if (capture is null) return;
+        if (capture is null || capture is { UnavailableParts: > 0, Content.Length: 0 }) return;
+        var version = loadVersion;
         feedback = null;
         try
         {
+            var current = await ReadCaptureAsync();
+            if (version != loadVersion) return;
+            if (current != capture) ApplyCapture(current);
+            if (current is { UnavailableParts: > 0, Content.Length: 0 })
+            {
+                restoreFocus = true;
+                return;
+            }
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token,
                 "./_content/Agentstration.Console.Components/execution-inspection.js");
-            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(capture.Content)));
+            if (version != loadVersion) return;
+            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(current.Content)));
             await module.InvokeVoidAsync(copy ? "copyCapture" : "downloadCapture", lifetime.Token, streamReference);
             if (copy) feedback = Shared["Copied"];
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (JSDisconnectedException) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            if (version == loadVersion)
+            {
+                capture = null;
+                restoreFocus = true;
+            }
+        }
         catch (JSException) { feedback = copy ? Shared["CopyFailed"] : Localizer["DownloadFailed"]; }
     }
 

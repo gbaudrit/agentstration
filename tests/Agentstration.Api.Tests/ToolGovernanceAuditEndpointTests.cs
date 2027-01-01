@@ -53,6 +53,13 @@ public sealed class ToolGovernanceAuditEndpointTests
         Assert.AreEqual(modelCallId, reader.ModelCallId);
         Assert.AreEqual(ResourceScopeRef.Instance, reader.Query?.ScopeRef);
         Assert.AreEqual("{\"example\":true}", (await capture.Content.ReadFromJsonAsync<ToolResponseCapture>())?.Content);
+
+        using var comparison = await client.GetAsync($"/api/tool-governance/flow/run-2/model-calls/{modelCallId:D}/comparison?scopeRef=%2Finstance");
+        Assert.AreEqual(HttpStatusCode.OK, comparison.StatusCode);
+        Assert.IsTrue(comparison.Headers.CacheControl?.NoStore == true);
+        Assert.AreEqual(modelCallId, (await comparison.Content.ReadFromJsonAsync<ModelInputComparison>())?.ModelCallId);
+        Assert.AreEqual("run-2", reader.Query?.RunId);
+        Assert.AreEqual(ToolExecutionOwnerKind.FlowRun, reader.Query?.OwnerKind);
     }
 
     [TestMethod]
@@ -81,6 +88,13 @@ public sealed class ToolGovernanceAuditEndpointTests
         public ToolGovernanceAuditQuery? Query { get; private set; }
 
         public Guid? ModelCallId { get; private set; }
+
+        public Task<ModelInputComparison?> GetModelComparisonAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+            CancellationToken cancellationToken = default)
+        {
+            Query = query;
+            return Task.FromResult<ModelInputComparison?>(new(modelCallId, null, true, "v1", false, false, false, []));
+        }
 
         public Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default) =>
             GetModelInputAsync(query, modelCallId, cancellationToken);

@@ -409,12 +409,16 @@ public sealed partial class FlowDetailsDesignerTests
         rendered.Find("[data-testid=flow-run-open]").Click();
         rendered.WaitForAssertion(() => Assert.IsTrue(rendered.Find("[data-testid='flow-run-submit']").HasAttribute("disabled")));
         rendered.Find("[data-schema-path='$.request'] input").Input("Explain the plan");
+        rendered.FindAll(".tool-capture-fields input[role=switch]")[1].Change(true);
+        rendered.FindAll(".tool-capture-fields input[role=switch]")[3].Change(true);
         rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Find("[data-testid='flow-run-submit']").HasAttribute("disabled")));
         rendered.Find("[data-testid='flow-run-submit']").Click();
 
         rendered.WaitForAssertion(() => Assert.IsNotNull(client.LastRunRequest));
         Assert.AreEqual("Explain the plan", client.LastRunRequest!.Input.GetProperty("request").GetString());
         Assert.AreEqual("1.0.0", client.LastRunRequest.Version);
+        Assert.IsTrue(client.LastRunRequest.PersistModelInputBeforeReplacement);
+        Assert.IsFalse(client.LastRunRequest.PersistModelPrompt);
         Assert.AreEqual("local", client.LastRunRequest.DeploymentResourceId);
         Assert.AreEqual(client.ScopeRef, client.LastRunRequest.DefinitionScopeRef);
         Assert.IsNull(client.LastRunRequest.ExecutionScopeRef);

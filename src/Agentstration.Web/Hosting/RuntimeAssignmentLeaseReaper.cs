@@ -6,18 +6,25 @@ public sealed class RuntimeAssignmentLeaseReaper(
     RuntimeWorkerAssignmentService assignments,
     RuntimeWorkerLeaseOptions options,
     TimeProvider timeProvider,
-    ILogger<RuntimeAssignmentLeaseReaper> logger) : BackgroundService
+    ILogger<RuntimeAssignmentLeaseReaper> logger,
+    RuntimeReferenceRegistry? references = null) : BackgroundService
 {
     private const int BatchSize = 200;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await assignments.InitializeAsync(stoppingToken);
+        var nextReferenceCleanup = timeProvider.GetUtcNow();
         using var timer = new PeriodicTimer(options.HeartbeatInterval, timeProvider);
         do
         {
             try
             {
+                if (references is not null && timeProvider.GetUtcNow() >= nextReferenceCleanup)
+                {
+                    nextReferenceCleanup = timeProvider.GetUtcNow() + TimeSpan.FromMinutes(5);
+                    await references.PurgeExpiredAsync(stoppingToken);
+                }
                 IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeAssignmentTerminalResult> expired;
                 do
                 {

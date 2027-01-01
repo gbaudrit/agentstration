@@ -349,6 +349,24 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
 public sealed class PostgreSqlRuntimeExecutionStateStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory) : IRuntimeExecutionStateStore
 {
+    public async Task<bool> TryReplaceAsync(RuntimeExecutionState state, string expectedPayload, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var payload = state.Payload.GetRawText();
+        return await context.ExecutionStates.Where(value => value.ScopeRef == state.ScopeRef.Value
+            && value.RunId == state.RunId && value.RuntimeType == state.RuntimeType
+            && value.StateId == state.StateId && value.Payload == expectedPayload)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.Payload, payload), cancellationToken) == 1;
+    }
+
+    public async Task<int> DeleteOlderThanAsync(string runtimeType, DateTimeOffset cutoff, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.ExecutionStates
+            .Where(state => state.RuntimeType == runtimeType && state.CreatedAt <= cutoff.UtcTicks)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     public async Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(state.RuntimeType, ExecutionMetricCursor.Kind);

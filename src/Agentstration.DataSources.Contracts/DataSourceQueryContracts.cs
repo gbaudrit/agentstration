@@ -14,7 +14,11 @@ public sealed record DataSourceQueryProperties
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<DataSourceQueryField>? Fields { get; init; }
 }
 
-public sealed record DataSourceQueryField(string Name, bool Return = true, bool Filter = false, bool Sort = false);
+public sealed record DataSourceQueryField(string Name, bool Return = true, bool Filter = false, bool Sort = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Presentation { get; init; }
+}
 
 public sealed record DataSourceQueryableField(string Name, JsonElement Schema, IReadOnlyList<string> FilterOperators, bool CanSort);
 

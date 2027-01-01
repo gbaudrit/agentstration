@@ -4,6 +4,7 @@ using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
 using Agentstration.Models.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Web.Console;
@@ -29,6 +30,7 @@ public sealed class AgentEditorModel
         get => string.Join(Environment.NewLine, Tools.Select(tool => tool.Name));
         set => Tools = Lines(value).Select(name => new ResourceReference(name)).ToArray();
     }
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; set; } = [];
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
     public IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeKnowledgeRequirement> Knowledge { get; set; } = [];
     public IReadOnlyList<AgentPrivateStoreRequirement> PrivateStores { get; set; } = [];
@@ -79,6 +81,7 @@ public sealed class AgentEditorModel
                 ModelProfile = new ResourceReference(ModelProfileName.Trim(), ModelProfileScopeRef, ResourceNamespace.Parse(ModelProfileNamespace)),
                 RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), RuntimeProfileScopeRef, ResourceNamespace.Parse(RuntimeProfileNamespace)),
                 Tools = tools,
+                ToolPresentations = ToolPresentations,
                 ToolSets = ToolSets,
                 Knowledge = Knowledge,
                 PrivateStores = PrivateStores,
@@ -108,6 +111,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
         Tools = resource.Definition.Tools.ToArray(),
         ToolSets = resource.Definition.ToolSets,
+        ToolPresentations = resource.Definition.ToolPresentations,
         Knowledge = resource.Definition.Knowledge,
         PrivateStores = resource.Definition.PrivateStores,
         ToolCallPolicies = resource.Definition.ToolCallPolicies,

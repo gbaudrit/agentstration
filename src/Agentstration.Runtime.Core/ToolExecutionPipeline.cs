@@ -59,6 +59,11 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         ArgumentException.ThrowIfNullOrWhiteSpace(context.InvocationId);
         ArgumentException.ThrowIfNullOrWhiteSpace(context.ToolId);
         ArgumentException.ThrowIfNullOrWhiteSpace(context.ToolName);
+        var mayInspect = !context.TransientPayloads && !context.HasSensitiveArguments
+            && context.OwnerKind is ToolExecutionOwnerKind.RuntimeRun or ToolExecutionOwnerKind.FlowRun;
+        var retainResponse = mayInspect && (context.PersistResponse ?? captureOptions.PersistResponses);
+        using var captureReads = retainResponse && !RuntimeDocumentReadCapture.IsActive ? RuntimeDocumentReadCapture.Begin() : null;
+        var observationStart = RuntimeDocumentReadCapture.StartToolCapture(context);
         var startedAt = timeProvider.GetUtcNow();
         await PublishAsync(new ToolExecutionStarted(context, startedAt), cancellationToken);
         ToolInvocationResult result;
@@ -179,15 +184,21 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         }
         var completedAt = completionTimestamp ?? timeProvider.GetUtcNow();
         var completedEvent = new ToolExecutionCompleted(context, completedAt, completedAt - startedAt);
-        if (!context.TransientPayloads && !context.HasSensitiveArguments
-            && context.OwnerKind is ToolExecutionOwnerKind.RuntimeRun or ToolExecutionOwnerKind.FlowRun)
+        if (mayInspect)
         {
             var content = result.Output?.GetRawText() ?? "null";
             var estimate = (int)((System.Text.Encoding.UTF8.GetByteCount(content) + 3L) / 4);
             completedEvent = completedEvent with { EstimatedResultTokens = estimate };
-            if (context.PersistResponse ?? captureOptions.PersistResponses)
+            if (retainResponse)
             {
-                completedEvent = completedEvent with { Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength) };
+                var query = result.Output is { } output
+                    ? RuntimeDocumentReadCapture.CaptureQuerySource(output, observationStart) : default;
+                completedEvent = completedEvent with
+                {
+                    Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength),
+                    RequiresQuerySource = query.Required,
+                    QuerySource = query.Source
+                };
             }
         }
         await PublishAsync(completedEvent, cancellationToken);

@@ -100,6 +100,24 @@ DELETE /api/secrets/{name}/value
 
 Local Vault payloads use AES-256-GCM with a fresh nonce for every write. The encryption format, ciphertext, nonce, and authentication tag are stored separately from Management resource metadata. Runtime components resolve a Secret as late as possible through `ISecretResolver` and the provider registered for its Vault.
 
+## Select a protected binding at Tool invocation
+
+A published Tool Relay can declare a binding of kind `selection` at a JSON
+Pointer in the source Tool's input contract. Each entry in `choices` has an
+`alias` and an exact scoped `parameter` or `secret` reference. The caller
+sees only the allowed markers, for example `[[p:standard]]` or
+`[[s:production]]`. An alias uses up to 63 lowercase ASCII letters, digits,
+periods, hyphens or underscores and starts with a letter. A marker must be
+the entire value of its declared input field. Escaping, placing it inside
+other text or moving it to a different field cannot select a binding.
+
+The relay pins the chosen resource identity at publication. At invocation, a
+Parameter keeps its declared JSON type and the source Tool validates the complete
+business input. A Secret must target a string field and is resolved by the
+protected Tool adapter under the current access policy. Rotation applies to
+later invocations of the same relay version. The live Runtime replacement
+switch has no effect on authorized Tool bindings.
+
 ## Operational rules
 
 - Never commit `master.key`, `*.secret`, or a real exported credential.

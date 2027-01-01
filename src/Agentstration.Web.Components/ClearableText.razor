@@ -4,7 +4,11 @@
 
 @* Bind on input so Blazor tracks the browser's field value before applying render updates. *@
 <span class="clearable-field @(Multiline ? "clearable-multiline" : null)">
-    @if (Multiline)
+    @if (BrowserManagedMultiline)
+    {
+        <textarea @key="browserValueVersion" placeholder=" " @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" class="@CssClass" value="@DisplayedValue" readonly="@ReadOnly" disabled="@Disabled" @ref="control" data-browser-managed></textarea>
+    }
+    else if (Multiline)
     {
         <textarea @attributes="AdditionalAttributes" id="@ControlId" aria-describedby="@DescriptionId" aria-required="@(Field?.Required == true ? "true" : null)" class="@CssClass" @bind:get="DisplayedValue" @bind:set="Input" @bind:event="oninput" @onchange="Change" readonly="@ReadOnly" disabled="@Disabled" @ref="control"></textarea>
     }
@@ -20,6 +24,9 @@
 
 @code {
     [Parameter] public bool Multiline { get; set; }
+    /// <summary>Keeps multiline edits in the browser for callers that read the value through <see cref="Element"/>.</summary>
+    [Parameter] public bool BrowserManaged { get; set; }
+    [Parameter] public EventCallback OnBrowserValueCleared { get; set; }
     [Parameter] public bool AllowClear { get; set; } = true;
     [Parameter] public bool UpdateOnInput { get; set; } = true;
     [Parameter] public string Type { get; set; } = "text";
@@ -31,10 +38,13 @@
     private string? pendingValue;
     private string? lastValue;
     private bool hasPendingValue;
+    private int browserValueVersion;
+    private bool focusAfterClear;
+    private bool BrowserManagedMultiline => BrowserManaged && Multiline;
     private string? DisplayedValue => hasPendingValue ? pendingValue : CurrentValueAsString;
     private string ControlId => AdditionalAttributes?.GetValueOrDefault("id")?.ToString() ?? Field?.Id ?? generatedId;
     private string? DescriptionId => AdditionalAttributes?.GetValueOrDefault("aria-describedby")?.ToString() ?? Field?.DescriptionId;
-    private bool CanClear => AllowClear && !ReadOnly && !Disabled && !string.IsNullOrEmpty(DisplayedValue);
+    private bool CanClear => AllowClear && !ReadOnly && !Disabled && (BrowserManagedMultiline || !string.IsNullOrEmpty(DisplayedValue));
     public ClearableText() { ValueExpression = () => Value; }
     protected override void OnParametersSet()
     {
@@ -62,6 +72,19 @@
         hasPendingValue = false;
         CurrentValueAsString = string.Empty;
         lastValue = Value;
+        if (BrowserManagedMultiline)
+        {
+            browserValueVersion++;
+            focusAfterClear = true;
+            await OnBrowserValueCleared.InvokeAsync();
+            return;
+        }
+        await control.FocusAsync();
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusAfterClear) return;
+        focusAfterClear = false;
         await control.FocusAsync();
     }
     protected override bool TryParseValueFromString(string? value, out string? result, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? validationErrorMessage)

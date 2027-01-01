@@ -164,6 +164,13 @@
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Remove operation</value></data>
   <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Select a local binding for this required Knowledge need.</value></data>
   <data name="Knowledge.NoTools" xml:space="preserve"><value>No Tools are exposed by this configuration.</value></data>
+  <data name="PresentationTitle" xml:space="preserve"><value>Model presentation for {0}</value></data>
+  <data name="PresentationScope" xml:space="preserve"><value>These preferences apply to this Agent only. The policy shown for {0} takes precedence and is checked again at execution.</value></data>
+  <data name="PresentationUnknown" xml:space="preserve"><value>The policy cannot be displayed. Runtime checks all preferences at execution.</value></data>
+  <data name="PresentationSuspended" xml:space="preserve"><value>The Instance has suspended new replacements.</value></data>
+  <data name="PresentationDisabled" xml:space="preserve"><value>The processor is disabled for Tool results by {0}.</value></data>
+  <data name="PresentationRequired" xml:space="preserve"><value>Rule {0} is required by {1}. Any matching value is replaced even if you select inline.</value></data>
+  <data name="PresentationExcluded" xml:space="preserve"><value>Rule {0} is excluded by {1}.</value></data>
   <data name="Memory.Title" xml:space="preserve"><value>Memory</value></data>
   <data name="Memory.Edit" xml:space="preserve"><value>Edit memory</value></data>
   <data name="Memory.Empty" xml:space="preserve"><value>This agent has no private memory.</value></data>

@@ -11,6 +11,17 @@ namespace Agentstration.Runtime.Tests;
 public sealed class RuntimeRunAdmissionTests
 {
     [TestMethod]
+    public void ExistingRunOptionsKeepBeforeReplacementRetentionOff()
+    {
+        var options = JsonSerializer.Deserialize<RuntimeExecutionOptions>("""{"PersistModelPrompt":true}""");
+
+        Assert.IsNotNull(options);
+        Assert.IsTrue(options.PersistModelPrompt);
+        Assert.IsFalse(options.PersistModelInputBeforeReplacement);
+        Assert.DoesNotContain(nameof(RuntimeExecutionOptions.PersistModelInputBeforeReplacement), JsonSerializer.Serialize(options));
+    }
+
+    [TestMethod]
     public async Task UnsupportedRuntimeParameterIsRejectedBeforeRunCreation()
     {
         var store = new Mock<IRuntimeRunStore>(MockBehavior.Loose);
@@ -87,8 +98,12 @@ public sealed class RuntimeRunAdmissionTests
             new RuntimeRunStateManager(store.Object, TimeProvider.System), TimeProvider.System);
 
         var stored = await runtime.CreateAsync(scope, reference,
-            new() { Messages = [new(RuntimeMessageRole.User, "test prompt")] }, new(), RuntimeRunOrigin.Console, "operator", default);
+            new() { Messages = [new(RuntimeMessageRole.User, "test prompt")] },
+            new() { PersistModelInputBeforeReplacement = true }, RuntimeRunOrigin.Console, "operator", default);
 
         Assert.AreEqual(reference, stored.Value.Properties.Agent);
+        Assert.IsTrue(stored.Value.Properties.Execution.PersistModelInputBeforeReplacement);
+        Assert.IsFalse(stored.Value.Properties.Execution.PersistModelPrompt);
+        Assert.IsNull(stored.Value.Properties.Execution.PersistToolResponses);
     }
 }

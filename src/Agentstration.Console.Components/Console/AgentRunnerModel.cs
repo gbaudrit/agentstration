@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 
@@ -19,6 +20,8 @@ public sealed class AgentRunnerModel
     public ToolArgumentRetentionMode ToolArgumentRetention { get; set; } = ToolArgumentRetentionMode.DoNotRetain;
     public bool PersistToolResponses { get; set; }
     public bool PersistModelPrompt { get; set; }
+    public bool PersistModelInputBeforeReplacement { get; set; }
+    public ModelInputOverrides? ModelInputOverrides { get; set; }
     [Range(1, 600)] public int TimeoutSeconds { get; set; } = 120;
 
     public CreateRuntimeRunRequest ToRequest(AgentResource agent)
@@ -77,6 +80,8 @@ public sealed class AgentRunnerModel
                 },
                 PersistToolResponses = PersistToolResponses,
                 PersistModelPrompt = PersistModelPrompt,
+                ModelInputOverrides = ModelInputOverrides,
+                PersistModelInputBeforeReplacement = PersistModelInputBeforeReplacement,
                 TimeoutSeconds = TimeoutSeconds,
                 Parameters = parameters
             },
@@ -111,6 +116,7 @@ public sealed class AgentRunnerState
     {
         if (!AddEvent(runEvent)) return;
         if (runEvent.Kind == RuntimeRunEventKind.ResponseDelta && runEvent.Content is not null) Response += runEvent.Content;
+        if (runEvent.ResponseTail is { } tail) Response += tail;
         // Tool events report the attempt's outcome. The Run can still be waiting for another model call.
         if (runEvent.ToolCall is null && runEvent.State is { } state) State = state;
     }

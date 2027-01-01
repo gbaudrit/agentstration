@@ -191,6 +191,7 @@ public static class RuntimeAgentDefinitionMapper
         RuntimeProfileName = definition.RuntimeProfileName,
         RuntimeProfileNamespace = definition.RuntimeProfileNamespace,
         EffectiveToolNames = definition.EffectiveToolNames,
+        ToolPresentations = definition.ToolPresentations,
         ToolCallPolicies = definition.ToolCallPolicies,
         ToolReferences = definition.ToolPins.Select(value => new RuntimeToolReference(
             ToolResourceIdentity.CatalogId(value.Namespace, value.Name), value.Namespace, value.ScopeRef,

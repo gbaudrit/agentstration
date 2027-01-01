@@ -1,3 +1,4 @@
+@implements IDisposable
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
 
@@ -39,6 +40,24 @@
 </div>
 
 @code {
+    [Parameter] public IReadOnlyList<RuntimeToolFieldPresentation> Presentations { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<RuntimeToolFieldPresentation>> PresentationsChanged { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ReferencePolicySnapshot? policy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Services.GetService(typeof(IReferencePoliciesClient)) is not IReferencePoliciesClient client) return;
+        try { policy = await client.ReadAsync(lifetime.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or AgentstrationApiException or OperationCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+
     [Parameter] public IReadOnlyList<ToolResource> Tools { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolProviderResource> Providers { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolCategoryResource> Categories { get; set; } = [];
@@ -137,6 +156,11 @@
                         else { @provider.DisplayName }
                     </div>
                 </div>
+                @if (grant is not null && tool.Definition.Schema?.Output is { } output)
+                {
+                    <AgentToolPresentations ToolId="@ToolResourceIdentity.CatalogId(tool.Namespace, tool.Name)" Schema="@output"
+                        Value="Presentations" ValueChanged="PresentationsChanged" Policy="policy" ReadOnly="ReadOnly" />
+                }
             }
         }
     </section>;

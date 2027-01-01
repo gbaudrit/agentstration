@@ -150,6 +150,20 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "The referenced resource kind is incompatible", "Resource validation or publication failed")]
+    [DataRow("fr-FR", "Le type de ressource référencée est incompatible", "La validation ou la publication")]
+    public void StartupReferenceDiagnosticsUseHelpTextOrTheLocalizedCategory(string locale, string known, string fallback)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = Context(new StubClient());
+        var view = context.Render<BootstrapFailureView>(p => p.Add(x => x.Failure,
+            new("validation", "bootstrap_reference_kind_invalid", "test-diagnostic")));
+        StringAssert.Contains(view.Find("p").TextContent, known);
+        view.Render(p => p.Add(x => x.Failure, new("validation", "bootstrap_reference_other", "test-diagnostic")));
+        StringAssert.Contains(view.Find("p").TextContent, fallback);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Processed 1 of 512 resources", "Created", "Resource 2:")]
     [DataRow("fr-FR", "1 ressources traitées sur 512", "Créées", "Ressource 2 :")]
     public void ReloadResumesPersistedProgressWithoutSubmittingAgain(string locale, string progress, string created, string current)

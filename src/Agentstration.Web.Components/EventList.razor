@@ -41,9 +41,10 @@ else
                 }
                 else
                 {
-                    <div>@EventDetails(item)</div>
+                     <div>@EventDetails(item)</div>
                 }
-            </li>
+                 @Detail?.Invoke(item)
+             </li>
         }
     </ol>
 }
@@ -66,6 +67,7 @@ else
     private string LevelLabel(string value) => Shared[$"EventLevel.{value.ToLowerInvariant() switch { "trace" => "Trace", "debug" => "Debug", "information" or "info" => "Information", "warning" => "Warning", "error" => "Error", "critical" => "Critical", _ => "Unknown" }}"];
     private static UiStatus LevelTone(string value) => value.ToLowerInvariant() switch { "warning" => UiStatus.Warning, "error" or "critical" => UiStatus.Danger, "information" or "info" => UiStatus.Info, _ => UiStatus.Neutral };
 
+    [Parameter] public RenderFragment<EventListItem>? Detail { get; set; }
     [Parameter, EditorRequired] public IReadOnlyList<EventListItem> Items { get; set; } = [];
     [Parameter] public bool Compact { get; set; }
     [Parameter, EditorRequired] public string EmptyTitle { get; set; } = string.Empty;

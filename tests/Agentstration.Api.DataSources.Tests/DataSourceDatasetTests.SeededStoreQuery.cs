@@ -1,36 +1,55 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task QueryAndGenericToolKeepTheSealedStorePublicationWithoutADataSource()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QueryAndGenericToolKeepTheSealedStorePublicationWithoutADataSource(bool postgres)
     {
-        StructuredStorageFixture.RequirePostgreSql();
-        await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
-            new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        if (postgres) StructuredStorageFixture.RequirePostgreSql();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromMinutes(3));
+        var ct = limit.Token;
+        using var chatProbe = new StoreCaptureProbe();
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.UseSetting("Agentstration:ToolExecution:PersistResponses", "true");
+            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(chatProbe)));
+        });
+        await using var worker = await AwpTestWorker.StartAsync(factory);
         var services = factory.Services;
         var context = await GetBootstrapContextAsync(factory);
         var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
         using var caller = services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, workspace);
-        await using var storage = await StructuredStorageFixture.StartAsync(services, client, workspace, true, legacyCollections: false);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, workspace, postgres, legacyCollections: false);
         var schema = StructuredStorageFixture.Json("""
             {"type":"array","items":{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}}
             """);
@@ -208,6 +227,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(initial.NextCursor);
         Assert.IsNotNull(pinned.NextCursor);
         Assert.AreNotEqual(initial.NextCursor, pinned.NextCursor);
+        await VerifyHistoricalCapturesAsync();
 
         var stores = services.GetRequiredService<StoreService>();
         var address = design.Destination.Address;
@@ -251,5 +271,129 @@ public sealed partial class DataSourceDatasetTests
         VerifyPage(await queries.ExecuteAsync(reference, new() { PageSize = 1 }, null, null, default), "A", 0);
         VerifyPage(await RunToolAsync(new() { PageSize = 1 }), "A", 0);
         CollectionAssert.AreEqual(originalInventory, await InventoryAsync());
+
+        async Task VerifyHistoricalCapturesAsync()
+        {
+            var genericAgent = await CreateDeferredKnowledgeAgentAsync(services, "generic-store-query", [tool], ct, owner: workspace);
+            var managedAgent = await CreateDeferredKnowledgeAgentAsync(services, "managed-store-query", [exposure.Tool!], ct, owner: workspace);
+            chatProbe.Query = exactVersion;
+            const string prompt = "Read the sealed Store publication.";
+            var agent = await RunKnowledgeAgentAsync(factory, genericAgent, prompt, workspace,
+                execution: new() { PersistToolResponses = true });
+            Assert.Contains(evidence.PublicationId, agent.Status.Response!);
+            var runtime = services.GetRequiredService<IRuntimeRunStore>();
+            var agentEvents = await runtime.ListEventsExactAsync(agent.ExecutionScopeRef, agent.Id, 0, ct);
+            var agentCalls = agentEvents.Where(item => item.Kind == RuntimeRunEventKind.ToolCallCompleted)
+                .Select(item => item.ToolCall).OfType<RuntimeToolCall>().ToArray();
+            Assert.HasCount(2, agentCalls, string.Join(", ", agent.Status.ToolCalls.Select(call => $"{call.Name}: {call.State} {call.ErrorCode}")));
+            Assert.IsTrue(agentCalls.All(call => call.HasResponse));
+            var agentModel = agentEvents.Select(item => item.ModelCall).Single(call => call?.HasToolInput == true)!;
+
+            var flows = services.GetRequiredService<FlowService>();
+            var flowId = new FlowId("read-store-query");
+            var target = new FlowTargetReference(FlowTargetKind.Agent, managedAgent.Name,
+                managedAgent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), ScopeRef: workspace, ResourceUid: managedAgent.Uid);
+            await flows.CreateExactAsync(workspace, new(flowId.Value, null, "1.0.0", true, new DirectFlowDefinition(target)), ns, ct);
+            await flows.PublishVersionExactAsync(workspace, flowId, "1.0.0", true, ct);
+            var flow = await RunFlowAsync(workspace, flowId, prompt, persistResponses: true);
+            var flowModel = flow.Events.Where(item => item.Type == FlowRunEventType.ModelCallCompleted)
+                .Select(item => item.Payload?.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web))
+                .Single(call => call?.HasToolInput == true)!;
+            var flowTools = FlowToolPayloads(flow.Events);
+            Assert.HasCount(2, flowTools);
+            Assert.IsTrue(flowTools.All(item => item.GetProperty("HasResponse").GetBoolean()));
+            var optedOut = await RunFlowAsync(workspace, flowId, prompt, persistResponses: false);
+            Assert.HasCount(2, FlowToolPayloads(optedOut.Events));
+            Assert.IsTrue(FlowToolPayloads(optedOut.Events).All(item => !item.TryGetProperty("HasResponse", out _)));
+            Assert.IsFalse(optedOut.Events.Where(item => item.Type == FlowRunEventType.ModelCallCompleted)
+                .Any(item => item.Payload?.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web)?.HasToolInput == true));
+
+            var paths = agentCalls.Select(call => RawPath("runtime", agent.Id, call.Id, call.InvocationId))
+                .Concat(flowTools.Select(item => RawPath("flow", flow.Run.Id,
+                    item.GetProperty("ToolCallId").GetString()!, item.GetProperty("InvocationId").GetString()!)))
+                .Append($"/api/tool-governance/runtime/{agent.Id}/model-calls/{agentModel.Id:D}/tool-input?scopeRef={Uri.EscapeDataString(workspace.Value)}")
+                .Append($"/api/tool-governance/flow/{flow.Run.Id}/model-calls/{flowModel.Id:D}/tool-input?scopeRef={Uri.EscapeDataString(workspace.Value)}").ToArray();
+            var authorized = await Task.WhenAll(paths.Select(ReadCaptureAsync));
+            Assert.IsTrue(authorized.All(capture => capture.Content.Contains(evidence.PublicationId, StringComparison.Ordinal)));
+            Assert.IsTrue(authorized.All(capture => capture.UnavailableParts == 0));
+            Assert.IsTrue(authorized.All(capture => !capture.Content.Contains("standalonePageEvidence", StringComparison.Ordinal)));
+            var address = new ScopedResourceAddress(workspace, ns, DataSourceResourceKinds.DataSourceQuery, reference.Query.Name);
+            var sourceQuery = (await resources.GetExactAsync<DataSourceQueryResource>(address, ct))!;
+            var disabled = await resources.PutExactAsync(workspace, sourceQuery.Value with
+            {
+                Definition = sourceQuery.Value.Definition with { Enabled = false }
+            }, sourceQuery.ETag, false, ct);
+            var withheld = await Task.WhenAll(paths.Select(ReadCaptureAsync));
+            Assert.IsTrue(withheld.All(capture => capture is { UnavailableParts: 1, OriginalLength: 0, Content.Length: 0 }));
+            await resources.PutExactAsync(workspace, sourceQuery.Value, disabled.ETag, false, ct);
+            CollectionAssert.AreEqual(authorized, await Task.WhenAll(paths.Select(ReadCaptureAsync)));
+        }
+
+        async Task<(FlowRun Run, IReadOnlyList<FlowRunEvent> Events)> RunFlowAsync(
+            ResourceScopeRef scope, FlowId flow, string input, bool persistResponses)
+        {
+            using var response = await client.PostAsJsonAsync($"/api/flows/{flow.Value}/runs?scopeRef={Uri.EscapeDataString(scope.Value)}",
+                new CreateFlowRunRequest(JsonSerializer.SerializeToElement(input), "1.0.0") { PersistToolResponses = persistResponses }, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
+            var runs = services.GetRequiredService<FlowRunService>();
+            while (!run.Status.IsTerminal())
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
+            }
+            Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
+            return (run, await runs.ListEventsAsync(run.Scope, run.Id, 0, ct));
+        }
+
+        static JsonElement[] FlowToolPayloads(IReadOnlyList<FlowRunEvent> events) =>
+            events.Where(item => item.Type == FlowRunEventType.ToolCallCompleted).Select(item => item.Payload!.Value).ToArray();
+
+        string RawPath(string owner, string runId, string callId, string invocationId) =>
+            $"/api/tool-governance/{owner}/{runId}/response?scopeRef={Uri.EscapeDataString(workspace.Value)}"
+            + $"&toolCallId={Uri.EscapeDataString(callId)}&invocationId={Uri.EscapeDataString(invocationId)}";
+
+        async Task<ToolResponseCapture> ReadCaptureAsync(string path)
+        {
+            using var response = await client.GetAsync(path, ct);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            return (await response.Content.ReadFromJsonAsync<ToolResponseCapture>(ct))!;
+        }
+    }
+
+    private sealed class StoreCaptureProbe : IChatClientResolver, IChatClient
+    {
+        public DataSourceQueryReference? Query { get; set; }
+
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+            if (result is not null)
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(result.Result)))
+                { FinishReason = ChatFinishReason.Stop });
+
+            var tool = options!.Tools!.OfType<AIFunctionDeclaration>().Single();
+            var arguments = new Dictionary<string, object?> { ["request"] = new { pageSize = 1 } };
+            if (tool.JsonSchema.GetProperty("properties").TryGetProperty("query", out _))
+                arguments.Add("query", JsonSerializer.SerializeToElement(Query, JsonSerializerOptions.Web));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent("read-store", tool.Name, arguments)]))
+            { FinishReason = ChatFinishReason.ToolCalls });
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var update in (await GetResponseAsync(messages, options, cancellationToken)).ToChatResponseUpdates())
+                yield return update;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+        public void Dispose() { }
     }
 }

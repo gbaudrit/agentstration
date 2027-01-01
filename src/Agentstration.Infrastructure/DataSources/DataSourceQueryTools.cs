@@ -6,6 +6,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Notifications;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Core;
 using Agentstration.Storage;
 using Agentstration.Tools;
 
@@ -81,6 +82,35 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
 {
     public InternalMcpToolDefinition Definition => DataSourceQueryToolDefinitionProvider.Value;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    internal static JsonElement SerializeObserved(InternalMcpToolInvocation invocation, ICurrentRequestContext current,
+        DataSourceQueryExecutionResult result)
+    {
+        var serialized = JsonSerializer.SerializeToElement(result, Json);
+        var snapshot = result.Snapshot is not null;
+        var evidence = snapshot ? result.Result.SnapshotPageEvidence
+            : result.Result.DirectPageEvidence ?? result.Result.MaterializedPageEvidence ?? result.Result.StandalonePageEvidence;
+        if (RuntimeDocumentReadCapture.IsActive && !invocation.Simulation)
+        {
+            RuntimeDocumentReadCapture.ObserveDirectQuery(serialized, new(
+                invocation.TenantId, invocation.WorkspaceId.Value, invocation.PrincipalId,
+                current.AccessMode switch
+                {
+                    ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+                    ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(invocation.TenantId),
+                    _ => ResourceScopeRef.Workspace(invocation.WorkspaceId.Value)
+                },
+                JsonSerializer.Serialize(result.Query, Json), result.QueryVersionUid, result.DefinitionDigest,
+                result.ContractDigest, result.Result.AcquisitionId, result.Result.AcquisitionUid,
+                result.Result.PublicationId, evidence ?? string.Empty)
+            {
+                IsSnapshot = snapshot,
+                IsMaterialized = result.Result.MaterializedPageEvidence is not null,
+                IsStandalone = result.Result.StandalonePageEvidence is not null
+            });
+        }
+        return serialized;
+    }
+
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct)
     {
         if (current.AccessMode is not (ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration)
@@ -101,7 +131,7 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
                 observePreparation: usageEvidence is null ? null : ReportPreparationAsync);
             if (!observed && usageEvidence is not null && result.Result.AcquisitionUid != Guid.Empty)
                 await usageEvidence.RecordPreparationAsync(invocation, ExecutionCausalEvidenceKind.ReusedPreparation, null, ct);
-            return JsonSerializer.SerializeToElement(result, Json);
+            return SerializeObserved(invocation, current, result);
 
             async Task ReportPreparationAsync(ExecutionCausalEvidenceKind kind, string runId, CancellationToken token)
             {

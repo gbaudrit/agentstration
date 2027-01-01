@@ -61,6 +61,7 @@ public static class ConsoleHostServiceCollectionExtensions
     internal static IServiceCollection AddAgentstrationConsoleApiClients(this IServiceCollection services, AgentstrationWebOptions configured)
     {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
+        AddClient<ReferencePoliciesApiClient, IReferencePoliciesClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         AddClient<ExecutionComparisonApiClient, IExecutionComparisonApiClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi, InternalDelegationAudiences.Flow);

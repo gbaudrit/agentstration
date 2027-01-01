@@ -7,6 +7,18 @@ using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Web.Console;
 
+public sealed record ModelComparisonEvent : EventListItem
+{
+    internal ModelComparisonEvent(EventListItem source, ToolExecutionOwnerKind owner, ResourceScopeRef scope, Guid callId, int count)
+        : base(source.Timestamp, source.Level, source.Source, source.Type, source.Summary, source.CorrelationId, source.Details, source.Url) =>
+        (Owner, Scope, CallId, Count) = (owner, scope, callId, count);
+
+    public ToolExecutionOwnerKind Owner { get; }
+    public ResourceScopeRef Scope { get; }
+    public Guid CallId { get; }
+    public int Count { get; }
+}
+
 public sealed class HttpAgentstrationEventStream(
     IAgentRunnerRuntimeClient runtime,
     IFlowApiClient flows,
@@ -88,23 +100,23 @@ public sealed class HttpAgentstrationEventStream(
         }
     }
 
-    internal static EventListItem FromRuntime(RuntimeRun run, RuntimeRunEvent runEvent) => new(
-        runEvent.Timestamp,
-        RuntimeLevel(runEvent),
-        "Runtime",
-        runEvent.Kind.ToString(),
-        RuntimeSummary(run, runEvent),
-        run.Id,
-        Url: $"/runs/{Uri.EscapeDataString(run.Id)}");
+    internal static EventListItem FromRuntime(RuntimeRun run, RuntimeRunEvent runEvent)
+    {
+        var item = new EventListItem(runEvent.Timestamp, RuntimeLevel(runEvent), "Runtime", runEvent.Kind.ToString(),
+            RuntimeSummary(run, runEvent), run.Id, Url: $"/runs/{Uri.EscapeDataString(run.Id)}");
+        return runEvent is { Kind: RuntimeRunEventKind.ModelCallCompleted, ModelCall: { RetainedReplacementCount: { } count } call }
+            ? new ModelComparisonEvent(item, ToolExecutionOwnerKind.RuntimeRun, run.ExecutionScopeRef, call.Id, count)
+            : item;
+    }
 
-    internal static EventListItem FromFlow(FlowRun run, FlowRunEvent runEvent) => new(
-        runEvent.Timestamp,
-        FlowLevel(runEvent.Type),
-        "Flow",
-        runEvent.Type.ToString(),
-        FlowSummary(run, runEvent),
-        run.Id,
-        Url: $"/flow-runs/{Uri.EscapeDataString(run.Id)}");
+    internal static EventListItem FromFlow(FlowRun run, FlowRunEvent runEvent)
+    {
+        var item = new EventListItem(runEvent.Timestamp, FlowLevel(runEvent.Type), "Flow", runEvent.Type.ToString(),
+            FlowSummary(run, runEvent), run.Id, Url: $"/flow-runs/{Uri.EscapeDataString(run.Id)}");
+        return FlowModelCall.Read(runEvent) is { RetainedReplacementCount: { } count } call
+            ? new ModelComparisonEvent(item, ToolExecutionOwnerKind.FlowRun, run.ExecutionScopeRef, call.Id, count)
+            : item;
+    }
 
     private static string RuntimeLevel(RuntimeRunEvent runEvent) => runEvent.Kind switch
     {

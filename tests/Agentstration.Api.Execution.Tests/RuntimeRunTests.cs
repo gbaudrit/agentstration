@@ -1,7 +1,7 @@
 extern alias awpworker;
-
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
@@ -15,18 +15,23 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Api;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Runtime.Tests;
@@ -334,6 +339,7 @@ public sealed class RuntimeRunTests
         {
             Agent = new RuntimeAgentReference(agent.Metadata.Name, agent.Generation),
             Input = Input("integration prompt"),
+            Execution = new() { ModelInputOverrides = new() { DisabledRules = ["builtin.url"] } },
             Origin = RuntimeRunOrigin.Api
         };
 
@@ -354,6 +360,7 @@ public sealed class RuntimeRunTests
         Assert.IsNull(typeof(CreateRuntimeRunRequest).GetProperty("Initiator"));
 
         var dispatched = await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{created.Id}");
+        Assert.AreEqual("builtin.url", dispatched?.Properties.Execution.ModelInputOverrides?.DisabledRules.Single());
         var eventHistory = await client.GetFromJsonAsync<RuntimeRunEvent[]>($"/api/runtime/runs/{created.Id}/eventHistory?afterSequence=0");
         var placement = await client.GetFromJsonAsync<RuntimeAssignmentPlacementResponse>(
             $"/api/runtime/placements/runtimeRun/{created.Id}");
@@ -416,7 +423,12 @@ public sealed class RuntimeRunTests
         {
             Delegation = new(created.Metadata.Id, current.WorkspaceId, [.. created.Metadata.Permissions])
         };
-        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+        var runtime = factory.Services.GetRequiredService<RuntimeRunService>();
+        var deniedOverride = await Assert.ThrowsExactlyAsync<ModelInputOverrideException>(() => runtime.CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new() { ModelInputOverrides = new() { DisabledProcessors = ["references"] } },
+            RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default));
+        Assert.AreEqual("model_input_override_denied", deniedOverride.Code);
+        var run = await runtime.CreateAsync(scope,
             new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
         await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
         var claim = await worker.ClaimAsync();
@@ -444,6 +456,260 @@ public sealed class RuntimeRunTests
             Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
         }
+    }
+
+    [TestMethod]
+    public async Task RuntimeReferenceHttpRegistrationFencesWorkersAndReplaysOrderedHandles()
+    {
+        HttpMessageInvoker? localAuthority = null;
+        var batches = new List<string[]>();
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.UseSetting("Agentstration:RuntimeReferences:Transport:Origin", "https://localhost:5103");
+            builder.UseSetting("Agentstration:RuntimeReferences:Transport:InternalPort", "5103");
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IStartupFilter, RuntimeReferenceTestListener>();
+                services.Replace(ServiceDescriptor.Singleton<IRuntimeDocumentDisclosure, RecipientDocumentDisclosure>());
+                services.AddHttpClient<RuntimeReferenceHttpClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => new ReferenceTestLoopback(() => localAuthority!, batches));
+            });
+            AwpTestWorker.Configure(builder);
+        });
+        using var user = factory.CreateClient();
+        using var loopback = new HttpMessageInvoker(factory.Server.CreateHandler());
+        localAuthority = loopback;
+        var agent = await user.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
+        Assert.IsNotNull(agent);
+        var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = new RuntimeRunScope(current.TenantId, new(current.WorkspaceId), current.PrincipalId);
+        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
+        await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
+        var claim = await worker.ClaimAsync();
+        Assert.IsNotNull(claim.Assignment);
+        var session = worker.OpenSession(claim.Assignment, claim.ServerTime);
+        var context = session.Context;
+        var proof = new RuntimeAssignmentOwnershipProof
+        {
+            ScopeRef = ResourceScopeRef.Workspace(current.WorkspaceId),
+            WorkspaceId = new(current.WorkspaceId),
+            AssignmentId = new(context.AssignmentId.Value),
+            AttemptId = new(context.AttemptId.Value),
+            WorkerId = new(context.WorkerId.Value),
+            WorkerSessionId = new(context.SessionId.Value),
+            FencingGeneration = context.FencingGeneration,
+            OwnershipToken = context.OwnershipToken
+        };
+        var first = new RuntimeReferenceRegistrationItem(ReferenceOrigin.UserMessages, "messages/0", "https://example.test/one");
+        var second = first with { Location = "messages/1" };
+        var request = new RuntimeReferenceRegistrationRequest(proof, current.TenantId, run.Value.Id, [first, second, first]);
+
+        using var ingress = await user.PostAsJsonAsync(RuntimeReferenceTransport.RegisterPath, request);
+        Assert.AreEqual(HttpStatusCode.NotFound, ingress.StatusCode);
+        using var unauthenticated = await user.PostAsJsonAsync(new Uri("https://localhost:5103" + RuntimeReferenceTransport.RegisterPath), request);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        using var http = new HttpClient(factory.Server.CreateHandler());
+        var client = new RuntimeReferenceHttpClient(http,
+            factory.Services.GetRequiredService<IOptionsMonitor<RuntimeReferenceTransportOptions>>(), TimeProvider.System);
+        using var secondHttp = new HttpClient(factory.Server.CreateHandler());
+        var secondClient = new RuntimeReferenceHttpClient(secondHttp,
+            factory.Services.GetRequiredService<IOptionsMonitor<RuntimeReferenceTransportOptions>>(), TimeProvider.System);
+        var authenticate = worker.ReferenceRegistrationAuthentication();
+        var registered = await Task.WhenAll(client.RegisterAsync(request, authenticate, default),
+            secondClient.RegisterAsync(request, worker.ReferenceRegistrationAuthentication(), default));
+        CollectionAssert.AreEqual(registered[0].Handles.ToArray(), registered[1].Handles.ToArray());
+        Assert.HasCount(3, registered[0].Handles);
+        Assert.AreNotEqual(registered[0].Handles[0], registered[0].Handles[1]);
+        Assert.AreEqual(registered[0].Handles[0], registered[0].Handles[2]);
+
+        var apiDescriptions = factory.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(group => group.Items).ToArray();
+        Assert.IsNotEmpty(apiDescriptions);
+        Assert.IsFalse(apiDescriptions.Any(description =>
+            description.RelativePath?.StartsWith(RuntimeReferenceTransport.BasePath.TrimStart('/'), StringComparison.Ordinal) == true));
+
+        var foreignRun = await RejectedAsync(request with { RunId = "foreign" });
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreignRun.StatusCode);
+        var workspace = Guid.NewGuid();
+        var foreignWorkspace = await RejectedAsync(request with
+        {
+            Ownership = proof with { WorkspaceId = new(workspace), ScopeRef = ResourceScopeRef.Workspace(workspace) }
+        });
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreignWorkspace.StatusCode);
+        var stale = await RejectedAsync(request with { Ownership = proof with { FencingGeneration = proof.FencingGeneration + 1 } });
+        Assert.AreEqual("assignment_fencing_rejected", stale.Code);
+
+        var policies = factory.Services.GetRequiredService<IRuntimeReferencePolicies>();
+        var policy = await policies.ReadAsync(ResourceScopeRef.Instance, default);
+        var registry = factory.Services.GetRequiredService<RuntimeReferenceRegistry>();
+        var bag = new RuntimeReferenceRun(proof.ExecutionScopeRef, run.Value.Id, proof.AssignmentId, current.PrincipalId, false);
+        var documentHandle = await IssueDocumentAsync(registry, bag, current, policy);
+        await policies.WriteAsync(ResourceScopeRef.Instance, policy.Revision, policy.Local with { IssuanceEnabled = false }, default);
+        Assert.AreEqual("reference_issuance_disabled", (await RejectedAsync(request)).Code);
+        Assert.AreEqual(first.Value, await registry.ResolveAsync(bag, registered[0].Handles[0][4..^2], default));
+
+        var resolution = new RuntimeReferenceResolutionRequest(proof.ExecutionScopeRef, run.Value.Id, current.PrincipalId,
+        [
+            new(registered[0].Handles[0], "/first"),
+            new(documentHandle, "/document"),
+            new(registered[0].Handles[2], "/second"),
+            new(documentHandle, "/relocated"),
+            new("[[s:prohibited]]", "/third")
+        ])
+        { TargetKind = RuntimeAssignmentTargetKind.RuntimeRun };
+        using var unsignedResolution = await user.PostAsJsonAsync(new Uri("https://localhost:5103" + RuntimeReferenceTransport.ResolvePath), resolution);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unsignedResolution.StatusCode);
+        var response = await client.ResolveAsync(resolution, SignResolution(resolution), default);
+        Assert.HasCount(5, response.Results);
+        Assert.AreEqual(first.Value, response.Results[0].Value);
+        Assert.AreEqual(RecipientDocumentDisclosure.Value, response.Results[1].Value);
+        Assert.AreEqual(first.Value, response.Results[2].Value);
+        foreach (var unavailable in response.Results.Skip(3))
+        {
+            Assert.IsNull(unavailable.Value);
+            Assert.AreEqual("reference_unavailable", unavailable.ErrorCode);
+        }
+        var disclosure = (RecipientDocumentDisclosure)factory.Services.GetRequiredService<IRuntimeDocumentDisclosure>();
+        Assert.AreEqual(2, disclosure.Reads); // The document grant changes after its first disclosure.
+        var foreignRecipient = resolution with { RecipientId = Guid.NewGuid() };
+        var denied = await client.ResolveAsync(foreignRecipient, SignResolution(foreignRecipient), default);
+        Assert.IsTrue(denied.Results.All(item => item.Value is null && item.ErrorCode == "reference_unavailable"));
+        var changed = await Assert.ThrowsExactlyAsync<RuntimeReferenceHttpException>(() =>
+            client.ResolveAsync(foreignRecipient, SignResolution(resolution), default));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, changed.StatusCode);
+        using var resolveIngress = await user.PostAsJsonAsync(RuntimeReferenceTransport.ResolvePath, resolution);
+        Assert.AreEqual(HttpStatusCode.NotFound, resolveIngress.StatusCode);
+        Assert.AreEqual(2, disclosure.Reads);
+        disclosure.AvailableReads = 3;
+        var delivery = factory.Services.GetRequiredService<RuntimeReferenceDelivery>();
+        var reader = delivery.Open(bag.Scope, RuntimeAssignmentTargetKind.RuntimeRun, bag.RootRunId,
+            bag.PrincipalId, bag.PrincipalId, _ => ValueTask.CompletedTask);
+        Assert.AreEqual(RecipientDocumentDisclosure.Value, await reader.ReadAsync(documentHandle, final: true, default));
+        Assert.AreEqual(3, disclosure.Reads);
+        Assert.HasCount(1, batches);
+        CollectionAssert.AreEqual(new[] { documentHandle }, batches[0]);
+
+        // Each document occurrence must be authorized even when two fields share a single HTTP request.
+        var ordinary = registered[0].Handles[0];
+        var other = registered[0].Handles[1];
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            lead = $"{ordinary} then {documentHandle}",
+            nested = new[] { "\\" + documentHandle, other, documentHandle, "[[s:private]]" },
+            count = 2
+        });
+        disclosure.AvailableReads = 4;
+        var visible = await delivery.RenderJsonAsync(payload, bag.Scope, RuntimeAssignmentTargetKind.RuntimeRun,
+            bag.RootRunId, bag.PrincipalId, bag.PrincipalId, _ => ValueTask.CompletedTask, default);
+        Assert.HasCount(2, batches);
+        CollectionAssert.AreEqual(new[] { ordinary, documentHandle, other, documentHandle }, batches[1]);
+        Assert.AreEqual(5, disclosure.Reads);
+        Assert.AreEqual($"{first.Value} then {RecipientDocumentDisclosure.Value}", visible.GetProperty("lead").GetString());
+        var nested = visible.GetProperty("nested");
+        Assert.AreEqual(documentHandle, nested[0].GetString());
+        Assert.AreEqual(second.Value, nested[1].GetString());
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, nested[2].GetString());
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, nested[3].GetString());
+        Assert.AreEqual(2, visible.GetProperty("count").GetInt32());
+        Assert.DoesNotContain(first.Value, payload.GetRawText());
+
+        RuntimeReferenceHttpAuthentication SignResolution(RuntimeReferenceResolutionRequest value) => (message, _, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions)));
+            var protector = factory.Services.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("Agentstration.Runtime.ReferenceResolution.v1").ToTimeLimitedDataProtector();
+            message.Headers.Add("X-Agentstration-Reference-Resolution", protector.Protect(digest, TimeSpan.FromSeconds(30)));
+            return ValueTask.CompletedTask;
+        };
+
+        Task<RuntimeReferenceHttpException> RejectedAsync(RuntimeReferenceRegistrationRequest value) =>
+            Assert.ThrowsExactlyAsync<RuntimeReferenceHttpException>(() => client.RegisterAsync(value, authenticate, default));
+    }
+
+    private sealed class RuntimeReferenceTestListener : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            // TestServer has one in-memory listener. Model the local port of the connection before routing.
+            app.Use(async (context, proceed) =>
+            {
+                context.Connection.LocalPort = context.Request.Host.Port ?? 0;
+                if (context.Request.Path == RuntimeReferenceTransport.ResolvePath)
+                    context.Request.Headers["X-Agentstration-Workspace"] = Guid.Empty.ToString("D");
+                await proceed(context);
+            });
+            next(app);
+        };
+    }
+
+    private sealed class ReferenceTestLoopback(Func<HttpMessageInvoker> target, List<string[]> batches) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri?.AbsolutePath == RuntimeReferenceTransport.ResolvePath)
+            {
+                var bytes = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+                var body = JsonSerializer.Deserialize<RuntimeReferenceResolutionRequest>(bytes, JsonOptions)!;
+                batches.Add(body.References.Select(item => item.Handle).ToArray());
+            }
+            return await target().SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class RecipientDocumentDisclosure(ICurrentRequestContext current) : IRuntimeDocumentDisclosure
+    {
+        public const string Value = "https://example.test/authorized-document";
+        public int Reads { get; private set; }
+        public int AvailableReads { get; set; } = 1;
+
+        public Task<string?> ResolveAsync(RuntimeDocumentRead read, string fragment, Guid recipient,
+            Guid? destinationTool, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.IsTrue(current.IsInitialized);
+            Assert.AreEqual(read.Tenant, current.Current.TenantId);
+            Assert.AreEqual(read.Workspace, current.Current.WorkspaceId);
+            Assert.AreEqual(recipient, current.Current.PrincipalId);
+            Assert.IsNull(destinationTool);
+            return Task.FromResult<string?>(++Reads <= AvailableReads ? Value : null);
+        }
+    }
+
+    private static async Task<string> IssueDocumentAsync(RuntimeReferenceRegistry registry, RuntimeReferenceRun run,
+        RequestContext recipient, ReferencePolicySnapshot policy)
+    {
+        const string unqualified = "[[d:/URL_1]]";
+        const string callId = "synthetic-document-call";
+        var tool = new RuntimeExecutionToolMaterial("native", ResourceNamespace.Default, "native", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null)
+        { Uid = Guid.NewGuid() };
+        var agent = new RuntimeExecutionAgentMaterial("id", "participant", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
+        var result = JsonSerializer.SerializeToElement(new { excerpt = unqualified });
+        using (var capture = RuntimeDocumentReadCapture.Begin())
+        {
+            RuntimeDocumentReadCapture.Observe(result,
+                [new(recipient.TenantId, recipient.WorkspaceId, recipient.PrincipalId, run.Scope.Value,
+                    ResourceNamespace.Default.Value, "projection", Guid.NewGuid(), "publication", Guid.NewGuid(), "artifact",
+                    "digest", "mapping", "builtin.url", "/excerpt", 0, unqualified.Length, [new(0, "URL_1")], true)]);
+            await capture.CompleteAsync(registry, run, agent, tool, null, RuntimeToolCallIdentity.FromModelCallId(callId), result, default);
+        }
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall(callId, tool.Name, tool.InputSchema)]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult(callId, result)])], []);
+        var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId, Guid.NewGuid(),
+            Guid.NewGuid(), null, agent, false)
+        { ReferenceRun = run, Policy = policy };
+        var transformed = await new RuntimeReferenceInputProcessor(registry).ProcessAsync(input, context, default);
+        var handle = ((RuntimeGovernedModelToolResult)transformed.Messages[1].Contents[0]).Result.GetProperty("excerpt").GetString()!;
+        Assert.AreNotEqual(unqualified, handle);
+        Assert.AreEqual(RuntimeReferenceKind.Document, new RuntimeReferenceStream().Read(handle, final: true).Single().Kind);
+        return handle;
     }
 
     [TestMethod]

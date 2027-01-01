@@ -223,6 +223,8 @@ public sealed partial class FlowRunService
             PersistToolArguments = parent.PersistToolArguments,
             PersistToolResponses = parent.PersistToolResponses,
             PersistModelPrompt = parent.PersistModelPrompt,
+            PersistModelInputBeforeReplacement = parent.PersistModelInputBeforeReplacement,
+            ModelInputOverrides = parent.ModelInputOverrides,
             ProcessOrigin = processOrigin,
             ArtifactProcessing = processingContext ?? parent.ArtifactProcessing,
             ContractContext = contractContext ?? (resolved.Graph?.ResolveInputSchema() is null ? FlowDataContracts.ChildContext(parent.DefinitionSnapshot.Graph, call.Name, parent.ContractContext) : null),

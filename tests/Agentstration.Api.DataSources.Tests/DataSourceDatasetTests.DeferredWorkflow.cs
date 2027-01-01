@@ -20,18 +20,19 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("unprotected")]
-    [DataRow("immediate")]
-    [DataRow("approved")]
-    [DataRow("denied")]
-    public Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario) =>
-        RunSequentialWorkflowAsync(scenario, cancel: false);
+    [DataRow("unprotected", false)]
+    [DataRow("immediate", false)]
+    [DataRow("approved", false)]
+    [DataRow("approved", true)]
+    [DataRow("denied", true)]
+    public Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario, bool captureBefore) =>
+        RunSequentialWorkflowAsync(scenario, cancel: false, captureBefore);
 
     [TestMethod]
     public Task CancelledSequentialWorkflowDiscardsTheCheckpointAndCannotResumeAfterRestart() =>
         RunSequentialWorkflowAsync("unprotected", cancel: true);
 
-    private async Task RunSequentialWorkflowAsync(string scenario, bool cancel)
+    private async Task RunSequentialWorkflowAsync(string scenario, bool cancel, bool captureBefore = false)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
@@ -77,7 +78,9 @@ public sealed partial class DataSourceDatasetTests
                     JsonSerializer.SerializeToElement("Create a draft"), publication.Value.Version)
                 {
                     PersistToolArguments = true,
-                    PersistToolResponses = false
+                    PersistToolResponses = false,
+                    PersistModelPrompt = true,
+                    PersistModelInputBeforeReplacement = captureBefore
                 }, ct);
                 Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
                 run = (await started.Content.ReadFromJsonAsync<FlowRun>(ct))!;
@@ -186,6 +189,7 @@ public sealed partial class DataSourceDatasetTests
                 return;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
+            Assert.AreEqual(captureBefore, run.PersistModelInputBeforeReplacement);
             firstOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
             resumedOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
             Assert.AreEqual(RuntimeAssignmentState.Succeeded, completed.State, completed.CurrentAttempt?.ErrorMessage);
@@ -213,6 +217,23 @@ public sealed partial class DataSourceDatasetTests
 
             var events = await restarted.Services.GetRequiredService<IFlowRepository>()
                 .ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, ct);
+            var resumedCall = events.Where(item => item.Type == FlowRunEventType.ModelCallCompleted)
+                .Select(item => item.Payload?.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web))
+                .OfType<RuntimeModelCall>().Single(item => item.ReceivedToolResults);
+            Assert.IsTrue(resumedCall.HasPrompt);
+            Assert.IsFalse(resumedCall.HasToolInput);
+            Assert.AreEqual(captureBefore, resumedCall.RetainedReplacementCount is not null);
+            if (captureBefore)
+            {
+                using var captureClient = restarted.CreateClient();
+                SelectConsoleContext(captureClient, Owner);
+                var comparison = await captureClient.GetFromJsonAsync<ModelInputComparison>(
+                    $"/api/tool-governance/flow/{run.Id}/model-calls/{resumedCall.Id:D}/comparison?scopeRef=/instance", ct);
+                Assert.IsNotNull(comparison);
+                Assert.AreEqual(resumedCall.Id, comparison.ModelCallId);
+                Assert.IsNotEmpty(comparison.Parts);
+                Assert.IsTrue(comparison.Parts.All(part => part.ToolCallId is null));
+            }
             var toolCallId = waiting.DeferredBatch!.Calls.Single().Id.ToString("D");
             var toolCall = events.Single(value => value.Type == FlowRunEventType.ToolCallCompleted
                 && value.Payload?.GetProperty("ToolCallId").GetString() == toolCallId).Payload!.Value;

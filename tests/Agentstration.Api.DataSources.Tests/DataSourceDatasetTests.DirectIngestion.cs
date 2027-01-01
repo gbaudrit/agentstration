@@ -7,6 +7,7 @@ using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.Extensions.Configuration;
@@ -72,7 +73,10 @@ public sealed partial class DataSourceDatasetTests
         var input = "Invoke the assigned Tool.\n" + KnowledgeToolsetProbeModel.ContentProbePrefix
             + JsonSerializer.Serialize(new { data = new { title = "agent-private" }, idempotencyKey = "write-1" });
         var agentRun = await RunKnowledgeAgentAsync(factory, agent, input, workspace);
-        var agentOutput = JsonSerializer.Deserialize<JsonElement>(agentRun.Status.Response!);
+        var deliveredAgentRun = await client.GetFromJsonAsync<RuntimeRun>(
+            $"/api/runtime/runs/{agentRun.Id}?scopeRef={Uri.EscapeDataString(workspace.Value)}");
+        Assert.IsNotNull(deliveredAgentRun);
+        var agentOutput = JsonSerializer.Deserialize<JsonElement>(deliveredAgentRun.Status.Response!);
         var flowOutput = run.Output!.Value;
         var ingestion = services.GetRequiredService<IStructuredIngestion>();
         var plan = await ingestion.AdmitAsync(design, new(workspace, ResourceNamespace.Default,

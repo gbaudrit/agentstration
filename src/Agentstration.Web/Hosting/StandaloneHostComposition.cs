@@ -11,6 +11,7 @@ using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourcePlanning;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Api;
 using Agentstration.Runtime.Core;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Sources;
@@ -156,6 +157,8 @@ internal static class StandaloneHostCompositionExtensions
             SourceRegistryTransport = sourceRegistryTransportOptions,
             RuntimeWorkerLease = runtimeWorkerLeaseOptions,
             RuntimeWorkerDispatch = runtimeWorkerDispatchOptions,
+            ReferenceProcessing = builder.Configuration.GetSection(ReferenceProcessingOptions.SectionName)
+                .Get<ReferenceProcessingOptions>() ?? new(),
             DeferredTools = builder.Configuration.GetSection(RuntimeDeferredToolOptions.SectionName).Get<RuntimeDeferredToolOptions>(),
             ToolRetries = builder.Configuration.GetSection(ToolRetryDefaults.SectionName).Get<ToolRetryDefaults>()
         });
@@ -197,6 +200,7 @@ internal static class StandaloneHostCompositionExtensions
                 composition.GenAiObservability.HttpPayloadCapture.MaximumBodyLength);
         }
 
+        app.UseRuntimeReferenceInternalListener();
         app.UseRequestLocalization();
         if (!composition.ApiOnlyTesting) app.UseMiddleware<BootstrapStartupPageMiddleware>();
         app.Use(async (context, next) =>

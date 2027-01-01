@@ -27,6 +27,61 @@ Problem Details, ETags/conditional writes, pagination, and `202 Accepted` are us
 
 Individual cleanup operations are exposed through `DELETE /api/flowRuns/{runId}`, `DELETE /api/runtime/runs/{runId}`, and the default or namespaced Entry routes. Run deletion is limited to terminal Runs, requires the current ETag through `If-Match`, and atomically removes the history owned by the corresponding Flow or Runtime module. Entry deletion retains its existing draft and dependency safeguards; callers must explicitly opt in when Dashboard references need to be removed or eligible durable Interactions need to be closed.
 
+## Field presentation in model input
+
+A JSON Schema string leaf can request `"x-agentstration.presentation": "reference"`
+for an opaque identifier, `"value"` for an inline preference or `"auto"` for
+normal detection. The extension also accepts a nullable string. An omitted
+hint defaults to automatic detection. A direct Data Source Query can set
+`presentation` on each returned string field, alongside `return`, `filter`
+and `sort`. Duplicate a generated Query to edit it. A Projection is optional.
+Edit inherited Tool contracts at the source that owns the output schema.
+
+For a direct acquisition through a published Query Tool, the Runtime can
+replace strings inside `/result/page/documents/*/value`. It keeps document IDs,
+revisions, continuation handles and page metadata intact. A model-facing
+document reference identifies an exact result from the authorized page.
+Delivery checks the Tool publication, Query, source and acquisition again.
+If the acquisition has expired, the reference is unavailable. Resolution
+never starts another acquisition.
+
+For a specific Agent, set `definition.toolPresentations` on its revision source.
+Paths use JSON Pointer escaping and a wildcard at each array index.
+
+```json
+[
+  { "toolId": "lookup", "path": "/rows/*/customerId", "preference": "value" }
+]
+```
+
+The binding takes precedence over the field unless the binding is omitted or
+set to `auto`. Required replacements and disclosure restrictions still apply.
+Field presentation grants no access. A destination that accepts a reference
+declares `"x-agentstration.acceptReference": true` on its own string field.
+The original constraints apply to resolved values.
+
+## Compare one model call
+
+`persistModelInputBeforeReplacement` defaults to false. Set it on the Agent
+execution options or on a draft or published Flow Run request. This additional
+option only covers categories already selected by `persistModelPrompt` or
+`persistToolResponses`. Tool arguments and prepared context are excluded.
+
+The model call's nullable `retainedReplacementCount` indicates whether a
+comparison was recorded. A count of zero can include incomplete evidence.
+Use the Run's exact scope and call ID for the on-demand read.
+
+```text
+GET /api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId}/comparison?scopeRef={scopeRef}
+```
+
+Use `runtime` or `flow` as the owner. The server rechecks current Run access
+and returns `Cache-Control: no-store`. Each retained part pairs the input
+immediately before replacement with the permitted content passed to the model
+client. The provider may encode it differently. Check `partial`, `truncated`
+and `interrupted` before interpreting unchanged content. Missing parts cannot
+be reconstructed. Raw Tool output and the Agent reply remain separate.
+
 ## Compare executions
 
 `POST /api/execution-comparisons/query?api-version=agentstration.io/v1` compares two to eight distinct terminal Runs in the order supplied. Use `AgentRun` or `FlowRun` for `kind`, an exact canonical execution scope for `scopeRef`, and a zero-based `baselineIndex`.
@@ -93,3 +148,69 @@ mappings, ETags, bounded validation and protected consumer resolution.
 ## ToolDefinitions
 
 The [ToolDefinition and relay API](../tool-relays.md) owns `/api/tooldefinitions`, its `/{name}/versions` publication/listing routes and `/{name}/usages`. Draft writes use the existing ETag and exact scope/namespace conventions. `toolKind` selects Flow, relay or acquisition behavior. Publication creates an independently versioned ordinary Tool; consumers adopt it explicitly through their existing revision/version mechanisms. Execution remains under the governed `/api/tools/{name}/run` and MCP paths.
+
+## Runtime reference policies
+
+Open **Settings → Runtime processors** in the Console. The active administrative
+context selects the Instance, Tenant or Workspace. Read access requires
+`resources/read`. Saving requires `resources/write`. Only an Instance
+administrator may suspend or resume new substitutions.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/runtime/reference-policies` | Read the local settings, revision and effective processors and rules. Each explicit decision names its owner. |
+| `PUT /api/runtime/reference-policies` | Submit the reviewed `scope`, `revision` and complete `local` settings. A stale local or ancestor revision returns HTTP 412. Reload and review before retrying. |
+| `POST /api/runtime/reference-policies/simulate` | Supply `scope`, `input`, `origin` and optional `json`. Pass a `ruleId` or custom `draft` for an isolated test. Omit both to simulate the saved policy. Pass `selectedRuleIds` to simulate a subset of the saved policy. |
+| `GET /api/runtime/reference-policies/execution-options` | List active processors and rules and identify policy requirements in the selected execution scope. Requires `runs/execute` and `resources/write`. |
+
+Manual Agent, published Flow and draft Flow submissions accept optional
+`modelInputOverrides` with `disabledProcessors` and `disabledRules`. The
+Agent request carries it under `execution`. The caller must have
+`resources/write` and execution access in the exact invocation scope.
+Delegated credentials cannot request exclusions. The server rejects unknown,
+inactive or imposed IDs. The admitted exclusions apply to the run and its
+child executions. The Runtime checks current policy again at each model call,
+so a newly imposed setting takes precedence over an existing run exclusion.
+
+The default processor and rules `builtin.url` and `builtin.uuid` are on.
+A default can be overridden. An explicit on or off choice locks descendants.
+A required origin prevents a blanket disable. Other implicit origins still
+permit exceptions. Custom IDs are permanent. Use a display name for renames.
+Custom detectors use the .NET non-backtracking regular expression subset
+with at most 256 characters and cannot match the empty string.
+
+The authoritative Web host reads the deployment defaults from
+`Agentstration:RuntimeProcessors:References` in `appsettings.json`. The `Limits`
+subsection sets the following defaults:
+
+| Setting | Default |
+| --- | ---: |
+| `MaximumInputLength` in UTF-16 code units | 524288 |
+| `MaximumMatches` per text value and per simulation | 512 |
+| `MaximumEntriesPerRun` | 1024 |
+| `MaximumValueBytes` in UTF-8 | 8192 |
+| `MaximumStoredValueBytesPerRun` in UTF-8 | 2097152 |
+| `MaximumSimulationLeaves` | 2048 |
+| `RegexTimeoutMilliseconds` | 100 |
+| `MatchTimeoutMilliseconds` per text value | 1000 |
+| `SimulationTimeoutMilliseconds` | 2000 |
+
+An Instance administrator can edit these limits under **Processor settings →
+Processing limits**. Leaving a field blank uses the deployment default. The API
+stores only the supplied `local.limitOverrides` keys at the Instance and applies
+changes at the next model call or simulation. Tenant and Workspace inherit the
+limits. A lower registry limit restricts new references while existing handles
+can still resolve within their retention period.
+
+`MaximumTransientRuns`, `MaximumTransientBytes`, `DurableLifetime` and
+`TransientLifetime` are host settings under `References`. The inspection capture
+length is controlled separately by `Agentstration:ToolExecution:MaximumResponseLength`.
+It defaults to 65,536 UTF-16 code units and accepts values from 64 to 1,048,576.
+The comparison shows the threshold recorded at the time of capture when an
+observation or saved comparison reaches this budget, measured in UTF-16 code
+units. Observations also have a 512-part ceiling. Replacement counts in truncated
+comparisons cover the retained evidence.
+Use synthetic examples. The operation issues temporary display handles,
+creates no Run or registry entry, and omits the HTTP bodies from diagnostics.
+The live Instance switch takes effect at the next model call. Turning it off
+preserves the catalog, existing references, access checks and masking.

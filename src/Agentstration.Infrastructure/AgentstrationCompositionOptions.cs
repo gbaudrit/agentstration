@@ -1,5 +1,6 @@
 using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Sources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 
 namespace Agentstration.Infrastructure;
@@ -28,6 +29,7 @@ public sealed record AgentstrationCompositionOptions
     public SourceRegistryTransportOptions SourceRegistryTransport { get; init; } = new();
     public RuntimeWorkerLeaseOptions RuntimeWorkerLease { get; init; } = new();
     public RuntimeWorkerDispatchOptions RuntimeWorkerDispatch { get; init; } = new();
-    public Agentstration.Runtime.Abstractions.RuntimeDeferredToolOptions? DeferredTools { get; init; }
+    public RuntimeDeferredToolOptions? DeferredTools { get; init; }
+    public ReferenceProcessingOptions ReferenceProcessing { get; init; } = new();
     public Agentstration.Runtime.Abstractions.ToolRetryDefaults? ToolRetries { get; init; }
 }

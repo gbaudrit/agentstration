@@ -44,7 +44,8 @@ public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub, IFlowRe
 {
     public async Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken)
     {
-        if (runEvent.Payload is not null && await FlowRunService.IsProtectedEventAsync(repository, runEvent, cancellationToken))
+        if (runEvent.RequiresResponsePresentation
+            || runEvent.Payload is not null && await FlowRunService.IsProtectedEventAsync(repository, runEvent, cancellationToken))
             runEvent = runEvent with { Payload = null };
         await hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
     }

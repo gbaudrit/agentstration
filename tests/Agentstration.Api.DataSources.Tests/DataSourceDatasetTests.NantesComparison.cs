@@ -19,7 +19,9 @@ using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
+using Agentstration.ResourceManagement;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.AI;
@@ -57,6 +59,7 @@ public sealed partial class DataSourceDatasetTests
         {
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
             builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+            builder.UseSetting("Agentstration:ToolExecution:PersistResponses", "true");
             builder.ConfigureServices(services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver, NantesFixtureModel>());
@@ -91,7 +94,11 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsFalse(plainCall.RequestedTools);
         Assert.IsEmpty(plainCall.RequestedToolCallIds);
 
-        var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
+        var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner, execution: new()
+        {
+            PersistToolResponses = true,
+            PersistModelInputBeforeReplacement = true
+        });
         var calls = await ModelCallsAsync(cold);
         Assert.HasCount(2, calls);
         Assert.IsTrue(calls[0].RequestedTools);
@@ -114,7 +121,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsTrue(producer.Configuration.Freshness.RefreshOnDemand);
         // Ollama may finish with "stop" even though the message contains a structured Tool call.
         var stopped = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion + " [stop]", Owner);
-        Assert.AreEqual(NantesAnswer, stopped.Status.Response);
+        AssertSymbolicNantesAnswer(stopped.Status.Response, document: true);
         Assert.HasCount(1, stopped.Status.ToolCalls.Where(call => call.Name == "nantes_actualites_query").ToArray());
         var stoppedCalls = await ModelCallsAsync(stopped);
         Assert.HasCount(2, stoppedCalls);
@@ -145,8 +152,63 @@ public sealed partial class DataSourceDatasetTests
 
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
-        foreach (var run in new[] { direct, cold, warm, prepared })
-            Assert.AreEqual(NantesAnswer, run.Status.Response, run.Properties.Agent.ResourceId);
+        AssertSymbolicNantesAnswer(direct.Status.Response);
+        var runStore = services.GetRequiredService<IRuntimeRunStore>();
+        AssertSymbolicNantesAnswer(cold.Status.Response, document: true);
+        AssertSymbolicNantesAnswer(warm.Status.Response, document: true);
+        var queryEvents = await runStore.ListEventsExactAsync(cold.ExecutionScopeRef, cold.Id, 0, ct);
+        var modelCall = queryEvents.Select(item => item.ModelCall).Single(call => call?.HasToolInput == true)!;
+        Assert.AreEqual(4, modelCall.RetainedReplacementCount);
+        var modelInputComparison = await client.GetFromJsonAsync<ModelInputComparison>(
+            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
+        Assert.IsNotNull(modelInputComparison);
+        var compared = modelInputComparison.Parts.Single();
+        Assert.IsNotNull(compared.ToolCallId);
+        Assert.IsNull(compared.QueryReceipt);
+        Assert.Contains("https://example.test/tram", compared.Before);
+        Assert.DoesNotContain("https://example.test/", compared.Sent);
+        Assert.DoesNotContain("materializedPageEvidence", compared.Before);
+        Assert.DoesNotContain("materializedPageEvidence", compared.Sent);
+        var sentPath = $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/tool-input?scopeRef=/instance";
+        var toolCall = cold.Status.ToolCalls.Single(call => call.Name == "nantes_actualites_query");
+        Assert.IsTrue(toolCall.HasResponse);
+        var rawPath = RawCapturePath("runtime", cold.Id, toolCall.Id, toolCall.InvocationId);
+        var raw = await ReadCaptureAsync(rawPath);
+        Assert.Contains("https://example.test/tram", raw.Content);
+        Assert.AreEqual(0, raw.UnavailableParts);
+        var nestedQuery = queryEvents.Where(item => item.Kind == RuntimeRunEventKind.ToolCallCompleted)
+            .Select(item => item.ToolCall).OfType<RuntimeToolCall>()
+            .Single(call => call.Name == "datasource.queries.execute-governed");
+        Assert.IsTrue(nestedQuery.HasResponse);
+        var optedOut = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner,
+            execution: new() { PersistToolResponses = false });
+        var optedOutEvents = await runStore.ListEventsExactAsync(optedOut.ExecutionScopeRef, optedOut.Id, 0, ct);
+        var optedOutTools = optedOutEvents.Where(item => item.Kind == RuntimeRunEventKind.ToolCallCompleted)
+            .Select(item => item.ToolCall).OfType<RuntimeToolCall>().ToArray();
+        Assert.HasCount(2, optedOutTools);
+        Assert.IsTrue(optedOutTools.All(call => !call.HasResponse));
+        Assert.IsFalse(optedOutEvents.Any(item => item.ModelCall?.HasToolInput == true));
+        var sent = await ReadCaptureAsync(sentPath);
+        Assert.DoesNotContain("https://example.test/", sent.Content);
+        Assert.HasCount(4, compared.Changes);
+        var urlChanges = compared.Changes.Where(change => change.RuleId == "builtin.url").ToArray();
+        Assert.HasCount(2, urlChanges);
+        Assert.HasCount(2, compared.Changes.Where(change => change.RuleId == "builtin.uuid").ToArray());
+        foreach (var change in urlChanges)
+        {
+            Assert.StartsWith("/result/page/documents/", change.Path);
+            Assert.EndsWith("/value/link", change.Path);
+            Assert.Contains(change.Alias, compared.Sent);
+            Assert.Contains(change.Alias, sent.Content);
+        }
+        var events = await runStore.ListEventsExactAsync(direct.ExecutionScopeRef, direct.Id, 0, ct);
+        var deltas = string.Concat(events.Where(e => e.Kind == RuntimeRunEventKind.ResponseDelta).Select(e => e.Content));
+        Assert.AreEqual(direct.Status.Response, deltas);
+        foreach (var run in new[] { direct, cold, stopped, warm, prepared })
+        {
+            var presented = await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance", ct);
+            Assert.AreEqual(NantesAnswer, presented!.Status.Response, run.Properties.Agent.ResourceId);
+        }
 
         var httpFlow = await RunFlowAsync("rss-direct", new DirectFlowDefinition(Target(directAgent)), false);
         var queryFlow = await RunFlowAsync("rss-sequence", new OrchestrationFlowDefinition(
@@ -158,6 +220,66 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(Owner, acquisition.Scope.AccessScopeRef);
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
+
+        var flowEvents = await services.GetRequiredService<FlowRunService>().ListEventsAsync(queryFlow.Scope, queryFlow.Id, 0, ct);
+        var flowCaptureCall = flowEvents.Where(item => item.Type == FlowRunEventType.ModelCallCompleted)
+            .Select(item => item.Payload?.Deserialize<RuntimeModelCall>(JsonSerializerOptions.Web))
+            .Single(call => call?.HasToolInput == true)!;
+        var flowTool = flowEvents.Where(item => item.Type == FlowRunEventType.ToolCallCompleted)
+            .Select(item => item.Payload!.Value)
+            .Single(payload => payload.TryGetProperty("ToolName", out var name) && name.GetString() == "nantes_actualites_query");
+        var flowSentPath = $"/api/tool-governance/flow/{queryFlow.Id}/model-calls/{flowCaptureCall.Id:D}/tool-input?scopeRef=/instance";
+        var flowRawPath = RawCapturePath("flow", queryFlow.Id, flowTool.GetProperty("ToolCallId").GetString()!,
+            flowTool.GetProperty("InvocationId").GetString()!);
+        var flowRaw = await ReadCaptureAsync(flowRawPath);
+        Assert.Contains("https://example.test/tram", flowRaw.Content);
+        var flowSent = await ReadCaptureAsync(flowSentPath);
+        Assert.Contains("[[d:", flowSent.Content);
+
+        var resources = services.GetRequiredService<IResourceStore>();
+        var source = await resources.GetByUidAsync<DataSourceResource>(acquired.DataSourceUid, ct);
+        Assert.IsNotNull(source);
+        var disabled = await resources.PutExactAsync(Owner, source.Value with
+        {
+            Definition = source.Value.Definition with { Enabled = false }
+        }, source.ETag, false, ct);
+        var revokedRaw = await ReadCaptureAsync(rawPath);
+        Assert.AreEqual(1, revokedRaw.UnavailableParts);
+        Assert.AreEqual(string.Empty, revokedRaw.Content);
+        Assert.AreEqual(0, revokedRaw.OriginalLength);
+        var revokedInput = await ReadCaptureAsync(sentPath);
+        Assert.AreEqual(1, revokedInput.UnavailableParts);
+        Assert.AreEqual(string.Empty, revokedInput.Content);
+        Assert.AreEqual(0, revokedInput.OriginalLength);
+        Assert.IsNotNull(await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{cold.Id}?scopeRef=/instance", ct));
+        Assert.AreEqual(string.Empty, (await ReadCaptureAsync(flowRawPath)).Content);
+        var revokedFlowInput = await ReadCaptureAsync(flowSentPath);
+        Assert.AreEqual(1, revokedFlowInput.UnavailableParts);
+        Assert.AreEqual(string.Empty, revokedFlowInput.Content);
+        await resources.PutExactAsync(Owner, source.Value, disabled.ETag, false, ct);
+        Assert.AreEqual(raw.Content, (await ReadCaptureAsync(rawPath)).Content);
+        Assert.AreEqual(sent.Content, (await ReadCaptureAsync(sentPath)).Content);
+        Assert.AreEqual(flowRaw.Content, (await ReadCaptureAsync(flowRawPath)).Content);
+        Assert.AreEqual(flowSent.Content, (await ReadCaptureAsync(flowSentPath)).Content);
+
+        await services.GetRequiredService<RuntimeReferenceRegistry>().DeleteAsync(cold.ExecutionScopeRef, cold.Id, ct);
+        var withoutReceipt = await client.GetFromJsonAsync<ModelInputComparison>(
+            $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
+        Assert.IsNotNull(withoutReceipt);
+        Assert.IsTrue(withoutReceipt.Partial);
+        Assert.IsEmpty(withoutReceipt.Parts);
+
+        static string RawCapturePath(string owner, string runId, string callId, string invocationId) =>
+            $"/api/tool-governance/{owner}/{runId}/response?scopeRef=/instance"
+            + $"&toolCallId={Uri.EscapeDataString(callId)}&invocationId={Uri.EscapeDataString(invocationId)}";
+
+        async Task<ToolResponseCapture> ReadCaptureAsync(string path)
+        {
+            using var response = await client.GetAsync(path, ct);
+            response.EnsureSuccessStatusCode();
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            return (await response.Content.ReadFromJsonAsync<ToolResponseCapture>(ct))!;
+        }
 
         async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
         {
@@ -186,7 +308,8 @@ public sealed partial class DataSourceDatasetTests
                 ResourceNamespace.Default, ct);
             var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
             using var response = await client.PostAsJsonAsync($"/api/flows/{name}/runs", new CreateFlowRunRequest(
-                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version), ct);
+                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version)
+            { PersistToolResponses = deferred }, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
             var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
             var runs = services.GetRequiredService<FlowRunService>();
@@ -196,9 +319,34 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
-            Assert.AreEqual(NantesAnswer, run.Output?.GetString());
+            AssertSymbolicNantesAnswer(run.Output?.GetString(), document: deferred);
+            if (!deferred)
+            {
+                var journal = await runs.ListEventsAsync(run.Scope, run.Id, 0, ct);
+                var stream = string.Concat(journal.Where(e => e.Type == FlowRunEventType.StepOutputDelta)
+                    .Select(e => e.Payload?.GetProperty("content").GetString()));
+                Assert.AreEqual(run.Output?.GetString(), stream);
+            }
+            var presented = await runs.PresentAsync(run, run.Scope, ct);
+            Assert.AreEqual(NantesAnswer, presented.Output?.GetString());
             return run;
         }
+    }
+
+    private static void AssertSymbolicNantesAnswer(string? answer, bool document = false)
+    {
+        Assert.IsNotNull(answer);
+        var prefix = NantesAnswer[..NantesAnswer.IndexOf("https://", StringComparison.Ordinal)];
+        Assert.StartsWith(prefix, answer);
+        AssertNantesHandle(answer[prefix.Length..], document);
+    }
+
+    private static void AssertNantesHandle(string value, bool document = false)
+    {
+        Assert.StartsWith(document ? "[[d:" : "[[v:", value);
+        Assert.EndsWith(document ? "/link]]" : "]]", value);
+        Assert.AreEqual(document ? 43 : 38, value.Length);
+        Assert.IsTrue(Guid.TryParseExact(value.AsSpan(4, 32), "N", out _));
     }
 
     private static BootstrapResourceDocument NantesManifest(string name, int index = 0)
@@ -359,11 +507,12 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(row.HasUnknownToolConsumption);
                 var http = row.DirectTools.Tools.Items.Single();
                 Assert.AreEqual("http.get", http.Name);
-                // MAF's HTTP invocation ID differs from the ID received by the model. Temporal proximity is insufficient.
+                // Immediate AWP dispatch now preserves the model's call ID. Attribution uses that exact ID.
                 var received = row.DirectEvidence.ModelCalls.Items[^1].ReceivedToolCallIds.Single();
                 Assert.AreEqual(RuntimeToolCallIdentity.FromModelCallId("read-news").ToString(), received);
-                Assert.AreNotEqual(received, http.Attempts.Items.Single().CallId);
-                Assert.IsNull(http.FollowingModelTotalTokens);
+                Assert.AreEqual(received, http.Attempts.Items.Single().CallId);
+                Assert.AreEqual(row.DirectEvidence.ModelCalls.Items[^1].Id, http.Attempts.Items.Single().FollowingModelCallId);
+                Assert.AreEqual(15L, http.FollowingModelTotalTokens);
             }
             if (index is 1 or 2 or 3 or 5)
             {
@@ -511,25 +660,43 @@ public sealed partial class DataSourceDatasetTests
             if (tool.Name == "http.get")
             {
                 var xml = payload.GetProperty("content").GetString();
-                Assert.AreEqual(NantesFeed, xml);
-                var articles = XDocument.Parse(xml!).Descendants("item").Select(item => new Article(
+                Assert.IsNotNull(xml);
+                var received = XDocument.Parse(xml);
+                var links = received.Descendants("link").Select(link => link.Value).ToArray();
+                var expected = XDocument.Parse(NantesFeed).Descendants("link").Select(link => link.Value).ToArray();
+                Assert.HasCount(expected.Length, links);
+                Assert.HasCount(expected.Length, links.Distinct(StringComparer.Ordinal).ToArray());
+                var normalized = xml;
+                for (var index = 0; index < links.Length; index++)
+                {
+                    AssertNantesHandle(links[index]);
+                    normalized = normalized.Replace($"<link>{links[index]}</link>", $"<link>{expected[index]}</link>", StringComparison.Ordinal);
+                }
+                Assert.AreEqual(NantesFeed, normalized);
+                var articles = received.Descendants("item").Select(item => new Article(
                     item.Element("title")!.Value, item.Element("description")!.Value, item.Element("link")!.Value,
                     DateTimeOffset.Parse(item.Element("pubDate")!.Value, CultureInfo.InvariantCulture)));
-                return Answer(SelectArticle(articles));
+                return Answer(SelectArticle(articles, links[1]));
             }
-            return Answer(FromDocuments(payload.GetProperty("result").GetProperty("page").GetProperty("documents")));
+            return Answer(FromDocuments(payload.GetProperty("result").GetProperty("page").GetProperty("documents"), byReference: true));
         }
 
         private sealed record Article(string Title, string Description, string Link, DateTimeOffset PublishedAt);
 
-        private static string FromDocuments(JsonElement documents) => SelectArticle(documents.EnumerateArray()
-            .Select(document => document.GetProperty("value").Deserialize<Article>(JsonSerializerOptions.Web)!));
+        private static string FromDocuments(JsonElement documents, bool byReference = false)
+        {
+            var articles = documents.EnumerateArray()
+                .Select(document => document.GetProperty("value").Deserialize<Article>(JsonSerializerOptions.Web)!).ToArray();
+            if (!byReference) return SelectArticle(articles);
+            foreach (var article in articles) AssertNantesHandle(article.Link, document: true);
+            return SelectArticle(articles, articles.Single(article => article.Title == "Nantes ferry").Link);
+        }
 
-        private static string SelectArticle(IEnumerable<Article> articles)
+        private static string SelectArticle(IEnumerable<Article> articles, string ferryLink = "https://example.test/ferry")
         {
             var items = articles.ToArray();
             Assert.HasCount(2, items);
-            Assert.Contains(new Article("Nantes ferry", "Winter timetable", "https://example.test/ferry",
+            Assert.Contains(new Article("Nantes ferry", "Winter timetable", ferryLink,
                 new DateTimeOffset(2026, 11, 16, 22, 30, 0, TimeSpan.Zero)), items);
             var selected = items.Single(article => article.PublishedAt.UtcDateTime.Date == new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc));
             return FormattableString.Invariant($"{selected.Title} | {selected.Description} | {selected.PublishedAt.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ} | {selected.Link}");

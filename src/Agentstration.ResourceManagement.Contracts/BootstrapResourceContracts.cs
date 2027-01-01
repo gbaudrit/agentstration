@@ -59,6 +59,7 @@ public sealed record BootstrapResourceOperationContext(string ProfileName, strin
     [JsonIgnore] public Action<string, string>? ObserveOperation { get; init; }
     [JsonIgnore] public string? StartupResourceId { get; init; }
     [JsonIgnore] public string? StartupProfileDigest { get; init; }
+    [JsonIgnore] public bool FromStartup { get; init; }
 }
 public sealed record BootstrapInputSelection(string Profile, string Configuration, string Kind,
     JsonElement? Literal = null, ScopedResourceAddress? Resource = null);
@@ -81,6 +82,9 @@ public sealed class BootstrapPlanningContext
 
     public bool TryGetDocument(string kind, string name, string? parent, out BootstrapResourceDocument document) =>
         documents.TryGetValue((kind, name, parent), out document!);
+
+    public IEnumerable<BootstrapResourceDocument> Documents(params string[] kinds) =>
+        documents.Where(entry => kinds.Contains(entry.Key.Kind, StringComparer.Ordinal)).Select(entry => entry.Value);
 }
 
 public interface IBootstrapResourceHandler
@@ -91,6 +95,8 @@ public interface IBootstrapResourceHandler
     bool SupportsProfileScope(BootstrapProfileScope profileScope) =>
         Scope == profileScope
         || (profileScope == BootstrapProfileScope.Workspace && Scope == BootstrapProfileScope.Tenant);
+    Task<string?> GetValidationFingerprintAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(null);
     Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken cancellationToken);
     Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation, CancellationToken cancellationToken);
 }

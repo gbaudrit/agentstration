@@ -72,15 +72,27 @@ internal sealed class BodyCapture(int maximumBytes)
     internal static bool IsSensitivePath(string path)
     {
         var decoded = Uri.UnescapeDataString(path);
+        if (IsRuntimePayloadPath(decoded)) return true;
         return decoded.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(segment =>
         {
             var normalized = Normalize(segment);
+            if (normalized == "toolgovernance") return true;
             return SensitiveNames.Contains(normalized) || normalized.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
                 normalized.Contains("credential", StringComparison.OrdinalIgnoreCase) ||
-                normalized is "account" or "accounts" or "identity" or "auth" or "authentication" or "bootstrap" or
+                normalized is "referencepolicies" or "account" or "accounts" or "identity" or "auth" or "authentication" or "bootstrap" or
                     "login" or "logout" or "signin" or "signout" or "pairing" or "enrollment" or "redeem";
         });
     }
+
+    private static bool IsRuntimePayloadPath(string path) =>
+        path.StartsWith("/api/internal/runtime/v1/references", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/awp/v1/assignments", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/runtime/runs", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/flowRuns", StringComparison.OrdinalIgnoreCase)
+        || (path.StartsWith("/api/flows/", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/namespaces/", StringComparison.OrdinalIgnoreCase)
+                && path.Contains("/flows/", StringComparison.OrdinalIgnoreCase))
+            && path.Contains("/runs", StringComparison.OrdinalIgnoreCase);
 
     private static void Redact(Utf8JsonWriter writer, JsonElement element)
     {

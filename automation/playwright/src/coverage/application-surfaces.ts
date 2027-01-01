@@ -427,6 +427,8 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   coveredConsoleAdministration('organization-member-details', `${consolePages}/OrganizationMemberDetails.razor`, ['/settings/organization/members/{UserId:guid}'], ['userId']),
   coveredConsoleAdministration('organization-security-audit', `${consolePages}/OrganizationSecurityAudit.razor`, ['/settings/organization/security-audit']),
   coveredConsoleAdministration('workspaces', `${consolePages}/Workspaces.razor`, ['/workspaces']),
+  planned('runtime-processors', `${consolePages}/RuntimeProcessors.razor`, ['/settings/runtime-processors'], 2858),
+  planned('runtime-processor-rule', `${consolePages}/RuntimeProcessors.razor`, ['/settings/runtime-processors/{RuleId}'], 2859, ['ruleId']),
   {
     id: 'runtime-workers', host: 'console', source: `${consolePages}/RuntimeWorkers.razor`,
     routes: ['/settings/runtime-workers'], fixtureKeys: [],

@@ -16,6 +16,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
+using Agentstration.Runtime.Core;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.Contracts;
@@ -437,6 +438,201 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task GovernedToolMaterialPassesAnExactAliasOnlyToItsDeclaredField()
+    {
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var run = new RuntimeReferenceRun(scope, "run", new(Guid.NewGuid()), Guid.NewGuid(), true);
+        var schema = Json("""
+            {"type":"object","properties":{
+                "choice":{"type":"string","x-agentstration.toolBindingAliases":["[[p:standard]]","[[s:protected]]"]},
+                "other":{"type":"string"}}}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("relay", default, "relay", null, schema, null, false, null, null, null)
+        {
+            SupportsSymbolicToolBindings = true
+        };
+        var accepted = await RuntimeToolReferenceBinding.ResolveAsync(null, run, tool,
+            Json("""{"choice":"[[s:protected]]"}"""), default);
+        Assert.IsTrue(accepted.Resolved);
+        Assert.AreEqual("[[s:protected]]", accepted.Arguments!.Value.GetProperty("choice").GetString());
+
+        foreach (var arguments in new[]
+        {
+            """{"choice":"[[s:guessed]]"}""",
+            """{"other":"[[s:protected]]"}""",
+            """{"choice":"prefix [[s:protected]]"}""",
+            """{"choice":"\\[[s:protected]]"}"""
+        })
+            await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+                RuntimeToolReferenceBinding.ResolveAsync(null, run, tool, Json(arguments), default));
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            RuntimeToolReferenceBinding.ResolveAsync(null, run, tool with { SupportsSymbolicToolBindings = false },
+                Json("""{"choice":"[[p:standard]]"}"""), default));
+
+        var reader = new RuntimeReferenceOutputReader((_, _) =>
+            throw new AssertFailedException("Protected aliases must not reach value resolution."));
+        Assert.AreEqual("", await reader.ReadAsync("[[s:", final: false, default));
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, await reader.ReadAsync("protected]]", final: true, default));
+    }
+
+    [TestMethod]
+    public async Task SelectedToolBindingsResolveAtInvocationAndProtectRotatedSecrets()
+    {
+        var handler = new SourceHandler { EchoSelectedValues = true };
+        var events = new RelayExecutionEvents();
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<IInternalMcpToolDefinitionProvider>(handler);
+            services.AddSingleton<IInternalMcpToolHandler>(handler);
+            services.AddSingleton<IToolExecutionEventSink>(events);
+        }));
+        var context = await GetBootstrapContextAsync(factory);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        await factory.Services.GetRequiredService<InternalMcpToolProjectionService>().EnsureAsync(scope, default, default);
+        var source = (await store.GetExactAsync<ToolResource>(
+            new ResourceKey(ToolResourceKinds.Tool, "agentstration.relay-test.source").AtScope(scope), default))!.Value;
+        var parameters = factory.Services.GetRequiredService<ParameterManagementService>();
+        var standard = await ParameterAsync("total-standard-resource", 5);
+        var extended = await ParameterAsync("total-extended-resource", 9);
+        var secrets = factory.Services.GetRequiredService<SecretManagementService>();
+        await secrets.CreateVaultAsync(new VaultResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SecretResourceKinds.Vault,
+            Metadata = new() { Name = "selected-vault" },
+            ScopeRef = scope,
+            Definition = new() { DisplayName = "Selected vault", ProviderType = "local" }
+        }, default);
+        await secrets.InitializeVaultExactAsync(scope, "selected-vault", default);
+        var secret = await secrets.CreateSecretAsync(new SecretResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SecretResourceKinds.Secret,
+            Metadata = new() { Name = "protected-selected-secret" },
+            ScopeRef = scope,
+            Definition = new() { DisplayName = "Selected secret", Vault = new("selected-vault", scope), Key = "fixture" }
+        }, default);
+        await SetSecretAsync("synthetic-original-value");
+        var relay = Relay(source, "1.0.0", "public-store");
+        var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
+        var definition = await definitions.PutAsync(new ToolDefinitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolDefinition,
+            Metadata = new() { Name = "selectable-relay" },
+            ScopeRef = scope,
+            Definition = relay with
+            {
+                Publish = true,
+                Bindings = [.. relay.Bindings, new SelectableToolArgumentBinding
+                {
+                    Path = "/count",
+                    Choices = [new("standard", Parameter: standard), new("extended", Parameter: extended)]
+                }, new SelectableToolArgumentBinding
+                {
+                    Path = "/accessCode",
+                    Choices = [new("approved", Secret: new(secret.Value.Address, scope))]
+                }]
+            }
+        }, null, true, default);
+        var schema = definition.Value.Definition.InputSchema.GetRawText();
+        StringAssert.Contains(schema, "[[p:standard]]");
+        StringAssert.Contains(schema, "[[s:approved]]");
+        Assert.DoesNotContain("total-standard-resource", schema, StringComparison.Ordinal);
+        Assert.DoesNotContain("protected-selected-secret", schema, StringComparison.Ordinal);
+
+        var executor = factory.Services.GetRequiredService<IToolDefinitionExecutor>();
+        var invocation = new ToolDefinitionInvocation(context.TenantId, new(context.WorkspaceId), context.PrincipalId,
+            default, "selectable-relay.v1.0.0", "first", null,
+            Json("""{"count":"[[p:standard]]","accessCode":"[[s:approved]]","query":"approved"}"""), ToolDefinitionCallerKind.Console);
+        var first = await executor.ExecuteAsync(invocation, default);
+        Assert.AreEqual(5, handler.LastCount);
+        Assert.AreEqual("[REDACTED]", first.Output!.Value.GetProperty("count").GetString());
+        Assert.AreEqual("synthetic-original-value", handler.LastSecret);
+        Assert.DoesNotContain("synthetic-original-value", first.Output.Value.GetRawText(), StringComparison.Ordinal);
+
+        var policies = factory.Services.GetRequiredService<IRuntimeReferencePolicies>();
+        var policy = await policies.ReadAsync(ResourceScopeRef.Instance, default);
+        await policies.WriteAsync(ResourceScopeRef.Instance, policy.Revision, policy.Local with { IssuanceEnabled = false }, default);
+        await SetSecretAsync("synthetic-rotated-value");
+        var second = await executor.ExecuteAsync(invocation with
+        {
+            CallId = "second",
+            Arguments = Json("""{"count":"[[p:extended]]","accessCode":"[[s:approved]]","query":"approved"}""")
+        }, default);
+        Assert.AreEqual(9, handler.LastCount);
+        Assert.AreEqual("[REDACTED]", second.Output!.Value.GetProperty("count").GetString());
+        Assert.AreEqual("synthetic-rotated-value", handler.LastSecret);
+        Assert.DoesNotContain("synthetic-rotated-value", second.Output.Value.GetRawText(), StringComparison.Ordinal);
+
+        foreach (var bad in new[]
+        {
+            """{"accessCode":"ordinary plaintext","query":"q"}""",
+            """{"accessCode":"[[s:guessed]]","query":"q"}""",
+            """{"accessCode":"[[v:0123456789abcdef0123456789abcdef]]","query":"q"}""",
+            """{"query":"[[s:approved]]"}"""
+        })
+            await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
+                executor.ExecuteAsync(invocation with { CallId = "bad", Arguments = Json(bad) }, default));
+        await secrets.DeleteValueExactAsync(scope, secret.Value.Name, default);
+        var revoked = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
+            executor.ExecuteAsync(invocation with { CallId = "revoked" }, default));
+        Assert.AreEqual("tool_definition_binding_unavailable", revoked.Code);
+        Assert.AreEqual(2, handler.Calls);
+
+        var publishedRelay = (RelayToolDefinitionProperties)definition.Value.Definition;
+        await definitions.PutAsync(new ToolDefinitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolDefinition,
+            Metadata = new() { Name = "parameter-only-relay" },
+            ScopeRef = scope,
+            Definition = publishedRelay with
+            {
+                Publish = true,
+                Bindings = publishedRelay.Bindings.Where(binding => binding.Path != "/accessCode").ToArray()
+            }
+        }, null, true, default);
+        var parameterOnly = await executor.ExecuteAsync(invocation with
+        {
+            CallId = "parameter-only",
+            ToolName = "parameter-only-relay.v1.0.0",
+            Arguments = Json("""{"count":"[[p:standard]]","query":"approved"}""")
+        }, default);
+        Assert.AreEqual(3, handler.Calls);
+        Assert.AreEqual(5, handler.LastCount);
+        Assert.IsNull(handler.LastSecret);
+        var safeEcho = parameterOnly.Output!.Value;
+        Assert.AreEqual("[REDACTED]", safeEcho.GetProperty("count").GetString());
+        Assert.AreEqual("Selected [REDACTED]", safeEcho.GetProperty("message").GetString());
+        Assert.AreEqual("complete", safeEcho.GetProperty("status").GetString());
+        var completed = events.Completed.Single(item => item.Context.ToolCallId.StartsWith("parameter-only:relay:", StringComparison.Ordinal));
+        Assert.IsTrue(completed.Context.HasSensitiveArguments);
+        Assert.IsNull(completed.Response);
+
+        async Task<ParameterReference> ParameterAsync(string name, int count)
+        {
+            var parameter = await parameters.CreateAsync(new ParameterResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ParameterResourceKinds.Parameter,
+                Metadata = new() { Name = name },
+                ScopeRef = scope,
+                Definition = new() { DisplayName = name, ValueType = ParameterValueType.WholeNumber, Value = JsonSerializer.SerializeToElement(count) }
+            }, default);
+            return new(parameter.Value.Address, scope);
+        }
+
+        async Task SetSecretAsync(string value)
+        {
+            using var protectedValue = new SecretValue(Encoding.UTF8.GetBytes(value));
+            await secrets.SetValueExactAsync(scope, secret.Value.Name, protectedValue, default);
+        }
+    }
+
+    [TestMethod]
     public async Task RelayPublicationsRetainIndependentVersionsAndDoNotMutateConsumers()
     {
         var handler = new SourceHandler();
@@ -736,6 +932,17 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Bindings = [new LiteralToolArgumentBinding { Path = "/store", Value = JsonSerializer.SerializeToElement(new { id = store }) }]
     };
     private static JsonElement Json(string value) => JsonSerializer.Deserialize<JsonElement>(value);
+    private sealed class RelayExecutionEvents : IToolExecutionEventSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<ToolExecutionCompleted> Completed { get; } = new();
+
+        public ValueTask PublishAsync(ToolExecutionLifecycleEvent executionEvent, CancellationToken cancellationToken = default)
+        {
+            if (executionEvent is ToolExecutionCompleted completed) Completed.Enqueue(completed);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class SourceHandler : IInternalMcpToolHandler
     {
         public ICurrentRequestContext? Context { get; set; }
@@ -743,8 +950,10 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         public Guid? LastWorkspaceId { get; private set; }
         public int Calls { get; private set; }
         public string? LastSecret { get; private set; }
+        public bool EchoSelectedValues { get; init; }
+        public int? LastCount { get; private set; }
         public InternalMcpToolDefinition Definition { get; } = new("relay-test.source", "Test source", null,
-            Json("""{"type":"object","properties":{"store":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false},"query":{"type":"string"},"accessCode":{"type":"string","minLength":1},"opaque":{"type":"object"}},"required":["store","query"],"additionalProperties":false}"""), Json("""{"type":"object"}"""));
+            Json("""{"type":"object","properties":{"store":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false},"query":{"type":"string"},"accessCode":{"type":"string","minLength":1},"count":{"type":"integer","minimum":1,"maximum":10},"opaque":{"type":"object"}},"required":["store","query"],"additionalProperties":false}"""), Json("""{"type":"object"}"""));
         public Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -758,6 +967,17 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
                 _ => null
             };
             LastSecret = invocation.Arguments.TryGetProperty("accessCode", out var secret) ? secret.GetString() : null;
+            if (EchoSelectedValues)
+            {
+                LastCount = invocation.Arguments.GetProperty("count").GetInt32();
+                return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                {
+                    count = invocation.Arguments.GetProperty("count"),
+                    message = $"Selected {LastCount}",
+                    status = "complete",
+                    secret = LastSecret
+                }));
+            }
             return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
             { store = invocation.Arguments.GetProperty("store"), query = invocation.Arguments.GetProperty("query") }));
         }

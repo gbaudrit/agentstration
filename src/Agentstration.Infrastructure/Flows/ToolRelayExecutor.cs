@@ -16,7 +16,6 @@ public sealed class ToolRelayExecutor(
     ToolDefinitionService definitions,
     IToolExecutionPipeline pipeline,
     IParameterResolver parameters,
-    ISecretInputResolver secretInputs,
     ICurrentRequestContext current)
 {
     public async Task<ToolDefinitionInvocationResult> ExecuteAsync(ToolDefinitionResource definition,
@@ -38,6 +37,8 @@ public sealed class ToolRelayExecutor(
         using var timeout = simulate ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
         timeout?.CancelAfter(relay.Execution.AttemptTimeout);
         var token = timeout?.Token ?? cancellationToken;
+        var sensitive = invocation.ExecutionContext?.HasSensitiveArguments == true || relay.Bindings.Any(binding =>
+            binding is SecretToolArgumentBinding or SelectableToolArgumentBinding);
         try
         {
             ToolRelayArguments.ValidateCaller(invocation.Arguments, relay.Bindings, relay.InputEnvelope);
@@ -50,10 +51,16 @@ public sealed class ToolRelayExecutor(
                 || source.Tool.Definition.ExternalId != pinned.Tool.Definition.ExternalId)
                 throw Error("tool_definition_target_stale", "The source provider no longer matches its published revision.");
             var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            var protectedPaths = new HashSet<string>(StringComparer.Ordinal);
+            var selectedParameters = new List<JsonElement>();
             var inherited = invocation.ExecutionContext?.SecretInputs ?? [];
             var references = inherited.ToList();
-            foreach (var binding in relay.Bindings)
+            foreach (var declared in relay.Bindings)
             {
+                var choice = declared is SelectableToolArgumentBinding selection
+                    ? ToolRelayArguments.Select(selection, invocation.Arguments, relay.InputEnvelope) : null;
+                if (declared is SelectableToolArgumentBinding && choice is null) continue;
+                var binding = choice is null ? declared : ToolRelayArguments.ToBinding(declared.Path, choice);
                 switch (binding)
                 {
                     case OmittedToolArgumentBinding:
@@ -63,33 +70,32 @@ public sealed class ToolRelayExecutor(
                         break;
                     case ParameterToolArgumentBinding parameter:
                         await VerifyIdentityAsync(ScopedResourceAddress.Create(parameter.Parameter.ScopeRef,
-                            parameter.Parameter.Address.Namespace, parameter.Parameter.Address.Kind, parameter.Parameter.Address.Name), binding.Path);
+                            parameter.Parameter.Address.Namespace, parameter.Parameter.Address.Kind, parameter.Parameter.Address.Name), binding.Path, choice?.Alias);
                         var resolved = await parameters.ResolveAsync(parameter.Parameter,
                             new(definition.ScopeRef.Value, definition.Address), token)
                             ?? throw Error("tool_definition_binding_unavailable", "A bound Parameter is unavailable.");
                         values[binding.Path] = resolved.Value.Clone();
+                        if (choice is not null) selectedParameters.Add(values[binding.Path]);
                         break;
                     case SecretToolArgumentBinding secret:
                         if (secret.Secret.ScopeRef is not { } secretScope)
                             throw Error("tool_definition_binding_invalid", "A Secret binding requires an exact scope.");
-                        await VerifyIdentityAsync(ScopedResourceAddress.Create(secretScope, secret.Secret.Address.Namespace,
-                            secret.Secret.Address.Kind, secret.Secret.Address.Name), binding.Path);
-                        var identity = publication.Value.BindingIdentities.Single(value => value.Path == binding.Path).Uid;
+                        var identity = await VerifyIdentityAsync(ScopedResourceAddress.Create(secretScope, secret.Secret.Address.Namespace,
+                            secret.Secret.Address.Kind, secret.Secret.Address.Name), binding.Path, choice?.Alias);
                         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{publication.Value.Uid:D}:{binding.Path}:{identity:D}")));
                         var reference = new SecretInputReference(id, secret.Secret, identity, new(definition.ScopeRef.Value, definition.Address));
                         if (!references.Any(value => value.Id == id)) references.Add(reference);
                         values[binding.Path] = SecretInputs.Marker(id);
+                        protectedPaths.Add(binding.Path);
                         break;
                 }
             }
             // Public JSON cannot acquire authority merely by matching a newly created binding identifier.
             var introduced = references.Where(reference => !inherited.Any(value => value.Id == reference.Id)).ToArray();
             if (SecretInputs.ContainsReference(invocation.Arguments, introduced)
-                || relay.Bindings.OfType<LiteralToolArgumentBinding>().Any(binding => SecretInputs.ContainsReference(binding.Value, references)))
+                || values.Any(value => !protectedPaths.Contains(value.Key) && SecretInputs.ContainsReference(value.Value, references)))
                 throw Error("tool_definition_binding_invalid", "An untrusted value collides with a protected input reference.");
             var arguments = ToolRelayArguments.Reconstruct(invocation.Arguments, relay.Bindings, values, pinned.Tool.Definition.Schema!.Input, references, relay.InputEnvelope);
-            using var resolvedInputs = await secretInputs.ResolveAsync(arguments, references, token);
-            ToolInputSchemaValidator.Validate(pinned.Tool.Definition.Schema.Input, resolvedInputs.Value);
             var execution = invocation.ExecutionContext;
             var context = new ToolExecutionContext
             {
@@ -128,7 +134,7 @@ public sealed class ToolRelayExecutor(
                         Version = relay.Version
                     } : null,
                 ContextPreparationId = execution?.ContextPreparationId,
-                PersistResponse = execution?.ContextPreparationId is not null ? false : null,
+                PersistResponse = execution?.ContextPreparationId is not null ? false : execution?.PersistResponse,
                 AgentId = execution?.AgentId,
                 AgentRevisionId = execution?.AgentRevisionId,
                 AgentVersion = execution?.AgentVersion,
@@ -137,7 +143,7 @@ public sealed class ToolRelayExecutor(
                 PersistArguments = false,
                 SecretInputs = references,
                 TransientPayloads = execution?.TransientPayloads == true,
-                HasSensitiveArguments = execution?.HasSensitiveArguments == true || relay.Bindings.Any(binding => binding is SecretToolArgumentBinding),
+                HasSensitiveArguments = sensitive,
                 Arguments = arguments
             };
             if (simulate)
@@ -150,15 +156,17 @@ public sealed class ToolRelayExecutor(
             string? workItemId = null, flowRunId = null;
             result.Receipt?.TryGetValue("workItemId", out workItemId);
             result.Receipt?.TryGetValue("flowRunId", out flowRunId);
-            return new(result.Output, new(workItemId, flowRunId, null, definition.Namespace, null,
+            var output = ProtectParameterEchoes(result.Output, selectedParameters, token);
+            return new(output, new(workItemId, flowRunId, null, definition.Namespace, null,
                 invocation.CorrelationId ?? invocation.CallId, false, Relay: new(publication.Value.Uid, relay.Version,
                     pinned.Tool.Name, pinned.Tool.ScopeRef!.Value, pinned.Tool.Uid, pinned.Tool.Generation, pinned.Tool.Definition.Version)));
 
-            async Task VerifyIdentityAsync(ScopedResourceAddress address, string path)
+            async Task<Guid> VerifyIdentityAsync(ScopedResourceAddress address, string path, string? alias)
             {
-                var expected = publication.Value.BindingIdentities.SingleOrDefault(value => value.Path == path);
+                var expected = publication.Value.BindingIdentities.SingleOrDefault(value => value.Path == path && value.Alias == alias);
                 if (expected is null || await definitions.BindingIdentityAsync(address, token) != expected.Uid)
                     throw Error("tool_definition_binding_stale", "A bound resource was removed or replaced.");
+                return expected.Uid;
             }
         }
         catch (ToolDefinitionValidationException exception) { throw Error(exception.Code, exception.Message); }
@@ -168,8 +176,7 @@ public sealed class ToolRelayExecutor(
         catch (ResourceReferenceOutsideScopeException) { throw Error("tool_definition_scope_mismatch", "The source is outside the authorized execution scope."); }
         catch (OperationCanceledException) when (timeout?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
         { throw Error("tool_definition_timed_out", "The relay exceeded its invocation timeout."); }
-        catch (Exception exception) when (exception is not OperationCanceledException
-            && (invocation.ExecutionContext?.HasSensitiveArguments == true || relay.Bindings.Any(binding => binding is SecretToolArgumentBinding)))
+        catch (Exception exception) when (exception is not OperationCanceledException && sensitive)
         {
             var code = exception switch
             {
@@ -180,6 +187,46 @@ public sealed class ToolRelayExecutor(
                 _ => "tool_definition_execution_failed"
             };
             throw Error(code, "The Tool invocation with protected inputs could not be completed.");
+        }
+    }
+
+    private static JsonElement? ProtectParameterEchoes(JsonElement? output, IReadOnlyList<JsonElement> selected,
+        CancellationToken token)
+    {
+        if (output is not { } value || selected.Count == 0) return output;
+        const string replacement = "[REDACTED]";
+        var protectedValues = selected.SelectMany(Contents).ToArray();
+        var fragments = protectedValues
+            .Select(item => item.ValueKind switch
+            {
+                JsonValueKind.String => item.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => item.GetRawText(),
+                _ => null
+            })
+            .OfType<string>().Where(text => text.Length > 0).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(text => text.Length).ToArray();
+        var mask = JsonSerializer.SerializeToElement(replacement);
+        return SecretInputs.Rewrite(value, item =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (protectedValues.Any(candidate => JsonElement.DeepEquals(candidate, item))) return mask;
+            if (item.ValueKind == JsonValueKind.Object
+                && item.EnumerateObject().Any(property => fragments.Any(fragment => property.Name.Contains(fragment, StringComparison.Ordinal))))
+                return mask;
+            if (item.ValueKind != JsonValueKind.String) return null;
+            var text = item.GetString()!;
+            foreach (var fragment in fragments)
+                text = text.Replace(fragment, replacement, StringComparison.Ordinal);
+            return JsonSerializer.SerializeToElement(text);
+        });
+
+        static IEnumerable<JsonElement> Contents(JsonElement item)
+        {
+            yield return item;
+            if (item.ValueKind == JsonValueKind.Array)
+                foreach (var child in item.EnumerateArray().SelectMany(Contents)) yield return child;
+            if (item.ValueKind == JsonValueKind.Object)
+                foreach (var child in item.EnumerateObject().SelectMany(property => Contents(property.Value))) yield return child;
         }
     }
 

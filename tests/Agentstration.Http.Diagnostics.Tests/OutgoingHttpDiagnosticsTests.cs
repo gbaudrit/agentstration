@@ -15,6 +15,17 @@ public sealed class OutgoingHttpDiagnosticsTests
     private const string ResponseJson = "{\"output\":\"diagnostic-response\",\"access_token\":\"response-secret\"}";
 
     [TestMethod]
+    public async Task SuppressesBothBodiesForReferencePolicySamples()
+    {
+        var logs = new Logs();
+        using var client = CreateClient(logs);
+        using var response = await client.PostAsync("http://localhost/api/runtime/reference-policies/simulate", Json(RequestJson));
+        Assert.AreEqual(ResponseJson, await response.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("diagnostic-request", logs.Text);
+        Assert.DoesNotContain("diagnostic-response", logs.Text);
+    }
+
+    [TestMethod]
     [DataRow("/health", "Healthy", true)]
     [DataRow("/health/live", "Degraded", true)]
     [DataRow("/health/ready", "Unhealthy", true)]
@@ -174,6 +185,26 @@ public sealed class OutgoingHttpDiagnosticsTests
         StringAssert.Contains(logs.Text, "Truncated=True");
         Assert.DoesNotContain("response-secret", logs.Text);
         Assert.IsLessThan(1500, logs.Text.Length);
+    }
+
+    [TestMethod]
+    public async Task ProtectedToolInvocationOmitsBodiesAndRestoresCaptureAfterItCompletes()
+    {
+        var logs = new Logs();
+        using var client = CreateClient(logs);
+        using (HttpDiagnosticPayloadScope.Suppress())
+        {
+            using var hidden = await client.PostAsync("http://localhost/probe", Json(RequestJson));
+            Assert.AreEqual(ResponseJson, await hidden.Content.ReadAsStringAsync());
+        }
+        Assert.DoesNotContain("diagnostic-request", logs.Text);
+        Assert.DoesNotContain("diagnostic-response", logs.Text);
+        StringAssert.Contains(logs.Text, "HTTP outgoing");
+
+        using var visible = await client.PostAsync("http://localhost/probe", Json(RequestJson));
+        Assert.AreEqual(ResponseJson, await visible.Content.ReadAsStringAsync());
+        StringAssert.Contains(logs.Text, "diagnostic-request");
+        StringAssert.Contains(logs.Text, "diagnostic-response");
     }
 
     [TestMethod]

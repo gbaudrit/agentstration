@@ -26,6 +26,9 @@ public sealed record SubmitWorkItemCommand(
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
     internal ToolInvocationOwner? RootToolInvocationOwner { get; init; }
     internal DateTimeOffset? RootToolExecutionDeadline { get; init; }
+    internal ModelInputOverrides? ModelInputOverrides { get; init; }
+    internal string? AdmittedRootFlowRunId { get; init; }
+    internal bool PersistModelInputBeforeReplacement { get; init; }
     internal ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
@@ -75,9 +78,28 @@ public sealed class WorkItemService(
             : ResourceScopeRef.Workspace(command.WorkspaceId.Value));
         if (requestedScopeRef != executionScope.ScopeRef)
             throw new WorkValidationException("work_execution_scope_mismatch", "The requested execution scope must match the authenticated scope.");
+        // Public Work metadata cannot opt into root dispatch or retention.
+        var metadata = command.Metadata;
+        if (metadata is not null || command.AdmittedRootFlowRunId is not null || command.ModelInputOverrides is not null)
+        {
+            var trusted = metadata is null ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(metadata, StringComparer.Ordinal);
+            trusted.Remove(RootFlowSubmissionService.RootRunIdMetadata);
+            trusted.Remove(RootFlowSubmissionService.PersistModelInputBeforeReplacementMetadata);
+            trusted.Remove(RootFlowSubmissionService.ModelInputOverridesMetadata);
+            if (command.AdmittedRootFlowRunId is { } runId)
+            {
+                trusted[RootFlowSubmissionService.RootRunIdMetadata] = runId;
+                if (command.PersistModelInputBeforeReplacement)
+                    trusted[RootFlowSubmissionService.PersistModelInputBeforeReplacementMetadata] = bool.TrueString;
+            }
+            if (command.ModelInputOverrides is not null)
+                trusted[RootFlowSubmissionService.ModelInputOverridesMetadata] = System.Text.Json.JsonSerializer.Serialize(command.ModelInputOverrides);
+            metadata = trusted;
+        }
         var item = WorkItem.Create(
             command.Id ?? WorkItemId.New(), executionScope.Exact, command.Type, command.Instruction, now, command.Title, command.Description,
-            command.RequesterIdentity, command.CorrelationId, command.Metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow);
+            command.RequesterIdentity, command.CorrelationId, metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow);
         item.AdmitOrigin(command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(executionScope.PrincipalId, item.Id.ToString(), LogicalContextKind.Work)
             with
         { Delegation = executionScope.Delegation }));
@@ -91,6 +113,9 @@ public sealed class WorkItemService(
         {
             RootToolInvocationOwner = command.RootToolInvocationOwner,
             RootToolExecutionDeadline = command.RootToolExecutionDeadline,
+            ModelInputOverrides = command.ModelInputOverrides,
+            AdmittedRootFlowRunId = command.AdmittedRootFlowRunId,
+            PersistModelInputBeforeReplacement = command.AdmittedRootFlowRunId is not null && command.PersistModelInputBeforeReplacement,
             VerifiedOrigin = item.VerifiedOrigin
         }, cancellationToken);
         var expectedVersion = item.Version;

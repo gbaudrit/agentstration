@@ -234,7 +234,12 @@ internal sealed class AwpToolExecutionPipeline(
         CancellationToken cancellationToken = default)
     {
         await session.EnsureCanStartMutationAsync(cancellationToken);
-        var toolCallId = RuntimeToolCallIdentity.FromModelCallId(context.ToolCallId);
+        // Immediate invocations can carry a framework-generated fallback ID. Bind the AWP operation
+        // to the same call ID the model sees in history, including multiple calls with identical arguments.
+        var call = FunctionInvokingChatClient.CurrentContext?.CallContent;
+        var toolCallId = RuntimeToolCallIdentity.FromModelCallId(
+            call is not null && call.Name == context.ToolName && !string.IsNullOrWhiteSpace(call.CallId)
+                ? call.CallId : context.ToolCallId);
         var response = await session.Client.InvokeToolAsync(new AwpInvokeToolRequest(
             session.Context,
             agent.ParticipantId,

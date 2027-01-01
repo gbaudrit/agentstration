@@ -1,6 +1,7 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
@@ -181,6 +182,49 @@ public sealed class InstanceInitializationCoordinatorTests
             Assert.AreEqual(2, executions);
             Assert.IsTrue(coordinator.IsReady);
             Assert.AreEqual(2L, (await StateAsync(store)).Value.Definition.FencingToken);
+        }
+        finally { Directory.Delete(directory.FullName, true); }
+    }
+
+    [TestMethod]
+    public async Task InitialReferenceDirectiveSurvivesInterruptedAndConcurrentStartup()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"agentstration-initialization-{Guid.NewGuid():N}"));
+        try
+        {
+            await using var firstProvider = Provider(directory.FullName);
+            await using var secondProvider = Provider(directory.FullName);
+            var firstStore = firstProvider.GetRequiredService<IResourceStore>();
+            var secondStore = secondProvider.GetRequiredService<IResourceStore>();
+            await firstStore.InitializeAsync(default);
+            await secondStore.InitializeAsync(default);
+            var first = new RuntimeReferenceBootstrapInitialization(firstStore);
+            var second = new RuntimeReferenceBootstrapInitialization(secondStore);
+            var original = new BuiltinsDefaults(true, false);
+            var other = new BuiltinsDefaults(false, null);
+
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Coordinator(firstStore).RunAsync(async token =>
+            {
+                await first.BeginAsync(original, token);
+                throw new InvalidOperationException("Startup interrupted after fixing the initial policy.");
+            }, default));
+            await Assert.ThrowsExactlyAsync<BootstrapReferenceException>(() =>
+                Coordinator(secondStore).RunAsync(token => second.BeginAsync(other, token), default));
+            await Task.WhenAll(
+                Coordinator(firstStore).RunAsync(async token =>
+                {
+                    await first.BeginAsync(original, token);
+                    await first.SealAsync(original, token);
+                }, default),
+                Coordinator(secondStore).RunAsync(async token =>
+                {
+                    await second.BeginAsync(original, token);
+                    await second.SealAsync(original, token);
+                }, default));
+
+            Assert.IsTrue(await second.IsSealedAsync(original, default));
+            await second.BeginAsync(null, default);
+            await Assert.ThrowsExactlyAsync<BootstrapReferenceException>(() => second.BeginAsync(other, default));
         }
         finally { Directory.Delete(directory.FullName, true); }
     }

@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject ConsoleContextState ContextState
 @inject FlowEditorStore Editor
+@inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.FlowDesigner.Components.FlowDesignerStrings> Localizer
 
 <PageTitle>@Localizer["PageTitle"] · Agentstration</PageTitle>
@@ -16,7 +17,7 @@
     else
     {
         <Agentstration.Web.FlowDesigner.Components.FlowDesigner @key="contextKey" ResourceId="@FlowId" Namespace="@DesignerNamespace"
-            ScopeRef="@DesignerScope" ConsumerScopeRef="@CurrentConsumerScope" PublishedVersion="@PublishedVersion" IsReadOnly="@(!ContextState.HasPermission("resources/write"))" ExecutionAllowed="@(ContextState.HasPermission("runs/execute"))" />
+            ScopeRef="@DesignerScope" ConsumerScopeRef="@CurrentConsumerScope" PublishedVersion="@PublishedVersion" IsReadOnly="@(!ContextState.HasPermission("resources/write"))" ExecutionAllowed="@(ContextState.HasPermission("runs/execute"))" LoadProcessorOptions="ProcessorOptions" />
     }
 </div>
 
@@ -26,6 +27,9 @@
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceValue { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRefValue { get; set; }
     [SupplyParameterFromQuery(Name = "version")] public string? PublishedVersion { get; set; }
+    private Task<ModelInputOverrideCatalog> ProcessorOptions(CancellationToken ct) =>
+        ((IReferencePoliciesClient)Services.GetRequiredService(typeof(IReferencePoliciesClient))).ReadExecutionOptionsAsync(ct);
+
     private ResourceScopeRef? CurrentConsumerScope => ContextState.Current is { } current ? ResourceScopeRef.Parse(current.SelectedScopeRef) : null;
     private ResourceNamespace DesignerNamespace => ResourceNamespace.Parse(FlowNamespace ?? NamespaceValue);
     private ResourceScopeRef? DesignerScope => string.IsNullOrWhiteSpace(ScopeRefValue) ? null : ResourceScopeRef.Parse(ScopeRefValue);

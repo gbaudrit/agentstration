@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 
@@ -14,7 +15,10 @@ public sealed class RuntimeRunService(
     IRuntimeAgentAccessValidator agentAccess,
     RuntimeRunStateManager stateManager,
     TimeProvider timeProvider,
-    IRuntimeExecutionMaterialResolver? materials = null)
+    IRuntimeExecutionMaterialResolver? materials = null,
+    RuntimeReferenceDelivery? referenceDelivery = null,
+    RuntimeOutputPipeline? outputPipeline = null,
+    IModelInputOverrideAdmission? overrideAdmission = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -41,6 +45,87 @@ public sealed class RuntimeRunService(
     public ValueTask AuthorizeReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         executionScopes.ValidateReadAsync(scope, cancellationToken);
 
+    public async Task<StoredRuntimeRun> PresentResponseAsync(StoredRuntimeRun stored, RuntimeRunScope reader,
+        CancellationToken cancellationToken)
+    {
+        var run = stored.Value;
+        if (referenceDelivery is null || run.Status.Response is not { } response || !RuntimeReferenceDelivery.MayContainMarker(response))
+            return stored;
+        if (run.Properties.BufferReferenceResponse && run.Scope.PrincipalId != reader.PrincipalId)
+            return stored with { Value = run with { Status = run.Status with { Response = null } } };
+        string? visible;
+        if (run.Properties.BufferReferenceResponse)
+        {
+            var candidate = ReadStructuredResponse(response) ?? JsonSerializer.SerializeToElement(response);
+            var json = await referenceDelivery.RenderContractAsync(candidate, run.ExecutionScopeRef,
+                RuntimeAssignmentTargetKind.RuntimeRun, run.Id, run.Scope.PrincipalId, reader.PrincipalId,
+                token => AuthorizeReadAsync(reader, token), cancellationToken);
+            visible = json is { ValueKind: JsonValueKind.String } scalar ? scalar.GetString() : json?.GetRawText();
+        }
+        else
+        {
+            var output = referenceDelivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
+                run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
+            visible = await output.ReadAsync(response, final: true, cancellationToken);
+        }
+        return stored with { Value = run with { Status = run.Status with { Response = visible } } };
+    }
+
+    private static JsonElement? ReadStructuredResponse(string response)
+    {
+        try
+        {
+            var value = JsonSerializer.Deserialize<JsonElement>(response);
+            return value.ValueKind is JsonValueKind.Array or JsonValueKind.Object ? value : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public async IAsyncEnumerable<RuntimeRunEvent> ObserveResponseAsync(StoredRuntimeRun stored, RuntimeRunScope reader,
+        long afterSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var run = stored.Value;
+        var output = referenceDelivery?.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
+            run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
+        // Replay the symbolic deltas to reconstruct the parser state on reconnect.
+        // Sequence numbers belong to the durable events, including empty deltas.
+        await foreach (var item in ObserveExactAsync(run.ExecutionScopeRef, run.Id, output is null ? afterSequence : 0, cancellationToken))
+        {
+            if (run.Properties.RequiresFullResponse && item.Kind == RuntimeRunEventKind.ResponseDelta)
+            {
+                if (item.Sequence > afterSequence) yield return item with { Content = null };
+            }
+            else if (run.Properties.RequiresFullResponse && item.Sequence > afterSequence
+                && item.Kind == RuntimeRunEventKind.RunCompleted && item.State == RuntimeRunState.Succeeded)
+            {
+                var final = await GetExactAsync(run.ExecutionScopeRef, run.Id, cancellationToken);
+                var visible = final is null ? null : await PresentResponseAsync(final, reader, cancellationToken);
+                yield return item with { ResponseTail = visible?.Value.Status.Response };
+            }
+            else if (output is not null && item.Kind == RuntimeRunEventKind.ResponseDelta && item.Content is { } content)
+            {
+                var delivered = await output.ReadAsync(content, final: false, cancellationToken);
+                if (item.Sequence > afterSequence)
+                    yield return item with { Content = delivered };
+            }
+            else if (item.Sequence > afterSequence)
+            {
+                if (output is not null && item.Kind == RuntimeRunEventKind.RunCompleted && item.State == RuntimeRunState.Succeeded)
+                {
+                    var tail = await output.ReadAsync("", final: true, cancellationToken);
+                    yield return tail.Length == 0 ? item : item with { ResponseTail = tail };
+                }
+                else
+                {
+                    yield return item;
+                }
+            }
+        }
+    }
+
     public async Task<StoredRuntimeRun> CreateAsync(
         RuntimeRunScope scope,
         RuntimeAgentReference agentReference,
@@ -64,6 +149,17 @@ public sealed class RuntimeRunService(
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
+            if (execution.ModelInputOverrides?.HasExclusions == true)
+            {
+                if (overrideAdmission is null)
+                    throw new ModelInputOverrideException("model_input_override_denied", "Processor overrides are unavailable.");
+                execution = execution with
+                {
+                    ModelInputOverrides = await overrideAdmission.AdmitAsync(execution.ModelInputOverrides, scope.Exact,
+                        scope.AccessScopeRef, scope.Delegation is not null, cancellationToken)
+                };
+            }
+            else execution = execution with { ModelInputOverrides = null };
             using var requestScope = executionScopes.Enter(scope);
             if (!agentReference.HasExactIdentity)
                 _ = await preparation.PrepareAsync(agentReference.Namespace, agentReference.ResourceId,
@@ -107,6 +203,8 @@ public sealed class RuntimeRunService(
                 Agent = admittedAgent,
                 Input = input,
                 Execution = execution,
+                FullResponseProcessorIds = outputPipeline?.Plan(RuntimeAssignmentTargetKind.RuntimeRun),
+                BufferReferenceResponse = resolved.Definition.OutputSchema is not null || resolved.Definition.OutputContract is not null,
                 DeferredTools = deferredTools,
                 Origin = origin,
                 Initiator = initiator,

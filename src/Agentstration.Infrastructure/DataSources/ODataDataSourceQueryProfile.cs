@@ -61,6 +61,14 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
             var parsed = profile.Parse(effective);
             if (parsed.IsAggregate && (definition.Selection.Direct || configured?.Any(field => field.Sort || field.Filter) == true)) throw Invalid();
             var rows = parsed.IsAggregate ? EmptyObject() : ProjectSchema(storedSchema, parsed.Select);
+            foreach (var field in configured ?? [])
+            {
+                if (field.Presentation is not { } preference) continue;
+                if (!field.Return || !StringPresentation.IsChoice(preference)
+                    || rows["properties"]?[field.Name] is not JsonObject target
+                    || !StringPresentation.Eligible(JsonSerializer.SerializeToElement(target, Json))) throw Invalid();
+                target[StringPresentation.Keyword] = preference;
+            }
             if (definition.Selection.Direct) rows["additionalProperties"] = false;
             var groups = parsed.IsAggregate ? GroupSchema(parsed) : null;
             return new(effective, JsonSerializer.SerializeToElement(rows, Json),

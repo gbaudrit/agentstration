@@ -59,6 +59,12 @@ public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long 
     [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? StepExecutionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ResponseTurnAttemptId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequiresResponsePresentation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ResponseTail { get; init; }
     public bool TransientPayloads { get; init; }
     public string? TransientPayloadTicket { get; init; }
     public FlowRunEvent(WorkspaceId workspaceId, string runId, long sequence, FlowRunEventType type, string? stepId,
@@ -98,6 +104,8 @@ public sealed record FlowModelCall(
     public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
+    // Null means there is no retained comparison. Zero can still be a partial observation.
+    public int? RetainedReplacementCount { get; init; }
 
     public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 
@@ -212,6 +220,8 @@ public sealed record FlowRunParent(string RunId, string StepName);
 
 public sealed record FlowRun : IExecutionOriginRecord
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? FullResponseProcessorIds { get; init; }
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ResourceAddress? ProtectedPayloadOwner { get; init; }
@@ -228,6 +238,10 @@ public sealed record FlowRun : IExecutionOriginRecord
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PersistModelInputBeforeReplacement { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInputOverrides? ModelInputOverrides { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }

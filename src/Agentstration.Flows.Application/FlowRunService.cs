@@ -202,7 +202,9 @@ public sealed partial class FlowRunService(
     FlowService? flowDefinitions = null,
     FlowRunTokenUsageConsolidator? configuredTokenUsageConsolidator = null,
     FlowContentOptions? contentOptions = null,
-    IFlowRunPayloadAccess? payloadAccess = null)
+    IFlowRunPayloadAccess? payloadAccess = null,
+    IFlowRunOutputPresentation? outputPresentation = null,
+    IModelInputOverrideAdmission? overrideAdmission = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly FlowRunExecutionOptions executionOptions = executionOptions is null

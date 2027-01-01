@@ -22,7 +22,8 @@
         {
             <AgentToolConfiguration Tools="Tools" Providers="Providers" Categories="Categories" Direct="Model.Tools"
                 Versions="Versions" Selected="Model.ToolSets" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly"
-                DirectChanged="ToolsChanged" OpenVersion="ShowVersion" InitialSearch="@individualSearch" />
+                DirectChanged="ToolsChanged" OpenVersion="ShowVersion" InitialSearch="@individualSearch"
+                Presentations="Model.ToolPresentations" PresentationsChanged="PresentationsChanged" />
         }
         else
         {
@@ -109,6 +110,7 @@
     [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<ResourceReference>> ToolsChanged { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> ToolSetsChanged { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<RuntimeToolFieldPresentation>> PresentationsChanged { get; set; }
 
     private string T(string key, params object[] args) => Localizer[key, args];
     private IReadOnlyList<ResourcePageTab> Tabs =>
