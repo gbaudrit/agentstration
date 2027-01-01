@@ -14,15 +14,18 @@ internal sealed partial class AwpTestWorker : IAsyncDisposable
     private readonly AwpWorker.AwpClientCredential credential;
     private readonly AwpWorker.AwpClient client;
     private readonly AwpWorker.AwpAssignmentRunner runner;
+    private readonly TimeSpan assignmentTimeout;
     private readonly AwpWorker.RuntimeWorkerOptions options = new() { LeaseSafetyMarginSeconds = 1 };
     private readonly CancellationTokenSource shutdown = new();
     private readonly Task processing;
     private int disposed;
 
-    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock)
+    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock,
+        TimeSpan assignmentTimeout)
     {
         this.credential = credential;
         this.client = client;
+        this.assignmentTimeout = assignmentTimeout;
         runner = new(
             new AwpWorker.AwpAssignmentExecutor(
                 NullLoggerFactory.Instance,
@@ -33,7 +36,7 @@ internal sealed partial class AwpTestWorker : IAsyncDisposable
     }
 
     public static async Task<AwpTestWorker> StartAsync(IServiceProvider services, HttpMessageHandler transport,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, TimeSpan? assignmentTimeout = null)
     {
         var workerId = Guid.NewGuid();
         var identities = services.GetRequiredService<AwpWorkerIdentityService>();
@@ -59,7 +62,7 @@ internal sealed partial class AwpTestWorker : IAsyncDisposable
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, InstanceId, 1,
                 [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"])])), default);
-        return new AwpTestWorker(credential, client, clock);
+        return new AwpTestWorker(credential, client, clock, assignmentTimeout ?? TimeSpan.FromSeconds(30));
     }
 
     private async Task ProcessAsync()
@@ -77,7 +80,7 @@ internal sealed partial class AwpTestWorker : IAsyncDisposable
                 }
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                timeout.CancelAfter(assignmentTimeout);
                 await runner.RunAsync(client, claim.Assignment, claim.ServerTime, options, timeout.Token);
             }
         }
