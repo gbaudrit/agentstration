@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -45,11 +46,12 @@ public sealed partial class PackDeploymentStorageTests
         var deployments = native.GetRequiredService<PackDeploymentService>();
         var archive = applicationA.ApprovedPlan.PackDeployments!.Single().Archive;
         Assert.AreEqual("1.0.1", archive.Version);
-        var next = await ExportNantesSuccessorAsync(native, ownerA, archive.Identity, source, clock, token);
         var storedA = await FlowPublicationsAsync(ownerA, "1.0.0");
         var projectionB = await ReadNantesCorpusAsync(native, publishers.B, readers.B,
             fixture.AddWorkspace(readers.B.WorkspaceId, "B"), token);
         var beforeB = await SiblingAsync();
+        var next = await ExportNantesSuccessorAsync(native, ownerA, archive.Identity, source, clock, token);
+        Assert.AreEqual(beforeB, await SiblingAsync(), "B after archive export and retention.");
 
         var switched = await AssertNantesVariantSuccessorsAsync(native, actor, initial, applicationA, applicationB, clock, token);
         Assert.AreEqual(beforeB, await SiblingAsync(), "B after A's fixed-release variant rebind.");
@@ -136,6 +138,13 @@ public sealed partial class PackDeploymentStorageTests
                 var found = await resources.GetExactAsync<NantesUpgradeSnapshot>(new(ownerB, NantesNamespace, kind, name), token);
                 Assert.IsNotNull(found, $"Missing B resource {kind}/{name}.");
                 stamps.Add($"{kind}/{name}:{found.Value.Uid}:{found.Value.Generation}:{found.ETag}");
+            }
+            using (scopes.PushSystem())
+            {
+                var connection = await resources.GetExactAsync<ConnectedServiceResource>(new(ResourceScopeRef.Instance,
+                    ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedService, "nantes-alertes-postgresql"), token);
+                Assert.IsNotNull(connection);
+                stamps.Add($"Instance/{connection.Value.Name}:{connection.Value.Uid}:{connection.Value.Generation}:{connection.ETag}");
             }
             return JsonSerializer.Serialize(new
             {
