@@ -62,6 +62,13 @@ storage versions `1.0.0` and `1.1.0`. Both are Instance profiles. Their catalogu
 releases are independent from the extension executable versions. Use the exact
 enrolled installation when selecting either profile for approval.
 
+Crawl4AI publishes `crawl4ai-transfer@1.0.0` in the `crawl4ai@1.0.0` catalogue.
+This Instance profile declares the versioned Flow that transfers one chunk to a
+staged Artifact. Its two ToolSet references require the published Instance
+versions of `crawl4ai-web-acquisition` and `staged-artifacts-builtin`. The full
+acquisition profile also depends on the Instance Flow that publishes a corpus
+Artifact into Storage. Keep that dependency in the full bundle migration.
+
 ## Reproduce the offline evidence
 
 Build the changed modules in Release before starting their filtered test runners. A single filtered run per module can test several adjacent features against the same built artifacts. Run the native SQLite checks and PostgreSQL checks with the same revision and independent scratch stores. The latter use `AGENTSTRATION_TEST_POSTGRES` when the selected suite opts in. Record exit codes, test counts and skips for each store. Rebuild consumers whenever a shared Razor component or API contract changes.
