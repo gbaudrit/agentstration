@@ -232,6 +232,21 @@ public partial class BootstrapProfiles
         await PreviewAsync();
     }
 
+    private BootstrapPackVariantSwitchRequest? PackVariantToReview =>
+        previewSelection is { Composition.Scope: BootstrapProfileScope.Workspace,
+            DeclarativePlanOptions: { Mode: BootstrapDeclarativeSelectionMode.Explicit, PlannedWorkspace: null, AepPolicy: null } }
+        && !IsMaintenanceSelection(previewSelection)
+        && AuthoritativePlan is { Target.ExistingScope: not null, PackDeployments: [{ DeploymentUid: { } uid,
+            VariantComparison: { ActiveApplicationUid: var active, ModelChanges.Count: > 0 } } deployment] } plan
+        && uid != Guid.Empty && active != Guid.Empty
+        && plan.Issues.Any(issue => issue.Code == "pack_deployment_variant_reconfiguration_required")
+            ? new(uid, active, deployment.Archive) : null;
+
+    private Task ReviewPackVariantAsync() => !busy && !inputsChanged && PackVariantToReview is { } request
+        && previewSelection is { DeclarativePlanOptions: { } options } selection
+            ? PreviewSelectionAsync(selection with { DeclarativePlanOptions = options with { PackVariantSwitch = request } })
+            : Task.CompletedTask;
+
     private static BootstrapProfileScope MaintenanceProfileScope(ResourceScopeRef owner) => owner.Kind switch
     {
         ResourceScopeKind.Workspace => BootstrapProfileScope.Workspace,
@@ -240,13 +255,20 @@ public partial class BootstrapProfiles
     };
 
     private static bool IsMaintenanceSelection(BootstrapProfileSelection? selection) => selection?.DeclarativePlanOptions is
-    { Replace: not null } or { Unlist: not null } or { Delete: not null } or { PackUpgrade: not null };
+    { Replace: not null } or { Unlist: not null } or { Delete: not null } or { PackUpgrade: not null } or { PackVariantSwitch: not null };
 
     private static bool MatchesMaintenanceSelection(BootstrapDeclarativePlan plan, BootstrapProfileSelection selection) => selection.DeclarativePlanOptions switch
     {
         { Unlist: { } unlist } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Unlist, Unlist.Target: var target }] && target == unlist.Target,
         { Delete: { } delete } => plan.Actions is [{ Kind: BootstrapDeclarativeActionKind.Delete, Delete.Target: var target }] && target == delete.Target,
         { Replace: { } replace } => MatchesReplacementSelection(plan, selection, replace),
+        { PackVariantSwitch: { } change } => selection.Composition is { Profiles.Count: > 0 } selected
+            && plan.PackDeployments is [{ DeploymentUid: var uid, VariantTransition.PreviousApplicationId: var previous } variant]
+            && uid == change.DeploymentUid && previous == change.ActiveApplicationUid && variant.Archive == change.Archive
+            && variant.Variant == selection.Variant && selected.Profiles.All(profile => profile.Pack?.Selection.Archive == variant.Archive)
+            && plan.Profiles.Count == selected.Profiles.Count
+            && selected.Profiles.All(profile => plan.Profiles.Any(evidence => evidence.Pack == profile.Pack
+                && evidence.ContentDigest == profile.Digest && evidence.Version == profile.Version)),
         { PackUpgrade: { } pack } => selection.Composition is { Profiles.Count: > 0 } composition
             && plan.PackDeployments is [{ DeploymentUid: var uid, Upgrade.PreviousArchive: var previous } upgrade]
             && uid == pack.DeploymentUid && previous == pack.PreviousArchive && upgrade.Variant == selection.Variant

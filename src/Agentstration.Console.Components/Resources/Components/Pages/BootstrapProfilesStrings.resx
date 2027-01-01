@@ -160,6 +160,7 @@
   <data name="PlanEffectBoundary"><value>Approved effects</value></data>
   <data name="PlanPackUpgrade"><value>Pack deployment upgrade</value></data>
   <data name="PlanPackVariantChange"><value>Pack variant change</value></data>
+  <data name="ReviewPackVariantChange"><value>Preview variant reconfiguration</value></data>
   <data name="PlanPackVariantArchive"><value>Pack archive</value></data>
   <data name="PlanPackCurrentVariant"><value>Current variant</value></data>
   <data name="PlanPackRequestedVariant"><value>Requested variant</value></data>
@@ -179,6 +180,8 @@
   <data name="PlanIssue.bootstrap_pack_variant_evidence_unavailable"><value>The native evidence for the variant comparison is unavailable.</value></data>
   <data name="PlanPackNoVariant"><value>No variant</value></data>
   <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changing the active Pack variant requires a reconfiguration.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_evidence_changed"><value>The active deployment or the selected model bindings changed. Refresh the comparison.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_successor_unavailable"><value>The planned successor could not be verified.</value></data>
   <data name="PlanPreviousPackArchive"><value>Current archive</value></data>
   <data name="PlanNextPackArchive"><value>Proposed archive</value></data>
   <data name="PlanPackDeploymentUid"><value>Pack deployment UID</value></data>

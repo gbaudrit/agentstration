@@ -130,6 +130,11 @@ else
         {
             <FormSection Title="@T("Preview")"><ChildContent>
                 <BootstrapDeclarativePlanPreview Plan="@plan" />
+                @if (PackVariantToReview is not null)
+                {
+                    <FormActions><button type="button" class="button-secondary" disabled="@(busy || inputsChanged)"
+                        @onclick="ReviewPackVariantAsync">@T("ReviewPackVariantChange")</button></FormActions>
+                }
                 @if (SupportsDeclarativeApproval(plan, previewSelection))
                 {
                     <FormActions><button type="button" class="button-primary" disabled="@(!CanApplyDeclarativePreview)"
@@ -862,10 +867,14 @@ else
             return new BootstrapBindingSelection(item.Profile, item.Binding.Name, new(input.Name.Trim(), input.ScopeRef, new(string.IsNullOrWhiteSpace(input.Namespace) ? "default" : input.Namespace.Trim())), TargetProfile: input.TargetProfile);
         }).ToArray();
 
-    private async Task PreviewAsync()
+    private Task PreviewAsync() => PreviewSelectionAsync();
+
+    private async Task PreviewSelectionAsync(BootstrapProfileSelection? reviewedSelection = null)
     {
         var route = CurrentMaintenanceRoute;
-        var pinned = replacementSelection ?? (route is null ? aepSelection?.Selection.Selection : maintenanceSelection);
+        var variantSelection = screen == BootstrapScreen.Preview && previewSelection?.DeclarativePlanOptions?.PackVariantSwitch is not null
+            ? previewSelection : null;
+        var pinned = reviewedSelection ?? replacementSelection ?? (route is null ? aepSelection?.Selection.Selection ?? variantSelection : maintenanceSelection);
         if (busy || pinned is null && (route is not null || (UnitMode ? unitPreviewSelection is null : !CanPreview))) return;
         busy = previewing = true; error = null; lastApplication = null; confirmApply = false;
         try

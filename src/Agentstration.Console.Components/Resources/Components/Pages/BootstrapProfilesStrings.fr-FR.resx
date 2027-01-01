@@ -160,6 +160,7 @@
   <data name="PlanEffectBoundary"><value>Effets soumis à approbation</value></data>
   <data name="PlanPackUpgrade"><value>Mise à niveau du déploiement Pack</value></data>
   <data name="PlanPackVariantChange"><value>Changement de variante du Pack</value></data>
+  <data name="ReviewPackVariantChange"><value>Prévisualiser la reconfiguration de la variante</value></data>
   <data name="PlanPackVariantArchive"><value>Archive du Pack</value></data>
   <data name="PlanPackCurrentVariant"><value>Variante actuelle</value></data>
   <data name="PlanPackRequestedVariant"><value>Variante demandée</value></data>
@@ -179,6 +180,8 @@
   <data name="PlanIssue.bootstrap_pack_variant_evidence_unavailable"><value>Les données natives nécessaires à la comparaison des variantes sont indisponibles.</value></data>
   <data name="PlanPackNoVariant"><value>Aucune variante</value></data>
   <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changer la variante active du Pack exige une reconfiguration.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_evidence_changed"><value>Le déploiement actif ou les liaisons de modèles sélectionnées ont changé. Actualisez la comparaison.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_successor_unavailable"><value>La ressource de remplacement prévue n’a pas pu être vérifiée.</value></data>
   <data name="PlanPreviousPackArchive"><value>Archive actuelle</value></data>
   <data name="PlanNextPackArchive"><value>Archive proposée</value></data>
   <data name="PlanPackDeploymentUid"><value>UID du déploiement Pack</value></data>
