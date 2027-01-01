@@ -30,12 +30,35 @@ This inventory records every AEP publisher in `src/extensions` and identifies th
 
 The Hindsight reference keeps enrollment, protected connection inputs, Storage, Store profile publication and Tool activation separately authorized. Its AEP catalogue exposes native types, portable connection and Storage references, and a memory draft when retain is available. Bootstrap verifies the enrolled installation before creating managed types and checks the native schema and contract digests during resolution. It journals exact Tool materialization, immutable Store profile publication and activation as separate approvals. The ASC and MCP operation contracts and the bank identities remain the basis of the runtime qualification. [#1628](https://github.com/gbaudrit/agentstration/issues/1628) · [#1760](https://github.com/gbaudrit/agentstration/issues/1760)
 
+### Legacy enrollment paths to retire
+
+| Legacy effect | Current publishers | Evidence required before removal |
+| --- | --- | --- |
+| Synchronize `StorageType` definitions on enrollment | Hindsight, OpenDAL, PostgreSQL | Select the native catalogue declarations through Bootstrap. Verify they match the authenticated ASC and Storage descriptors, preserve managed scope and version, and retain exact references when the registration generation advances. |
+| Synchronize `ConnectedServiceType` and `ConnectedServiceOperationType` definitions on enrollment | Hindsight, OpenAPI, PostgreSQL | Compare the catalogue definitions with the existing service and operation identities. Verify configured native resources continue to resolve their exact versions and protected inputs. |
+| Discover and materialize AEP tools on enrollment | Crawl4AI, Hindsight, OpenAPI, Utilities | Keep the technical MCP mappings. Qualify explicit materialization with the exact installed registration, provider and tool receipts, and exercise consumers using the resulting tool reference. |
+| Install `DataSourceProfileBundles` on enrollment | Crawl4AI, OpenAPI | Replace each bundle with native roots, dependencies and versioned profiles. Verify published profile and tool bindings and the identity of each retained native resource. |
+
+Git publishes a Source provider and Channel option-set contract. Foundry,
+llama.cpp, LocalAI and Ollama publish model-provider runtime contracts. Verify
+these descriptors against their existing Source, Model Provider and Model
+Profile consumers when qualifying removal of the shared enrollment installers.
+Keep the option sets, invocation transports, versioned capabilities and remote
+processing declarations in the runtime protocol.
+
+For each publisher, exercise enrollment alone and confirm that it creates the
+registration without creating the declared native resources. Then approve an
+exact profile or unit selection, inspect each effect receipt and reopen the same
+application from history. Exercise a stale or incompatible publication and a
+retained reference before removing the corresponding enrollment path. Keep
+existing owner and version references during any persisted-data transition.
+
 ## Reproduce the offline evidence
 
 Build the changed modules in Release before starting their filtered test runners. A single filtered run per module can test several adjacent features against the same built artifacts. Run the native SQLite checks and PostgreSQL checks with the same revision and independent scratch stores. The latter use `AGENTSTRATION_TEST_POSTGRES` when the selected suite opts in. Record exit codes, test counts and skips for each store. Rebuild consumers whenever a shared Razor component or API contract changes.
 
 Run `VerifiedAepAndPackPinsSurviveASqliteJournalRestart` and `ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem` together in `Agentstration.Infrastructure.Tests`. Both tests seed their own SQLite store. The second test interrupts the worker after a native write and before its receipt, then reopens the store and checks the retained AEP and Pack resource identities and Pack activation. [#2404](https://github.com/gbaudrit/agentstration/issues/2404)
 
-For the Nantes qualification, produce the archive with `NantesPackQualificationTests` and point `AGENTSTRATION_TEST_NANTES_CANONICAL_PACK` to that exact archive. Check the same archive digest for both targets before any application. Run `EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline` in `Agentstration.Management.Sources.Tests` to exercise the embedded Hindsight release and both Workspace applications on SQLite. The fixture starts from an already enrolled registration, verifies the published manifests and applies the Store profile and Tools through Bootstrap. It uses offline provider transports. Check the final classified-record Store binding receipt and Pack activation in each Workspace. [#2957](https://github.com/gbaudrit/agentstration/issues/2957) · [#2958](https://github.com/gbaudrit/agentstration/issues/2958)
+For the Nantes qualification, produce the archive with `NantesPackQualificationTests` and point `AGENTSTRATION_TEST_NANTES_CANONICAL_PACK` to that exact archive. Check the same archive digest for both targets before any application. Run `EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline` in `Agentstration.Management.Sources.Tests` to exercise the embedded Hindsight release and both Workspace applications on SQLite. The fixture enrolls Hindsight, verifies the published manifests and applies the Store profile and Tools through Bootstrap. It uses offline provider transports. Check the final classified-record Store binding receipt and Pack activation in each Workspace. [#2957](https://github.com/gbaudrit/agentstration/issues/2957) · [#2958](https://github.com/gbaudrit/agentstration/issues/2958)
 
 For release evidence, include the mixed-origin and restart matrix, the prior M12 evidence, provider cutover results and the scoped maintenance outcomes. Live Nantes acquisition and the historical Compose runtime require their respective published network and image access. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) · [#2033](https://github.com/gbaudrit/agentstration/issues/2033) · [#1632](https://github.com/gbaudrit/agentstration/issues/1632) · [#2959](https://github.com/gbaudrit/agentstration/issues/2959)

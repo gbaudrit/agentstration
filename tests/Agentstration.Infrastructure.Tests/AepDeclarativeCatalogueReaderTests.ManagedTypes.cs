@@ -37,7 +37,7 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
         var runtimeVersion = new AepStorageTypeVersion("1.0.0", digest, schema, digest, schema, false, [],
             new(false, false, false, false), new(10, 1024, 1024), null);
         var runtime = new AepStorageTypeContribution("unit", "Fixture storage", "1.0.0", [runtimeVersion]);
-        var storageVersion = AepStorageTypeProvisioner.Map(runtimeVersion,
+        var storageVersion = AepStorageTypeDescriptors.Map(runtimeVersion,
             new(Scope, ResourceNamespace.Default, "ExtensionRegistration", "fixture"), Guid.NewGuid(), 1, "unit") with
         { Contribution = null };
         object definition = storage

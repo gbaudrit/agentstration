@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
-using Agentstration.Asc.Abstractions;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Extensions.Contracts;
@@ -99,17 +98,13 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
             pin.Installation.ExtensionId, pin.Installation.ExtensionVersion);
         if (!storage) return (definition, authority, registration.Uid);
 
-        if (runtime is null || AepStorageDescriptorValidator.Validate(runtime).Count != 0
-            || AepStoreTypeDescriptorValidator.Validate(runtime).Count != 0
-            || runtime.Contributions.StorageTypes?.SingleOrDefault(item => item.Id == target.Name) is not { } contribution
-            || (runtime.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions).SelectMany(version => version.Profiles)
-                .Any(profile => profile.Operations.Any(operation => !AscSchemas.MatchesOperation(profile.Profile,
-                    operation.Operation, operation.Input.Schema, operation.Output.Schema))))
+        if (runtime is null || !AepStorageTypeDescriptors.IsValid(runtime)
+            || runtime.Contributions.StorageTypes?.SingleOrDefault(item => item.Id == target.Name) is not { } contribution)
             throw MissingAuthority();
         var declared = ResourceManifestSerializer.FromJsonStrict<StorageTypeProperties>(definition.GetRawText());
         var provider = new ScopedResourceAddress(target.ScopeRef, registration.Namespace, registration.Kind, registration.Name);
         var versions = contribution.Versions.ToDictionary(version => version.Version, version =>
-            AepStorageTypeProvisioner.Map(version, provider, registration.Uid, registration.Generation, contribution.Id), StringComparer.Ordinal);
+            AepStorageTypeDescriptors.Map(version, provider, registration.Uid, registration.Generation, contribution.Id), StringComparer.Ordinal);
         var attested = new List<StorageTypeVersionDescriptor>(declared.Versions.Count);
         foreach (var requested in declared.Versions)
         {
