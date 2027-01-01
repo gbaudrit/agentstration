@@ -383,7 +383,10 @@ public static class AwpRuntimeWorkerEndpoints
         return Envelope(envelope.MessageId, now, new AwpInvokeModelResponse(now,
             response.Contents.Select(ToContract).ToArray(), response.ModelId,
             response.FinishReason, response.InputTokens, response.OutputTokens, response.ProviderType,
-            response.TotalTokens));
+            response.TotalTokens)
+        {
+            InferenceMetrics = AwpModelStreamResult.ToContract(response.InferenceMetrics)
+        });
     }, principal);
 
     private static async Task<IResult> StreamModelAsync(

@@ -48,11 +48,14 @@ internal sealed class AwpModelChatClient(
         {
             ModelId = response.ModelId,
             FinishReason = response.FinishReason is null ? null : new ChatFinishReason(response.FinishReason),
-            Usage = response.InputTokens is null && response.OutputTokens is null && response.TotalTokens is null ? null : new UsageDetails
+            AdditionalProperties = InferenceProperties(response.InferenceMetrics),
+            Usage = response.InputTokens is null && response.OutputTokens is null && response.TotalTokens is null
+                && response.InferenceMetrics?.CachedInputTokens is null ? null : new UsageDetails
             {
                 InputTokenCount = response.InputTokens,
                 OutputTokenCount = response.OutputTokens,
-                TotalTokenCount = response.TotalTokens
+                TotalTokenCount = response.TotalTokens,
+                CachedInputTokenCount = response.InferenceMetrics?.CachedInputTokens
             }
         };
     }
@@ -106,8 +109,9 @@ internal sealed class AwpModelChatClient(
                         {
                             InputTokenCount = usage.InputTokens,
                             OutputTokenCount = usage.OutputTokens,
-                            TotalTokenCount = usage.TotalTokens
-                        })]);
+                            TotalTokenCount = usage.TotalTokens,
+                            CachedInputTokenCount = usage.InferenceMetrics?.CachedInputTokens
+                        })], usage.InferenceMetrics);
                     break;
                 case AwpModelStreamCompleted completed:
                     if (calls.Count != 0)
@@ -166,11 +170,16 @@ internal sealed class AwpModelChatClient(
         _ => throw new ArgumentOutOfRangeException(nameof(content))
     };
 
-    private static ChatResponseUpdate Update(Guid streamId, string? modelId, IList<AIContent> contents) => new(
+    private static AdditionalPropertiesDictionary? InferenceProperties(AwpModelInferenceMetrics? metrics) =>
+        metrics is null ? null : new() { ["awp.inference_metrics"] = metrics };
+
+    private static ChatResponseUpdate Update(Guid streamId, string? modelId, IList<AIContent> contents,
+        AwpModelInferenceMetrics? metrics = null) => new(
         ChatRole.Assistant, contents)
     {
         ResponseId = streamId.ToString("D"),
-        ModelId = modelId
+        ModelId = modelId,
+        AdditionalProperties = InferenceProperties(metrics)
     };
 
     private static Dictionary<string, object?> ParseArguments(StringBuilder arguments)

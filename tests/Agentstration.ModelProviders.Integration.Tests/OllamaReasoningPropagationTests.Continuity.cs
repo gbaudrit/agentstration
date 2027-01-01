@@ -56,14 +56,18 @@ public sealed partial class OllamaReasoningPropagationTests
                 {
                     contents.AddRange(update.Contents);
                     if (update.InputTokens is not null)
-                        counts.Add(new { round, update.InputTokens, update.OutputTokens, update.TotalTokens });
+                    {
+                        CheckFixtureMetrics(round, update.InferenceMetrics);
+                        counts.Add(new { round, update.InputTokens, update.OutputTokens, update.TotalTokens, update.InferenceMetrics });
+                    }
                 }
             }
             else
             {
                 var response = await gateway.InvokeModelAsync(next, TestContext.CancellationToken);
                 contents.AddRange(response.Contents);
-                counts.Add(new { round, response.InputTokens, response.OutputTokens, response.TotalTokens });
+                CheckFixtureMetrics(round, response.InferenceMetrics);
+                counts.Add(new { round, response.InputTokens, response.OutputTokens, response.TotalTokens, response.InferenceMetrics });
             }
             history.Add(new(RuntimeMessageRole.Assistant, contents));
             var calls = contents.OfType<RuntimeGovernedModelToolCall>().ToArray();
@@ -194,6 +198,18 @@ public sealed partial class OllamaReasoningPropagationTests
             () => provider.ChatAsync(request, TestContext.CancellationToken));
         Assert.AreEqual("tool_correlation_invalid", rejected.Code);
         Assert.AreEqual(0, capture.RequestCount);
+    }
+
+    private static void CheckFixtureMetrics(int round, RuntimeInferenceMetrics? metrics)
+    {
+        Assert.IsNotNull(metrics);
+        Assert.AreEqual(round == 0 ? 0L : 24L, metrics.CachedInputTokens);
+        Assert.AreEqual(round == 0 ? 32L : 32 + 16L * round - 24, metrics.EvaluatedInputTokens);
+        Assert.AreEqual(1200000L, metrics.InputEvaluationNanoseconds);
+        Assert.AreEqual(2500000L, metrics.GenerationNanoseconds);
+        Assert.AreEqual(3500000L, metrics.ModelLoadNanoseconds);
+        Assert.AreEqual(7800000L, metrics.TotalNanoseconds);
+        Assert.IsTrue(metrics.FirstUsefulContentNanoseconds >= 0);
     }
 
     private static object DescribeRequest(JsonElement native, JsonElement firstSystem, int round) => new

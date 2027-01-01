@@ -26,7 +26,6 @@ internal sealed partial class OllamaToolLog : BackgroundService
     private readonly string path;
     private readonly ILogger<OllamaToolLog> logger;
     internal OllamaToolLogOptions Options { get; }
-    internal AsyncLocal<OllamaToolTrace?> Current { get; } = new();
 
     public OllamaToolLog(OllamaToolLogOptions options, IHostEnvironment environment, ILogger<OllamaToolLog> logger)
     {

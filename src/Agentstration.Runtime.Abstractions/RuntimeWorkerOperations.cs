@@ -51,6 +51,15 @@ public sealed record RuntimeGovernedModelRequest(
             : ResourceScopeRef.Instance;
 }
 
+public sealed record RuntimeInferenceMetrics(
+    long? CachedInputTokens,
+    long? EvaluatedInputTokens,
+    long? InputEvaluationNanoseconds,
+    long? GenerationNanoseconds,
+    long? ModelLoadNanoseconds,
+    long? TotalNanoseconds,
+    long? FirstUsefulContentNanoseconds);
+
 public sealed record RuntimeModelCall(
     Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
     bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
@@ -62,6 +71,7 @@ public sealed record RuntimeModelCall(
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
     public ModelOutputSelection? OutputFormat { get; init; }
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
@@ -89,7 +99,10 @@ public sealed record RuntimeGovernedModelResponse(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record RuntimeGovernedModelUpdate(
     IReadOnlyList<RuntimeGovernedModelContent> Contents,
@@ -98,7 +111,10 @@ public sealed record RuntimeGovernedModelUpdate(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record RuntimeGovernedToolRequest(
     RuntimeExecutionAgentMaterial Agent,

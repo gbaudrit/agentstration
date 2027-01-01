@@ -48,10 +48,14 @@ internal sealed class AwpModelStreamResult(
                 foreach (var content in update.Contents)
                     await WriteContentAsync(content, streamId, writer, httpContext.RequestAborted);
 
-                if (update.InputTokens is not null || update.OutputTokens is not null || update.TotalTokens is not null)
+                if (update.InputTokens is not null || update.OutputTokens is not null || update.TotalTokens is not null
+                    || update.InferenceMetrics is not null)
                     await writer.WriteAsync(new AwpModelUsage(
                         streamId, writer.NextSequence, timeProvider.GetUtcNow(),
-                        update.InputTokens, update.OutputTokens, update.TotalTokens), terminal: false,
+                        update.InputTokens, update.OutputTokens, update.TotalTokens)
+                    {
+                        InferenceMetrics = ToContract(update.InferenceMetrics)
+                    }, terminal: false,
                         httpContext.RequestAborted);
             }
 
@@ -124,6 +128,11 @@ internal sealed class AwpModelStreamResult(
                 break;
         }
     }
+
+    internal static AwpModelInferenceMetrics? ToContract(RuntimeInferenceMetrics? metrics) => metrics is null
+        ? null : new(metrics.CachedInputTokens, metrics.EvaluatedInputTokens, metrics.InputEvaluationNanoseconds,
+            metrics.GenerationNanoseconds, metrics.ModelLoadNanoseconds, metrics.TotalNanoseconds,
+            metrics.FirstUsefulContentNanoseconds);
 
     private static IEnumerable<string> Chunks(string value, int length)
     {

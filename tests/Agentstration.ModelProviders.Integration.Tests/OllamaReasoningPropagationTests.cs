@@ -55,6 +55,7 @@ public sealed partial class OllamaReasoningPropagationTests
         Assert.AreEqual(12L, usage.InputTokenCount);
         Assert.AreEqual(7L, usage.OutputTokenCount);
         Assert.AreEqual(19L, usage.TotalTokenCount);
+        Assert.IsNull(usage.CachedInputTokenCount);
 
         var gateway = CreateGateway(resolver);
         if (streaming)
@@ -66,6 +67,10 @@ public sealed partial class OllamaReasoningPropagationTests
             Assert.AreEqual(12, reported.InputTokens);
             Assert.AreEqual(7, reported.OutputTokens);
             Assert.AreEqual(19, reported.TotalTokens);
+            Assert.IsNotNull(reported.InferenceMetrics);
+            Assert.IsNull(reported.InferenceMetrics.CachedInputTokens);
+            Assert.IsNull(reported.InferenceMetrics.EvaluatedInputTokens);
+            Assert.IsNull(reported.InferenceMetrics.InputEvaluationNanoseconds);
         }
         else
         {
@@ -73,6 +78,10 @@ public sealed partial class OllamaReasoningPropagationTests
             Assert.AreEqual(12, response.InputTokens);
             Assert.AreEqual(7, response.OutputTokens);
             Assert.AreEqual(19, response.TotalTokens);
+            Assert.IsNotNull(response.InferenceMetrics);
+            Assert.IsNull(response.InferenceMetrics.CachedInputTokens);
+            Assert.IsNull(response.InferenceMetrics.EvaluatedInputTokens);
+            Assert.IsNull(response.InferenceMetrics.ModelLoadNanoseconds);
         }
     }
 

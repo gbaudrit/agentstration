@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.MicrosoftExtensionsAI;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -124,14 +126,18 @@ public sealed partial class RuntimeWorkerOperationGateway(
             ToInt32(response.Usage?.InputTokenCount),
             ToInt32(response.Usage?.OutputTokenCount),
             metadata?.ContributionId,
-            ToInt32(response.Usage?.TotalTokenCount));
+            ToInt32(response.Usage?.TotalTokenCount))
+        {
+            InferenceMetrics = InferenceMetrics(response.AdditionalProperties, response.Usage?.CachedInputTokenCount)
+        };
         await RecordModelCallAsync(request, call with
         {
             Succeeded = true,
             Model = result.ModelId,
             RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
             RequestedToolCallIds = RequestedToolIds(contents),
-            Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
+            Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens),
+            InferenceMetrics = result.InferenceMetrics
         }, messages, options, cancellationToken);
         return result;
     }
@@ -161,14 +167,20 @@ public sealed partial class RuntimeWorkerOperationGateway(
                         ToInt32(report.Details.OutputTokenCount), ToInt32(report.Details.TotalTokenCount))));
                 var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
                 toolCallIds.UnionWith(RequestedToolIds(contents));
+                var metrics = InferenceMetrics(update.AdditionalProperties,
+                    update.Contents.OfType<UsageContent>().LastOrDefault()?.Details.CachedInputTokenCount);
                 call = call with
                 {
                     Usage = AddUsage(call.Usage, usage),
+                    InferenceMetrics = metrics ?? call.InferenceMetrics,
                     Model = update.ModelId ?? call.Model,
                     RequestedTools = call.RequestedTools || contents.Any(value => value is RuntimeGovernedModelToolCall)
                 };
                 yield return new RuntimeGovernedModelUpdate(contents, update.ModelId, update.FinishReason?.ToString(),
-                    usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens);
+                    usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens)
+                {
+                    InferenceMetrics = metrics
+                };
             }
             call = call with { Succeeded = true, RequestedToolCallIds = toolCallIds.ToArray() };
         }
@@ -1065,6 +1077,16 @@ public sealed partial class RuntimeWorkerOperationGateway(
             JsonSerializer.SerializeToElement(result.Result)),
         _ => null
     };
+
+    private static RuntimeInferenceMetrics? InferenceMetrics(AdditionalPropertiesDictionary? properties, long? cached)
+    {
+        if (properties?.TryGetValue(AepChatClient.InferenceMetricsProperty, out var value) == true
+            && value is AepInferenceMetrics metrics)
+            return new(metrics.CachedInputTokens, metrics.EvaluatedInputTokens, metrics.InputEvaluationNanoseconds,
+                metrics.GenerationNanoseconds, metrics.ModelLoadNanoseconds, metrics.TotalNanoseconds,
+                metrics.FirstUsefulContentNanoseconds);
+        return cached is null ? null : new(cached, null, null, null, null, null, null);
+    }
 
     private static int? ToInt32(long? value) => value is null || value < 0 ? null : (int)Math.Min(value.Value, int.MaxValue);
     private static string AssignmentRunId(RuntimeAssignmentId assignmentId) => $"awp-assignment:{assignmentId.Value:N}";

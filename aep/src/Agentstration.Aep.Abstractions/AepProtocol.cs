@@ -1200,9 +1200,25 @@ public sealed record AepChatRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AepBoundValue>? BoundValues = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AepModelSpecification? EffectiveSpecification = null);
 
-public sealed record AepReasoning(string? Text, string? ProtectedData);
+public sealed record AepReasoning(string? Text, string? ProtectedData)
+{
+    public override string ToString() => nameof(AepReasoning);
+}
 
-public sealed record AepUsage(long? InputTokens = null, long? OutputTokens = null, long? TotalTokens = null);
+public sealed record AepUsage(long? InputTokens = null, long? OutputTokens = null, long? TotalTokens = null)
+{
+    public AepInferenceMetrics? InferenceMetrics { get; init; }
+}
+
+/// <summary>Optional measurements for one provider inference. Durations use nanoseconds.</summary>
+public sealed record AepInferenceMetrics(
+    long? CachedInputTokens = null,
+    long? EvaluatedInputTokens = null,
+    long? InputEvaluationNanoseconds = null,
+    long? GenerationNanoseconds = null,
+    long? ModelLoadNanoseconds = null,
+    long? TotalNanoseconds = null,
+    long? FirstUsefulContentNanoseconds = null);
 
 public sealed record AepChatResponse(
     IReadOnlyList<AepMessage> Messages,

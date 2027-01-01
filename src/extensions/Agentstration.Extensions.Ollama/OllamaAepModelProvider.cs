@@ -37,7 +37,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 response.Messages.Select(MapMessage).ToArray(),
                 response.ModelId ?? request.Model,
                 MapFinishReason(response.FinishReason),
-                response.Usage is null ? null : new AepUsage(response.Usage.InputTokenCount, response.Usage.OutputTokenCount, response.Usage.TotalTokenCount));
+                trace?.NativeUsage ?? MapUsage(response.Usage));
             trace?.Mapped(response.Messages.SelectMany(message => message.Contents),
                 result.Messages.SelectMany(message => message.Contents), result.FinishReason);
             return result;
@@ -120,7 +120,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 MapRole(update.Role),
                 update.ModelId ?? request.Model,
                 MapFinishReason(update.FinishReason),
-                usage is null ? null : new AepUsage(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount));
+                usage is null ? null : trace?.NativeUsage ?? MapUsage(usage));
             trace?.Mapped(update.Contents, result.Contents, result.FinishReason);
             yield return result;
         }
@@ -206,6 +206,9 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) { return new AepProviderHealth("unavailable", exception.Message); }
     }
+
+    private static AepUsage? MapUsage(UsageDetails? usage) => usage is null ? null
+        : new AepUsage(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount);
 
     private CancellationTokenSource CreateDeadline(CancellationToken cancellationToken)
     {

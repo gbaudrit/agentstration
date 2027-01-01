@@ -10,8 +10,10 @@ namespace Agentstration.Extensions.Ollama;
 
 internal sealed class OllamaInferenceApiClient(HttpClient client, OllamaToolLog? log) : OllamaApiClient(client)
 {
-    internal OllamaToolTrace? BeginTrace(AepChatRequest request, bool streaming) =>
-        log is null ? null : new OllamaToolTrace(log, request, streaming);
+    private readonly AsyncLocal<OllamaToolTrace?> current = new();
+
+    internal OllamaToolTrace BeginTrace(AepChatRequest request, bool streaming) =>
+        new(current, log, request, streaming);
 
     protected override async Task<HttpResponseMessage> SendToOllamaAsync(
         HttpRequestMessage requestMessage,
@@ -25,8 +27,9 @@ internal sealed class OllamaInferenceApiClient(HttpClient client, OllamaToolLog?
             requestMessage.Content = new StringContent(JsonSerializer.Serialize(chat, OutgoingJsonSerializerOptions),
                 Encoding.UTF8, "application/json");
         }
-        var trace = log?.Current.Value;
-        if (trace is not null) await trace.ReadRequestAsync(requestMessage.Content, cancellationToken);
+        var trace = current.Value;
+        if (log is not null && trace is not null)
+            await trace.ReadRequestAsync(requestMessage.Content, cancellationToken);
         var response = await base.SendToOllamaAsync(requestMessage, ollamaRequest, completionOption, cancellationToken);
         if (trace is not null)
         {

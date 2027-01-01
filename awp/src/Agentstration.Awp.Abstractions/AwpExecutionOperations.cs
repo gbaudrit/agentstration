@@ -193,6 +193,15 @@ public sealed record AwpInvokeModelRequest(
     IReadOnlyList<AwpModelMessage> Messages,
     IReadOnlyList<AwpModelTool>? Tools = null);
 
+public sealed record AwpModelInferenceMetrics(
+    long? CachedInputTokens,
+    long? EvaluatedInputTokens,
+    long? InputEvaluationNanoseconds,
+    long? GenerationNanoseconds,
+    long? ModelLoadNanoseconds,
+    long? TotalNanoseconds,
+    long? FirstUsefulContentNanoseconds);
+
 public sealed record AwpInvokeModelResponse(
     DateTimeOffset ServerTime,
     IReadOnlyList<AwpModelContent> Contents,
@@ -201,7 +210,10 @@ public sealed record AwpInvokeModelResponse(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public AwpModelInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(AwpModelStreamStarted), "model.response.started")]
@@ -284,7 +296,10 @@ public sealed record AwpModelUsage(
     int? InputTokens,
     int? OutputTokens,
     int? TotalTokens = null)
-    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt);
+    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt)
+{
+    public AwpModelInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record AwpModelStreamCompleted(
     Guid StreamId,
