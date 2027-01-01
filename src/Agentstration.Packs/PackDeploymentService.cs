@@ -67,7 +67,8 @@ public sealed partial class PackDeploymentService(
                 timeProvider.GetUtcNow(), PackDeploymentAttemptStatus.Running, null, [])
             { Variant = admission.Variant };
             var next = new PackDeploymentProperties(identity, registry.Values.OrderBy(profile => profile.Profile, StringComparer.Ordinal).ToArray(),
-                previous?.Active, attempt) { ToolCategoryRemovals = previous?.ToolCategoryRemovals };
+                previous?.Active, attempt)
+            { ToolCategoryRemovals = previous?.ToolCategoryRemovals };
             try { return await SaveAsync(address, current, next, token); }
             catch (ResourceConcurrencyException)
             {
