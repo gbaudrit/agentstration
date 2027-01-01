@@ -252,14 +252,17 @@ public sealed class BootstrapToolCategoryDeleteTests
             Assert.AreEqual(step.Key, deployment.Value.Definition.ToolCategoryRemovals!.Single().ActionKey);
 
             var (history, deployments, context) = root.History(host);
-            using (context)
+            var id = committed.DeclarativeExecution.ApplicationId;
+            using (root.UseInstance(context))
             {
-                var id = committed.DeclarativeExecution.ApplicationId;
                 var historical = await history.GetAsync(root.Owner, id, default);
                 Assert.IsNotNull(historical);
                 Assert.AreEqual(BootstrapApplicationStatus.Succeeded, historical.Status);
                 Assert.AreEqual(new BootstrapDeclarationEffectCounts(0, 0, 1), historical.Declaration?.CommittedEffects);
                 Assert.AreEqual(BootstrapResourceDisposition.Delete, historical.Resources.Single().Disposition);
+            }
+            using (root.UseWorkspace(context, root.Owner))
+            {
                 var inventory = (await deployments.GetInventoryAsync(root.Owner, pack.Identity, pack.ProfileDeploymentUid, default))!;
                 CollectionAssert.AreEqual(new[] { id }, inventory.RemovalApplicationIds.ToArray());
             }
@@ -317,33 +320,39 @@ public sealed class BootstrapToolCategoryDeleteTests
 
         await using var reopened = root.Open(postgres);
         var (history, deployments, context) = root.History(reopened);
-        using var caller = context;
-        var result = await history.GetAsync(root.Owner, applicationId, default);
-        Assert.IsNotNull(result);
-        Assert.AreEqual(BootstrapApplicationStatus.Interrupted, result.Status);
-        Assert.AreEqual(root.Owner, result.Scope);
-        Assert.AreEqual(new BootstrapDeclarationEffectCounts(0, 0, 1), result.Declaration?.CommittedEffects);
-        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, result.Declaration!.Effects[0].State);
-        Assert.AreEqual(committedTarget.Uid, result.Declaration.Effects[0].Receipt?.Revision?.Uid);
-        Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, result.Declaration.Effects[1].State);
-        Assert.AreEqual("bootstrap_delete_in_use", result.Declaration.Effects[1].Code);
-        Assert.IsNull(result.Declaration.Effects[1].Receipt);
-        var removed = result.Resources.Single();
-        Assert.AreEqual(BootstrapResourceDisposition.Delete, removed.Disposition);
-        Assert.AreEqual(committedTarget.Uid, removed.ResourceUid);
-        Assert.AreEqual(pack.Identity.ToString(), removed.Pack);
-        Assert.IsFalse(removed.ResourceAvailable);
-        Assert.AreEqual(applicationId, (await history.FindDeclarationsAsync(root.Owner, new(ResourceUid: committedTarget.Uid), default)).Single().Id);
-        Assert.IsNull(await history.GetAsync(otherOwner, applicationId, default));
+        using (root.UseInstance(context))
+        {
+            var result = await history.GetAsync(root.Owner, applicationId, default);
+            Assert.IsNotNull(result);
+            Assert.AreEqual(BootstrapApplicationStatus.Interrupted, result.Status);
+            Assert.AreEqual(root.Owner, result.Scope);
+            Assert.AreEqual(new BootstrapDeclarationEffectCounts(0, 0, 1), result.Declaration?.CommittedEffects);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Committed, result.Declaration!.Effects[0].State);
+            Assert.AreEqual(committedTarget.Uid, result.Declaration.Effects[0].Receipt?.Revision?.Uid);
+            Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, result.Declaration.Effects[1].State);
+            Assert.AreEqual("bootstrap_delete_in_use", result.Declaration.Effects[1].Code);
+            Assert.IsNull(result.Declaration.Effects[1].Receipt);
+            var removed = result.Resources.Single();
+            Assert.AreEqual(BootstrapResourceDisposition.Delete, removed.Disposition);
+            Assert.AreEqual(committedTarget.Uid, removed.ResourceUid);
+            Assert.AreEqual(pack.Identity.ToString(), removed.Pack);
+            Assert.IsFalse(removed.ResourceAvailable);
+            Assert.AreEqual(applicationId, (await history.FindDeclarationsAsync(root.Owner, new(ResourceUid: committedTarget.Uid), default)).Single().Id);
+            Assert.IsNull(await history.GetAsync(otherOwner, applicationId, default));
+        }
         Assert.IsNotNull(await ReadCategoryAsync(reopened, waitingTarget.Address));
 
-        var details = (await deployments.GetInventoryAsync(root.Owner, pack.Identity, pack.ProfileDeploymentUid, default))!;
-        CollectionAssert.AreEqual(new[] { applicationId }, details.RemovalApplicationIds.ToArray());
-        Assert.AreEqual(waitingTarget.Uid, details.ManagedInventory.Single().Uid);
-        Assert.AreEqual(installed.Value.Definition.LatestAttempt.ApplicationId, details.Deployment.LatestAttempt?.ApplicationId);
-        var otherProfile = installed.Value.Definition.ProfileDeployments.Single(profile => profile.Uid != pack.ProfileDeploymentUid).Uid;
-        Assert.IsEmpty((await deployments.GetInventoryAsync(root.Owner, pack.Identity, otherProfile, default))!.RemovalApplicationIds);
-        Assert.IsEmpty((await deployments.GetInventoryAsync(otherOwner, otherPack.Identity, otherPack.ProfileDeploymentUid, default))!.RemovalApplicationIds);
+        using (root.UseWorkspace(context, root.Owner))
+        {
+            var details = (await deployments.GetInventoryAsync(root.Owner, pack.Identity, pack.ProfileDeploymentUid, default))!;
+            CollectionAssert.AreEqual(new[] { applicationId }, details.RemovalApplicationIds.ToArray());
+            Assert.AreEqual(waitingTarget.Uid, details.ManagedInventory.Single().Uid);
+            Assert.AreEqual(installed.Value.Definition.LatestAttempt.ApplicationId, details.Deployment.LatestAttempt?.ApplicationId);
+            var otherProfile = installed.Value.Definition.ProfileDeployments.Single(profile => profile.Uid != pack.ProfileDeploymentUid).Uid;
+            Assert.IsEmpty((await deployments.GetInventoryAsync(root.Owner, pack.Identity, otherProfile, default))!.RemovalApplicationIds);
+        }
+        using (root.UseWorkspace(context, otherOwner))
+            Assert.IsEmpty((await deployments.GetInventoryAsync(otherOwner, otherPack.Identity, otherPack.ProfileDeploymentUid, default))!.RemovalApplicationIds);
     }
 
     [TestMethod]
@@ -597,7 +606,7 @@ public sealed class BootstrapToolCategoryDeleteTests
             }
         }
 
-        public (BootstrapVersionHistory History, PackDeploymentService Deployments, IDisposable Context) History(IServiceProvider host)
+        public (BootstrapVersionHistory History, PackDeploymentService Deployments, CurrentRequestContext Context) History(IServiceProvider host)
         {
             var context = host.GetRequiredService<CurrentRequestContext>();
             var platform = new Mock<IPlatformAuthorizationService>();
@@ -607,8 +616,13 @@ public sealed class BootstrapToolCategoryDeleteTests
             var resolver = host.GetRequiredService<IResourceScopeResolver>();
             var history = new BootstrapVersionHistory(store, context, null!, new EphemeralDataProtectionProvider(), Clock, new(),
                 resolver, new ResourceIdentityCatalog(store, []), Mock.Of<IWorkplaceRepository>(), operations, context, platform.Object);
-            return (history, Deployments(host, operations), context.PushInstance(new(Actor, tenant, workspace)));
+            return (history, Deployments(host, operations), context);
         }
+
+        public IDisposable UseInstance(CurrentRequestContext context) => context.PushInstance(new(Actor, tenant, workspace));
+
+        public IDisposable UseWorkspace(CurrentRequestContext context, ResourceScopeRef owner) =>
+            context.Push(new(Actor, tenant, owner.TargetId!.Value));
 
         public async Task SeedOtherBorrowerAsync(IServiceProvider host, StoredResource<ToolCategoryResource> managed)
         {
