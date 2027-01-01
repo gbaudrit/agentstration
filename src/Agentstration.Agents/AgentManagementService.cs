@@ -54,7 +54,8 @@ public sealed partial class AgentManagementService(
     AgentRevisionRetentionOptions revisionRetentionOptions,
     ISchemaBindingResolver? schemaBindingResolver = null,
     IAgentKnowledgeBindingValidator? knowledge = null,
-    Agentstration.Schemas.SchemaManagementService? schemas = null)
+    Agentstration.Schemas.SchemaManagementService? schemas = null,
+    IResourceGovernanceContext? packGovernance = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 

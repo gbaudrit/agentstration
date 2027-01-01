@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -9,7 +10,8 @@ using Agentstration.Resources;
 namespace Agentstration.Knowledge;
 
 public sealed class ProjectionManagementService(IResourceStore resources, IResourceScopeOperations scopes,
-    IResourceAccessPolicyService access, ProjectionCompositionService validation, IResourceLifecycleStore? lifecycle = null)
+    IResourceAccessPolicyService access, ProjectionCompositionService validation, IResourceLifecycleStore? lifecycle = null,
+    IResourceGovernanceContext? governance = null)
 {
     public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(int skip, int take, CancellationToken ct)
     {
@@ -77,10 +79,46 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         return await scopes.WriteAsync(latest.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var compiled = await CompileAsync(latest.Value with
-            { Definition = definition, Generation = checked(latest.Value.Generation + 1) }, token);
+            { Definition = definition, Generation = checked(latest.Value.Generation + 1), PackVariantReceipt = null }, token);
             return await resources.PutExactAsync(address.ScopeRef, compiled, etag, false, token);
         }, ct);
     }
+
+    public async Task<StoredResource<ProjectionResource>> RebindPackWorkflowAsync(ScopedResourceAddress address, Guid uid, long generation,
+        FlowId expectedFlow, string expectedVersion, ProjectionPackVariantReceipt receipt, CancellationToken ct)
+    {
+        var stored = await GetAsync(address, ct);
+        var authority = governance?.CurrentFor(address);
+        if (address.ScopeRef.Kind != ResourceScopeKind.Workspace || stored.Value.Uid != uid || receipt.ApplicationId == Guid.Empty
+            || string.IsNullOrWhiteSpace(receipt.ActionKey) || governance?.GetBootstrapApplication(address)?.ApplicationId != receipt.ApplicationId
+            || authority?.ManagedBy is not { Kind: ResourceManagementAuthorityKind.PackInstallation } manager
+            || stored.Value.Governance.ManagedBy != manager || authority.Origin != stored.Value.Governance.Origin)
+            throw PackVariantChanged();
+        if (stored.Value.Generation == generation + 1 && stored.Value.PackVariantReceipt == receipt) return stored;
+        if (stored.Value.Generation != generation || stored.ETag != receipt.PreviousETag
+            || stored.Value.Definition.ProjectionFlow is not { UseActiveVersion: false } target || target.Version != expectedVersion
+            || target.Name != expectedFlow.Value || (target.Namespace ?? address.Namespace) != expectedFlow.Namespace
+            || stored.Value.Composition?.ProjectionFlow is not { } prior || prior.Name != expectedFlow.Value
+            || prior.Namespace != expectedFlow.Namespace || prior.ScopeRef != address.ScopeRef
+            || prior.Version != expectedVersion || receipt.FlowVersion == expectedVersion)
+            throw PackVariantChanged();
+        return await scopes.WriteAsync(stored.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var compiled = await CompileAsync(stored.Value with
+            {
+                Definition = stored.Value.Definition with { ProjectionFlow = target with { Version = receipt.FlowVersion } },
+                Generation = checked(generation + 1),
+                PackVariantReceipt = receipt
+            }, token);
+            if (compiled.Composition?.ProjectionFlow is not { } successor || successor.ScopeRef != address.ScopeRef
+                || successor.Name != expectedFlow.Value || successor.Namespace != expectedFlow.Namespace
+                || successor.Version != receipt.FlowVersion || successor.DefinitionHash != receipt.FlowDefinitionHash)
+                throw PackVariantChanged();
+            return await resources.PutExactAsync(address.ScopeRef, compiled, receipt.PreviousETag, false, token);
+        }, ct);
+    }
+
+    private static ResourceConcurrencyException PackVariantChanged() => new("The approved Projection Workflow evidence changed.");
 
     public async Task<ProjectionResource> ResolveAsync(ProjectionReference reference, ResourceScopeRef consumer, CancellationToken ct)
     {

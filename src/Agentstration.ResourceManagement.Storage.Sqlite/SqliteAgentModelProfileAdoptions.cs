@@ -41,7 +41,8 @@ public sealed partial class SqliteResourceStore
 
         var useProofs = evidence.OtherDependencyUseProofs ?? [];
         var readSet = new[] { evidence.Agent, evidence.SourceRevision, evidence.ProposedProfile }
-            .Concat(evidence.OtherDependencies).Concat(useProofs.Select(proof => proof.PolicySource)).ToArray();
+            .Concat(evidence.OtherDependencies).Concat(useProofs.Select(proof => proof.PolicySource))
+            .Concat(evidence.PackSwitch is { } change ? [change.PreviousProfile] : []).ToArray();
         var uids = readSet.Select(value => value.Uid).Distinct().ToArray();
         var documents = await context.Documents.Include(value => value.Scope)
             .Where(value => uids.Contains(value.Uid)).ToDictionaryAsync(value => value.Uid, cancellationToken);
@@ -58,9 +59,17 @@ public sealed partial class SqliteResourceStore
         var source = DeserializeValue<AgentRevision>(sourceRow);
         if (sourceRow.ScopeId != agentRow.ScopeId || source.Namespace != agent.Namespace || source.AgentUid != agentRow.Uid
             || source.AgentVersion != agent.Generation || source.DefinitionHash != evidence.SourceDefinitionHash
-            || source.Definition.ModelProfilePin != evidence.PinnedProfile || !MatchesAdoptionProfile(evidence))
+            || source.Definition.ModelProfilePin != evidence.PinnedProfile || !evidence.MatchesProfileSelection())
             return AdoptionConflict(evidence, "resource_evidence_changed");
-        if (agent.Governance.IsManaged || source.Governance.IsManaged)
+        if (evidence.PackSwitch is { } pack)
+        {
+            var previous = DeserializeValue<ModelProfileResource>(documents[pack.PreviousProfile.Uid]);
+            var successor = DeserializeValue<ModelProfileResource>(profileRow);
+            if (!evidence.MatchesPackAuthority(agent.Governance, source.Governance, previous.Governance, successor.Governance,
+                    governanceContext.CurrentFor(evidence.Agent.Address), governanceContext.GetBootstrapApplication(evidence.Agent.Address)))
+                return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "pack_agent_authority_required")), false);
+        }
+        else if (agent.Governance.IsManaged || source.Governance.IsManaged)
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Unsupported, "managed_agent")), false);
         if (!await CanUseAdoptionResourceAsync(context, agentRow.Scope, profileRow, evidence.ProfileAccessPolicyETag, cancellationToken))
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "profile_access_denied")), false);
@@ -72,13 +81,14 @@ public sealed partial class SqliteResourceStore
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "dependency_access_denied")), false);
 
         AgentModelProfileAdoptionReceipt receipt;
-        if (write.Agent is null && write.Revision is null && evidence.PinnedProfile.Generation == evidence.ProposedProfile.Generation)
+        if (evidence.PackSwitch is null && write.Agent is null && write.Revision is null
+            && evidence.PinnedProfile.Generation == evidence.ProposedProfile.Generation)
         {
             receipt = new(evidence, new(AgentModelProfileAdoptionStatus.Unchanged, "profile_is_current",
                 new(evidence.Agent, evidence.SourceRevision, source.DefinitionHash, evidence.ProposedProfile)));
         }
         else if (write.Agent is { } nextAgent && write.Revision is { } nextRevision
-            && evidence.PinnedProfile.Generation < evidence.ProposedProfile.Generation)
+            && (evidence.PackSwitch is not null || evidence.PinnedProfile.Generation < evidence.ProposedProfile.Generation))
         {
             var generation = checked(agent.Generation + 1);
             var normalName = AgentRevision.NameFor(agent.Name, generation);
@@ -96,19 +106,23 @@ public sealed partial class SqliteResourceStore
                 return AdoptionConflict(evidence, "agent_publication_conflict");
 
             var now = timeProvider.GetUtcNow();
-            var adoptedPin = evidence.PinnedProfile with { Generation = evidence.ProposedProfile.Generation };
+            var adoptedPin = evidence.AdoptedPin;
             var revision = nextRevision with
             {
                 ModelProfileAdoptionSource = sourceRow.Uid,
-                Governance = ResourceGovernance.User,
+                Governance = evidence.PackSwitch is null ? ResourceGovernance.User : source.Governance with { AppliedBy = null },
                 Definition = source.Definition with
                 {
                     AgentVersion = generation,
+                    ModelProfileName = evidence.PackSwitch is null ? source.Definition.ModelProfileName : adoptedPin.Name,
+                    ModelProfileNamespace = evidence.PackSwitch is null ? source.Definition.ModelProfileNamespace : adoptedPin.Namespace,
                     ModelProfilePin = adoptedPin,
                     DefinitionHash = nextRevision.DefinitionHash
                 }
             };
-            var versionedAgent = ApplySystemState(agent with { Generation = generation, Status = nextAgent.Status },
+            var definition = evidence.PackSwitch is null ? agent.Definition : agent.Definition with
+            { ModelProfile = new(adoptedPin.Name, adoptedPin.ScopeRef, adoptedPin.Namespace) };
+            var versionedAgent = ApplySystemState(agent with { Definition = definition, Generation = generation, Status = nextAgent.Status },
                 agentRow.Uid, owner, NewETag());
             var versionedRevision = ApplySystemState(revision, Guid.NewGuid(), owner, NewETag());
             agentRow.Payload = JsonSerializer.Serialize(versionedAgent, JsonOptions);
@@ -169,11 +183,6 @@ public sealed partial class SqliteResourceStore
         var generation = payload.RootElement.TryGetProperty("generation", out var value) && value.TryGetInt64(out var number) ? number : 0;
         return generation == version.Generation;
     }
-
-    private static bool MatchesAdoptionProfile(AgentModelProfileAdoptionEvidence evidence) =>
-        evidence.PinnedProfile.Kind == evidence.ProposedProfile.Kind && evidence.PinnedProfile.Uid == evidence.ProposedProfile.Uid
-        && evidence.PinnedProfile.ScopeRef == evidence.ProposedProfile.Scope && evidence.PinnedProfile.Namespace == evidence.ProposedProfile.Namespace
-        && evidence.PinnedProfile.Name == evidence.ProposedProfile.Name;
 
     private static HashSet<Guid>? RequiredAdoptionUseProofs(ResolvedAgentDefinition source, ResourceScopeRef owner,
         IReadOnlyDictionary<Guid, ControlPlaneDocument> documents)
