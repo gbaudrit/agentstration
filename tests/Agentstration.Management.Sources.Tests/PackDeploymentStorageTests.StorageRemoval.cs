@@ -57,7 +57,8 @@ public sealed partial class PackDeploymentStorageTests
                     Metadata = new() { Name = typeAddress.Name },
                     Definition = new()
                     {
-                        DisplayName = "Local Storage", PreferredVersion = "1.0.0",
+                        DisplayName = "Local Storage",
+                        PreferredVersion = "1.0.0",
                         Versions = [new()
                         {
                             Version = "1.0.0", ConfigurationSchema = empty, SchemaDigest = StorageDigests.Schema(empty),
@@ -91,8 +92,11 @@ public sealed partial class PackDeploymentStorageTests
                     DisplayName = "Content disabled",
                     Type = new()
                     {
-                        Type = new(typeAddress.Name, typeAddress.ScopeRef, typeAddress.Namespace), TypeUid = type.Value.Uid,
-                        Version = local.Version, SchemaDigest = local.SchemaDigest, ContractDigest = local.ContractDigest
+                        Type = new(typeAddress.Name, typeAddress.ScopeRef, typeAddress.Namespace),
+                        TypeUid = type.Value.Uid,
+                        Version = local.Version,
+                        SchemaDigest = local.SchemaDigest,
+                        ContractDigest = local.ContractDigest
                     },
                     Configuration = empty,
                     Envelope = JsonSerializer.SerializeToElement(new { list = false, stat = false, read = false, write = false })

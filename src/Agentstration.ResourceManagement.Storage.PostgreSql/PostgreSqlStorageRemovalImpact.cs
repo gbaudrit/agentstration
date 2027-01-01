@@ -112,7 +112,7 @@ public sealed partial class PostgreSqlResourceStore : IPackDefinitionRemovalImpa
         return type is not null && DeserializeValue<StorageTypeResource>(type) is { } resource
             && resource.Governance.ManagedBy is { Kind: ResourceManagementAuthorityKind.Core, Reference: "storage.local" }
             && resource.Definition.Versions.SingleOrDefault(version => version.Version == pin.Version) is
-                { Contribution: null, Asc: null, Documents: null } version
+            { Contribution: null, Asc: null, Documents: null } version
             && version.SchemaDigest == pin.SchemaDigest && version.ContractDigest == pin.ContractDigest;
     }
 
