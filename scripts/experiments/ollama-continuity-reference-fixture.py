@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Check the direct Ollama client against a synthetic loopback server."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import subprocess
+import threading
+
+from pathlib import Path
+
+
+class OllamaFixture(BaseHTTPRequestHandler):
+    def send_json(self, value):
+        data = json.dumps(value).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == '/api/version':
+            return self.send_json({'version': 'deterministic-fixture'})
+        assert self.path == '/api/tags'
+        self.send_json({'models': [{'name': 'qwen3.5:4b', 'digest': 'synthetic'}]})
+
+    def do_POST(self):
+        assert self.path == '/api/chat'
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        messages = body['messages']
+        if not messages:
+            assert body['keep_alive'] == 0
+            return self.send_json({'done': True})
+        tools = [m for m in messages if m['role'] == 'tool']
+        for index, result in enumerate(tools, start=1):
+            preceding = messages[messages.index(result)-1]
+            assert preceding['role'] == 'assistant'
+            assert preceding['thinking'] == 'synthetic continuation'
+            assert preceding['tool_calls'][0]['id'] == f'fixture-{index}'
+            assert result['tool_call_id'] == f'fixture-{index}'
+            assert result['tool_name'] == 'lookup_record'
+            assert json.loads(result['content']) == {'key': index, 'value': index * 10}
+        round = len(tools)
+        assistant = {'role': 'assistant', 'content': ''}
+        if round < 2:
+            index = round + 1
+            assistant['thinking'] = 'synthetic continuation'
+            assistant['tool_calls'] = [{'id': f'fixture-{index}', 'function': {
+                'index': 0, 'name': 'lookup_record', 'arguments': {'key': index},
+            }}]
+        else:
+            assistant['content'] = '{"values":[10,20]}'
+        self.send_json({'done': True, 'message': assistant,
+                        'prompt_eval_count': 32 + round * 16, 'prompt_eval_cached_count': 24 if round else 0,
+                        'eval_count': 8, 'prompt_eval_duration': 1200000, 'eval_duration': 2500000,
+                        'load_duration': 3500000, 'total_duration': 7800000})
+
+    def log_message(self, *_):
+        pass
+
+
+with ThreadingHTTPServer(('127.0.0.1', 0), OllamaFixture) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    output = subprocess.check_output(['python3', str(Path(__file__).with_name('ollama-continuity.py')),
+        '--model', 'qwen3.5:4b', '--repeats', '1', '--endpoint', f'http://127.0.0.1:{server.server_port}'], text=True)
+    records = [json.loads(row) for row in output.splitlines()]
+    assert [row['valid'] for row in records if row['event'] == 'run'] == [True, True]
+    for row in records:
+        # The fake server cannot measure live residency or latency.
+        for key in ['wall_ns', 'first_useful_ns', 'endpoint', 'platform', 'architecture']:
+            row.pop(key, None)
+    for row in records:
+        print(json.dumps(row, separators=(",", ":")))
+    server.shutdown()

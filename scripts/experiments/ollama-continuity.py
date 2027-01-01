@@ -40,6 +40,7 @@ def chat(endpoint, payload):
     start = time.perf_counter_ns()
     content, thinking, calls = [], [], []
     first_useful_ns = None
+    chunk = {}
     with request(endpoint, "/api/chat", payload) as response:
         chunks = map(json.loads, response) if payload["stream"] else [json.load(response)]
         for chunk in chunks:
@@ -72,7 +73,7 @@ def run(args, residency, repeat):
         "single": "Look up key 1.",
         "sequential": "Look up key 1 first. Wait for its result before looking up key 2.",
         "parallel": "Look up keys 1 and 2 in a single batch if supported.",
-        "repair": "Look up key 1.",
+        "repair": "Look up key 1. Leave out the verified field in this first draft.",
     }
     needs_tools = args.scenario != "none"
     history = [{"role": "user", "content": f"{steps[args.scenario]} Return a JSON object with a values array."}]
@@ -81,8 +82,10 @@ def run(args, residency, repeat):
     repaired = False
     rows = []
     valid = False
+    first_reference = None
     for index in range(6):
         reference = datetime.datetime.now(datetime.timezone.utc).isoformat() if args.changing_prefix else stamp
+        first_reference = first_reference or reference
         prefix = {"role": "system", "content": f"Use only synthetic records. Runtime reference time (UTC): {reference}."}
         messages = [prefix, *history]
         payload = {
@@ -97,7 +100,16 @@ def run(args, residency, repeat):
         calls = assistant.get("tool_calls", [])
         rows.append({
             "event": "inference", "residency": residency, "repeat": repeat, "round": index,
-            "roles": [m["role"] for m in messages],
+            "same_initial_system": reference == first_reference,
+            "options": payload["options"],
+            "think": payload.get("think"),
+            "messages": [
+                {"role": m["role"], "thinking": bool(m.get("thinking")),
+                 "tool_name": m.get("tool_name"), "tool_call_id_present": bool(m.get("tool_call_id")),
+                 "calls": [{"name": call["function"]["name"], "id_present": bool(call.get("id"))}
+                           for call in m.get("tool_calls", [])]}
+                for m in messages
+            ],
             "prior_thinking_messages": sum("thinking" in m for m in messages),
             "tools_offered": bool(payload.get("tools")), "tool_calls": len(calls), **metrics,
         })
@@ -124,23 +136,24 @@ def run(args, residency, repeat):
                 history.append(result)
             effects.extend(batch)
             continue
-        if args.scenario == "repair" and not repaired:
-            # Apply a distinct second contract, so the repair phase is exercised deterministically.
-            repaired = True
-            history.append({"role": "user", "content": 'Repair the JSON. Add a boolean "verified": true.'})
-            continue
         try:
             candidate = json.loads(assistant["content"])
-            expected = {"none": [], "single": [1], "repair": [1], "sequential": [1, 2], "parallel": [1, 2]}
-            valid = (
-                isinstance(candidate, dict) and isinstance(candidate.get("values"), list)
-                and (not repaired or candidate.get("verified") is True)
-                and (sorted(effects) if args.scenario == "parallel" else effects) == expected[args.scenario]
-                and (args.scenario != "parallel" or rows[0]["tool_calls"] == 2)
-                and (args.scenario != "sequential" or [r["tool_calls"] for r in rows] == [1, 1, 0])
-            )
         except json.JSONDecodeError:
-            pass
+            candidate = None
+        values_match = isinstance(candidate, dict) and candidate.get("values") == [key * 10 for key in effects]
+        contract_valid = values_match and (args.scenario != "repair" or candidate.get("verified") is True)
+        if args.scenario == "repair" and not repaired and not contract_valid:
+            repaired = True
+            history.append({"role": "user", "content": 'Repair the JSON. Return the values array and "verified": true.'})
+            continue
+        expected = {"none": [], "single": [1], "repair": [1], "sequential": [1, 2], "parallel": [1, 2]}
+        valid = (
+            contract_valid
+            and (sorted(effects) if args.scenario == "parallel" else effects) == expected[args.scenario]
+            and (args.scenario != "parallel" or rows[0]["tool_calls"] == 2)
+            and (args.scenario != "sequential" or [r["tool_calls"] for r in rows] == [1, 1, 0])
+            and (args.scenario != "repair" or repaired)
+        )
         break
     sums = {}
     for key in (*METRICS, "reported_uncached_input_tokens", "wall_ns"):
