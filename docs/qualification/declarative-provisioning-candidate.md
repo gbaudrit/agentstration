@@ -128,5 +128,14 @@ passed 27 cases, including four-origin recovery on SQLite and PostgreSQL 17. The
 selection passed 22 cases, covering enrollment-only, expiring provisional
 catalogues and authorization of exact dependencies. The authenticated
 catalogue packaging runs passed three OpenAPI cases and one Crawl4AI case.
+The focused `Agentstration.Api.Resources.Tests` rerun passed both exact Source
+catalogue cases, including retained historical pins and read-only access
+across restart.
+The Nantes application and the separate corpus production and read scenarios
+passed offline with the same archive digest
+`a55f7c5756a0a5c7a22d30ebc7d1a9fa244275e69e3d11b8252c6b0aa7d18a70`.
+The first corpus run hit the test Worker's 30-second assignment limit during a
+projection. The isolated rerun passed with the two-minute assignment limit
+already used by the maintenance fixture.
 See the testing and migration items for prior evidence and open checks.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)

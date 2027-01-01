@@ -355,7 +355,7 @@ public sealed partial class PackDeploymentStorageTests
             if (app is not null && corpusReaders is { } readersForCorpus)
             {
                 await using var worker = await AwpTestWorker.StartAsync(native, app.GetTestServer().CreateHandler(), clock,
-                    assignmentTimeout: lifecycleArchive is null ? null : TimeSpan.FromMinutes(2));
+                    assignmentTimeout: exerciseCorpus || lifecycleArchive is not null ? TimeSpan.FromMinutes(2) : null);
                 if (lifecycleArchive is not null)
                     await AssertNantesLifecycleAsync(native, actor, clock, existing, appliedA!, appliedB!, readersForCorpus,
                         lifecycleArchive, token);
