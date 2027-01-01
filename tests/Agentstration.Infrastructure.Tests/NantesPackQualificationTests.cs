@@ -36,7 +36,11 @@ public sealed class NantesPackQualificationTests
         "technicalAdaptation"
     };
     private const string MainRelease = "1.0.1";
+    private const string UpgradeRelease = "1.0.2";
     private const string MarkerVersion = "1.0.0";
+    private const string UpgradeMarkerVersion = "1.0.1";
+    private const string UpgradeModelProfileName = "nantes-qualification-upgrade-check";
+    private const string UpgradeModelConfiguration = "Agentstration:Bootstrap:Parameters:NantesQualificationUpgradeModel";
     private const string MainRoot = "profiles/nantes/";
     private const string SecondRoot = "profiles/qualification-marker/";
 
@@ -111,7 +115,7 @@ public sealed class NantesPackQualificationTests
                 content = new { type = "object" }
             }, Json)
         }));
-        fileMap.Add("pack.json", Serialize(new PackManifest
+        var manifest = new PackManifest
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = PackKinds.Pack,
@@ -131,7 +135,8 @@ public sealed class NantesPackQualificationTests
                     Entry("qualification-marker", MarkerVersion, SecondRoot, [SecondRoot + "marker.json"])
                 ]
             }
-        }));
+        };
+        fileMap.Add("pack.json", Serialize(manifest));
 
         await using var zip = Archive(fileMap);
         await using var repeated = Archive(fileMap);
@@ -177,6 +182,70 @@ public sealed class NantesPackQualificationTests
         var output = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_PACK_OUTPUT");
         if (!string.IsNullOrWhiteSpace(output))
             await File.WriteAllBytesAsync(output, zip.ToArray(), token);
+
+        await VerifyUpgradeArchiveAsync(fileMap, manifest, main, second, ollama, foundry, token);
+    }
+
+    private static async Task VerifyUpgradeArchiveAsync(SortedDictionary<string, byte[]> installedFiles, PackManifest installed,
+        PackProfilePin installedMain, PackProfilePin installedMarker, string[] ollama, string[] foundry, CancellationToken token)
+    {
+        var upgradedFiles = new SortedDictionary<string, byte[]>(installedFiles, StringComparer.Ordinal);
+        var ollamaPath = AddQualificationModel(ollama, "ollama");
+        var foundryPath = AddQualificationModel(foundry, "foundry");
+        upgradedFiles[SecondRoot + "profile.json"] = Serialize(Manifest("qualification-marker", "Nantes qualification marker",
+            UpgradeMarkerVersion, new BootstrapInfrastructureChoice([
+                new("ollama", [ollamaPath], []), new("foundry", [foundryPath], [])
+            ])));
+        upgradedFiles["pack.json"] = Serialize(installed with
+        {
+            Metadata = installed.Metadata with { Version = UpgradeRelease },
+            Definition = installed.Definition with
+            {
+                Profiles = [installed.Definition.Profiles![0], Entry("qualification-marker", UpgradeMarkerVersion, SecondRoot,
+                    [SecondRoot + "marker.json", ollamaPath, foundryPath])]
+            }
+        });
+
+        await using var zip = Archive(upgradedFiles);
+        await using var repeated = Archive(upgradedFiles);
+        CollectionAssert.AreEqual(zip.ToArray(), repeated.ToArray());
+        var index = (await new ZipPackArchiveReader().ReadAsync(zip, $"nantes-{UpgradeRelease}.pack.zip", token)).ProfileIndex!;
+        Assert.AreEqual(Identity, index.Identity);
+        Assert.AreEqual(UpgradeRelease, index.Version);
+        Assert.HasCount(2, index.Profiles);
+        var main = index.Profiles.Single(profile => profile.Identity.Name == "nantes");
+        Assert.AreEqual(installedMain.Identity, main.Identity);
+        Assert.AreEqual(installedMain.Descriptor, main.Descriptor);
+        CollectionAssert.AreEqual(installedMain.Resources.ToArray(), main.Resources.ToArray());
+        var marker = index.Profiles.Single(profile => profile.Identity.Name == "qualification-marker");
+        Assert.AreEqual(UpgradeMarkerVersion, marker.Identity.Version);
+        Assert.HasCount(3, marker.Resources);
+        Assert.AreEqual(installedMarker.Resources.Single(), marker.Resources.Single(resource => resource.Identity.Kind == "Schema"));
+        Assert.HasCount(2, marker.Resources.Where(resource => resource.Identity.Kind == "ModelProfile"
+            && resource.Identity.Name == UpgradeModelProfileName).ToArray());
+
+        var output = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_UPGRADE_PACK_OUTPUT");
+        if (!string.IsNullOrWhiteSpace(output))
+            await File.WriteAllBytesAsync(output, zip.ToArray(), token);
+
+        string AddQualificationModel(string[] variantFiles, string variant)
+        {
+            var sourcePath = variantFiles.Single(path => path.EndsWith("/nantes-tool-chat.json", StringComparison.Ordinal));
+            var source = JsonSerializer.Deserialize<BootstrapResourceDocument>(installedFiles[sourcePath], Json)!;
+            var definition = JsonNode.Parse(source.Definition.GetRawText())!.AsObject();
+            definition["displayName"] = "Nantes qualification upgrade check";
+            definition["model"] = JsonSerializer.SerializeToNode(new
+            {
+                name = new { valueFrom = new { configuration = UpgradeModelConfiguration, type = "string" } }
+            }, Json);
+            var path = $"{SecondRoot}{variant}/{UpgradeModelProfileName}.json";
+            upgradedFiles.Add(path, Serialize(source with
+            {
+                Metadata = source.Metadata with { Name = UpgradeModelProfileName },
+                Definition = JsonSerializer.SerializeToElement(definition, Json)
+            }));
+            return path;
+        }
     }
 
     private static BootstrapResourceDocument Portable(BootstrapResourceDocument original, IReadOnlySet<string> local)
