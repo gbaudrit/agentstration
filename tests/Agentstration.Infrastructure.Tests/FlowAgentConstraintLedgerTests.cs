@@ -132,11 +132,13 @@ public sealed class FlowAgentConstraintLedgerTests
     [TestMethod]
     [DataRow(1)]
     [DataRow(5)]
-    public async Task OutputCorrectionPersistsItsDiagnosticAndDoesNotSpendAnotherItemsBudget(int retries)
+    [DataRow(null)]
+    public async Task OutputCorrectionPersistsItsDiagnosticAndDoesNotSpendAnotherItemsBudget(int? retries)
     {
         var store = CreateStore();
         var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
-        var rule = new FlowOutputContractConstraint { Id = "valid-record", Retries = retries, Correction = "Return the record again." };
+        var rule = new FlowOutputContractConstraint { Id = "valid-record" };
+        if (retries is { } configured) rule = rule with { Retries = configured };
         var contract = DataContracts.Declared(JsonSerializer.Deserialize<JsonElement>("""
             {"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}
             """), "agent:inventory/output");
@@ -148,7 +150,8 @@ public sealed class FlowAgentConstraintLedgerTests
 
         var first = await Review(authority, "unit-0", command, invalid);
         Assert.IsFalse(first.Accepted);
-        StringAssert.Contains(first.Correction!, "Return the record again.");
+        StringAssert.Contains(first.Correction!, "Correct the previous answer.");
+        StringAssert.Contains(first.Correction!, "Do not call Tools again.");
         StringAssert.Contains(first.Correction!, "json_schema_instance_additional_property");
         Assert.AreEqual("agent-output", first.ContractFailure?.Boundary);
         Assert.AreEqual("$", first.ContractFailure?.Path);
@@ -161,7 +164,7 @@ public sealed class FlowAgentConstraintLedgerTests
         var refused = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => replacement.DispatchAsync(
             Scope, "unit-0", "read", [], "fixture", "new-call", "arguments", UnexpectedDispatch, default));
         Assert.AreEqual("agent_constraint_output_correction_tool_call", refused.Code);
-        for (var spent = 1; spent < retries; spent++)
+        for (var spent = 1; spent < (retries ?? 4); spent++)
             Assert.IsNotNull((await Review(replacement, "unit-0", Guid.NewGuid(), invalid)).Correction);
         var exhausted = await Review(replacement, "unit-0", Guid.NewGuid(), invalid);
         Assert.AreEqual("data_contract_violation", exhausted.ErrorCode);

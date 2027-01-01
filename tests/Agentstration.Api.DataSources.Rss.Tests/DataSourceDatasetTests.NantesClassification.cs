@@ -463,7 +463,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(needsCorrection);
                 Assert.HasCount(2, prompts);
                 StringAssert.Contains(prompts[1].Text, "json_schema_instance_additional_property");
-                StringAssert.Contains(prompts[1].Text, "categorie et attentionImmediate");
+                StringAssert.Contains(prompts[1].Text, "Correct the previous answer.");
                 Corrections++;
             }
             else Inputs.Enqueue(input);

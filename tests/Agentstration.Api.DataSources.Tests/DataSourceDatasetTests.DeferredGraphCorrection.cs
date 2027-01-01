@@ -79,7 +79,7 @@ public sealed partial class DataSourceDatasetTests
             {"type":"object","properties":{"message":{"type":"string"}},"required":["message"],"additionalProperties":false}
             """);
         var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "correction-author", [lookup], ct, outputSchema: schema);
-        var rule = new FlowOutputContractConstraint { Id = "format", Retries = retries, Correction = GraphCorrectionModel.Prompt };
+        var rule = new FlowOutputContractConstraint { Id = "format", Retries = retries };
         var flow = await flows.CreateExactAsync(Owner, new("correction-graph", null, "1.0.0", true,
             new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
             Graph: DeliveryGraph(delivery, agent.Name, rule, required ? lookup.Name : null)), ResourceNamespace.Default, ct);
@@ -183,7 +183,6 @@ public sealed partial class DataSourceDatasetTests
 
     private sealed class GraphCorrectionModel(string behavior) : IChatClientResolver, IChatClient
     {
-        public const string Prompt = "Repair the JSON with the results already present.";
         private string? toolName;
         private bool Knowledge => behavior == "knowledge";
         private string[] ExpectedResults => Knowledge ? ["Value 42"] : ["first", "second"];
@@ -203,7 +202,7 @@ public sealed partial class DataSourceDatasetTests
             var results = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => JsonSerializer.SerializeToElement(result.Result))
                 .Select(result => Knowledge ? $"Value {DocumentValue(result)}" : result.GetProperty("message").GetString()).ToArray();
-            if (history.Any(message => message.Role == ChatRole.User && message.Text.Contains(Prompt, StringComparison.Ordinal)))
+            if (history.Any(message => message.Role == ChatRole.User && message.Text.Contains("Correct the previous answer.", StringComparison.Ordinal)))
             {
                 Corrections++;
                 Assert.IsTrue(options?.Tools is null or { Count: 0 });

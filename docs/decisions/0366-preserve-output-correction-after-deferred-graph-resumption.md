@@ -19,6 +19,14 @@ other Deferred Graphs and preserve material 1.8 for immediate-only output
 correction. Tool call count constraints remain outside the combined path.
 The worker and packaging catalogue both advertise the new capability.
 
+For both immediate and Deferred Graphs, the Runtime owns the output repair
+instruction and includes the public contract diagnostic. This supersedes
+the optional author guidance for `outputContract` in ADR-0328. A single
+instruction keeps the session and Tool restrictions consistent across
+Console, API and YAML definitions. An omitted `retries` allows four repairs
+after the initial response. Explicit values from zero to ten take precedence.
+The separate `toolCalls` rule retains its own guidance and budget.
+
 Use the existing Deferred checkpoint until the model has consumed every
 settled Tool result and produced a final candidate. Validate that candidate
 through the existing scoped constraint ledger. Save the protected Agent

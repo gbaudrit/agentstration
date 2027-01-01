@@ -317,6 +317,7 @@
   <data name="AgentConstraint.Count" xml:space="preserve"><value>Nombre d’appels</value></data>
   <data name="AgentConstraint.Correction" xml:space="preserve"><value>Message de correction</value></data>
   <data name="AgentConstraint.Retries" xml:space="preserve"><value>Tentatives de correction</value></data>
+  <data name="AgentConstraint.OutputRetriesInvalid" xml:space="preserve"><value>Saisissez un nombre entier de 0 à 10.</value></data>
   <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Saisissez un nombre entier dans la plage autorisée.</value></data>
   <data name="AgentConstraint.Remove" xml:space="preserve"><value>Supprimer la contrainte</value></data>
   <data name="AgentConstraint.Add" xml:space="preserve"><value>Ajouter une contrainte d’appel d’outil</value></data>

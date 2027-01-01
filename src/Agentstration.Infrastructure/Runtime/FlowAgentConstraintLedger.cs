@@ -198,7 +198,7 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             if (budgets.GetValueOrDefault(rule.Id) >= rule.Retries)
                 return new(false, null, error.Code, null, null) { ContractFailure = error.Failure };
             budgets[rule.Id] = budgets.GetValueOrDefault(rule.Id) + 1;
-            var instruction = rule.Correction ?? "Correct the previous answer. Return only the result required by the output contract.";
+            const string instruction = "Correct the previous answer. Return only the result required by the output contract.";
             var correction = $"{instruction} Use the input and results already available. Do not call Tools again.\n{error.Message}";
             return new(false, correction, null, null, session.Clone()) { ContractFailure = error.Failure };
         }
