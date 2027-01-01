@@ -22,9 +22,11 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class BootstrapDeclarativeRecoveryTests
 {
     [TestMethod]
-    [DataRow(false, DisplayName = "Bootstrap native commit recovery on SQLite")]
-    [DataRow(true, DisplayName = "Bootstrap native commit recovery on PostgreSQL")]
-    public async Task ResumedWorkerKeepsTheNativeCommitAndCheckpointsEachApprovedActionOnce(bool postgres)
+    [DataRow(false, false, DisplayName = "Bootstrap interruption before the native commit on SQLite")]
+    [DataRow(false, true, DisplayName = "Bootstrap native commit recovery on SQLite")]
+    [DataRow(true, false, DisplayName = "Bootstrap interruption before the native commit on PostgreSQL")]
+    [DataRow(true, true, DisplayName = "Bootstrap native commit recovery on PostgreSQL")]
+    public async Task ResumedWorkerOnlyCheckpointsEffectsProvenByTheNativeStore(bool postgres, bool nativeCommit)
     {
         var root = Directory.CreateTempSubdirectory("bootstrap-journal-");
         try
@@ -33,12 +35,12 @@ public sealed class BootstrapDeclarativeRecoveryTests
                 : $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
             if (string.IsNullOrWhiteSpace(connection))
                 Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
-            await RecoverAsync(connection!, postgres, TestContext.CancellationToken);
+            await RecoverAsync(connection!, postgres, nativeCommit, TestContext.CancellationToken);
         }
         finally { root.Delete(recursive: true); }
     }
 
-    private static async Task RecoverAsync(string connection, bool postgres, CancellationToken token)
+    private static async Task RecoverAsync(string connection, bool postgres, bool nativeCommit, CancellationToken token)
     {
         var clock = new FakeTimeProvider();
         var actor = Guid.NewGuid();
@@ -47,7 +49,7 @@ public sealed class BootstrapDeclarativeRecoveryTests
         var name = applicationId.ToString("N");
         var firstAddress = new ScopedResourceAddress(owner, ResourceNamespace.Default, ParameterResourceKinds.Parameter, $"committed-{name}");
         var secondAddress = firstAddress with { Name = $"retained-{name}" };
-        StoredResource<ParameterResource> first;
+        StoredResource<ParameterResource>? first = null;
         StoredResource<ParameterResource> second;
         string fingerprint;
         await using (var host = CreateHost(connection, postgres, clock))
@@ -93,10 +95,13 @@ public sealed class BootstrapDeclarativeRecoveryTests
                     DeclarativeExecution = running
                 }
             }, null, true, token);
-            var appliedBy = new ResourceBootstrapApplication("fixture", "fixture", "1.0.0", applicationId, owner, "fixture.json");
-            using (governance.PushBootstrap(appliedBy, (kind, ns, resource, _) => kind == firstAddress.Kind
-                && ns == firstAddress.Namespace && resource == firstAddress.Name, (_, _, _, _, _) => { }))
+            if (nativeCommit)
+            {
+                var appliedBy = new ResourceBootstrapApplication("fixture", "fixture", "1.0.0", applicationId, owner, "fixture.json");
+                using var approvedEffect = governance.PushBootstrap(appliedBy, (kind, ns, resource, _) => kind == firstAddress.Kind
+                    && ns == firstAddress.Namespace && resource == firstAddress.Name, (_, _, _, _, _) => { });
                 first = await SeedAsync(store, firstAddress, token);
+            }
         }
 
         clock.Advance(TimeSpan.FromSeconds(31));
@@ -113,14 +118,29 @@ public sealed class BootstrapDeclarativeRecoveryTests
 
         var competed = await Task.WhenAll(firstWorker.ProcessNextAsync(token), secondWorker.ProcessNextAsync(token));
         Assert.AreEqual(1, competed.Count(didWork => didWork));
-        var recovered = (await firstWorker.GetApplicationAsync(name, actor, token))!.Definition.DeclarativeExecution!;
+        var application = (await firstWorker.GetApplicationAsync(name, actor, token))!.Definition;
+        var recovered = application.DeclarativeExecution!;
+        var winner = competed[0] ? firstWorker : secondWorker;
+        if (first is null)
+        {
+            Assert.AreEqual(BootstrapApplicationStatus.Interrupted, application.Status);
+            Assert.AreEqual("bootstrap_execution_reconciliation_required", application.Error);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Uncertain, recovered.Steps[0].State);
+            Assert.IsNull(recovered.Steps[0].Receipt);
+            Assert.AreEqual(1, recovered.Steps[0].Attempts);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Pending, recovered.Steps[1].State);
+            Assert.IsFalse(await winner.ProcessNextAsync(token));
+            using var system = contextAfterRestart.PushSystem();
+            Assert.IsNull(await resources.GetExactAsync<ParameterResource>(firstAddress, token));
+            Assert.AreEqual(second.ETag, (await resources.GetExactAsync<ParameterResource>(secondAddress, token))?.ETag);
+            return;
+        }
         Assert.AreEqual(BootstrapDeclarativeStepState.Committed, recovered.Steps[0].State);
         Assert.AreEqual(first.Value.Uid, recovered.Steps[0].Receipt?.Revision?.Uid);
         Assert.AreEqual(first.ETag, recovered.Steps[0].Receipt?.Revision?.ETag);
         Assert.AreEqual(1, recovered.Steps[0].Attempts);
         Assert.AreEqual(BootstrapDeclarativeStepState.Pending, recovered.Steps[1].State);
 
-        var winner = competed[0] ? firstWorker : secondWorker;
         Assert.IsTrue(await winner.ProcessNextAsync(token));
         var completed = await winner.GetApplicationAsync(name, actor, token);
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed!.Definition.Status);
