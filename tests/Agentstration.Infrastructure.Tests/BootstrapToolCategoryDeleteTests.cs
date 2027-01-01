@@ -14,6 +14,8 @@ using Agentstration.Systems;
 using Agentstration.Systems.Contracts;
 using Agentstration.Tools;
 using Agentstration.Web.Hosting;
+using Agentstration.Work.Storage.Abstractions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -248,11 +250,100 @@ public sealed class BootstrapToolCategoryDeleteTests
             Assert.IsEmpty(deployment.Value.Definition.Active.Profiles.Single(profile => profile.Deployment.Uid == pack.ProfileDeploymentUid).ManagedInventory);
             Assert.AreEqual(category.Value.Uid, deployment.Value.Definition.ToolCategoryRemovals!.Single().Native.Uid);
             Assert.AreEqual(step.Key, deployment.Value.Definition.ToolCategoryRemovals!.Single().ActionKey);
+
+            var (history, deployments, context) = root.History(host);
+            using (context)
+            {
+                var id = committed.DeclarativeExecution.ApplicationId;
+                var historical = await history.GetAsync(root.Owner, id, default);
+                Assert.IsNotNull(historical);
+                Assert.AreEqual(BootstrapApplicationStatus.Succeeded, historical.Status);
+                Assert.AreEqual(new BootstrapDeclarationEffectCounts(0, 0, 1), historical.Declaration?.CommittedEffects);
+                Assert.AreEqual(BootstrapResourceDisposition.Delete, historical.Resources.Single().Disposition);
+                var inventory = (await deployments.GetInventoryAsync(root.Owner, pack.Identity, pack.ProfileDeploymentUid, default))!;
+                CollectionAssert.AreEqual(new[] { id }, inventory.RemovalApplicationIds.ToArray());
+            }
         }
         Assert.AreEqual(tool.ETag, (await store.GetExactAsync<ToolResource>(new(root.Owner, tool.Value.Namespace, tool.Value.Kind, tool.Value.Name), default))?.ETag);
         Assert.AreEqual(sibling.ETag, (await store.GetExactAsync<ToolCategoryResource>(Target(sibling.Value).Address, default))?.ETag);
         Assert.AreEqual(b.ETag, (await store.GetExactAsync<PackDeploymentResource>(
             new(sibling.Value.ScopeRef!.Value, b.Value.Namespace, b.Value.Kind, b.Value.Name), default))?.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "Partially applied Pack removal history on SQLite")]
+    [DataRow(true, DisplayName = "Partially applied Pack removal history on PostgreSQL")]
+    public async Task PackRemovalHistoryReopensCommittedAndBlockedEffectsAtTheExactProfile(bool postgres)
+    {
+        using var root = new Fixture();
+        await using var host = root.Open(postgres);
+        if (postgres)
+        {
+            await using var database = await host.GetRequiredService<IDbContextFactory<PostgreSqlContext>>().CreateDbContextAsync();
+            await database.Database.MigrateAsync();
+        }
+        var (_, _, foreign) = await root.SeedAsync(host);
+        var (category, installed, pack) = await root.SeedManagedAsync(host, root.Owner, borrowed: false, additionalName: "second");
+        var otherOwner = foreign.Value.ScopeRef!.Value;
+        var (_, _, otherPack) = await root.SeedManagedAsync(host, otherOwner, borrowed: false);
+        var secondAddress = Target(category.Value).Address with { Name = "second" };
+        var second = (await ReadCategoryAsync(host, secondAddress))!;
+
+        var primary = root.Selection(Target(category.Value), pack);
+        var request = primary with
+        {
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 2)
+            {
+                Delete = primary.DeclarativePlanOptions!.Delete! with
+                {
+                    AdditionalPackTargets = [new(Target(second.Value), pack.ProfileDeploymentUid)]
+                }
+            }
+        };
+        var (worker, _) = root.Worker(host);
+        var preview = (await worker.PreviewAsync(request, root.Actor, default)).DeclarativePlan!;
+        Assert.IsTrue(preview.CanApprove, string.Join(", ", preview.Issues.Select(issue => issue.Code)));
+        var application = await worker.StartAsync(Request(request, preview.Fingerprint), root.Actor, default);
+        var applicationId = application.Definition.DeclarativeExecution!.ApplicationId;
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var committedTarget = preview.Actions[0].Delete!.Target;
+        var waitingTarget = preview.Actions[1].Delete!.Target;
+        Assert.IsNull(await ReadCategoryAsync(host, committedTarget.Address));
+        await root.SeedOtherBorrowerAsync(host, (await ReadCategoryAsync(host, waitingTarget.Address))!);
+        Assert.IsTrue(await worker.ProcessNextAsync(default));
+        var refusal = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
+            worker.ResumeDeclarativeAsync(application.Name, new(preview.Fingerprint), root.Actor, default));
+        Assert.AreEqual("bootstrap_execution_requires_new_approval", refusal.Message);
+
+        await using var reopened = root.Open(postgres);
+        var (history, deployments, context) = root.History(reopened);
+        using var caller = context;
+        var result = await history.GetAsync(root.Owner, applicationId, default);
+        Assert.IsNotNull(result);
+        Assert.AreEqual(BootstrapApplicationStatus.Interrupted, result.Status);
+        Assert.AreEqual(root.Owner, result.Scope);
+        Assert.AreEqual(new BootstrapDeclarationEffectCounts(0, 0, 1), result.Declaration?.CommittedEffects);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, result.Declaration!.Effects[0].State);
+        Assert.AreEqual(committedTarget.Uid, result.Declaration.Effects[0].Receipt?.Revision?.Uid);
+        Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, result.Declaration.Effects[1].State);
+        Assert.AreEqual("bootstrap_delete_in_use", result.Declaration.Effects[1].Code);
+        Assert.IsNull(result.Declaration.Effects[1].Receipt);
+        var removed = result.Resources.Single();
+        Assert.AreEqual(BootstrapResourceDisposition.Delete, removed.Disposition);
+        Assert.AreEqual(committedTarget.Uid, removed.ResourceUid);
+        Assert.AreEqual(pack.Identity.ToString(), removed.Pack);
+        Assert.IsFalse(removed.ResourceAvailable);
+        Assert.AreEqual(applicationId, (await history.FindDeclarationsAsync(root.Owner, new(ResourceUid: committedTarget.Uid), default)).Single().Id);
+        Assert.IsNull(await history.GetAsync(otherOwner, applicationId, default));
+        Assert.IsNotNull(await ReadCategoryAsync(reopened, waitingTarget.Address));
+
+        var details = (await deployments.GetInventoryAsync(root.Owner, pack.Identity, pack.ProfileDeploymentUid, default))!;
+        CollectionAssert.AreEqual(new[] { applicationId }, details.RemovalApplicationIds.ToArray());
+        Assert.AreEqual(waitingTarget.Uid, details.ManagedInventory.Single().Uid);
+        Assert.AreEqual(installed.Value.Definition.LatestAttempt.ApplicationId, details.Deployment.LatestAttempt?.ApplicationId);
+        var otherProfile = installed.Value.Definition.ProfileDeployments.Single(profile => profile.Uid != pack.ProfileDeploymentUid).Uid;
+        Assert.IsEmpty((await deployments.GetInventoryAsync(root.Owner, pack.Identity, otherProfile, default))!.RemovalApplicationIds);
+        Assert.IsEmpty((await deployments.GetInventoryAsync(otherOwner, otherPack.Identity, otherPack.ProfileDeploymentUid, default))!.RemovalApplicationIds);
     }
 
     [TestMethod]
@@ -462,7 +553,7 @@ public sealed class BootstrapToolCategoryDeleteTests
         }
 
         public async Task<(StoredResource<ToolCategoryResource>, StoredResource<PackDeploymentResource>, BootstrapPackDeleteSelection)> SeedManagedAsync(
-            IServiceProvider host, ResourceScopeRef owner, bool borrowed, ToolResource? tool = null)
+            IServiceProvider host, ResourceScopeRef owner, bool borrowed, ToolResource? tool = null, string? additionalName = null)
         {
             var contexts = host.GetRequiredService<CurrentRequestContext>();
             var store = host.GetRequiredService<IResourceStore>();
@@ -475,26 +566,48 @@ public sealed class BootstrapToolCategoryDeleteTests
             var admitted = await tracker.BeginAsync(owner, identity, new(application, release, ["supplier", "consumer"]), null, default);
             var supplier = admitted.Value.Definition.LatestAttempt.Profiles.Single(profile => profile.Profile == "supplier");
             var consumer = admitted.Value.Definition.LatestAttempt.Profiles.Single(profile => profile.Profile == "consumer");
-            var address = new ScopedResourceAddress(owner, identity.Namespace, ToolResourceKinds.ToolCategory, "category");
-            var operation = new ResourceBootstrapApplication("supplier", "supplier", release.Version, application, owner, "category.yaml");
-            var managed = await tracker.ReconcileVerifiedProfileResourceAsync(archive, operation, address, null, null,
-                token => store.PutExactAsync(owner, new ToolCategoryResource
-                {
-                    ApiVersion = ResourceApiVersions.CoreV1,
-                    ScopeRef = owner,
-                    Kind = address.Kind,
-                    Metadata = new() { Name = address.Name, Namespace = address.Namespace },
-                    Generation = 1,
-                    Definition = new() { DisplayName = "Managed category", Tools = tool is null ? [] : [new(tool.Name, owner, tool.Namespace)] }
-                }, null, true, token), default);
-            var receipt = new PackDeployedResource(new(managed.Value.Uid, owner, address.Namespace, address.Kind, address.Name, 1, null, managed.ETag));
-            var recorded = await tracker.RecordEffectAsync(owner, identity, application,
-                new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed, receipt), admitted.ETag, default);
+            var (managed, recorded, receipt) = await AddCategoryAsync("category", admitted.ETag);
             if (borrowed)
                 recorded = await tracker.RecordEffectAsync(owner, identity, application,
                     new(Guid.NewGuid(), consumer.Uid, PackDeploymentEffectKind.Borrowed, receipt), recorded.ETag, default);
+            if (additionalName is not null)
+                (_, recorded, _) = await AddCategoryAsync(additionalName, recorded.ETag);
             var active = await tracker.FinishAsync(owner, identity, application, PackDeploymentAttemptStatus.Succeeded, recorded.ETag, default);
             return (managed, active, new(identity, active.Value.Uid, supplier.Uid));
+
+            async Task<(StoredResource<ToolCategoryResource>, StoredResource<PackDeploymentResource>, PackDeployedResource)> AddCategoryAsync(
+                string name, string expectedETag)
+            {
+                var address = new ScopedResourceAddress(owner, identity.Namespace, ToolResourceKinds.ToolCategory, name);
+                var operation = new ResourceBootstrapApplication("supplier", "supplier", release.Version, application, owner, $"{name}.yaml");
+                var resource = await tracker.ReconcileVerifiedProfileResourceAsync(archive, operation, address, null, null,
+                    token => store.PutExactAsync(owner, new ToolCategoryResource
+                    {
+                        ApiVersion = ResourceApiVersions.CoreV1,
+                        ScopeRef = owner,
+                        Kind = address.Kind,
+                        Metadata = new() { Name = address.Name, Namespace = address.Namespace },
+                        Generation = 1,
+                        Definition = new() { DisplayName = "Managed category", Tools = tool is null ? [] : [new(tool.Name, owner, tool.Namespace)] }
+                    }, null, true, token), default);
+                var effect = new PackDeployedResource(new(resource.Value.Uid, owner, address.Namespace, address.Kind, address.Name, 1, null, resource.ETag));
+                var deployment = await tracker.RecordEffectAsync(owner, identity, application,
+                    new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed, effect), expectedETag, default);
+                return (resource, deployment, effect);
+            }
+        }
+
+        public (BootstrapVersionHistory History, PackDeploymentService Deployments, IDisposable Context) History(IServiceProvider host)
+        {
+            var context = host.GetRequiredService<CurrentRequestContext>();
+            var platform = new Mock<IPlatformAuthorizationService>();
+            platform.Setup(value => value.IsPlatformAdministratorAsync(Actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var operations = Operations(host, platform.Object);
+            var store = host.GetRequiredService<IResourceStore>();
+            var resolver = host.GetRequiredService<IResourceScopeResolver>();
+            var history = new BootstrapVersionHistory(store, context, null!, new EphemeralDataProtectionProvider(), Clock, new(),
+                resolver, new ResourceIdentityCatalog(store, []), Mock.Of<IWorkplaceRepository>(), operations, context, platform.Object);
+            return (history, Deployments(host, operations), context.PushInstance(new(Actor, tenant, workspace)));
         }
 
         public async Task SeedOtherBorrowerAsync(IServiceProvider host, StoredResource<ToolCategoryResource> managed)

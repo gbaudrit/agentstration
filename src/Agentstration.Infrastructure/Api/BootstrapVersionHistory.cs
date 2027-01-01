@@ -206,7 +206,7 @@ public sealed partial class BootstrapVersionHistory(IResourceStore store, IReque
         foreach (var row in application.Resources)
         {
             var available = false;
-            if (row.ResourceUid is Guid uid && row.OwnerScope is { } owner)
+            if (row.Disposition != BootstrapResourceDisposition.Delete && row.ResourceUid is Guid uid && row.OwnerScope is { } owner)
             {
                 if (!inventory.TryGetValue(owner, out var entries))
                 {

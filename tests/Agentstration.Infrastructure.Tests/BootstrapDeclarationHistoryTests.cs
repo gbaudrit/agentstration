@@ -14,9 +14,10 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class BootstrapDeclarationHistoryTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ReopensAnExactApprovedApplicationAndFindsItsResourceOrEnrollment(bool withProfile)
+    [DataRow(false, BootstrapDeclarativeActionKind.Create)]
+    [DataRow(true, BootstrapDeclarativeActionKind.Create)]
+    [DataRow(true, BootstrapDeclarativeActionKind.Update)]
+    public async Task ReopensAnExactApprovedApplicationAndFindsItsResourceOrEnrollment(bool withProfile, BootstrapDeclarativeActionKind kind)
     {
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
         var other = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -34,15 +35,17 @@ public sealed class BootstrapDeclarationHistoryTests
         var address = new ScopedResourceAddress(scope, ResourceNamespace.Default, "Parameter", "caption");
         BootstrapProfileRevisionEvidence[] profiles = withProfile
             ? [new("example", "1.0.0", digest, digest, null, [new(unit)])] : [];
-        var action = new BootstrapDeclarativePlanAction("caption", BootstrapDeclarativeActionKind.Create, address.Address, scope,
-            new(address, digest, unit), null, ResourceGovernance.User, [], withProfile ? ["profile:example"] : ["selected"]);
+        var updated = kind == BootstrapDeclarativeActionKind.Update;
+        var action = new BootstrapDeclarativePlanAction("caption", kind, address.Address, scope,
+            new(address, digest, unit), updated ? new(uid, 1, "original", null) : null,
+            ResourceGovernance.User, [], withProfile ? ["profile:example"] : ["selected"]);
         var plan = BootstrapDeclarativePlanBuilder.Build(actor, new(BootstrapDeclarativeSelectionMode.Explicit, 1),
             new(BootstrapProfileScope.Workspace, scope, null), null, profiles, [action], [], default);
         var journal = BootstrapDeclarativeJournal.Approve(applicationId, plan, plan.Fingerprint, actor);
         journal = BootstrapDeclarativeJournal.Claim(journal, "fixture", now, TimeSpan.FromSeconds(30));
         journal = BootstrapDeclarativeJournal.Begin(journal, journal.Lease!, action.Id, now);
         journal = BootstrapDeclarativeJournal.Commit(journal, journal.Lease!, action.Id,
-            new(journal.Steps[0].Key, address, new(uid, 1, "created", null)), now) with
+            new(journal.Steps[0].Key, address, new(uid, updated ? 2 : 1, "confirmed", null)), now) with
         { Lease = null };
         var document = new BootstrapApplicationResource
         {
@@ -92,6 +95,9 @@ public sealed class BootstrapDeclarationHistoryTests
         Assert.AreEqual(plan.Fingerprint, history.Declaration?.Fingerprint);
         Assert.AreEqual(uid, history.Declaration?.Effects.Single().Receipt?.Revision?.Uid);
         Assert.AreEqual(registration, history.Declaration?.Effects.Single().Action.Manifest?.Catalog?.Aep?.Installation.Registration.Uid);
+        Assert.AreEqual(updated ? BootstrapResourceDisposition.Update : BootstrapResourceDisposition.Create, history.Resources.Single().Disposition);
+        Assert.AreEqual(updated ? new BootstrapDeclarationEffectCounts(0, 1, 0) : new BootstrapDeclarationEffectCounts(1, 0, 0),
+            history.Declaration?.CommittedEffects);
         Assert.IsFalse(history.Resources.Single().ResourceAvailable);
         Assert.AreEqual(applicationId, (await service.FindDeclarationsAsync(scope, new(ResourceUid: uid), default)).Single().Id);
         Assert.AreEqual(applicationId, (await service.FindDeclarationsAsync(scope, new(ExtensionRegistrationUid: registration), default)).Single().Id);

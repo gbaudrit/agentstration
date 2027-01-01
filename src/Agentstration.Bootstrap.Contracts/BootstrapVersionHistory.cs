@@ -40,7 +40,17 @@ public sealed record BootstrapHistoryLink(Guid? ResourceUid = null, Guid? Extens
 
 public sealed record BootstrapDeclarationHistory(string Fingerprint, Guid Actor, BootstrapDeclarativeSelectionMode Mode,
     BootstrapDeclarativePlanTarget Target, string? Variant, IReadOnlyList<BootstrapDeclarationEffect> Effects,
-    Guid? SupersedesApplicationId = null);
+    Guid? SupersedesApplicationId = null)
+{
+    public BootstrapDeclarationEffectCounts CommittedEffects => new(
+        CountCommitted(BootstrapDeclarativeActionKind.Create), CountCommitted(BootstrapDeclarativeActionKind.Update),
+        CountCommitted(BootstrapDeclarativeActionKind.Delete));
+
+    private int CountCommitted(BootstrapDeclarativeActionKind kind) =>
+        Effects.Count(effect => effect.State == BootstrapDeclarativeStepState.Committed && effect.Action.Kind == kind);
+}
+
+public sealed record BootstrapDeclarationEffectCounts(int Created, int Updated, int Deleted);
 
 public sealed record BootstrapDeclarationEffect(BootstrapDeclarativePlanAction Action, BootstrapDeclarativeStepState State,
     BootstrapDeclarativeEffectReceipt? Receipt, int Attempts, string? Code, DateTimeOffset? CompletedAt);

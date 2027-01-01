@@ -89,7 +89,8 @@
 
     private static UiStatus DispositionTone(BootstrapResourceDisposition disposition) => disposition switch
     {
-        BootstrapResourceDisposition.Create => UiStatus.Success,
+        BootstrapResourceDisposition.Create or BootstrapResourceDisposition.Update or BootstrapResourceDisposition.Delete
+            or BootstrapResourceDisposition.Unlist => UiStatus.Success,
         BootstrapResourceDisposition.Conflict => UiStatus.Warning,
         BootstrapResourceDisposition.Invalid or BootstrapResourceDisposition.Failed => UiStatus.Danger,
         _ => UiStatus.Neutral

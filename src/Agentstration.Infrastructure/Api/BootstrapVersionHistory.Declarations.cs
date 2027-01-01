@@ -128,7 +128,13 @@ public sealed partial class BootstrapVersionHistory
                 StringComparer.Ordinal));
             var disposition = effect.State switch
             {
-                BootstrapDeclarativeStepState.Committed => BootstrapResourceDisposition.Create,
+                BootstrapDeclarativeStepState.Committed => effect.Action.Kind switch
+                {
+                    BootstrapDeclarativeActionKind.Update => BootstrapResourceDisposition.Update,
+                    BootstrapDeclarativeActionKind.Delete => BootstrapResourceDisposition.Delete,
+                    BootstrapDeclarativeActionKind.Unlist => BootstrapResourceDisposition.Unlist,
+                    _ => BootstrapResourceDisposition.Create
+                },
                 BootstrapDeclarativeStepState.Retained => BootstrapResourceDisposition.Skip,
                 BootstrapDeclarativeStepState.Failed or BootstrapDeclarativeStepState.Blocked => BootstrapResourceDisposition.Failed,
                 _ => (BootstrapResourceDisposition?)null
@@ -142,7 +148,8 @@ public sealed partial class BootstrapVersionHistory
                 OwnerScope = effect.Receipt?.Address?.ScopeRef ?? effect.Action.Owner,
                 Namespace = address.Namespace,
                 ResourceUid = effect.Receipt?.Revision?.Uid,
-                Pack = effect.Action.ExpectedPack?.Selection.Archive.Identity.ToString()
+                Pack = (effect.Action.ExpectedPack?.Selection.Archive.Identity
+                    ?? effect.Action.Delete?.PackDeployment?.Selection.Identity)?.ToString()
             });
         }
         return new(execution.ApplicationId, execution.ApplicationId, scope, definition.Source, definition.StartedAt,

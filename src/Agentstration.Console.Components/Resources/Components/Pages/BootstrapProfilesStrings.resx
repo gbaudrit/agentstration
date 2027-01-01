@@ -84,6 +84,9 @@
   <data name="ApplicationSource.Startup" xml:space="preserve"><value>Startup</value></data>
   <data name="ApplicationSource.Manual" xml:space="preserve"><value>Manual</value></data>
   <data name="AppliedDisposition.Create" xml:space="preserve"><value>Created</value></data>
+  <data name="AppliedDisposition.Update" xml:space="preserve"><value>Updated</value></data>
+  <data name="AppliedDisposition.Delete" xml:space="preserve"><value>Deleted</value></data>
+  <data name="AppliedDisposition.Unlist" xml:space="preserve"><value>Unlisted</value></data>
   <data name="AppliedDisposition.Skip" xml:space="preserve"><value>Skipped</value></data>
   <data name="AppliedDisposition.Conflict" xml:space="preserve"><value>Conflict</value></data>
   <data name="AppliedDisposition.Invalid" xml:space="preserve"><value>Invalid</value></data>
@@ -306,6 +309,7 @@
   <data name="ApplicationHistoryApplication" xml:space="preserve"><value>Bootstrap application</value></data>
   <data name="ApplicationHistoryOpenExact" xml:space="preserve"><value>Open this application</value></data>
   <data name="ApplicationHistoryPinnedInputsUnavailable" xml:space="preserve"><value>The approved inputs could not be verified. Open a new preview to check the pinned inputs.</value></data>
+  <data name="ApplicationHistoryNewApprovalRequired" xml:space="preserve"><value>Review and approve a new preview to continue.</value></data>
   <data name="ApplicationHistoryStep.Pending" xml:space="preserve"><value>Pending</value></data>
   <data name="ApplicationHistoryStep.Running" xml:space="preserve"><value>Running</value></data>
   <data name="ApplicationHistoryStep.Committed" xml:space="preserve"><value>Committed</value></data>

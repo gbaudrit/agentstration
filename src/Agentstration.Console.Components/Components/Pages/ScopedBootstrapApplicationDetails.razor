@@ -5,6 +5,7 @@
 @inject IBootstrapProfilesApiClient Client
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapStartupStrings> Startup
 
 <PageTitle>@T("ApplicationHistory") · Agentstration</PageTitle>
 
@@ -30,9 +31,18 @@
         {
             <FormSection Title="@T("ApplicationHistoryOutcome")">
                 <time datetime="@entry.StartedAt.ToString("O")">@entry.StartedAt.ToLocalTime().ToString("g")</time>
-                @if (entry.Declaration?.Effects.Any(NeedsNewPreview) == true)
+                @if (entry.Declaration is { } declaration)
                 {
-                    <p class="validation-message" role="status">@T("ApplicationHistoryPinnedInputsUnavailable")</p>
+                    var counts = declaration.CommittedEffects;
+                    <div class="bootstrap-application-metrics">
+                        <MetricCard Label="@Startup["Created"]" Value="@counts.Created.ToString()" Status="UiStatus.Success" />
+                        <MetricCard Label="@Startup["Updated"]" Value="@counts.Updated.ToString()" Status="UiStatus.Success" />
+                        <MetricCard Label="@Startup["Deleted"]" Value="@counts.Deleted.ToString()" Status="UiStatus.Success" />
+                    </div>
+                    @if (entry.Status != BootstrapApplicationStatus.Succeeded && declaration.Effects.Any(NeedsNewPreview))
+                    {
+                        <p class="validation-message" role="status">@T("ApplicationHistoryNewApprovalRequired")</p>
+                    }
                 }
                 @if (entry.Resources.Count > 0)
                 {
@@ -51,6 +61,7 @@
                         {
                             <li @key="effect.Action.Id">
                                 <strong>@(effect.Action.Resource?.Name ?? effect.Receipt?.WorkspaceName ?? history.Target.PlannedWorkspace?.Name ?? effect.Action.Id)</strong>
+                                <span>@T($"PlanAction.{effect.Action.Kind}")</span>
                                 <span>@T($"ApplicationHistoryStep.{effect.State}")</span>
                                 @if (effect.Code is { } reason) { <code>@reason</code> }
                             </li>
@@ -119,10 +130,8 @@
     }
 
     private static bool NeedsNewPreview(BootstrapDeclarationEffect effect) =>
-        effect.State == BootstrapDeclarativeStepState.AwaitingApproval
-        && effect.Code is "bootstrap_plan_approval_stale" or "bootstrap_plan_composition_unavailable"
-            or "bootstrap_plan_dependencies_unavailable" or "bootstrap_plan_native_revision_changed"
-            or "bootstrap_plan_borrowed_revision_changed" or "extension_unavailable";
+        effect.State is BootstrapDeclarativeStepState.AwaitingApproval or BootstrapDeclarativeStepState.Blocked
+            or BootstrapDeclarativeStepState.Failed;
 
     private string T(string key) => Localizer[key].Value;
 

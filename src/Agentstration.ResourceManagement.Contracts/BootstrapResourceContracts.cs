@@ -29,7 +29,10 @@ public enum BootstrapResourceDisposition
     [JsonStringEnumMemberName("skip")] Skip,
     [JsonStringEnumMemberName("conflict")] Conflict,
     [JsonStringEnumMemberName("invalid")] Invalid,
-    [JsonStringEnumMemberName("failed")] Failed
+    [JsonStringEnumMemberName("failed")] Failed,
+    [JsonStringEnumMemberName("update")] Update,
+    [JsonStringEnumMemberName("delete")] Delete,
+    [JsonStringEnumMemberName("unlist")] Unlist
 }
 
 public sealed record BootstrapApplicationTarget(Guid? TenantId = null, Guid? WorkspaceId = null);
