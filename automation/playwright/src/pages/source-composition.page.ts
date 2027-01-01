@@ -219,7 +219,7 @@ export class SourceCompositionPage {
   private async publishDesigner(version: string): Promise<void> {
     await expect(this.page.getByTestId(TestIds.flowObservability.designer)).toBeVisible();
     const versionInput = this.page.locator('.publish-version input');
-    const moreActions = this.page.locator('.designer-more-toggle[aria-expanded="false"]');
+    const moreActions = this.page.locator('.designer-more-actions:not(.open) > .designer-more-toggle');
     await expect(async () => {
       if (await versionInput.isVisible()) return;
       if (await moreActions.isVisible()) await moreActions.click({ timeout: 2_000 });
