@@ -4,13 +4,14 @@ using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 
 namespace Agentstration.Web.Hosting;
 
 public sealed partial class BootstrapPackApplication(PackDeploymentService deployments, BootstrapPackResourceAuthority authority,
-    IResourceStore? upgradeResources = null)
+    IResourceStore? upgradeResources = null, IResourceGraphExternalResolver? upgradeDependencies = null)
 {
     internal BootstrapPackResourceAuthority Authority => authority;
 

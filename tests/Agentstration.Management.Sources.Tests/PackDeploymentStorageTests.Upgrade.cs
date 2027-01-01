@@ -1,9 +1,12 @@
 using System.Text.Json;
+using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Models;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -17,6 +20,160 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PackArchiveUpgradeRetainsEachActiveProfilesExactModelBinding(bool revokeUse)
+    {
+        using var root = new UpgradeDirectory();
+        var first = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var second = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var workspace = ResourceScopeRef.Workspace(first.WorkspaceId);
+        var otherWorkspace = ResourceScopeRef.Workspace(second.WorkspaceId);
+        var clock = new TestClock();
+        var token = TestContext.CancellationToken;
+        var pack = new PackIdentity("fixture", "bound-maintenance");
+        var previousArchive = new PackArchivePin(pack, "1.0.0", "sha256:" + new string('a', 64));
+        var nextArchive = new PackArchivePin(pack, "2.0.0", "sha256:" + new string('b', 64));
+        var content = "sha256:" + new string('c', 64);
+        var fingerprint = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(
+            new { content, binding = (string?)null }, JsonSerializerOptions.Web));
+        string[] names = ["notes", "rules"];
+        await using var host = CreateHost($"Data Source={Path.Combine(root.Path, "bindings.db")};Pooling=False", false, first, second, clock);
+        var store = host.GetRequiredService<IResourceStore>();
+        await store.InitializeAsync(token);
+        var identity = host.GetRequiredService<IIdentityStore>();
+        await SeedWorkspaceAsync(identity, first, token);
+        await SeedWorkspaceAsync(identity, second, token);
+        var context = host.GetRequiredService<CurrentRequestContext>();
+        var deployments = host.GetRequiredService<PackDeploymentService>();
+        var (originalA, modelA, inputsA) = await SeedAsync(workspace, first);
+        var (originalB, modelB, inputsB) = await SeedAsync(otherWorkspace, second);
+
+        using var caller = context.Push(first);
+        var modelAddress = new ScopedResourceAddress(workspace, modelA.Value.Namespace, modelA.Value.Kind, modelA.Value.Name);
+        var canUseModel = true;
+        var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Strict);
+        access.Setup(policy => policy.EvaluateReadOnlyAsync(new(modelA.Value.Uid, workspace, modelAddress.Namespace, modelAddress.Kind, 1), workspace,
+            ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(() => new ResourceAccessDecision(canUseModel, "fixture"));
+        var dependencies = new BootstrapExistingDependencyResolver(store, access.Object, host.GetRequiredService<DescendantResourceUseAuthorizer>(),
+            Mock.Of<IResourceManifestBindingReferenceResolver>(), Mock.Of<IAgentResourceQueries>());
+        var coordinator = new BootstrapPackApplication(deployments, null!, store, dependencies);
+        var profiles = names.Select(name => Profile(nextArchive, name, content)).ToArray();
+        var modelAction = new BootstrapDeclarativePlanAction("bound-model", BootstrapDeclarativeActionKind.Retain, modelAddress.Address,
+            workspace, null, new(modelA.Value.Uid, 1, modelA.ETag, null), modelA.Value.Governance, [], [])
+        { PackConsumers = names.Select(name => new BootstrapPackConsumer(pack, name)).ToArray() };
+        var actions = inputsA.Select((input, index) => Retain(input, profiles[index].Pack!, workspace, content) with { DependsOn = [modelAction.Id] })
+            .Prepend(modelAction).ToArray();
+        var request = new BootstrapPackUpgradeRequest(originalA.Value.Uid, previousArchive);
+        var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 0) { PackUpgrade = request };
+        var issues = new List<BootstrapDeclarativePlanIssue>();
+        var candidate = await coordinator.DescribeAsync(profiles, workspace, "local", issues, token, includesArchiveUpgrade: true);
+        var approved = await coordinator.DescribeUpgradeAsync(request, workspace, true, profiles, actions, candidate, issues, token);
+        Assert.HasCount(0, issues);
+        Assert.HasCount(2, approved!.Single().Upgrade!.ActiveProfiles);
+        Assert.AreEqual(originalA.ETag, (await deployments.GetAsync(workspace, pack, token))?.ETag);
+
+        foreach (var substitution in new[]
+        {
+            modelAction with { PackConsumers = [new(pack, names[0])] },
+            modelAction with { ExpectedRevision = new(modelB.Value.Uid, 1, modelB.ETag, null), Owner = otherWorkspace }
+        })
+        {
+            var findings = new List<BootstrapDeclarativePlanIssue>();
+            var refused = await coordinator.DescribeUpgradeAsync(request, workspace, true, profiles,
+                [substitution, actions[1], actions[2]], candidate, findings, token);
+            Assert.IsNull(refused!.Single().Upgrade);
+            Assert.IsTrue(findings.Any(finding => finding.BlocksApproval && finding.Code == "bootstrap_pack_upgrade_impact_unknown"));
+        }
+
+        var plan = BootstrapDeclarativePlanBuilder.Build(first.PrincipalId, options, new(BootstrapProfileScope.Workspace, workspace, null),
+            "local", profiles, actions, issues, token, packDeployments: approved);
+        Assert.IsTrue(plan.CanApprove);
+        Assert.AreEqual(modelAction.Id, plan.Actions[0].Id);
+        var execution = BootstrapDeclarativeJournal.Approve(Guid.NewGuid(), plan, plan.Fingerprint, first.PrincipalId);
+        execution = BootstrapDeclarativeJournal.Claim(execution, "fixture", clock.GetUtcNow(), TimeSpan.FromMinutes(2));
+        foreach (var action in plan.Actions)
+        {
+            execution = BootstrapDeclarativeJournal.Begin(execution, execution.Lease!, action.Id, clock.GetUtcNow());
+            await coordinator.AdmitAsync(execution, action, workspace, token);
+            var step = execution.Steps.Single(value => value.Id == action.Id);
+            var receipt = new BootstrapDeclarativeEffectReceipt(step.Key, action.Manifest?.Target ?? modelAddress, action.ExpectedRevision);
+            await coordinator.RecordAsync(execution, action, receipt, workspace, action.ExpectedGovernance, token);
+            execution = BootstrapDeclarativeJournal.Commit(execution, execution.Lease!, action.Id, receipt, clock.GetUtcNow());
+        }
+        Assert.AreEqual(originalA.Value.Definition.Active?.ApplicationId,
+            (await deployments.GetAsync(workspace, pack, token))?.Value.Definition.Active?.ApplicationId);
+        canUseModel = !revokeUse;
+        if (revokeUse)
+        {
+            var blocked = await Assert.ThrowsExactlyAsync<BootstrapApprovedPreflightException>(() => coordinator.FinishAsync(execution, workspace, true, token));
+            Assert.AreEqual("bootstrap_pack_upgrade_native_revision_changed", blocked.Code);
+            await coordinator.FinishAsync(execution, workspace, false, token);
+        }
+        else await coordinator.FinishAsync(execution, workspace, true, token);
+
+        var current = (await deployments.GetAsync(workspace, pack, token))!.Value.Definition;
+        Assert.AreEqual(revokeUse ? previousArchive.Version : nextArchive.Version, current.Active!.Release.Version);
+        Assert.AreEqual(revokeUse ? PackDeploymentAttemptStatus.Failed : PackDeploymentAttemptStatus.Succeeded, current.LatestAttempt.Status);
+        Assert.HasCount(4, current.LatestAttempt.Effects);
+        foreach (var profile in current.Active.Profiles)
+        {
+            Assert.AreEqual(modelA.Value.Uid, profile.BorrowedReferences.Single().Native.Uid);
+            Assert.AreEqual(modelA.ETag, profile.BorrowedReferences.Single().Native.ETag);
+            var existing = inputsA.Single(input => input.Value.Name == profile.Deployment.Profile);
+            Assert.AreEqual(existing.Value.Uid, profile.ManagedInventory.Single().Native.Uid);
+            Assert.AreEqual(existing.ETag, profile.ManagedInventory.Single().Native.ETag);
+        }
+        access.VerifyAll();
+        using (context.Push(second))
+        {
+            Assert.AreEqual(originalB.ETag, (await deployments.GetAsync(otherWorkspace, pack, token))?.ETag);
+            Assert.AreEqual(modelB.ETag, (await store.GetExactAsync<ModelProfileResource>(
+                new(otherWorkspace, modelB.Value.Namespace, modelB.Value.Kind, modelB.Value.Name), token))?.ETag);
+            foreach (var input in inputsB)
+                Assert.AreEqual(input.ETag, (await store.GetExactAsync<ParameterResource>(
+                    new(otherWorkspace, input.Value.Namespace, input.Value.Kind, input.Value.Name), token))?.ETag);
+        }
+
+        async Task<(StoredResource<PackDeploymentResource>, StoredResource<ModelProfileResource>, List<StoredResource<ParameterResource>>)> SeedAsync(
+            ResourceScopeRef owner, RequestContext actor)
+        {
+            using var seed = context.Push(actor);
+            var model = await store.PutExactAsync(owner, new ModelProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = owner,
+                Kind = ModelResourceKinds.ModelProfile,
+                Generation = 1,
+                Metadata = new() { Name = "bound-model" },
+                Definition = new() { DisplayName = "Fixture model", Provider = new("provider"), Model = new() { Name = "model" } }
+            }, null, true, token);
+            var application = Guid.NewGuid();
+            var release = new PackDeploymentRelease(previousArchive.Version, previousArchive.ArchiveDigest[7..]);
+            var deployment = await deployments.BeginAsync(owner, pack, new(application, release, names) { Variant = "local" }, null, token);
+            var inputs = new List<StoredResource<ParameterResource>>();
+            foreach (var supplier in deployment.Value.Definition.LatestAttempt.Profiles)
+            {
+                var name = supplier.Profile;
+                var address = new ScopedResourceAddress(owner, pack.Namespace, ParameterResourceKinds.Parameter, name);
+                var provenance = new ResourceBootstrapApplication(name, name, "1.0.0", application, owner, $"{name}.yaml");
+                var input = await deployments.ReconcileVerifiedProfileResourceAsync(previousArchive, provenance, address, null, "local",
+                    ct => store.PutExactAsync(owner, Parameter(address), null, true, ct), token);
+                inputs.Add(input);
+                deployment = await deployments.RecordEffectAsync(owner, pack, application,
+                    new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Managed,
+                        new(new(input.Value.Uid, owner, input.Value.Namespace, input.Value.Kind, input.Value.Name, 1, null, input.ETag), fingerprint)),
+                    deployment.ETag, token);
+                deployment = await deployments.RecordEffectAsync(owner, pack, application,
+                    new(Guid.NewGuid(), supplier.Uid, PackDeploymentEffectKind.Borrowed,
+                        new(new(model.Value.Uid, owner, model.Value.Namespace, model.Value.Kind, model.Value.Name, 1, null, model.ETag))),
+                    deployment.ETag, token);
+            }
+            return (await deployments.FinishAsync(owner, pack, application, PackDeploymentAttemptStatus.Succeeded, deployment.ETag, token), model, inputs);
+        }
+    }
+
     [TestMethod]
     [DataRow("succeeded")]
     [DataRow("failed")]
@@ -270,12 +427,12 @@ public sealed partial class PackDeploymentStorageTests
             Pack = new(new(archive, new(archive.Identity.Namespace, name, "1.0.0"), $"profiles/{name}/profile.yaml"))
         };
 
-    private static BootstrapDeclarativePlanAction Retain(StoredResource<SchemaResource> schema, BootstrapPackProfilePin profile,
-        ResourceScopeRef owner, string content)
+    private static BootstrapDeclarativePlanAction Retain<T>(StoredResource<T> stored, BootstrapPackProfilePin profile,
+        ResourceScopeRef owner, string content) where T : Resource
     {
-        var address = new ScopedResourceAddress(owner, schema.Value.Namespace, schema.Value.Kind, schema.Value.Name);
+        var address = new ScopedResourceAddress(owner, stored.Value.Namespace, stored.Value.Kind, stored.Value.Name);
         return new(address.Name, BootstrapDeclarativeActionKind.Retain, address.Address, owner, new(address, content),
-            new(schema.Value.Uid, schema.Value.Generation, schema.ETag, null), schema.Value.Governance, [], ["selected"])
+            new(stored.Value.Uid, stored.Value.Generation, stored.ETag, null), stored.Value.Governance, [], ["selected"])
         { ExpectedPack = profile };
     }
 

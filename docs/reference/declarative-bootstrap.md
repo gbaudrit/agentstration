@@ -100,7 +100,7 @@ plan becomes stale, request a fresh preview and confirm it again. When a request
 has been accepted, follow its recorded progress or reopen it from Bootstrap
 application history to inspect the outcome and available recovery actions.
 
-## Upgrade a Pack deployment with retained Schema definitions
+## Upgrade a Pack deployment with retained definitions and bindings
 
 Submit a Workspace composition containing the exact profile pins from the newer
 archive. Include every active profile in that deployment. Set
@@ -109,16 +109,19 @@ current `previousArchive` pin, including the archive identity, version and
 digest. Reuse the active variant. Send the selection to
 `POST /api/bootstrap/profiles/preview`.
 
-This upgrade applies when the complete managed inventory consists of Schema
-definitions that the preview can retain with the same native UIDs, revisions
-and materialization fingerprints. The preview blocks missing profiles, changed
-inputs or definitions, borrowed resources and unknown dependencies. It records
-both archive pins and the retained profile deployment UIDs.
+This upgrade applies when the preview can retain the complete managed inventory
+and each active profile's borrowed dependencies with the same native identities
+and revisions. Managed definitions must be verifiable in the scoped Resource
+Store and must keep their owning profile and materialization fingerprint. The
+preview blocks missing profiles, changed inputs or definitions, changed
+bindings, and unknown dependencies. It records both archive pins and the
+retained profile deployment UIDs.
 
 Approve the fingerprint with the same selection and a request ID via
 `POST /api/bootstrap/applications`. The previous archive stays active until
-Bootstrap has confirmed the exact retained inventory. A failed or interrupted
-attempt remains in the deployment and application histories.
+Bootstrap has confirmed the exact retained inventory and rechecked the current
+use authorization and revisions of external dependencies. A failed or
+interrupted attempt remains in the deployment and application histories.
 
 ## Replace a Schema with a published successor
 
