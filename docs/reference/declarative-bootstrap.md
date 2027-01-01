@@ -53,6 +53,14 @@ scope or authorization rules. Use a new version when adopting this layout on
 a target that previously completed startup with nested files. A matching
 startup completion still skips the composition.
 
+A workflow can borrow an existing Flow publication by specifying the exact
+`scopeRef`, `versionStrategy: exact` and `version` on its Flow step reference.
+Supply `namespace` when the dependency is in a different namespace. The plan
+checks that the Flow and its publication are listed, and that the consumer can
+use them. A retained Flow dependency records the native parent UID and the
+publication ETag. Bootstrap checks those values again before applying the
+dependent effect.
+
 Keep work documents in a sibling `data/` tree outside the selected profile.
 All files inside the profile contribute to its immutable digest, including Pack
 archives and other files that are never executed as YAML. Editing a plan or
