@@ -73,7 +73,7 @@ public sealed partial class DeclarativeBootstrapService(
 
     internal Task<BootstrapCompositionPreview> PreviewUpgradeAsync(BootstrapProfileSelection selection,
         IReadOnlyDictionary<ScopedResourceAddress, BootstrapRetainedProjectionFlow>? projectionFlows,
-        CancellationToken cancellationToken, Guid actor) => PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken,
+        Guid actor, CancellationToken cancellationToken) => PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken,
             actorPrincipalId: actor, projectionFlows: projectionFlows);
 
     internal Task<BootstrapProfileSummary> ReadAepProfileSummaryAsync(BootstrapAepProfilePreviewRequest request, ResourceScopeRef target,

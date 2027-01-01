@@ -507,8 +507,8 @@ public sealed partial class BootstrapProfileManagementService
         if (action.RetainedProjectionFlow is { } retained
             && (planFlows is null || await planFlows.GetVersionExactAsync(address.ScopeRef,
                 new(retained.Flow.Address.Name, retained.Flow.Address.Namespace), retained.Flow.Revision.Version!, cancellationToken)
-                is not { } publication || publication.Value.ResourceUid != retained.Flow.Revision.Uid
-                || publication.ETag != retained.Flow.Revision.ETag || publication.Value.DefinitionHash != retained.DefinitionHash))
+                is not { } retainedPublication || retainedPublication.Value.ResourceUid != retained.Flow.Revision.Uid
+                || retainedPublication.ETag != retained.Flow.Revision.ETag || retainedPublication.Value.DefinitionHash != retained.DefinitionHash))
             throw new BootstrapApprovedPreflightException("bootstrap_pack_upgrade_native_revision_changed");
         var current = await ReadPlanResourceAsync(address, cancellationToken, action.Manifest is null ? action.ExpectedRevision?.Version : null);
         if (current is null || action.ExpectedRevision is not { } pinned || current.Revision.Uid != pinned.Uid

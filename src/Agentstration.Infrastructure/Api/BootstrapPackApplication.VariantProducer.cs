@@ -63,9 +63,9 @@ public sealed partial class BootstrapPackApplication
         var binding = prior?.ApprovedPlan.Actions.SingleOrDefault(item => item.Resource == declaration.Address
             && item.ExpectedPack?.Selection.Archive == approval.Archive);
         var root = binding is null ? null : BootstrapPackStoreProducerBinding.StoreAction(prior!.ApprovedPlan.Actions, binding);
-        if (root is not { Kind: BootstrapDeclarativeActionKind.Create }
+        if (binding is null || root is not { Kind: BootstrapDeclarativeActionKind.Create }
             || prior!.Steps.SingleOrDefault(step => step.Id == root.Id)?.Receipt?.NativeStateDigest is not { } baseline
-            || prior.Steps.SingleOrDefault(step => step.Id == binding!.Id) is not
+            || prior.Steps.SingleOrDefault(step => step.Id == binding.Id) is not
             { State: BootstrapDeclarativeStepState.Committed, Receipt: { Derived: { OperationUid: var uid, Outputs: [var output] } } receipt }
             || uid != bindingUid || output.Address != new ScopedResourceAddress(ledger.ScopeRef, ledger.Namespace, ledger.Kind, ledger.Name) || output.Revision.Uid != ledger.Uid
             || output.Revision.Generation != ledger.Generation || output.Revision.ETag != ledger.ETag)

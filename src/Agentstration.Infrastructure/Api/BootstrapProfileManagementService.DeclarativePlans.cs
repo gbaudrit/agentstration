@@ -32,7 +32,7 @@ public sealed partial class BootstrapProfileManagementService
         var request = selection with { Composition = composition with { DependencyCandidates = composition.DependencyCandidates ?? [] } };
         var projectionFlows = options.PackUpgrade is { } projectionUpgrade && packApplication is not null
             ? await packApplication.ReadUpgradeProjectionFlowsAsync(projectionUpgrade, target, context?.TenantId, cancellationToken) : null;
-        var preview = await bootstrap.PreviewUpgradeAsync(request, projectionFlows, cancellationToken, actor);
+        var preview = await bootstrap.PreviewUpgradeAsync(request, projectionFlows, actor, cancellationToken);
         var proof = preview.Composition ?? throw new DeclarativeBootstrapException("bootstrap_plan_composition_unavailable");
         var dependency = proof.Dependencies ?? throw new DeclarativeBootstrapException("bootstrap_plan_dependencies_unavailable");
         var rootAddresses = proof.Roots.Select(root => root.Target).ToHashSet();
