@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
 using Agentstration.Extensions.Crawl4AI;
@@ -51,7 +52,7 @@ public sealed class Crawl4AIPackagingTests
             var inventory = await client.GetDeclarativeCataloguesAsync();
             Assert.IsNotNull(inventory);
             Assert.AreEqual(manifest.Extension.Version, inventory.ExtensionVersion);
-            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
+            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0", "1.2.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
             var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
             Assert.AreEqual("crawl4ai", release.Namespace);
             Assert.AreEqual("sha256:f003fa6e1f3fb88718dbf525304c275ca4c3ea8bfeec3d196e308de11afa5449",
@@ -88,6 +89,16 @@ public sealed class Crawl4AIPackagingTests
                 .Replace("flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0 }",
                     "flow: { resourceId: artifact-storage-filesystem-write-builtin, scopeRef: /instance, versionStrategy: exact, version: 1.0.0, namespace: default }", StringComparison.Ordinal),
                 Encoding.UTF8.GetString(acquisition));
+
+            var dataSources = inventory.Catalogues.Single(value => value.Version == "1.2.0");
+            Assert.AreEqual("crawl4ai", dataSources.Namespace);
+            Assert.AreEqual("catalogue.json", dataSources.ManifestIndex?.Path);
+            var profilePin = dataSources.ManifestFiles.Single(file => file.Path == "manifests/crawl4ai-web.json");
+            Assert.AreEqual("sha256:2f3776991b1f02d122fc550d9522af0f5f7025a7c9b046a27c31c17c850c4f05", profilePin.Digest);
+            using var nativeProfile = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(dataSources, profilePin));
+            Assert.AreEqual("DataSourceProfile", nativeProfile.RootElement.GetProperty("kind").GetString());
+            CollectionAssert.AreEqual(new[] { "crawl", "read", "delete", "provider" },
+                nativeProfile.RootElement.GetProperty("bindings").EnumerateArray().Select(value => value.GetProperty("name").GetString()).ToArray());
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

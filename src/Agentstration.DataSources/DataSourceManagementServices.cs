@@ -486,7 +486,7 @@ public sealed class DataSourceProfileService(
                 throw Error("data_source_acquisition_contract_invalid",
                     $"The {DataSourceFlowContracts.Acquisition} {direction} schema must require property '{name}'.");
     }
-    private static string RevisionName(string name, string version) =>
+    internal static string RevisionName(string name, string version) =>
         $"data-source-profile-revision-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{name}\0{version}")))[..32]}";
     private static ResourceScopeRef RequireScope(Resource resource) => resource.ScopeRef
         ?? throw Error("data_source_scope_required", $"Resource '{resource.Address}' requires an ownership scope.");

@@ -7,6 +7,7 @@ using Agentstration.ResourceGraph.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using static Agentstration.ResourceGraph.Contracts.ResourceGraphNativeReference;
 
 namespace Agentstration.Web.Hosting;
@@ -22,6 +23,7 @@ internal static class BootstrapResourceDependencyFamilies
     [
         new Family("Agent", Agent, new AgentResourceGraphFamily()),
         new Family("DataSource", DataSource, new DataSourceResourceGraphFamily()),
+        new Family("DataSourceProfile", DataSourceProfile),
         new Family("Projection", Projection, new KnowledgeSourceResourceGraphFamily()),
         new Family("Schema", Schema, new SchemaResourceGraphFamily()),
         new Family("Flow", Flow),
@@ -95,6 +97,34 @@ internal static class BootstrapResourceDependencyFamilies
                 Reference(definition, "Store", "materializationBinding", "store"),
                 Reference(definition, "Schema", "materializationBinding", "technicalAdaptation")]
         };
+    }
+
+    private static ResourceGraphDescription DataSourceProfile(JsonElement definition)
+    {
+        var dependencies = new List<ResourceGraphRequirement>();
+        foreach (var field in new[] { "acquisitionFlow", "discoveryFlow" })
+        {
+            var flow = Field(definition, field);
+            if (Field(flow, "useActiveVersion").ValueKind == JsonValueKind.False && Text(flow, "scopeRef") is not null)
+                dependencies.Add(Reference(definition, "Flow", field));
+        }
+        foreach (var field in new[] { "toolBindings", "discoveryToolBindings" })
+        {
+            var index = 0;
+            foreach (var binding in Items(Field(definition, field)))
+            {
+                var path = "definition." + field + "[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+                index++;
+                foreach (var (member, kind) in new[] { ("tool", ToolResourceKinds.Tool), ("requiredProvider", ToolResourceKinds.ToolProvider) })
+                {
+                    var reference = Field(binding, member);
+                    if (Text(reference, "scopeRef") is not null)
+                        dependencies.Add(Requirement(path + "." + member, "Tool dependency of the Data Source Profile.",
+                            kind, path + "." + member, reference));
+                }
+            }
+        }
+        return new(dependencies) { Publications = Publications(definition, "version") };
     }
 
     private static ResourceGraphDescription Projection(JsonElement definition)

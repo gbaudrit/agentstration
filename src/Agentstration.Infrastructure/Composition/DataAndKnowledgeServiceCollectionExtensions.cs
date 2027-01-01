@@ -22,6 +22,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IDataSourceHistoryMaintenance>(provider => provider.GetRequiredService<Agentstration.Infrastructure.Knowledge.SourceHistoryMaintenance>());
         services.AddSingleton<IKnowledgeHistoryMaintenance>(provider => provider.GetRequiredService<Agentstration.Infrastructure.Knowledge.SourceHistoryMaintenance>());
         services.AddSingleton<DataSourceProfileService>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            DataSourceProfileManifestDefinitionValidator>();
         services.AddSingleton<DataSourceManagementService>();
         services.AddSingleton<DataSourceDatasetCompositionService>();
         services.AddSingleton<Agentstration.Flows.ISourceSequenceService, Agentstration.Flows.Application.SourceSequenceService>();

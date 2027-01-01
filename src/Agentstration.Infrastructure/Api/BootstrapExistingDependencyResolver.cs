@@ -22,6 +22,7 @@ using Agentstration.Secrets;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 
 namespace Agentstration.Web.Hosting;
 
@@ -119,6 +120,8 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
         {
             case ParameterResourceKinds.Parameter:
             case SecretResourceKinds.Secret:
+            case ToolResourceKinds.Tool:
+            case ToolResourceKinds.ToolProvider:
                 var native = await bindings.ResolveAsync(lookup.Consumer, new(address.ScopeRef, address.Namespace, address.Kind,
                     address.Name, lookup.Reference.Version), cancellationToken);
                 return native is not null ? new(address, new(native.Uid, native.Generation, native.ETag, native.Version), []) : null;

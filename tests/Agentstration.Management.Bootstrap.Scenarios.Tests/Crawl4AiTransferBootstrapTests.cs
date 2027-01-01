@@ -1,6 +1,8 @@
 extern alias crawl4ai;
 using System.Security.Cryptography;
 using Agentstration.Aep.Abstractions;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
@@ -9,6 +11,7 @@ using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Tools;
 using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -23,7 +26,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DeclarativeBootstrapTests
 {
     [TestMethod]
-    public async Task EnrolledCrawl4AiPublishesTransferAndAcquisitionWithExactFlowReceipts()
+    public async Task EnrolledCrawl4AiPublishesFlowsAndDataSourceProfileWithExactReceipts()
     {
         using var directory = new TemporaryDirectory();
         var keyFile = Path.Combine(directory.Path, "shared-key");
@@ -50,6 +53,8 @@ public sealed partial class DeclarativeBootstrapTests
                 services.AddSingleton<IMasterKeyProvider, Crawl4AiTestMasterKeyProvider>();
                 services.AddHttpClient("agentstration-aep").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
                 services.AddHttpClient("agentstration-aep-catalogue").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
+                services.AddHttpClient("agentstration-aep-tools").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
+                services.AddHttpClient("agentstration-aep-mcp-tools").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
             });
         });
         using var http = core.CreateClient();
@@ -96,6 +101,138 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "web.crawl", "staged-artifact.create", "staged-artifact.seal", "content.delete" },
             acquisitionRoutes.Select(route => route.Capability).ToArray());
         Assert.IsTrue(acquisitionRoutes.All(route => route.ToolSet.ScopeRef == instance && route.ToolSet.Version == "1.0.0"));
+
+        var toolManagement = services.GetRequiredService<ToolManagementService>();
+        var nativeProfiles = services.GetRequiredService<DataSourceProfileService>();
+        const string providerName = "crawl4ai-tools";
+        const string profileName = "crawl4ai-web";
+        var bindings = new (string Name, string Capability)[]
+        {
+            ("crawl", "web.crawl"), ("read", "content.read"), ("delete", "content.delete")
+        };
+        var ns = ResourceNamespace.Default;
+        var providerAddress = new ScopedResourceAddress(instance, ns, ToolResourceKinds.ToolProvider, providerName);
+        var profileAddress = new ScopedResourceAddress(instance, ns, DataSourceResourceKinds.DataSourceProfile, profileName);
+        Dictionary<string, ScopedResourceAddress> toolAddresses = new(StringComparer.Ordinal);
+        Dictionary<ScopedResourceAddress, BootstrapCompositionDependencyRevision> dependencies = new()
+        {
+            [new(instance, ns, FlowResourceKinds.Flow, acquisition.Value.FlowId.Value)] =
+                new(acquisition.Value.ResourceUid!.Value, null, acquisition.ETag, acquisition.Value.Version)
+        };
+        // Existing management operations discover disabled tools before explicit activation.
+        Assert.IsNotNull(trusted.Definition.RegistrationName);
+        _ = await toolManagement.PutProviderAsync(new ToolProviderResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolProvider,
+            Metadata = new ResourceMetadata { Name = providerName },
+            ScopeRef = instance,
+            Definition = new ToolProviderProperties
+            {
+                DisplayName = "Crawl4AI",
+                ProviderType = ToolProviderType.Aep,
+                Aep = new AepToolProviderConfiguration { Extension = new(trusted.Definition.RegistrationName, instance, ns) }
+            }
+        }, null, true, default);
+        _ = await toolManagement.RefreshDiscoveryExactAsync(instance, providerName, ns, default);
+        var provider = await toolManagement.GetProviderExactAsync(instance, providerName, ns, default);
+        Assert.IsNotNull(provider);
+        dependencies.Add(providerAddress, new(provider.Value.Uid, provider.Value.Generation, provider.ETag, null));
+        var discovered = await toolManagement.ListToolsAsync(default);
+        foreach (var binding in bindings)
+        {
+            var tool = discovered.Single(candidate => candidate.Value.Definition.Provider?.Name == providerName
+                && candidate.Value.Definition.ExternalId == "crawl4ai." + binding.Capability);
+            Assert.IsFalse(tool.Value.Definition.Enabled);
+            var activated = await toolManagement.SetToolEnabledAsync(tool.Value.Name, ns, true, tool.ETag, default, instance);
+            var address = new ScopedResourceAddress(instance, ns, ToolResourceKinds.Tool, activated.Value.Name);
+            toolAddresses.Add(binding.Name, address);
+            dependencies.Add(address, new(activated.Value.Uid, activated.Value.Generation, activated.ETag, null));
+        }
+
+        var unit = catalogue.Units.Single(value => value.Aep?.Version == "1.2.0");
+        Assert.AreEqual(installation, unit.Aep!.Installation.InstanceId);
+        ResourceManifestBindingSelection[] selections = [.. toolAddresses.Select(pair => Select(pair.Key, pair.Value)), Select("provider", providerAddress)];
+        var profileSelection = new BootstrapProfileSelection([])
+        {
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance, [], [unit], [new(unit, selections)]),
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1)
+        };
+        var preview = await planner.PreviewAsync(profileSelection, actor.PrincipalId, default);
+        Assert.IsTrue(preview.CanApply, string.Join(", ", preview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
+        var profilePlan = preview.DeclarativePlan!;
+        var createProfile = profilePlan.Actions.Single(action => action.Kind == BootstrapDeclarativeActionKind.Create);
+        Assert.AreEqual(profileAddress, createProfile.Manifest?.Target);
+        Assert.AreEqual(unit, createProfile.Manifest?.Catalog);
+        var borrowedProfiles = profilePlan.Actions.Where(action => action.Kind == BootstrapDeclarativeActionKind.Retain).ToArray();
+        Assert.HasCount(dependencies.Count + 1, profilePlan.Actions);
+        CollectionAssert.AreEquivalent(borrowedProfiles.Select(action => action.Id).ToArray(), createProfile.DependsOn.Distinct().ToArray());
+        foreach (var borrowed in borrowedProfiles)
+        {
+            var address = new ScopedResourceAddress(borrowed.Owner!.Value, borrowed.Resource!.Value.Namespace,
+                borrowed.Resource.Value.Kind, borrowed.Resource.Value.Name);
+            Assert.AreEqual(dependencies[address], borrowed.ExpectedRevision);
+        }
+        Assert.IsNull(await nativeProfiles.GetAsync(ns, profileName, instance, default));
+        var profileRequest = new ApplyBootstrapProfilesRequest([], preview.Digest, RequestId: Guid.NewGuid())
+        {
+            Composition = profileSelection.Composition,
+            DeclarativePlanOptions = profileSelection.DeclarativePlanOptions
+        };
+        var profileApplication = await planner.StartAsync(profileRequest, actor.PrincipalId, default);
+        var profileDone = await WaitForApplicationAsync(http, profileApplication.Name);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, profileDone.Definition.Status, profileDone.Definition.Error);
+        var profileExecution = profileDone.Definition.DeclarativeExecution!;
+        Assert.AreEqual(preview.Digest, profileExecution.ApprovedPlan.Fingerprint);
+        var profileStep = profileExecution.Steps.Single(step => step.Id == createProfile.Id);
+        Assert.AreEqual(BootstrapDeclarativeStepState.Committed, profileStep.State, profileStep.Code);
+        Assert.AreEqual(profileAddress, profileStep.Receipt?.Address);
+        foreach (var borrowed in borrowedProfiles)
+        {
+            var retained = profileExecution.Steps.Single(step => step.Id == borrowed.Id);
+            Assert.AreEqual(BootstrapDeclarativeStepState.Retained, retained.State, retained.Code);
+            Assert.AreEqual(borrowed.ExpectedRevision, retained.Receipt?.Revision);
+        }
+
+        var storedProfile = await nativeProfiles.GetAsync(ns, profileName, instance, default);
+        Assert.IsNotNull(storedProfile);
+        Assert.AreEqual(storedProfile.Value.Uid, profileStep.Receipt?.Revision?.Uid);
+        Assert.AreEqual(storedProfile.ETag, profileStep.Receipt?.Revision?.ETag);
+        Assert.AreEqual("1.0.0", storedProfile.Value.ActiveVersion);
+        var revision = await nativeProfiles.GetRevisionAsync(ns, profileName, "1.0.0", instance, default);
+        Assert.IsNotNull(revision);
+        var publication = profileStep.Receipt?.DataSourceProfilePublication;
+        Assert.IsNotNull(publication);
+        Assert.AreEqual(new ScopedResourceAddress(instance, ns, DataSourceResourceKinds.DataSourceProfileRevision, revision.Value.Name), publication.Address);
+        Assert.AreEqual(new BootstrapCompositionDependencyRevision(revision.Value.Uid, revision.Value.Generation, revision.ETag, "1.0.0"), publication.Revision);
+        Assert.AreEqual(instance, revision.Value.AcquisitionFlow.ScopeRef);
+        Assert.AreEqual(acquisition.Value.FlowId.Value, revision.Value.AcquisitionFlow.Name);
+        Assert.AreEqual(acquisition.Value.Version, revision.Value.AcquisitionFlow.Version);
+        Assert.IsFalse(revision.Value.AcquisitionFlow.UsesActiveVersion);
+        CollectionAssert.AreEquivalent(bindings.Select(binding => "crawl4ai." + binding.Capability).ToArray(),
+            revision.Value.ToolBindings.Select(binding => binding.ExternalToolId).ToArray());
+        foreach (var binding in revision.Value.ToolBindings)
+        {
+            Assert.AreEqual(dependencies[toolAddresses[binding.BindingName]].Uid, binding.ToolUid);
+            Assert.AreEqual(dependencies[providerAddress].Uid, binding.ProviderUid);
+        }
+        var replay = await planner.StartAsync(profileRequest, actor.PrincipalId, default);
+        Assert.AreEqual(profileDone.Uid, replay.Uid);
+        Assert.AreEqual(profileDone.ETag, replay.ETag);
+
+        var retainedPreview = await planner.PreviewAsync(profileSelection, actor.PrincipalId, default);
+        Assert.IsTrue(retainedPreview.CanApply);
+        Assert.AreEqual(BootstrapDeclarativeActionKind.Retain,
+            retainedPreview.DeclarativePlan!.Actions.Single(action => action.Manifest?.Target == profileAddress).Kind);
+        var edited = await nativeProfiles.PutAsync(ns, profileName, instance,
+            storedProfile.Value.Definition with { Description = "Operator-edited draft" }, storedProfile.ETag, default);
+        var conflict = await planner.PreviewAsync(profileSelection, actor.PrincipalId, default);
+        Assert.IsFalse(conflict.CanApply);
+        Assert.IsTrue(conflict.DeclarativePlan!.Issues.Any(issue => issue.Code == "bootstrap_plan_native_resource_unresolved"));
+        Assert.AreEqual(edited.ETag, (await nativeProfiles.GetAsync(ns, profileName, instance, default))?.ETag);
+
+        static ResourceManifestBindingSelection Select(string name, ScopedResourceAddress address) =>
+            new(name, new(Reference: new(address.ScopeRef, address.Namespace, address.Kind, address.Name)));
 
         async Task<StoredFlowVersion> PublishFlowAsync(string profileName, string releaseVersion, FlowId flowId, StoredFlowVersion[] prerequisites)
         {

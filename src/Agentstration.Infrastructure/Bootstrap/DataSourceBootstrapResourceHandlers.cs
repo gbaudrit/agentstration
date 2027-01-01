@@ -23,8 +23,20 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
         var value = WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(resource);
         var scope = value.ScopeRef ?? TargetScope(operation);
         value = value with { ScopeRef = scope };
-        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is not null)
+        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is { } existing)
+        {
+            if (value.Definition.AcquisitionFlow is { ScopeRef: not null, Namespace: not null, UseActiveVersion: false })
+            {
+                var version = value.Definition.Version;
+                var published = existing.Value.ActiveVersion == version
+                    ? await service.GetRevisionAsync(value.Namespace, value.Name, version, scope, cancellationToken) : null;
+                if (published is null || published.Value.ProfileUid != existing.Value.Uid
+                    || !SameDefinition(value.Definition, existing.Value.Definition)
+                    || !SameDefinition(value.Definition, published.Value.Definition))
+                    return new(BootstrapResourceDisposition.Conflict);
+            }
             return new(BootstrapResourceDisposition.Skip);
+        }
         DataSourceProfileService.Validate(value);
         return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
     }
@@ -44,6 +56,10 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
             new(value.Definition.Version, true), cancellationToken);
         return BootstrapResourceApplyResult.Created;
     }
+
+    private static bool SameDefinition(DataSourceProfileProperties expected, DataSourceProfileProperties actual) =>
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(expected, JsonSerializerOptions.Web),
+            JsonSerializer.SerializeToElement(actual, JsonSerializerOptions.Web));
 
     internal static ResourceScopeRef TargetScope(BootstrapResourceOperationContext operation) => operation.ProfileScope switch
     {
