@@ -334,7 +334,7 @@ public sealed class BootstrapToolCategoryDeleteTests
             var identities = host.GetRequiredService<IIdentityStore>();
             using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
             await store.InitializeAsync(default);
-            await identities.AddTenantAsync(new(tenant, "tool-delete", "Tool Delete", TenantStatus.Active, Clock.GetUtcNow()), default);
+            await identities.AddTenantAsync(new(tenant, $"tool-delete-{tenant:N}", "Tool Delete", TenantStatus.Active, Clock.GetUtcNow()), default);
             await identities.AddWorkspaceAsync(new(workspace, tenant, "target", "Target", WorkspaceStatus.Active, Clock.GetUtcNow()), default);
             await identities.AddWorkspaceAsync(new(foreignWorkspace, tenant, "other", "Other", WorkspaceStatus.Active, Clock.GetUtcNow()), default);
             var tool = await store.PutExactAsync(Owner, new ToolResource
