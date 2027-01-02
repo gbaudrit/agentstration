@@ -16,19 +16,24 @@ This inventory records every AEP publisher in `src/extensions` and identifies th
 
 | Publisher | Published contracts and deployment evidence to retain |
 | --- | --- |
-| [Crawl4AI](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Crawl4AI) | MCP acquisition and temporary content tool contributions; allowlisted acquisition remains a runtime operation. |
-| [Foundry](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Foundry) | Model provider, discovery and remote processing capability; Nantes Foundry variant. |
-| [Git](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Git) | Source provider and Channel option-set contract; publisher, revision and Snapshot UID evidence. |
-| [Hindsight](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Hindsight) | Connected Service and Storage types, recall, reflect and retain StoreType choices, and MCP routes. Retain the protected Storage and bank identities. The development phases are [hindsight-development](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/deploy/bootstrap/profiles/hindsight-development) and [hindsight-memory-development](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/deploy/bootstrap/profiles/hindsight-memory-development). |
-| [llama.cpp](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.LlamaCpp) | Model discovery and invocation backed by the local service. |
-| [LocalAI](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.LocalAI) | Model discovery and invocation; verify exact model selections against the installed provider. |
-| [Ollama](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Ollama) | Model discovery and invocation; Nantes Ollama variant. |
-| [OpenAPI](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.OpenApi) | Connected Service and Operation types, discovery and invocation tool contributions. |
-| [OpenDAL](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.OpenDal) | Storage type contributions, native connector packaging and protected access to backing stores. |
-| [PostgreSQL](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.PostgreSql) | Connected Service, Storage and StoreType contributions, ASC document bindings and MCP routes. Test the Nantes business connection separately from control-plane persistence. |
-| [Utilities](https://github.com/gbaudrit/agentstration/tree/b9148f28e503006647fb37a97e045b1c59d48857/src/extensions/Agentstration.Extensions.Utilities) | Utility MCP tool definitions and invocation. |
+| [Crawl4AI](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Crawl4AI) | MCP acquisition and temporary content tool contributions; allowlisted acquisition remains a runtime operation. |
+| [Foundry](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Foundry) | Model provider, discovery and remote processing capability; Nantes Foundry variant. |
+| [Git](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Git) | Source provider and Channel option-set contract; publisher, revision and Snapshot UID evidence. |
+| [Hindsight](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Hindsight) | Connected Service and Storage types, recall, reflect and retain StoreType choices, and MCP routes. Retain the protected Storage and bank identities. The development phases are [hindsight-development](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/deploy/bootstrap/profiles/hindsight-development) and [hindsight-memory-development](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/deploy/bootstrap/profiles/hindsight-memory-development). |
+| [llama.cpp](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.LlamaCpp) | Model discovery and invocation backed by the local service. |
+| [LocalAI](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.LocalAI) | Model discovery and invocation; verify exact model selections against the installed provider. |
+| [Ollama](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Ollama) | Model discovery and invocation; Nantes Ollama variant. |
+| [OpenAPI](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.OpenApi) | Connected Service and Operation types, discovery and invocation tool contributions. |
+| [OpenDAL](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.OpenDal) | Storage type contributions, native connector packaging and protected access to backing stores. |
+| [PostgreSQL](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.PostgreSql) | Connected Service, Storage and StoreType contributions, ASC document bindings and MCP routes. Test the Nantes business connection separately from control-plane persistence. |
+| [Utilities](https://github.com/gbaudrit/agentstration/tree/2286f380b85e8b993a4858a356275bb4e58db2a3/src/extensions/Agentstration.Extensions.Utilities) | Utility MCP tool definitions and invocation. |
 
 The Hindsight reference keeps enrollment, protected connection inputs, Storage, Store profile publication and Tool activation separately authorized. Its AEP catalogue exposes native types, portable connection and Storage references, and a memory draft when retain is available. Bootstrap verifies the enrolled installation before creating managed types and checks the native schema and contract digests during resolution. It journals exact Tool materialization, immutable Store profile publication and activation as separate approvals. The ASC and MCP operation contracts and the bank identities remain the basis of the runtime qualification. [#1628](https://github.com/gbaudrit/agentstration/issues/1628) · [#1760](https://github.com/gbaudrit/agentstration/issues/1760)
+
+The shipped `hindsight-development@1.0.3` startup profile materializes
+`recall` as a disabled Tool. The Store profile activation step enables it
+after publication. The separate memory profile still controls whether
+`retain` is materialized and activated.
 
 ### Native provisioning and retained runtime contracts
 
@@ -124,8 +129,9 @@ profiles declare the exact `startupAep` steps for their prerequisites. Their
 `extensionContribution` references resolve resources created or retained by
 those steps. The standard host no longer registers resource installers for
 enrollment. The former installer implementations are compiled only into test
-fixtures that reproduce pre-cutover stores. Historical bundle records remain
-readable in existing stores.
+fixtures that reproduce pre-cutover stores. Those fixtures still use the
+shared enrollment service's provisioning hook. Historical bundle records
+remain readable in existing stores.
 
 For a disposable development deployment, start a fresh workspace and store on
 the coordinated core and extension builds, enroll the extensions, then start
@@ -146,9 +152,9 @@ For the Nantes qualification, produce the archive with `NantesPackQualificationT
 
 | Area | Evidence and remaining work |
 | --- | --- |
-| M12 Compose | Startup and restart returned HTTP 200 on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The seven services, Worker, Data Source identity and profile history were retained. This evidence uses the historical runtime images and the documented Cloud certificate and proxy configuration. Independent acceptance remains pending. [#2033 evidence](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) |
+| M12 Compose | The seven-service topology with a Worker returned HTTP 200 at startup and after restart on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The focused core and OpenAPI replay on `2286f380` also returned HTTP 200 at startup and after restart. Its Data Source UID and both scoped Bootstrap history entries were identical. Independent acceptance remains pending. [Seven-service run](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) · [Focused replay](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8305151180) |
 | Live Nantes acquisition | After the Cloud network change, .NET resolved both source hosts. The isolated Release replay of `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire` applied the catalogue, then skipped every resource on the second application. The OpenAPI alerts acquisition succeeded and retained a local publication with SHA-256 `32f0479e99ce8249345853333490fff6a65268ea2e92a04a5485bbab5ed8a279`. The RSS acquisition stopped with `http_acquisition_failed`. The Cloud proxy could reach the feed, but its private address was denied by the acquisition transport. Direct connections to the resolved public endpoint also failed in this environment. The RSS publication and joined Snapshot still require a replay with public egress from the acquisition runtime. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
-| Mixed-origin application | The focused restart suite covers the journal, Pack activation and rejection of an old registration pin after replacement. `ExpiredStageRejectsACompositionWithAVerifiedPackWithoutWrites` loads a verified Pack with a valid staged AEP profile, then rejects the same selection after expiry without reading more profile files or writing resources. The provisional and bundled Pack suites passed 16 cases. Recheck mixed-origin evidence after the provider cutover. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
+| Mixed-origin application | The post-cutover replay passed eight cases. The six interruption cases ran on SQLite and PostgreSQL 17. The other cases verified retained selection across a SQLite journal restart and rejection of an expired provisional session without native writes. The earlier provisional and bundled Pack suites passed 16 cases. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
 | Extension migration | The OpenAPI delayed-enrollment and restart smoke verifies that the registration and Bootstrap consumers retain their identities. Five hosted OpenAPI cases cover fresh Instance, Tenant and Workspace installations and retention of pre-existing types, operations and Data Source Profile publications. The hosted Crawl4AI case creates a Workspace Data Source using the profile selected by the shipped startup recipe and checks its identity after replay. The registration contract checks that production composition has no enrollment resource installers. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
 | Scoped maintenance | The completed maintenance qualification records replacement and withdrawal behavior for the retained publications and data. [#2959](https://github.com/gbaudrit/agentstration/issues/2959) |
 | CI and merge compatibility | The synchronized baseline `4b86fc85` incorporates `main@fbbdbea972ca2345746d989cbb7024750d16b486`. CI and consolidated coverage passed on that baseline. Consult the checks for subsequent commits on the PR. [Baseline CI](https://github.com/gbaudrit/agentstration/actions/runs/53226688321) · [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106) |
@@ -204,5 +210,21 @@ provisioned by the prior enrollment path. Both type ETags and UIDs are
 retained, and the original operation reference still resolves through its
 exact acquisition Flow publication.
 
-See the testing and migration items for prior evidence and open checks.
+The post-cutover Release replay on
+[`2286f380b85e8b993a4858a356275bb4e58db2a3`](https://github.com/gbaudrit/agentstration/commit/2286f380b85e8b993a4858a356275bb4e58db2a3)
+passed the eight mixed-origin cases above, the Nantes archive comparison for
+both Workspace variants, and the separate Worker comparison with a frozen RSS
+feed and governed publication. Both Hindsight startup variants passed. The two
+variants verify the Store profile and the resulting enabled Tools after applying
+the native catalogue. The embedded Hindsight replay applied the same
+canonical Nantes archive to both Workspaces offline and verified the final
+Store receipt. The archive retained SHA-256
+`db7b2f1e42efc508257324c115cbf558f4666757b68286f6e0873d7427db8027`.
+The five OpenAPI cases and the Crawl4AI case passed in
+the dedicated provider catalogue test process. Linux peak RSS for that process
+was 526.7 MiB. The nine remaining Bootstrap scenario cases passed in a separate
+process with a peak RSS of 569.2 MiB. Both processes keep the 700 MiB CI failure
+threshold. Three architecture checks and the production composition check for
+enrollment installers also passed. All these reruns had zero skips.
+Whole-candidate checks are tracked on the PR.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)
