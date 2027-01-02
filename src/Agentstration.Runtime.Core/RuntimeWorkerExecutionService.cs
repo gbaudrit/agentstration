@@ -532,7 +532,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             arguments, capture.PersistArguments)
         {
             InvocationRequestId = invocationRequestId,
-            ModelToolCallId = modelToolCallId,
+            ModelToolCallId = tool.Continuation is not null ? modelToolCallId : null,
             ExecutionAssignmentId = authorization.Assignment.Id,
             TransientPayloads = authorization.Assignment.TransientPayloads,
             RunDeadline = authorization.Assignment.GetRunDeadline((clock ?? TimeProvider.System).GetUtcNow()),
