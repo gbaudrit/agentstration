@@ -152,6 +152,8 @@ A later maintainer trace on Ollama 0.40.26 with `qwen3.5:4b` shows checkpoint re
 
 The Flow Run’s Causality tab identifies provider calls issued for output correction from the authority’s recorded validation decision. The entry carries the step and call timing and reflects whether the model responded. A recorded response reused on Worker replacement does not create another model-call event. Query repetition is a separate finding. The five distinct model call IDs in the observed history have matching result IDs. Compare the Tool and argument aliases for each invocation, then check whether the prior result signaled an error, a partial result or another page.
 
+The extension’s [local Tool diagnostics](../getting-started/configuration.md#local-ollama-tool-diagnostics) expose that comparison in the final ordinary inference of the same Run. Use `nativeRequest.toolCalls` and `nativeRequest.toolResults`, which correlate the native IDs and assign per-request aliases to equal arguments and result text. Keep the system prompt and schema switches off when collecting only this evidence.
+
 ### Target architecture
 
 Use one logical MAF execution and preserve its typed history. Select the execution date at the authority's durable occurrence independently of governed context acquisition, expiry and authorization. Document the direct Run creation-time and Flow step opening-time semantics. A cold replacement can reconstruct the conversation entirely from the protected checkpoint and admitted material. Model residency improves latency only when the server keeps a compatible cached prefix available.

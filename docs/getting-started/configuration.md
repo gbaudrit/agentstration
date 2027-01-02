@@ -100,8 +100,12 @@ Each extension instance can serve multiple agents and workspaces.
    `nonObjectArguments` counts calls with missing or non-object arguments.
 3. Match `aepResponse.callIds` with `aepRequest.priorCallIds` and
    `aepRequest.toolResultIds` on later turns. These lists also include history.
-   The worker runs in another process. Check the run history for actual tool
-   execution and success, since a returned result can contain an error.
+   Within a native request, `toolCalls` and `toolResults` also show the message
+   index and native `callId`. Equal `argumentSet` values identify calls to the
+   same tool with equal JSON arguments, regardless of key order. Equal
+   `resultSet` values identify identical result text. These aliases are local
+   to one inference. Check the run history for actual tool execution and
+   success, since a returned result can contain an error.
 4. Check `status` and `incomplete` before interpreting a zero count. The
    observer skips request bodies over 2 MiB and response lines over 512 KiB.
    Lists show at most 128 entries. A missing native terminal frame also marks

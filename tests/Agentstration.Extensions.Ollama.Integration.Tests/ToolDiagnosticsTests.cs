@@ -66,6 +66,47 @@ public sealed class ToolDiagnosticsTests
     }
 
     [TestMethod]
+    public async Task CorrelatesRepeatedNativeCallsAndResultsWithoutLoggingTheirContent()
+    {
+        var request = Request("news");
+        var messages = request.Messages.Take(2).ToList();
+        var arguments = new[]
+        {
+            """{"q":"private-input","limit":1}""",
+            """{"limit":1,"q":"private-input"}""",
+            """{"q":"private-input","limit":2}"""
+        };
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var id = $"query-{index}";
+            messages.Add(new(AepRole.Assistant, [new AepContent { Kind = AepContentKind.ToolCall,
+                ToolCall = new(id, "news", JsonSerializer.Deserialize<JsonElement>(arguments[index])) }]));
+            messages.Add(new(AepRole.Tool, [new AepContent { Kind = AepContentKind.ToolResult,
+                ToolResult = new(id, JsonSerializer.SerializeToElement(index < 2 ? "private-result" : "private-other-result")) }]));
+        }
+        await using (var extension = new Factory(Log))
+            _ = await extension.Provider.ChatAsync(request with { Messages = messages }, default);
+
+        var line = await File.ReadAllTextAsync(Log);
+        foreach (var secret in new[] { "private-input", "private-result", "private-other-result" })
+            Assert.IsFalse(line.Contains(secret, StringComparison.Ordinal));
+        var native = JsonSerializer.Deserialize<JsonElement>(line).GetProperty("nativeRequest");
+        var calls = native.GetProperty("toolCalls").EnumerateArray().ToArray();
+        var results = native.GetProperty("toolResults").EnumerateArray().ToArray();
+        CollectionAssert.AreEqual(new[] { 1, 1, 2 }, calls.Select(call => call.GetProperty("argumentSet").GetInt32()).ToArray());
+        CollectionAssert.AreEqual(new[] { 1, 1, 2 }, results.Select(result => result.GetProperty("resultSet").GetInt32()).ToArray());
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            Assert.AreEqual($"query-{index}", calls[index].GetProperty("callId").GetString());
+            Assert.AreEqual($"query-{index}", results[index].GetProperty("callId").GetString());
+            Assert.AreEqual("news", calls[index].GetProperty("name").GetString());
+            Assert.AreEqual("news", results[index].GetProperty("name").GetString());
+            Assert.AreEqual(2 + 2 * index, calls[index].GetProperty("messageIndex").GetInt32());
+            Assert.AreEqual(3 + 2 * index, results[index].GetProperty("messageIndex").GetInt32());
+        }
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task UndeclaredNamesAreRedactedOnlyInDiagnostics(bool streaming)

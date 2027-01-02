@@ -92,6 +92,10 @@ internal sealed class OllamaToolTrace : IDisposable
             var roles = new List<string?>();
             var messageLengths = new List<int>();
             var system = new List<string?>();
+            var toolCalls = new List<object>();
+            var toolResults = new List<object>();
+            var argumentSets = new List<(string? Name, JsonElement Arguments)>();
+            var resultSets = new Dictionary<string, int>(StringComparer.Ordinal);
             var definitions = Field(body, "tools");
             if (definitions.ValueKind == JsonValueKind.Array)
             {
@@ -114,8 +118,40 @@ internal sealed class OllamaToolTrace : IDisposable
                 var role = Text(Field(message, "role"));
                 if (roles.Count < ListLimit)
                 {
+                    var messageIndex = roles.Count;
+                    var text = Text(Field(message, "content"));
                     roles.Add(role);
-                    messageLengths.Add(Text(Field(message, "content"))?.Length ?? 0);
+                    messageLengths.Add(text?.Length ?? 0);
+                    var calls = Field(message, "tool_calls");
+                    if (calls.ValueKind == JsonValueKind.Array)
+                    {
+                        var remaining = ListLimit - toolCalls.Count;
+                        if (calls.GetArrayLength() > remaining) Incomplete = true;
+                        foreach (var call in calls.EnumerateArray().Take(remaining))
+                        {
+                            var function = Field(call, "function");
+                            var name = Text(Field(function, "name"));
+                            toolCalls.Add(new
+                            {
+                                messageIndex,
+                                callId = Label(Text(Field(call, "id"))),
+                                name = ResponseName(name),
+                                argumentSet = ArgumentSet(argumentSets, name, Field(function, "arguments"))
+                            });
+                        }
+                    }
+                    if (role == "tool")
+                    {
+                        if (text is not null) resultSets.TryAdd(text, resultSets.Count + 1);
+                        toolResults.Add(new
+                        {
+                            messageIndex,
+                            callId = Label(Text(Field(message, "tool_call_id"))),
+                            name = ResponseName(Text(Field(message, "tool_name"))),
+                            resultSet = text is null ? (int?)null : resultSets[text],
+                            contentLength = text?.Length
+                        });
+                    }
                 }
                 else Incomplete = true;
                 if (role == "system" && log.Options.IncludeSystemPrompt) system.Add(Text(Field(message, "content")));
@@ -126,6 +162,8 @@ internal sealed class OllamaToolTrace : IDisposable
                 stream = Field(body, "stream").ValueKind == JsonValueKind.True,
                 roles,
                 messageLengths,
+                toolCalls,
+                toolResults,
                 systemPrompts = log.Options.IncludeSystemPrompt ? system : null,
                 tools,
                 think = think.ValueKind is JsonValueKind.False or JsonValueKind.True || Text(think) is "low" or "medium" or "high"
@@ -137,6 +175,15 @@ internal sealed class OllamaToolTrace : IDisposable
             };
         }
         catch (Exception) { Incomplete = true; }
+    }
+
+    private static int? ArgumentSet(List<(string? Name, JsonElement Arguments)> sets, string? name, JsonElement arguments)
+    {
+        if (arguments.ValueKind != JsonValueKind.Object) return null;
+        var prior = sets.FindIndex(set => set.Name == name && JsonElement.DeepEquals(set.Arguments, arguments));
+        if (prior >= 0) return prior + 1;
+        sets.Add((name, arguments));
+        return sets.Count;
     }
 
     internal void ReadNativeLine(ReadOnlyMemory<byte> bytes)
