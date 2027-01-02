@@ -304,7 +304,9 @@ public sealed partial class OllamaReasoningPropagationTests
         var content = keys.Length > 0 ? "Checking." : scenario == "repair" && round == 1 ? "invalid" : """{"ok":true}""";
         var delta = streaming && thinking is not null ? JsonSerializer.Serialize(new
         {
-            model = "qwen3.5:4b", message = new { role = "assistant", content = "", thinking = thinking[..9] }, done = false
+            model = "qwen3.5:4b",
+            message = new { role = "assistant", content = "", thinking = thinking[..9] },
+            done = false
         }) + "\n" : "";
         var response = JsonSerializer.Serialize(new
         {

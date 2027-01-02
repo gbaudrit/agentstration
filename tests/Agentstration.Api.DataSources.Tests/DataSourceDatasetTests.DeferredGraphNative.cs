@@ -1,14 +1,13 @@
 extern alias OllamaExtension;
-
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using OllamaExtension::Agentstration.Extensions.Ollama;
 using Agentstration.ModelProviders;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using OllamaExtension::Agentstration.Extensions.Ollama;
 
 namespace Agentstration.Management.Tests;
 

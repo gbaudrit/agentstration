@@ -51,12 +51,12 @@ internal sealed class AwpModelChatClient(
             AdditionalProperties = InferenceProperties(response.InferenceMetrics),
             Usage = response.InputTokens is null && response.OutputTokens is null && response.TotalTokens is null
                 && response.InferenceMetrics?.CachedInputTokens is null ? null : new UsageDetails
-            {
-                InputTokenCount = response.InputTokens,
-                OutputTokenCount = response.OutputTokens,
-                TotalTokenCount = response.TotalTokens,
-                CachedInputTokenCount = response.InferenceMetrics?.CachedInputTokens
-            }
+                {
+                    InputTokenCount = response.InputTokens,
+                    OutputTokenCount = response.OutputTokens,
+                    TotalTokenCount = response.TotalTokens,
+                    CachedInputTokenCount = response.InferenceMetrics?.CachedInputTokens
+                }
         };
     }
 
@@ -176,11 +176,11 @@ internal sealed class AwpModelChatClient(
     private static ChatResponseUpdate Update(Guid streamId, string? modelId, IList<AIContent> contents,
         AwpModelInferenceMetrics? metrics = null) => new(
         ChatRole.Assistant, contents)
-    {
-        ResponseId = streamId.ToString("D"),
-        ModelId = modelId,
-        AdditionalProperties = InferenceProperties(metrics)
-    };
+        {
+            ResponseId = streamId.ToString("D"),
+            ModelId = modelId,
+            AdditionalProperties = InferenceProperties(metrics)
+        };
 
     private static Dictionary<string, object?> ParseArguments(StringBuilder arguments)
     {

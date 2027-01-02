@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Globalization;
+using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -269,8 +269,12 @@ public sealed class ExecutionInspectionTests
         var flowId = new FlowId("summary");
         var run = new FlowRun
         {
-            WorkspaceId = workspace, Id = "flowrun-summary", FlowId = flowId, FlowVersion = "1.0.0",
-            Scope = new(Guid.NewGuid(), workspace, Guid.NewGuid()), CreatedAt = now,
+            WorkspaceId = workspace,
+            Id = "flowrun-summary",
+            FlowId = flowId,
+            FlowVersion = "1.0.0",
+            Scope = new(Guid.NewGuid(), workspace, Guid.NewGuid()),
+            CreatedAt = now,
             Input = JsonSerializer.SerializeToElement(new { }),
             DefinitionSnapshot = new(scope, flowId, "1.0.0", null, new DirectFlowDefinition(new(FlowTargetKind.Agent, "writer")),
                 new Dictionary<string, string>(), now),
