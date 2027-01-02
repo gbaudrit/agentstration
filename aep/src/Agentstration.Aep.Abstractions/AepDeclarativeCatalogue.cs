@@ -9,6 +9,10 @@ public static class AepDeclarativeCatalogueProtocol
     public const string Capability = "aep.declarative-catalogue";
     /// <summary>Connected Service types and operation types are provisioned through native catalogue selection.</summary>
     public const string ConnectedServiceTypesCapability = Capability + ".connected-service-types";
+    /// <summary>Data Source Profiles and their Tools are installed through Bootstrap.</summary>
+    public const string DataSourceProfilesCapability = Capability + ".data-source-profiles";
+    /// <summary>Storage types are provisioned through native catalogue selection.</summary>
+    public const string StorageTypesCapability = Capability + ".storage-types";
     public const string Version = "1.0";
     public const string Path = "/aep/declarative-catalogue";
     public const string ContentPath = Path + "/content";

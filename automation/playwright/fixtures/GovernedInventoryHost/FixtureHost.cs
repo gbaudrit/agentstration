@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -59,6 +58,8 @@ internal sealed class InventoryFactory : WebApplicationFactory<Program>
             services.RemoveAll<IExtensionInspector>();
             services.AddSingleton<IExtensionInspector, InventoryInspector>();
             services.AddSingleton<IHttpMessageHandlerBuilderFilter, InventoryTransportFilter>();
+            services.AddScoped<AepDataSourceProfileBundleInstaller>();
+            services.AddSingleton<AepEnrollmentBundleProvisioner>();
             services.AddSingleton<InventorySeeder>();
         });
     }
@@ -165,8 +166,8 @@ internal sealed class InventorySeeder(
                 new("example.governed-inventory", registration.Definition.DisplayName, "9.0.0"),
                 new Dictionary<string, AepCapabilityDescriptor>(),
                 new AepContributions([], [], DataSourceProfileBundles: [bundle]));
-            await services.ServiceProvider.GetServices<IAepEnrollmentResourceProvisioner>()
-                .OfType<AepEnrollmentBundleProvisioner>().Single().ProvisionAsync(registration, manifest, cancellationToken);
+            await services.ServiceProvider.GetRequiredService<AepEnrollmentBundleProvisioner>()
+                .ProvisionAsync(registration, manifest, cancellationToken);
             if (degraded)
             {
                 var record = (await store.ListExactAsync<ExtensionBundleInstallationResource>(Scope,

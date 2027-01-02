@@ -44,7 +44,7 @@ Contribution IDs use the `crawl4ai.` prefix, and the bundle's required-Tool decl
 
 Earlier preview manifests used unprefixed Tool contribution IDs. Existing immutable bundle installations are not renamed or upgraded automatically; use a fresh installation to evaluate the revised manifest and update any custom binding keys.
 
-Paired enrollment materializes these as extension-managed Tools and enables the three required by the bundle: `crawl4ai.web.crawl`, `crawl4ai.content.read`, and `crawl4ai.content.delete`. The other declared Tools remain disabled; an unavailable contribution badge can therefore mean disabled rather than a failed extension connection. Their managed configuration remains read-only. Tool availability does not grant execution rights: Agents and Flows still consume only their explicitly assigned capabilities and ToolSets.
+The documentation startup profile selects `crawl4ai.web.crawl`, `crawl4ai.content.read`, and `crawl4ai.content.delete` for materialization and activation. Agents and Flows consume their assigned capabilities and ToolSets. Enrollment makes the authenticated MCP declarations available for later selection.
 
 The MCP schemas expose these stable arguments and results:
 
@@ -80,13 +80,7 @@ Data Source identity, resolved profile evidence, and acquisition parameters
 
 The temporary Crawl4AI reference is not an Agentstration `StagedArtifact`. It is intentionally local to the extension and expires. A Flow must transfer content through the governed staging Tools before handing it to a remote Agent, another Flow, or durable storage. On retry, `content_delete` is safe to repeat; an expired reference requires acquisition to restart.
 
-The extension contributes the `crawl4ai-web` Data Source Profile bundle. The bundle contains the exact ToolSet, bounded chunk-transfer Flow, `datasource.acquisition/v1` Flow, and Data Source Profile needed by this composition. Successful enrollment installs it through host-owned handlers at the exact extension-registration scope and retains immutable governance and installation evidence.
-
-A resource conflict during application stops installation, records a failed bundle with diagnostics, and prevents enrollment from becoming available. Retrying enrollment after resolving the conflict reuses resources already installed by that bundle without duplicating their identities or published versions.
-
-Failures retain the inventory of resources already created, including a Flow draft whose publication was interrupted. A retry verifies that evidence before completing missing publications. Re-enrollment of an installed bundle also checks the recorded inventory against the actual resources; identity, owner, version, generation, or definition drift produces an `extension_bundle_*` conflict and a degraded installation, without adopting or replacing the changed resource.
-
-The Console distinguishes available, unavailable, not-materialized, and conflicting Tool contributions. Managed-resource links retain the owner scope and destination Console context. Data Source Profile lists and details distinguish the extension version from the bundle version and retain their read-only explanation while the extension is offline or unenrolled.
+The native catalogue publishes the `crawl4ai-web-acquisition` ToolSet, the chunk-transfer and acquisition Flows, and the `crawl4ai-web` Data Source Profile. Apply the publications for the owning scope after enrollment. The Data Source Profile records exact Flow, Tool and provider dependencies. Bootstrap verifies publication pins and records the applied identities in its journal. Resolve a reported conflict before approving a replacement, and resume interrupted effects from their recorded application when applicable. [Catalogue and deployment reference](../qualification/declarative-provisioning-candidate.md#native-provisioning-and-retained-runtime-contracts)
 
 The resulting durable Artifact is independent of Knowledge. A Knowledge Source may later bind this Data Source and preserve the corpus unchanged through `knowledge-projection-builtin`, or apply an explicit `artifact.transform/v1` Flow before projection.
 

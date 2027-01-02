@@ -22,7 +22,7 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
     {
         var value = WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(resource);
         var scope = value.ScopeRef ?? TargetScope(operation);
-        value = value with { ScopeRef = scope };
+        value = PrepareProfile(value, scope);
         if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is { } existing)
         {
             if (value.Definition.AcquisitionFlow is { ScopeRef: not null, Namespace: not null, UseActiveVersion: false })
@@ -30,9 +30,14 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
                 var version = value.Definition.Version;
                 var published = existing.Value.ActiveVersion == version
                     ? await service.GetRevisionAsync(value.Namespace, value.Name, version, scope, cancellationToken) : null;
-                if (published is null || published.Value.ProfileUid != existing.Value.Uid
-                    || !SameDefinition(value.Definition, existing.Value.Definition)
+                if (published is null || published.Value.ProfileUid != existing.Value.Uid)
+                    return new(BootstrapResourceDisposition.Conflict);
+                if ((!SameDefinition(value.Definition, existing.Value.Definition)
                     || !SameDefinition(value.Definition, published.Value.Definition))
+                    && (existing.Value.Governance.Origin.Kind != ResourceOriginKind.Extension
+                        || !SameDefinition(value.Definition, QualifyPublishedReferences(existing.Value.Definition, published.Value))
+                        || !SameDefinition(value.Definition, QualifyPublishedReferences(published.Value.Definition, published.Value))
+                        || !await service.MatchesPublishedDependenciesAsync(scope, value.Namespace, value.Definition, published.Value, cancellationToken)))
                     return new(BootstrapResourceDisposition.Conflict);
             }
             return new(BootstrapResourceDisposition.Skip);
@@ -48,7 +53,7 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
     {
         var value = WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(resource);
         var scope = value.ScopeRef ?? TargetScope(operation);
-        value = value with { ScopeRef = scope };
+        value = PrepareProfile(value, scope);
         if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is not null)
             return BootstrapResourceApplyResult.Skipped;
         _ = await service.CreateAsync(value, cancellationToken);
@@ -56,6 +61,47 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
             new(value.Definition.Version, true), cancellationToken);
         return BootstrapResourceApplyResult.Created;
     }
+
+    private static DataSourceProfileResource PrepareProfile(DataSourceProfileResource value, ResourceScopeRef owner)
+    {
+        return value with
+        {
+            ScopeRef = owner,
+            Definition = value.Definition with
+            {
+                AcquisitionFlow = Qualify(value.Definition.AcquisitionFlow),
+                DiscoveryFlow = value.Definition.DiscoveryFlow is { } discovery ? Qualify(discovery) : null
+            }
+        };
+
+        DataSourceFlowTarget Qualify(DataSourceFlowTarget flow) => flow is { ScopeRef: null, Namespace: not null, UseActiveVersion: false }
+            ? flow with { ScopeRef = owner } : flow;
+    }
+
+    private static DataSourceProfileProperties QualifyPublishedReferences(DataSourceProfileProperties definition,
+        DataSourceProfileRevisionResource publication) => definition with
+        {
+            AcquisitionFlow = QualifyFlow(definition.AcquisitionFlow, publication.AcquisitionFlow),
+            DiscoveryFlow = definition.DiscoveryFlow is { } discovery && publication.DiscoveryFlow is { } discovered
+            ? QualifyFlow(discovery, discovered) : definition.DiscoveryFlow,
+            ToolBindings = QualifyTools(definition.ToolBindings, publication.ToolBindings),
+            DiscoveryToolBindings = QualifyTools(definition.DiscoveryToolBindings, publication.DiscoveryToolBindings)
+        };
+
+    private static DataSourceFlowTarget QualifyFlow(DataSourceFlowTarget declared, ResolvedDataSourceFlowBinding resolved) =>
+        declared with { ScopeRef = declared.ScopeRef ?? resolved.ScopeRef, Namespace = declared.Namespace ?? resolved.Namespace };
+
+    private static DataSourceProfileToolBinding[] QualifyTools(IReadOnlyList<DataSourceProfileToolBinding> declared,
+        IReadOnlyList<ResolvedDataSourceToolBinding> resolved) => declared.Select(binding =>
+        resolved.SingleOrDefault(tool => tool.BindingName == binding.Name) is { } published ? binding with
+        {
+            Tool = binding.Tool with
+            {
+                ScopeRef = binding.Tool.ScopeRef ?? published.ToolScopeRef,
+                Namespace = binding.Tool.Namespace ?? published.ToolNamespace
+            },
+            RequiredProvider = binding.RequiredProvider ?? new ResourceReference(published.ProviderName, published.ProviderScopeRef, published.ProviderNamespace)
+        } : binding).ToArray();
 
     private static bool SameDefinition(DataSourceProfileProperties expected, DataSourceProfileProperties actual) =>
         JsonElement.DeepEquals(JsonSerializer.SerializeToElement(expected, JsonSerializerOptions.Web),

@@ -31,7 +31,8 @@ public sealed partial class OpenDalMcpTests
         var inventory = await client.GetDeclarativeCataloguesAsync(cancellationToken);
         Assert.IsNotNull(inventory);
         Assert.AreEqual(technical.Extension.Version, inventory.ExtensionVersion);
-        var release = inventory.Catalogues.Single();
+        var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
+        Assert.HasCount(2, inventory.Catalogues.Single(value => value.Version == "1.1.0").Profiles);
         Assert.AreEqual("opendal", release.Namespace);
         Assert.AreEqual("1.0.0", release.Version);
         Assert.HasCount(4, release.ManifestFiles);

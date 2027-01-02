@@ -20,4 +20,4 @@ PairingCode grants are process-local and valid for at most ten minutes from stag
 
 ## Deployment and migration
 
-The persisted provisioning state is additive. Existing enrollment records and clients using `/assign` retain the legacy compatibility behavior during the provider migration tracked by [#1632](https://github.com/gbaudrit/agentstration/issues/1632). Callers select enrollment-only before assigning a new request. An already assigned request cannot be converted to another provisioning intent through assignment. Existing extensions can use the separate catalogue selection and approved application path when they advertise the capability in ADR-0368.
+The persisted provisioning state is additive. With the production installers retired in [#1632](https://github.com/gbaudrit/agentstration/issues/1632), both assignment endpoints establish installation trust. Historical enrollment and bundle records retain their original identities and receipts. New resource effects use the separate catalogue selection and approved application path defined in ADR-0368.

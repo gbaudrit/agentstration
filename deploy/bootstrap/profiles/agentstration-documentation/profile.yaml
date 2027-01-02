@@ -3,7 +3,36 @@ kind: BootstrapProfile
 metadata:
   name: agentstration-documentation
 definition:
-  version: 1.0.0
+  version: 1.0.1
   displayName: Agentstration documentation Projection
   description: Projects the governed documentation Data Source into a retrievable Knowledge Snapshot.
   targetScope: workspace
+  startupAep:
+    - extensionId: Agentstration.Extensions.Crawl4AI
+      catalogue: crawl4ai
+      tools: [crawl4ai.web.crawl, crawl4ai.content.read, crawl4ai.content.delete]
+      publications:
+        - kind: ToolSet
+          name: crawl4ai-web-acquisition
+          release: "1.3.0"
+          version: "1.0.0"
+          digest: sha256:03875ef3141d0f6c7e659da7323eb39534616468ea61e3c5e1f4b56839d69161
+          bindings:
+            - { name: crawl, tool: crawl4ai.web.crawl }
+            - { name: read, tool: crawl4ai.content.read }
+            - { name: delete, tool: crawl4ai.content.delete }
+        - kind: profile
+          name: crawl4ai-flows-workspace
+          release: "1.4.0"
+          version: "1.0.0"
+          digest: sha256:bed0dbeb5f2bca7e5e97ebc80a1d2dc567a321db89344415dd9ae9c95c3dac1d
+        - kind: DataSourceProfile
+          name: crawl4ai-web
+          release: "1.4.0"
+          version: "1.1.0"
+          digest: sha256:ad89cbf484fdcefdb9c29676615a172d92fc52e053faf665bae9328d3ef875b9
+          bindings:
+            - { name: crawl, tool: crawl4ai.web.crawl }
+            - { name: read, tool: crawl4ai.content.read }
+            - { name: delete, tool: crawl4ai.content.delete }
+            - { name: provider }

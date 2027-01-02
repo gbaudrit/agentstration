@@ -157,7 +157,7 @@ public sealed partial class AepEnrollmentService(
         RequestContext context,
         Guid requestId,
         ResourceScopeRef targetScopeRef,
-        CancellationToken cancellationToken) => AssignAsync(context, requestId, targetScopeRef, null, cancellationToken);
+        CancellationToken cancellationToken) => AssignAsync(context, requestId, targetScopeRef, DefaultProvisioningState, cancellationToken);
 
     public Task AssignEnrollmentOnlyAsync(
         RequestContext context,
@@ -185,7 +185,7 @@ public sealed partial class AepEnrollmentService(
                 throw new AepEnrollmentException("scope_already_assigned", "The enrollment request is already assigned to another scope.", 409);
             if (stored.Value.Definition.State != AepEnrollmentState.Unpaired)
             {
-                if (stored.Value.Definition.ProvisioningState != provisioningState)
+                if ((stored.Value.Definition.ProvisioningState ?? DefaultProvisioningState) != provisioningState)
                     throw new AepEnrollmentException("enrollment_intent_conflict", "The enrollment request already has a different provisioning intent.", 409);
                 if (stored.Value.Definition.State != AepEnrollmentState.Verifying
                     || stored.Value.Definition.ManualAssignmentLeaseExpiresAt is not { } lease || lease > timeProvider.GetUtcNow())
@@ -226,7 +226,7 @@ public sealed partial class AepEnrollmentService(
         }, cancellationToken);
         try
         {
-            await AssignCoreAsync(stored, target.ScopeRef, target.TenantId, true, null, cancellationToken);
+            await AssignCoreAsync(stored, target.ScopeRef, target.TenantId, true, DefaultProvisioningState, cancellationToken);
             await AuditAsync(SecurityAuditActions.AepEnrollmentAvailable, stored.Value, "automatic_assignment", cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -249,6 +249,9 @@ public sealed partial class AepEnrollmentService(
             throw new AepEnrollmentException("automatic_assignment_failed", "Automatic AEP enrollment could not complete.", 502);
         }
     }
+
+    private AepEnrollmentProvisioningState? DefaultProvisioningState => resourceProvisioners.Any()
+        ? null : AepEnrollmentProvisioningState.NotRequested;
 
     private async Task AssignCoreAsync(
         StoredResource<AepEnrollmentRequestResource> stored,
@@ -480,7 +483,7 @@ public sealed partial class AepEnrollmentService(
             http.BaseAddress = definition.Endpoint;
             var manifest = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, definition.ExtensionId, descriptorDiscovery)
                 .GetManifestAsync(cancellationToken);
-            if (definition.ProvisioningState is null)
+            if (definition.ProvisioningState is null && resourceProvisioners.Any())
             {
                 try
                 {
@@ -495,6 +498,7 @@ public sealed partial class AepEnrollmentService(
             {
                 State = AepEnrollmentState.Available,
                 CompletionDigest = null,
+                ProvisioningState = definition.ProvisioningState ?? DefaultProvisioningState,
                 Outcome = "available"
             }, cancellationToken);
             await AuditAsync(SecurityAuditActions.AepEnrollmentAvailable, stored.Value, null, cancellationToken);

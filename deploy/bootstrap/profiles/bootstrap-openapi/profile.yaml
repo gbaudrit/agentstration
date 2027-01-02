@@ -3,9 +3,9 @@ kind: BootstrapProfile
 metadata:
   name: bootstrap-openapi
 definition:
-  version: 1.0.0
+  version: 1.0.1
   displayName: Unattended OpenAPI Bootstrap example
-  description: Enrolls an externally started extension and binds its prepared contributions without contacting an upstream API.
+  description: Uses approved OpenAPI catalogue publications without contacting an upstream API.
   targetScope: instance
   bindings:
     - name: discover-tool
@@ -14,3 +14,30 @@ definition:
         extensionId: Agentstration.Extensions.OpenApi
         kind: Tool
         contributionId: openapi.contract.discover
+  startupAep:
+    - extensionId: Agentstration.Extensions.OpenApi
+      catalogue: openapi
+      tools: [openapi.contract.discover, openapi.operation.invoke]
+      publications:
+        - kind: ToolSet
+          name: openapi-governed
+          release: "1.2.0"
+          version: "1.0.0"
+          digest: sha256:703f8beca780658e46de79ee5abb9237acbbd1023a2d9614d2844cefea442186
+          bindings:
+            - { name: discover, tool: openapi.contract.discover }
+            - { name: invoke, tool: openapi.operation.invoke }
+        - kind: profile
+          name: openapi-governed-flows
+          release: "1.1.0"
+          version: "1.0.0"
+          digest: sha256:7245fbdd883cdf73e4f590080d3a517dd32d6d5131adc0d1b4f33f54575b3646
+        - kind: DataSourceProfile
+          name: openapi-governed
+          release: "1.1.0"
+          version: "1.0.0"
+          digest: sha256:fd81adccf0b7f3778b9179495a6624d97895cf3ee41b5a9f081fe6c87abaf006
+          bindings:
+            - { name: discover, tool: openapi.contract.discover }
+            - { name: invoke, tool: openapi.operation.invoke }
+            - { name: provider }

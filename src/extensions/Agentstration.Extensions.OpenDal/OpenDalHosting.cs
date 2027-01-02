@@ -24,11 +24,13 @@ public static class OpenDalHosting
         {
             options.Extension = new(OpenDalStorageTypes.ExtensionId, "OpenDAL Storage", typeof(OpenDalProgram).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0]);
             options.Capabilities[AepCapabilityNames.BoundValues] = new(AepProtocol.BoundValuesCapabilityVersion);
+            options.Capabilities[AepDeclarativeCatalogueProtocol.StorageTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
             options.Capabilities[AepCapabilityNames.SecretAccess] = new(AepProtocol.SecretAccessVersion);
             options.McpServers.Add(new("content", "/mcp"));
             foreach (var contribution in OpenDalStorageTypes.Contributions) options.StorageTypes.Add(contribution);
         });
         services.AddDeclarativeCatalogue(OpenDalCatalogue.Types());
+        services.AddDeclarativeCatalogue(OpenDalCatalogue.ScopedTypes());
         services.AddAepEnrollmentAuthentication(configuration);
         services.AddSingleton(services => new AscAepBindings(
             services.GetRequiredService<IAscAepBindingFactory>(), services.GetRequiredService<IHttpContextAccessor>(),

@@ -1,3 +1,4 @@
+using System.Text;
 using Agentstration.Aep.AspNetCore;
 
 namespace Agentstration.Extensions.Hindsight;
@@ -16,6 +17,23 @@ internal static class HindsightCatalogue
     internal static AepDeclarativeCataloguePublication Memory() => StoreDraft(MemoryRelease, "hindsight-memory");
     internal static AepDeclarativeCataloguePublication Recall() => StoreDraft("1.3.0", "hindsight-recall");
     internal static AepDeclarativeCataloguePublication Reflect() => StoreDraft("1.4.0", "hindsight-reflect");
+
+    internal static AepDeclarativeCataloguePublication ScopedTypes()
+    {
+        var instance = Types();
+        var template = instance.Profiles!.Single();
+        return instance with { Version = "1.5.0", Profiles = [ForScope("tenant"), ForScope("workspace")] };
+
+        AepBootstrapProfilePublication ForScope(string scope)
+        {
+            var name = $"{template.Name}-{scope}";
+            var profile = Encoding.UTF8.GetString(template.Files["profile.yaml"].Span)
+                .Replace($"name: {template.Name}", $"name: {name}", StringComparison.Ordinal)
+                .Replace("targetScope: instance", $"targetScope: {scope}", StringComparison.Ordinal);
+            return new(name, template.Version, template.Locale, new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+            { ["profile.yaml"] = Encoding.UTF8.GetBytes(profile) });
+        }
+    }
 
     private static AepDeclarativeCataloguePublication StoreDraft(string release, string profile) => Publication(release, profile,
         [.. ConnectionUnits, (release, "store-profile.json")]);

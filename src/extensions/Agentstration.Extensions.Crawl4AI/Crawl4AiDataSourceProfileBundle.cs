@@ -31,7 +31,7 @@ public static class Crawl4AiDataSourceProfileBundle
 
     internal static string InstanceTransferFlow() => TransferFlow(", scopeRef: /instance");
 
-    private static string TransferFlow(string toolSetScope = "") => $$"""
+    internal static string TransferFlow(string toolSetScope = "") => $$"""
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: crawl4ai-web-transfer-chunk }
@@ -91,7 +91,7 @@ public static class Crawl4AiDataSourceProfileBundle
     internal static string InstanceAcquisitionFlow() => AcquisitionFlow(
         dependencyOwner: ", scopeRef: /instance, namespace: default", artifactNamespace: ", namespace: default");
 
-    private static string AcquisitionFlow(string dependencyOwner = "", string artifactNamespace = "") => $$"""
+    internal static string AcquisitionFlow(string dependencyOwner = "", string artifactNamespace = "") => $$"""
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: crawl4ai-web-acquisition }

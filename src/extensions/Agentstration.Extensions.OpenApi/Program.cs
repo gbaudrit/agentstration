@@ -43,7 +43,7 @@ builder.Services.AddAgentstrationAep(options =>
         "Discover only explicit bounded same-origin OpenAPI candidates; discovery does not grant execution authority."));
     options.Tools.Add(new("openapi.operation.invoke", "Invoke selected OpenAPI operation", new("openapi", "openapi_invoke"),
         "Invoke exactly one promoted selector tied to an exact discovered contract digest."));
-    options.DataSourceProfileBundles.Add(OpenApiDataSourceProfileBundle.Create());
+    options.Capabilities[AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
     OpenApiConnectedService.Contribute(options);
     options.Capabilities[AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
 });
@@ -51,6 +51,7 @@ builder.Services.AddDeclarativeCatalogue(OpenApiConnectedService.PublishFlows())
 builder.Services.AddDeclarativeCatalogue(OpenApiConnectedService.PublishTypes());
 builder.Services.AddDeclarativeCatalogue(OpenApiGovernedCatalogue.Create());
 builder.Services.AddDeclarativeCatalogue(OpenApiGovernedCatalogue.CreateToolSet());
+builder.Services.AddDeclarativeCatalogue(OpenApiGovernedCatalogue.CreateScoped());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 

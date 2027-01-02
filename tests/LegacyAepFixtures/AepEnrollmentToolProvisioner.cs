@@ -15,6 +15,7 @@ public sealed class AepEnrollmentToolProvisioner(
         AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)
     {
+        if (authenticatedManifest?.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability) == true) return;
         var scopeRef = registration.ScopeRef
             ?? throw new ToolResourceValidationException("The Extension Registration has no ownership scope.");
         var extensionId = authenticatedManifest?.Extension.Id

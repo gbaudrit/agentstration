@@ -14,4 +14,5 @@
     <ProjectReference Include="../../src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
   </ItemGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

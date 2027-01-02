@@ -62,7 +62,7 @@ public sealed class HindsightCatalogueTests
         };
         if (retainEnabled) offers.Add("1.2.0", new("hindsight-memory", HindsightContracts.MemoryStoreTypeId));
         if (reflectEnabled) offers.Add("1.4.0", new("hindsight-reflect", HindsightContracts.StoreTypeId));
-        CollectionAssert.AreEquivalent(offers.Keys.ToArray(), inventory.Catalogues.Select(catalogue => catalogue.Version).ToArray());
+        CollectionAssert.AreEquivalent(offers.Keys.Append("1.5.0").ToArray(), inventory.Catalogues.Select(catalogue => catalogue.Version).ToArray());
         var release = inventory.Catalogues.Single(catalogue => catalogue.Version == "1.0.0");
         Assert.AreEqual("hindsight", release.Namespace);
         Assert.AreEqual("1.0.0", release.Version);
@@ -93,7 +93,8 @@ public sealed class HindsightCatalogueTests
         var connection = inventory.Catalogues.Single(catalogue => catalogue.Version == "1.1.0");
         var connectionIndex = await VerifyConsumerReleaseAsync(client, connection, index, offers[connection.Version], technical.Contributions,
             cancellationToken);
-        foreach (var consumers in inventory.Catalogues.Where(catalogue => catalogue.Version is not ("1.0.0" or "1.1.0")))
+        Assert.HasCount(2, inventory.Catalogues.Single(value => value.Version == "1.5.0").Profiles);
+        foreach (var consumers in inventory.Catalogues.Where(catalogue => catalogue.Version is "1.2.0" or "1.3.0" or "1.4.0"))
             await VerifyConsumerReleaseAsync(client, consumers, connectionIndex, offers[consumers.Version], technical.Contributions, cancellationToken);
     }
 

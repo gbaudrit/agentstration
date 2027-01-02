@@ -6,12 +6,19 @@ using Agentstration.Aep.AspNetCore;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Artifacts;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.ConnectedServices;
+using Agentstration.Infrastructure.Tools;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Web.Hosting;
@@ -53,6 +60,8 @@ public sealed partial class DeclarativeBootstrapTests
                 builder.ConfigureServices(services => services.PostConfigure<AepExtensionOptions>(options =>
                 {
                     options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
+                    options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
+                    options.DataSourceProfileBundles.Add(openapi::Agentstration.Extensions.OpenApi.OpenApiDataSourceProfileBundle.Create());
                     options.DataSourceProfileBundles.Add(new("openapi-connected-services", "OpenAPI Connected Service operations", "1.0.0",
                         [OpenApiConnectedService.Flow, OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
                 }));
@@ -66,6 +75,14 @@ public sealed partial class DeclarativeBootstrapTests
             {
                 services.RemoveAll<IMasterKeyProvider>();
                 services.AddSingleton<IMasterKeyProvider, Crawl4AiTestMasterKeyProvider>();
+                if (upgrade)
+                {
+                    services.AddScoped<AepDataSourceProfileBundleInstaller>();
+                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentToolProvisioner>();
+                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
+                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceOperationTypeProvisioner>();
+                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceTypeProvisioner>();
+                }
                 foreach (var client in new[] { "agentstration-aep", "agentstration-aep-catalogue", "agentstration-aep-tools", "agentstration-aep-mcp-tools" })
                     services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
             });
@@ -124,8 +141,13 @@ public sealed partial class DeclarativeBootstrapTests
                 Definition = new()
                 {
                     DisplayName = "Existing connection",
-                    Type = new() { Type = new("openapi", owner, ns), TypeUid = beforeService!.Value.Uid, Version = "1.0.0",
-                        SchemaDigest = beforeService.Value.Definition.Versions.Single().SchemaDigest },
+                    Type = new()
+                    {
+                        Type = new("openapi", owner, ns),
+                        TypeUid = beforeService!.Value.Uid,
+                        Version = "1.0.0",
+                        SchemaDigest = beforeService.Value.Definition.Versions.Single().SchemaDigest
+                    },
                     Options = JsonSerializer.SerializeToElement(new { candidatePaths = new[] { "/openapi.json" } }),
                     Bindings = [new() { InputId = "baseUrl", Kind = ConnectedServiceBindingKind.Literal,
                         Literal = JsonSerializer.SerializeToElement("https://example.test") }]
@@ -134,8 +156,13 @@ public sealed partial class DeclarativeBootstrapTests
             // Seed a returned operation as it would have been retained by discovery before the upgrade.
             var definition = JsonSerializer.SerializeToElement(new
             {
-                contractUri = "https://example.test/openapi.json", contractDigest = new string('a', 64),
-                server = "https://example.test", operationId = "getOrder", method = "GET", path = "/orders", readOnly = true
+                contractUri = "https://example.test/openapi.json",
+                contractDigest = new string('a', 64),
+                server = "https://example.test",
+                operationId = "getOrder",
+                method = "GET",
+                path = "/orders",
+                readOnly = true
             });
             var now = DateTimeOffset.UtcNow;
             var operation = await store.PutExactAsync(owner, new ConnectedServiceOperationResource
@@ -150,15 +177,22 @@ public sealed partial class DeclarativeBootstrapTests
                 {
                     DisplayName = "Existing operation",
                     Service = new() { Service = new(service.Value.Address, owner), ServiceUid = service.Value.Uid, Generation = service.Value.Generation },
-                    Type = new() { Type = new("openapi-operation", owner, ns), TypeUid = beforeOperation!.Value.Uid, Version = "1.0.0",
-                        SchemaDigest = beforeOperation.Value.Definition.Versions.Single().SchemaDigest },
+                    Type = new()
+                    {
+                        Type = new("openapi-operation", owner, ns),
+                        TypeUid = beforeOperation!.Value.Uid,
+                        Version = "1.0.0",
+                        SchemaDigest = beforeOperation.Value.Definition.Versions.Single().SchemaDigest
+                    },
                     ExternalId = "getOrder",
                     Definition = definition,
                     DefinitionDigest = ConnectedServiceOperationTypeManagementService.SchemaDigest(definition),
                     Provenance = new()
                     {
                         Discovery = new(owner, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, "existing-discovery"),
-                        DiscoveryUid = Guid.NewGuid(), ManifestDigest = new string('a', 64), DiscoveredAt = now
+                        DiscoveryUid = Guid.NewGuid(),
+                        ManifestDigest = new string('a', 64),
+                        DiscoveredAt = now
                     }
                 }
             }, null, ifNoneMatch: true, default);
@@ -236,5 +270,56 @@ public sealed partial class DeclarativeBootstrapTests
         var replay = await planner.StartAsync(request, actor.PrincipalId, default);
         Assert.AreEqual(done.Uid, replay.Uid);
         Assert.AreEqual(done.ETag, replay.ETag);
+
+        if (assignLegacyEndpoint || targetScope != BootstrapProfileScope.Instance)
+        {
+            var profiles = services.GetRequiredService<DataSourceProfileService>();
+            var previous = await profiles.GetAsync(ResourceNamespace.Default, "openapi-governed", owner, default);
+            var previousVersion = await profiles.GetRevisionAsync(ResourceNamespace.Default, "openapi-governed", "1.0.0", owner, default);
+            Assert.AreEqual(upgrade, previous is not null);
+            var local = await services.GetRequiredService<BootstrapProfileCatalog>().LoadFromRootAsync(
+                Path.Combine(AppContext.BaseDirectory, "NativeStartup"), "bootstrap-openapi", default);
+            var recipe = local.StartupAep.Single();
+            if (targetScope != BootstrapProfileScope.Instance)
+            {
+                using var instanceScope = contexts.PushInstance(actor);
+                var artifact = await flows.GetExactAsync(ResourceScopeRef.Instance,
+                    new(ArtifactPlatformResourceProvisioner.StorageWriteFlowName, ResourceNamespace.Default), default);
+                Assert.IsNotNull(artifact);
+                var policies = services.GetRequiredService<IResourceAccessPolicyService>();
+                await policies.PutAsync(new(new(artifact.Value.Uid, ResourceScopeRef.Instance, ResourceNamespace.Default, FlowResourceKinds.Flow),
+                    [new(owner, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+
+                var scopedFlows = catalogue.Profiles.Single(value => value.Enrolled?.Name == "openapi-governed-flows" + suffix).Enrolled!;
+                var scopedProfile = catalogue.Units.Single(value => value.Aep?.Version == "1.4.0" && value.Reference.Manifest.Kind == "DataSourceProfile");
+                recipe = recipe with
+                {
+                    Publications = recipe.Publications.Select(step => step.Kind switch
+                {
+                    "profile" => step with { Name = scopedFlows.Name, Release = scopedFlows.Catalogue.Version, Digest = scopedFlows.Digest },
+                    "DataSourceProfile" => step with { Release = scopedProfile.Aep!.Version, Version = scopedProfile.Reference.Manifest.Version, Digest = scopedProfile.ContentDigest },
+                    _ => step
+                }).ToArray()
+                };
+            }
+            await planner.ApplyStartupAepAsync(recipe, owner, target, actor.PrincipalId, default);
+            var governed = await profiles.GetAsync(ResourceNamespace.Default, "openapi-governed", owner, default);
+            var release = await profiles.GetRevisionAsync(ResourceNamespace.Default, "openapi-governed", "1.0.0", owner, default);
+            Assert.IsNotNull(governed);
+            Assert.IsNotNull(release);
+            Assert.AreEqual(governed.Value.Uid, release.Value.ProfileUid);
+            Assert.AreEqual(owner, release.Value.AcquisitionFlow.ScopeRef);
+            Assert.AreEqual("openapi.operation.invoke", release.Value.ToolBindings.Single().ExternalToolId);
+            Assert.AreEqual("openapi.contract.discover", release.Value.DiscoveryToolBindings.Single().ExternalToolId);
+            if (upgrade)
+            {
+                Assert.AreEqual(previous!.Value.Uid, governed.Value.Uid);
+                Assert.AreEqual(previous.ETag, governed.ETag);
+                Assert.AreEqual(previousVersion!.Value.Uid, release.Value.Uid);
+                Assert.AreEqual(previousVersion.ETag, release.ETag);
+            }
+            await planner.ApplyStartupAepAsync(recipe, owner, target, actor.PrincipalId, default);
+            Assert.AreEqual(governed.ETag, (await profiles.GetAsync(ResourceNamespace.Default, "openapi-governed", owner, default))?.ETag);
+        }
     }
 }

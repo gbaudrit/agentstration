@@ -44,6 +44,28 @@ internal static class OpenApiGovernedCatalogue
             });
     }
 
+    internal static AepDeclarativeCataloguePublication CreateScoped() => new("openapi", "1.4.0", "catalogue.json",
+        new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+        {
+            ["catalogue.json"] = Read("catalogue.json", "1.4.0"),
+            ["manifests/openapi-governed.json"] = Read("openapi-governed.json", "1.4.0")
+        }, [ScopedFlows("tenant"), ScopedFlows("workspace")]);
+
+    private static AepBootstrapProfilePublication ScopedFlows(string scope)
+    {
+        var name = $"openapi-governed-flows-{scope}";
+        return new(name, "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+        {
+            ["profile.yaml"] = Encode(Profile.Replace("name: openapi-governed-flows", $"name: {name}", StringComparison.Ordinal)
+                .Replace("targetScope: instance", $"targetScope: {scope}", StringComparison.Ordinal)),
+            ["10-discovery-flow.yaml"] = Encode(OpenApiDataSourceProfileBundle.DiscoveryFlow),
+            ["20-acquisition-flow.yaml"] = Encode(OpenApiDataSourceProfileBundle.AcquisitionFlow.Replace(
+                "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: active, scopeRef: /instance",
+                "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: exact, version: 1.0.0, scopeRef: /instance, namespace: default",
+                StringComparison.Ordinal))
+        });
+    }
+
     private static byte[] Read(string name, string release = Release)
     {
         using var source = typeof(OpenApiGovernedCatalogue).Assembly

@@ -55,10 +55,9 @@ public sealed partial class PackDeploymentStorageTests
             Definition = new() { DisplayName = "Offline Hindsight", Endpoint = transport.Endpoint, ExpectedExtensionId = HindsightContracts.Id }
         }, null, true, token)).Value;
         Assert.IsEmpty(AepDescriptorValidator.Validate(transport.Manifest));
-        var provisioners = native.GetServices<IAepEnrollmentResourceProvisioner>().ToArray();
-        await provisioners.OfType<AepStorageTypeProvisioner>().Single().ProvisionAsync(registration, transport.Manifest, token);
-        await provisioners.OfType<AepEnrollmentConnectedServiceTypeProvisioner>().Single().ProvisionAsync(registration, transport.Manifest, token);
-        await provisioners.OfType<AepEnrollmentToolProvisioner>().Single().ProvisionAsync(registration, transport.Manifest, token);
+        await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(native).ProvisionAsync(registration, transport.Manifest, token);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(native).ProvisionAsync(registration, transport.Manifest, token);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentToolProvisioner>(native).ProvisionAsync(registration, transport.Manifest, token);
         await GrantAsync(registration);
 
         var secrets = native.GetRequiredService<SecretManagementService>();

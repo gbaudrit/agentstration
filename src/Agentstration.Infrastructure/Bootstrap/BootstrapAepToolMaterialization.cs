@@ -189,8 +189,9 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         return resource.ScopeRef == address.ScopeRef && resource.Address == address.Address
             && resource.Governance.Origin.Kind == authority.Origin.Kind && resource.Governance.Origin.Reference == authority.Origin.Reference
             && resource.Governance.ManagedBy?.Kind == authority.ManagedBy?.Kind && resource.Governance.ManagedBy?.Reference == authority.ManagedBy?.Reference
-            && resource.Governance.AppliedBy is { Profile: Profile, TargetScope: var owner } creation && owner == address.ScopeRef
-            && creation.ProfileId == InstallationProfile(installation);
+            && (resource.Governance.AppliedBy is null
+            || resource.Governance.AppliedBy is { Profile: Profile, TargetScope: var owner } creation && owner == address.ScopeRef
+                && creation.ProfileId == InstallationProfile(installation));
     }
 
     private static bool Verified<T>(StoredResource<T> stored, Guid applicationId, BootstrapDeclarativePlanAction action,

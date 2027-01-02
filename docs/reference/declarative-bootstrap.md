@@ -655,11 +655,9 @@ extension may therefore arrive after its destination Workspace is created.
 The dependency timeout is bounded between one second and thirty minutes and
 defaults to ten minutes, allowing recovery of an interrupted automatic assignment
 lease. Missing contributions report the profile/file, consumer and public identity;
-disabled contributions and ambiguous selectors fail explicitly. Newly discovered
-ordinary Tools keep their existing disabled default. An extension-declared bundle
-may enable its own required Tools through the existing trusted bundle lifecycle.
-Bootstrap never overrides an operator's disabled-resource decision just to satisfy
-a reference.
+disabled contributions and ambiguous selectors fail explicitly. Bootstrap can
+enable a new Tool when an administrator's selected startup profile explicitly
+requires it. Existing Tools keep the operator's enablement decision.
 
 Changing the catalog while startup waits fails the application. Completed topology,
 assignments and resources survive retries; the handlers preserve existing state.
@@ -735,6 +733,27 @@ and are referenced normally by later manifests.
 Preview is read-only. Missing, disabled, wrong-version or ambiguous contributions
 invalidate it with a diagnostic. Resolved identities participate in its digest;
 application rejects changed authoritative selections.
+
+### Native catalogue prerequisites at startup
+
+A local profile selected through `InitialProfiles` or `InitialApplications`
+can declare `definition.startupAep`. Each entry names an extension and its
+catalogue namespace. Specify `instanceId` when several installations could
+match in the profile's target scope. Startup waits for the selected enrollment, then uses
+the normal approved Bootstrap journal to apply the declared steps in order.
+
+`tools` lists exact contribution IDs that may be enabled when created.
+`inactiveTools` creates Tools disabled, for example when a published Store
+profile is required for separate activation. `publications` selects either a
+Bootstrap `profile` or a native manifest kind by name, release, version and
+SHA-256 digest. The digest is the profile's advertised digest or the unit's
+content digest. Unit bindings may select a declared Tool or the registration's
+ToolProvider. The published `bootstrap-openapi` and
+`agentstration-documentation` startup profiles provide complete examples.
+
+Startup limits the plan to the selected publications and their verified prerequisites. Manual
+enrollment and catalogue use remain separate operations. Existing application
+receipts let startup retain successful effects when it resumes.
 
 ### Automatic SharedKeyFile enrollment
 
@@ -821,8 +840,9 @@ The empty Flow template already supplies both terminal outputs. In the visual De
 ## Complete local Bootstrap with an external extension
 
 The versioned `bootstrap-openapi` example enrolls an externally started OpenAPI
-extension, waits for its bundle and enabled discovery Tool, then creates a
-published ToolSet and a DataSource using the contributed DataSourceProfile. The
+extension, then applies its exact Tool, ToolSet, Flow and Data Source Profile
+selections through Bootstrap. It creates a published ToolSet and a Data Source
+using that profile. The
 `bootstrap-workspace-example` profile creates a published, active echo Flow and
 Entry in the explicit `dev/default` Workspace. Creating these resources does not
 contact `example.invalid` or execute upstream discovery.

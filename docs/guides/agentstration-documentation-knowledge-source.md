@@ -9,9 +9,9 @@ The profile does not create an Agent, Entry, source-specific Tool exposure, or a
 
 ## Prerequisites
 
-1. Enable and enroll the Crawl4AI AEP extension with `docs.agentstration.io` in `Crawl4AI:AllowedDomains`.
-2. Enroll the extension at the scope that should own `crawl4ai-web`; enrollment provisions its Tool Provider, required Tools, and versioned Data Source Profile bundle automatically.
-3. Ensure platform reconciliation has provisioned the instance-owned staged Artifact ToolSet and filesystem Storage Flows, plus the Workspace-owned projection and retrieval Flows.
+1. Enable Crawl4AI with `docs.agentstration.io` in `Crawl4AI:AllowedDomains` and enroll it in the target Workspace.
+2. Ensure platform reconciliation has provisioned the Instance Artifact ToolSet and filesystem Storage Flows, plus the Workspace projection and retrieval Flows. Grant the target Workspace use of the Instance Flow `artifact-storage-filesystem-write-builtin`.
+3. Configure `agentstration-documentation` as an initial Bootstrap application in that Workspace to apply the pinned Crawl4AI catalogue steps during startup. For a manual application, apply the Tool, ToolSet, Flow and Data Source Profile selections listed in `definition.startupAep` first.
 
 The documentation site does not need `llms.txt`. Crawl4AI traverses ordinary pages, produces one bounded normalized corpus reference, and the acquisition Flow transfers that reference through governed staging into one durable Artifact.
 

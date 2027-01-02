@@ -60,11 +60,31 @@ public sealed partial class OpenApiExtensionTests
     }
 
     [TestMethod]
-    public async Task ExtensionPublishesSchemaFormatToolsAndDataSourceBundleWithoutOperationTools()
+    public async Task ExtensionPublishesSchemaFormatToolsAndNativeDataSourceCatalogue()
+    {
+        var keyFile = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var key = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
+            await File.WriteAllTextAsync(keyFile, key);
+            await CheckPublishedResourcesAsync(keyFile, key);
+        }
+        finally { File.Delete(keyFile); }
+    }
+
+    private static async Task CheckPublishedResourcesAsync(string keyFile, string key)
     {
         await using var factory = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
-            builder.UseSetting("OpenApi:AllowedDomains:0", "example.test"));
-        var manifest = await new AepClient(factory.CreateClient()).GetManifestAsync();
+        {
+            builder.UseSetting("OpenApi:AllowedDomains:0", "example.test");
+            builder.UseSetting("Aep:EnrollmentMode", "SharedKeyFile");
+            builder.UseSetting("Aep:SharedKeyFile:Path", keyFile);
+        });
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        var client = new AepClient(http);
+        var manifest = await client.GetManifestAsync();
 
         Assert.AreEqual("Agentstration.Extensions.OpenApi", manifest.Extension.Id);
         var assembly = typeof(OpenApiOptions).Assembly;
@@ -78,26 +98,33 @@ public sealed partial class OpenApiExtensionTests
         Assert.AreEqual("openapi", manifest.Contributions.SchemaFormats?.Single().Format);
         CollectionAssert.AreEquivalent(new[] { "openapi.contract.discover", "openapi.operation.invoke" },
             manifest.Contributions.Tools?.Select(value => value.Id).ToArray());
-        var bundle = manifest.Contributions.DataSourceProfileBundles?.Single(value => value.Id == "openapi-governed");
-        Assert.AreEqual("openapi-governed", bundle?.Id);
-        Assert.HasCount(4, bundle!.ResourceManifests);
-        Assert.HasCount(2, manifest.Contributions.DataSourceProfileBundles!);
+        Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
+        Assert.IsTrue(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
         Assert.AreEqual("openapi", manifest.Contributions.ConnectedServiceTypes!.Single().Id);
         Assert.AreEqual("openapi-operation", manifest.Contributions.ConnectedServiceOperationTypes!.Single().Id);
         Assert.IsEmpty(AepDescriptorValidator.Validate(manifest));
-        Assert.IsTrue(bundle.ResourceManifests.Any(value => value.Contains("flow.contract: datasource.discovery/v1", StringComparison.Ordinal)));
-        Assert.IsTrue(bundle.ResourceManifests.Any(value => value.Contains("flow.contract: datasource.acquisition/v1", StringComparison.Ordinal)));
-        Assert.IsTrue(bundle.ResourceManifests.Any(value => value.Contains("kind: DataSourceProfile", StringComparison.Ordinal)));
-        Assert.IsTrue(bundle.ResourceManifests
-            .Where(value => value.Contains("kind: Flow", StringComparison.Ordinal))
-            .All(value => value.Contains("flowKind: workflow", StringComparison.Ordinal)));
-        var discoveryFlow = bundle.ResourceManifests.Single(value =>
-            value.Contains("flow.contract: datasource.discovery/v1", StringComparison.Ordinal));
+        var inventory = await client.GetDeclarativeCataloguesAsync();
+        Assert.IsNotNull(inventory);
+        var release = inventory.Catalogues.Single(value => value.Version == "1.1.0");
+        var profile = release.Profiles.Single(value => value.Name == "openapi-governed-flows");
+        var discoveryFlow = Encoding.UTF8.GetString(await client.ReadDeclarativeProfileFileAsync(release, profile,
+            profile.Files.Single(value => value.Path == "10-discovery-flow.yaml")));
+        var acquisitionFlow = Encoding.UTF8.GetString(await client.ReadDeclarativeProfileFileAsync(release, profile,
+            profile.Files.Single(value => value.Path == "20-acquisition-flow.yaml")));
+        Assert.Contains("flow.contract: datasource.discovery/v1", discoveryFlow);
+        Assert.Contains("flow.contract: datasource.acquisition/v1", acquisitionFlow);
+        Assert.IsTrue(new[] { discoveryFlow, acquisitionFlow }.All(value => value.Contains("flowKind: workflow", StringComparison.Ordinal)));
         Assert.Contains("version: 1.0.2", discoveryFlow);
         Assert.Contains("includeContracts: false", discoveryFlow);
         Assert.Contains("structuredContent.diagnostics", discoveryFlow);
         Assert.Contains("diagnostics: { type: array", discoveryFlow);
-        Assert.IsFalse(bundle.ResourceManifests.Any(value => value.Contains("unused-graph-target", StringComparison.Ordinal)));
+        Assert.IsFalse(new[] { discoveryFlow, acquisitionFlow }.Any(value => value.Contains("unused-graph-target", StringComparison.Ordinal)));
+        var scoped = inventory.Catalogues.Single(value => value.Version == "1.4.0");
+        CollectionAssert.AreEquivalent(new[] { "openapi-governed-flows-tenant", "openapi-governed-flows-workspace" },
+            scoped.Profiles.Select(value => value.Name).ToArray());
+        using var dataSourceProfile = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(scoped,
+            scoped.ManifestFiles.Single(value => value.Path == "manifests/openapi-governed.json")));
+        Assert.AreEqual("DataSourceProfile", dataSourceProfile.RootElement.GetProperty("kind").GetString());
         Assert.IsFalse(manifest.Contributions.Tools!.Any(value => value.Id == "getOrder"));
     }
 }

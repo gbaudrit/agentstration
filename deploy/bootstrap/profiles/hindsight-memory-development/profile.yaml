@@ -2,7 +2,13 @@ apiVersion: agentstration.io/v1
 kind: BootstrapProfile
 metadata: { name: hindsight-memory-development }
 definition:
-  version: 1.0.0
+  version: 1.0.1
   displayName: Hindsight development memory
   description: Private read and write memory for the managed Hindsight server.
   targetScope: instance
+  startupAep:
+    - extensionId: agentstration.extensions.hindsight
+      catalogue: hindsight
+      tools: []
+      inactiveTools: [retain]
+      publications: []

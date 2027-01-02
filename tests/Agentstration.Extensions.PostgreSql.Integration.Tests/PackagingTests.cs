@@ -95,7 +95,8 @@ public sealed class PackagingTests
         var inventory = await client.GetDeclarativeCataloguesAsync(token);
         Assert.IsNotNull(inventory);
         Assert.AreEqual(manifest.Extension.Version, inventory.ExtensionVersion);
-        var release = inventory.Catalogues.Single();
+        var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
+        Assert.HasCount(2, inventory.Catalogues.Single(value => value.Version == "1.1.0").Profiles);
         Assert.AreEqual("postgresql", release.Namespace);
         Assert.AreEqual("1.0.0", release.Version);
         var indexFile = release.ManifestIndex;

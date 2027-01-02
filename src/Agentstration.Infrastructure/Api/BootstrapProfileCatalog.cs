@@ -29,6 +29,7 @@ internal sealed record LoadedBootstrapProfile(
     public string? VariantOverride { get; init; }
     public string? AepIndexDigest { get; init; }
     public BootstrapInfrastructureVariant? SelectedVariant { get; init; }
+    public IReadOnlyList<BootstrapStartupAepSelection> StartupAep { get; init; } = [];
 }
 
 internal sealed record BootstrapProfileFilesSnapshot(
@@ -305,6 +306,7 @@ public sealed class BootstrapProfileCatalog(
         IReadOnlyList<BootstrapProfileBinding> bindings = [];
         IReadOnlyList<BootstrapProfileUnitRoot>? unitRoots = null;
         BootstrapInfrastructureChoice? infrastructure = null;
+        IReadOnlyList<BootstrapStartupAepSelection> startupAep = [];
         if (manifests.TryGetValue(DescriptorFileName, out var descriptorBytes))
         {
             var descriptor = ReadDocuments(descriptorBytes, DescriptorFileName, profile);
@@ -333,6 +335,9 @@ public sealed class BootstrapProfileCatalog(
                     throw new JsonException("A Bootstrap profile may declare infrastructure once.");
                 if (choices is [var choice])
                     infrastructure = choice.Value.Deserialize<BootstrapInfrastructureChoice>(UnitRootSerializerOptions);
+                if (document.Definition.TryGetProperty("startupAep", out var startupSelection))
+                    startupAep = startupSelection.Deserialize<BootstrapStartupAepSelection[]>(UnitRootSerializerOptions)
+                        ?? throw new JsonException("A Bootstrap startup AEP selection must be an array.");
             }
             catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException)
             {
@@ -382,7 +387,7 @@ public sealed class BootstrapProfileCatalog(
             },
             profilePath,
             resources)
-        { ByteCount = byteCount };
+        { ByteCount = byteCount, StartupAep = startupAep };
     }
 
     internal static IReadOnlyList<BootstrapTopologyResource> ReadTopology(IEnumerable<BootstrapResourceSource> resources) =>

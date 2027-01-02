@@ -48,7 +48,6 @@ public sealed partial class PackDeploymentStorageTests
                 local.Value.Definition with { UsePolicy = use }, local.ETag, token);
             await GrantAsync(updated.Value);
         }
-        var provisioners = native.GetServices<IAepEnrollmentResourceProvisioner>();
         var postgres = await RegisterAsync("nantes-offline-postgresql", PostgreSqlStorageTypes.ExtensionId);
         var postgresNamespace = ResourceNamespace.Parse(PostgreSqlStorageTypes.ExtensionId);
         var postgresDescriptor = new AepManifest(AepProtocol.Version, new(PostgreSqlStorageTypes.ExtensionId, "Offline PostgreSQL descriptor", "1.1.0"),
@@ -64,8 +63,8 @@ public sealed partial class PackDeploymentStorageTests
                 StoreTypes: [PostgreSqlStorageTypes.StoreType]), new([new("documents", "/mcp")]));
         Assert.IsEmpty(AepDescriptorValidator.Validate(postgresDescriptor));
         native.GetService<NantesOfflineStorageProtocol>()?.RegisterDescriptor(postgres.Definition.Endpoint, postgresDescriptor);
-        await provisioners.OfType<AepStorageTypeProvisioner>().Single().ProvisionAsync(postgres, postgresDescriptor, token);
-        await provisioners.OfType<AepEnrollmentConnectedServiceTypeProvisioner>().Single().ProvisionAsync(postgres, postgresDescriptor, token);
+        await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(native).ProvisionAsync(postgres, postgresDescriptor, token);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(native).ProvisionAsync(postgres, postgresDescriptor, token);
         var storageType = await storageTypes.GetExactAsync(instance, postgresNamespace, PostgreSqlStorageTypes.TypeId, token);
         Assert.IsNotNull(storageType);
         using (governance.Push(storageType.Value.Governance))
@@ -118,8 +117,8 @@ public sealed partial class PackDeploymentStorageTests
             new([], ConnectedServiceTypes: openApiOptions.ConnectedServiceTypes.ToArray(),
                 ConnectedServiceOperationTypes: openApiOptions.ConnectedServiceOperationTypes.ToArray()), null);
         native.GetService<NantesCorpusFixture>()?.RegisterOpenApi(openApi.Definition.Endpoint, openApiDescriptor);
-        await provisioners.OfType<AepEnrollmentConnectedServiceOperationTypeProvisioner>().Single().ProvisionAsync(openApi, openApiDescriptor, token);
-        await provisioners.OfType<AepEnrollmentConnectedServiceTypeProvisioner>().Single().ProvisionAsync(openApi, openApiDescriptor, token);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceOperationTypeProvisioner>(native).ProvisionAsync(openApi, openApiDescriptor, token);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(native).ProvisionAsync(openApi, openApiDescriptor, token);
         var api = await AllowServiceTypeAsync(openApiNamespace, "openapi");
         await AllowDiscoveryOperationTypesAsync(api);
 

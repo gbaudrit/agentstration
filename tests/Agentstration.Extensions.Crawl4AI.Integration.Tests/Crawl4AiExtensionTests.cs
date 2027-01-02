@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
 using Agentstration.Extensions.Crawl4AI;
 using Microsoft.AspNetCore.Hosting;
@@ -31,16 +32,8 @@ public sealed class Crawl4AiExtensionTests
         CollectionAssert.AreEquivalent(
             new[] { "crawl4ai.web.fetch", "crawl4ai.web.crawl", "crawl4ai.content.extract", "crawl4ai.content.read", "crawl4ai.content.delete" },
             manifest.Contributions.Tools?.Select(tool => tool.Id).ToArray());
-        var bundle = manifest.Contributions.DataSourceProfileBundles?.Single();
-        Assert.IsNotNull(bundle);
-        Assert.AreEqual("crawl4ai-web", bundle.Id);
-        Assert.AreEqual("1.0.0", bundle.Version);
-        Assert.HasCount(4, bundle.ResourceManifests);
-        CollectionAssert.AreEquivalent(
-            new[] { "crawl4ai.web.crawl", "crawl4ai.content.read", "crawl4ai.content.delete" },
-            bundle.RequiredTools?.ToArray());
-        Assert.IsTrue(bundle.ResourceManifests.Any(value => value.Contains("kind: DataSourceProfile", StringComparison.Ordinal)));
-        Assert.IsTrue(bundle.ResourceManifests.Any(value => value.Contains("flow.contract: datasource.acquisition/v1", StringComparison.Ordinal)));
+        Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
+        Assert.IsFalse(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
         Assert.AreEqual("/mcp", manifest.Mcp?.Servers.Single().Endpoint);
     }
 

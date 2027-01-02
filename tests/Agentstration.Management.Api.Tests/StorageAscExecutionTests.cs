@@ -92,7 +92,7 @@ public sealed class StorageAscExecutionTests : ModelManagementApiTestBase
             }
         }, null, true, default);
         using (services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
-            await services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepStorageTypeProvisioner>().Single()
+            await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(services)
                 .ProvisionAsync(registration.Value, extension.Manifest, default);
         var type = (await services.GetRequiredService<StorageTypeManagementService>().GetExactAsync(scope,
             ResourceNamespace.Parse("fixture.storage"), "objects", default))!.Value;

@@ -82,7 +82,7 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
             ["crawl4ai.content.read"] = ToolReference(FixtureReadTool.Name, workspace.Id),
             ["crawl4ai.content.delete"] = ToolReference(FixtureDeleteTool.Name, workspace.Id)
         };
-        _ = await services.GetRequiredService<AepDataSourceProfileBundleInstaller>().InstallAsync(
+        _ = await ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(services).InstallAsync(
             Crawl4AiDataSourceProfileBundle.Create(), target, toolBindings, default);
 
         await ApplyAsync(management, new(["agentstration-documentation"], target), principal.Id);

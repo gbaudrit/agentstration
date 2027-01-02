@@ -172,8 +172,13 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                     Credential = new(transportSecret, owner)
                 }
             }, null, true, default);
-            foreach (var provisioner in services.GetServices<IAepEnrollmentResourceProvisioner>().Where(p => p is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner))
-                await provisioner.ProvisionAsync(registration.Value, manifest, default);
+            var historical = manifest with
+            {
+                Capabilities = manifest.Capabilities.Where(capability => capability.Key is not
+                (AepDeclarativeCatalogueProtocol.StorageTypesCapability or AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability)).ToDictionary()
+            };
+            await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(services).ProvisionAsync(registration.Value, historical, default);
+            await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(services).ProvisionAsync(registration.Value, historical, default);
             var ns = ResourceNamespace.Parse(PostgreSqlStorageTypes.ExtensionId);
             var type = (await services.GetRequiredService<StorageTypeManagementService>().GetExactAsync(owner, ns, PostgreSqlStorageTypes.TypeId, default))!.Value;
             var serviceType = (await services.GetRequiredService<ConnectedServiceTypeManagementService>().GetExactAsync(owner, ns, "postgresql", default))!.Value;

@@ -81,6 +81,13 @@ public sealed partial class AepEnrollmentTests
             builder.UseSetting("Logging:LogLevel:Default", "Warning");
             builder.ConfigureServices(services =>
             {
+                // Recreate pre-cutover installations to verify their stored references and recovery.
+                services.AddScoped<AepDataSourceProfileBundleInstaller>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceOperationTypeProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceTypeProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Storage.AepStorageTypeProvisioner>();
                 services.RemoveAll<IPlatformAuthorizationService>();
                 services.RemoveAll<IExtensionInspector>();
                 services.AddSingleton<IPlatformAuthorizationService, AllowEnrollmentPlatformAdministrator>();

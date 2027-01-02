@@ -1,4 +1,3 @@
-using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Infrastructure.Artifacts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -21,10 +20,6 @@ internal static class ToolsServiceCollectionExtensions
     {
         services.AddAgentstrationMcpTools();
         services.AddSingleton<ToolManagementService>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentToolProvisioner>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceOperationTypeProvisioner>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceTypeProvisioner>();
         services.AddSingleton<ToolCategoryService>();
         services.AddSingleton<ToolSetService>();
         services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,

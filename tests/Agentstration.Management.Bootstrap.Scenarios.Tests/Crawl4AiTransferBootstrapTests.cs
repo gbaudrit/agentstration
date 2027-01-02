@@ -1,5 +1,6 @@
 extern alias crawl4ai;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
@@ -9,6 +10,8 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Artifacts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Tools;
@@ -70,7 +73,7 @@ public sealed partial class DeclarativeBootstrapTests
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         _ = await enrollment.AnnounceAsync(announcement, new(timestamp, AepEnrollmentProofs.Sign(announcement, timestamp, key)), default);
         var instance = ResourceScopeRef.Instance;
-        await enrollment.AssignEnrollmentOnlyAsync(actor, installation, instance, default);
+        await enrollment.AssignAsync(actor, installation, instance, default);
         var trusted = (await enrollment.ListAsync(actor, default)).Single(value => value.Definition.InstanceId == installation);
         Assert.AreEqual(AepEnrollmentState.Available, trusted.Definition.State, trusted.Definition.Outcome);
         Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, trusted.Definition.ProvisioningState);
@@ -263,6 +266,49 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsFalse(conflict.CanApply);
         Assert.IsTrue(conflict.DeclarativePlan!.Issues.Any(issue => issue.Code == "bootstrap_plan_native_resource_unresolved"));
         Assert.AreEqual(edited.ETag, (await nativeProfiles.GetAsync(ns, profileName, instance, default))?.ETag);
+
+        var workspace = ResourceScopeRef.Workspace(actor.WorkspaceId);
+        var workspaceInstallation = announcement with
+        {
+            InstanceId = Guid.NewGuid(),
+            Endpoint = new Uri("https://crawl4ai-workspace.example.test")
+        };
+        timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        _ = await enrollment.AnnounceAsync(workspaceInstallation,
+            new(timestamp, AepEnrollmentProofs.Sign(workspaceInstallation, timestamp, key)), default);
+        using (contexts.Push(actor))
+            await enrollment.AssignEnrollmentOnlyAsync(actor, workspaceInstallation.InstanceId, workspace, default);
+
+        var artifact = await flows.GetExactAsync(instance, new(ArtifactPlatformResourceProvisioner.StorageWriteFlowName), default);
+        Assert.IsNotNull(artifact);
+        await services.GetRequiredService<IResourceAccessPolicyService>().PutAsync(
+            new(new(artifact.Value.Uid, instance, ns, FlowResourceKinds.Flow),
+                [new(workspace, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+
+        using var workspaceCaller = contexts.Push(actor);
+        var startup = await services.GetRequiredService<BootstrapProfileCatalog>().LoadFromRootAsync(
+            Path.Combine(AppContext.BaseDirectory, "NativeStartup"), "agentstration-documentation", default);
+        var target = new BootstrapApplicationTarget(actor.TenantId, actor.WorkspaceId);
+        await planner.ApplyStartupAepAsync(startup.StartupAep.Single(), workspace, target, actor.PrincipalId, default);
+        var workspaceProfile = await nativeProfiles.GetAsync(ns, profileName, workspace, default);
+        Assert.IsNotNull(workspaceProfile);
+        var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            Metadata = new() { Name = "documentation-example" },
+            ScopeRef = workspace,
+            Definition = new()
+            {
+                DisplayName = "Documentation example",
+                Profile = new(profileName),
+                Enabled = true,
+                Configuration = JsonSerializer.SerializeToElement(new { url = "https://example.test/", maximumDepth = 1, maximumPages = 2 })
+            }
+        }, default);
+        Assert.AreEqual(workspaceProfile.Value.Uid, source.Value.ProfileUid);
+        await planner.ApplyStartupAepAsync(startup.StartupAep.Single(), workspace, target, actor.PrincipalId, default);
+        Assert.AreEqual(workspaceProfile.ETag, (await nativeProfiles.GetAsync(ns, profileName, workspace, default))?.ETag);
 
         static ResourceManifestBindingSelection Select(string name, ScopedResourceAddress address) =>
             new(name, new(Reference: new(address.ScopeRef, address.Namespace, address.Kind, address.Name)));

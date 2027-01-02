@@ -61,6 +61,8 @@ public static class HindsightProgram
         {
             options.Extension = HindsightContracts.Identity;
             foreach (var capability in HindsightContracts.Capabilities) options.Capabilities[capability.Key] = capability.Value;
+            options.Capabilities[AepDeclarativeCatalogueProtocol.StorageTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
+            options.Capabilities[AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
             options.ConnectedServiceTypes.Add(HindsightContracts.Service);
             options.StorageTypes.Add(HindsightContracts.Storage);
             foreach (var store in manifest.Contributions.StoreTypes!) options.StoreTypes.Add(store);
@@ -68,6 +70,7 @@ public static class HindsightProgram
             options.McpServers.Add(new(HindsightContracts.Server, HindsightContracts.ServerPath));
         });
         builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Types());
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.ScopedTypes());
         builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Connection());
         if (retainEnabled) builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Memory());
         builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Recall());

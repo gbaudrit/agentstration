@@ -225,10 +225,16 @@ public sealed partial class StorageApiTests
                 Credential = new(name, scope)
             }
         }, null, true, ct)).Value;
-        foreach (var provisioner in services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .Where(item => item is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner
-                || includeTools && item is Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner))
-            await provisioner.ProvisionAsync(registration, manifest, ct);
+        var historical = manifest with
+        {
+            Capabilities = manifest.Capabilities.Where(capability => capability.Key is not
+            (AepDeclarativeCatalogueProtocol.StorageTypesCapability or AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability)).ToDictionary()
+        };
+        await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(services).ProvisionAsync(registration, historical, ct);
+        await ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(services).ProvisionAsync(registration, historical, ct);
+        if (includeTools)
+            await ActivatorUtilities.CreateInstance<Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner>(services)
+                .ProvisionAsync(registration, historical, ct);
 
         var ns = ResourceNamespace.Parse(manifest.Extension.Id);
         var serviceType = (await services.GetRequiredService<ConnectedServiceTypeManagementService>()

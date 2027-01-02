@@ -39,6 +39,7 @@ public sealed class AepEnrollmentBundleProvisioner(
         if (authenticatedManifest is null) return;
         var scopeRef = registration.ScopeRef
             ?? throw new InvalidOperationException("The Extension Registration has no ownership scope.");
+        if (authenticatedManifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability)) return;
         foreach (var bundle in authenticatedManifest.Contributions.DataSourceProfileBundles ?? [])
             await InstallAsync(registration, authenticatedManifest, bundle, scopeRef, cancellationToken);
     }
@@ -312,19 +313,19 @@ public sealed class AepEnrollmentBundleProvisioner(
             if (document.Kind == ToolResourceKinds.ToolSet)
             {
                 var current = await toolSets.GetExactAsync(scopeRef, document.Metadata.Namespace, document.Metadata.Name, cancellationToken);
-                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(WorkspaceBootstrapResource.Parse<ToolSetResource>(document).Definition);
+                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(Parse<ToolSetResource>(document).Definition);
             }
             else if (document.Kind == DataSourceResourceKinds.DataSourceProfile)
             {
                 var current = await profiles.GetAsync(document.Metadata.Namespace, document.Metadata.Name, scopeRef, cancellationToken);
-                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(document).Definition);
+                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(Parse<DataSourceProfileResource>(document).Definition);
             }
             else if (document.Kind == FlowResourceKinds.Flow)
             {
                 var current = await flows.GetExactAsync(scopeRef, new(document.Metadata.Name, document.Metadata.Namespace), cancellationToken);
                 if (current is not null)
                 {
-                    var desired = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(document).Definition;
+                    var desired = Parse<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(document).Definition;
                     matches = AepBundleInventory.DefinitionHash(current.Value.ResourceMetadata) == AepBundleInventory.DefinitionHash(document.Metadata)
                         && FlowDraftHash(current.Value) == FlowDraftHash(current.Value with
                         {
@@ -358,6 +359,9 @@ public sealed class AepEnrollmentBundleProvisioner(
     private bool OwnedBy(ResourceGovernance value, string reference) =>
         value.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
         && value.ManagedBy.Reference == reference && value == governance.Current;
+
+    private static T Parse<T>(BootstrapResourceDocument document) =>
+        ResourceManifestSerializer.FromJson<T>(JsonSerializer.Serialize(document, JsonSerializerOptions.Web));
 
     private static AepBundleConflictException Conflict(string reason, string message) => new($"extension_bundle_{reason}", message);
 

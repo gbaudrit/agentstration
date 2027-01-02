@@ -37,7 +37,7 @@ namespace Agentstration.Web.Tests;
 public sealed class StandaloneRegistrationContractTests
 {
     private static readonly string[] ManifestKinds =
-        ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType", "DataSourceProfile", "StorageType", "Storage", "StoreProfileDefinition", "ToolSet"];
+        ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType", "ConnectedServiceOperationType", "DataSourceProfile", "StorageType", "Storage", "StoreProfileDefinition", "ToolSet"];
     private static readonly Type[] IdentityContributors =
         [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
 
@@ -176,7 +176,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(ISourceCatalogHandler)] = 2,
             [typeof(IResourceManifestDefinitionValidator)] = ManifestKinds.Length,
             [typeof(IResourceIdentityContributor)] = IdentityContributors.Length,
-            [typeof(IAepEnrollmentResourceProvisioner)] = 5,
+            [typeof(IAepEnrollmentResourceProvisioner)] = 0,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,
             [typeof(IInternalMcpToolHandler)] = 63,

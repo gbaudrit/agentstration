@@ -50,4 +50,5 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

@@ -124,7 +124,7 @@ internal sealed class BootstrapAepCompositionReader(AepDeclarativeCatalogueReade
     private static bool Bounded(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && value == value.Trim() && !value.Any(char.IsControl);
 
-    private static bool IsDigest(string? digest) =>
+    internal static bool IsDigest(string? digest) =>
         digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
         && digest[7..].All(static character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 }

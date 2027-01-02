@@ -58,3 +58,13 @@ Late optional extensions use the same policy worker after readiness.
 - Existing NoBootstrap and non-staged startup retain their documented behavior.
 - This is startup orchestration, not a general resource reconciler or process
   supervisor. Extension installation and startup remain external.
+
+## Declarative cutover
+
+Local startup profiles can declare exact `startupAep` prerequisites. Startup
+waits for the selected registration, verifies catalogue releases and content,
+and applies the authorized selection through the durable Bootstrap journal
+before it checks contributions used by local consumers. Registration establishes
+trust. The startup file supplies the resource selection and its content digests.
+The dependency-only policy flow remains available for conditionally discovered
+requirements. Historical publications stay bound to the same native resources.

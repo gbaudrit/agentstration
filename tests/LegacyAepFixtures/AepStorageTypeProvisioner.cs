@@ -13,7 +13,8 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
     public async Task ProvisionAsync(ExtensionRegistrationResource registration, AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)
     {
-        if (authenticatedManifest?.Contributions.StorageTypes is not { Count: > 0 } contributions) return;
+        if (authenticatedManifest?.Contributions.StorageTypes is not { Count: > 0 } contributions
+            || authenticatedManifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.StorageTypesCapability)) return;
         if (!AepStorageTypeDescriptors.IsValid(authenticatedManifest))
             throw new StorageException("storage_contribution_invalid", "The authenticated Storage contribution is invalid.");
         var scope = registration.ScopeRef ?? throw new StorageException("storage_scope_required", "An exact provider scope is required.");

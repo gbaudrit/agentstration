@@ -28,24 +28,30 @@ public sealed partial class BootstrapProfileManagementService
         {
             var configuration = await ReadAepDependencyPlanAsync(path, linked.Token);
             var (owner, application) = await AdmitAutomaticAepPlanAsync(configuration, timeout, linked.Token);
-            while (application.Definition.Status == BootstrapApplicationStatus.Running)
-            {
-                await applicationLock.Execution.WaitAsync(linked.Token);
-                try { _ = await ProcessDeclarativeActionAsync(application, linked.Token); }
-                catch (ResourceConcurrencyException) { }
-                finally { applicationLock.Execution.Release(); }
-                application = await ReadAutomaticApplicationAsync(owner, application.Metadata.Name, linked.Token)
-                    ?? throw new DeclarativeBootstrapException("bootstrap_policy_application_missing");
-                if (application.Definition.Status == BootstrapApplicationStatus.Running)
-                    await Task.Delay(TimeSpan.FromMilliseconds(50), timeProvider, linked.Token);
-            }
-            if (application.Definition.Status != BootstrapApplicationStatus.Succeeded)
-                throw new DeclarativeBootstrapException(application.Definition.Error ?? "bootstrap_policy_application_interrupted");
+            await CompleteStartupAepApplicationAsync(application, name => ReadAutomaticApplicationAsync(owner, name, linked.Token), linked.Token);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new DeclarativeBootstrapException("bootstrap_policy_dependency_timeout");
         }
+    }
+
+    private async Task CompleteStartupAepApplicationAsync(BootstrapApplicationResource application,
+        Func<string, Task<BootstrapApplicationResource?>> refresh, CancellationToken token)
+    {
+        while (application.Definition.Status == BootstrapApplicationStatus.Running)
+        {
+            await applicationLock.Execution.WaitAsync(token);
+            try { _ = await ProcessDeclarativeActionAsync(application, token); }
+            catch (ResourceConcurrencyException) { }
+            finally { applicationLock.Execution.Release(); }
+            application = await refresh(application.Metadata.Name)
+                ?? throw new DeclarativeBootstrapException("bootstrap_policy_application_missing");
+            if (application.Definition.Status == BootstrapApplicationStatus.Running)
+                await Task.Delay(TimeSpan.FromMilliseconds(50), timeProvider, token);
+        }
+        if (application.Definition.Status != BootstrapApplicationStatus.Succeeded)
+            throw new DeclarativeBootstrapException(application.Definition.Error ?? "bootstrap_policy_application_interrupted");
     }
 
     private static async Task<BootstrapAepDependencyPlan> ReadAepDependencyPlanAsync(string path, CancellationToken cancellationToken)

@@ -92,7 +92,6 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IDataSourceAcquisitionCompositionResolver, DataSourceAcquisitionCompositionResolver>();
         services.AddSingleton<IDataSourceAcquisitionFlowGateway, DataSourceAcquisitionFlowGateway>();
         services.AddSingleton<IDataSourceArtifactReferenceValidator, DataSourceArtifactReferenceValidator>();
-        services.AddScoped<AepDataSourceProfileBundleInstaller>();
         services.AddSingleton<IKnowledgeProjectionInputResolver, KnowledgeProjectionInputResolver>();
         services.AddSingleton<IKnowledgeProjectionFlowGateway, KnowledgeProjectionFlowGateway>();
         services.AddSingleton<IKnowledgeRetrievalFlowGateway, KnowledgeRetrievalFlowGateway>();

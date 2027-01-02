@@ -680,10 +680,11 @@ public static class AepDescriptorValidator
             errors.Add("The aep.schema-formats capability needs at least one Schema format contribution.");
         ValidateConnectedServiceOperationTypes(descriptor, errors);
         ValidateConnectedServiceTypes(descriptor, errors);
-        if (descriptor.Capabilities.TryGetValue(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability, out var nativeServiceTypes)
-            && (nativeServiceTypes?.Version != AepDeclarativeCatalogueProtocol.Version
-                || !descriptor.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.Capability)))
-            errors.Add("Native Connected Service type provisioning requires the supported declarative catalogue capability.");
+        foreach (var name in new[] { AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability, AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability, AepDeclarativeCatalogueProtocol.StorageTypesCapability })
+            if (descriptor.Capabilities.TryGetValue(name, out var native)
+                && (native?.Version != AepDeclarativeCatalogueProtocol.Version
+                    || !descriptor.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.Capability)))
+                errors.Add($"The '{name}' capability requires the supported declarative catalogue capability.");
         errors.AddRange(AepStorageDescriptorValidator.Validate(descriptor));
         errors.AddRange(AepStoreTypeDescriptorValidator.Validate(descriptor));
         var sourceProviders = new HashSet<string>(StringComparer.Ordinal);

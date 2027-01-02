@@ -42,7 +42,7 @@ public sealed class DataSourceProfileManifestDefinitionValidator : IResourceMani
             var profile = ResourceManifestSerializer.FromJsonStrict<DataSourceProfileProperties>(template.ToJsonString());
             if (profile.AcquisitionFlow is null || !Exact(profile.AcquisitionFlow)
                 || profile.DiscoveryFlow is { } discovery && !Exact(discovery))
-                return Invalid("A Data Source Profile manifest must pin its Flow references by scope, namespace and version.");
+                return Invalid("A Data Source Profile manifest must pin its Flow references by namespace and version. An omitted scope selects the profile owner.");
             if (profile.ToolBindings is null || profile.DiscoveryToolBindings is null
                 || profile.ToolBindings.Concat(profile.DiscoveryToolBindings).Any(binding => binding is null
                     || !Exact(binding.Tool) || !Exact(binding.RequiredProvider)))
@@ -81,7 +81,7 @@ public sealed class DataSourceProfileManifestDefinitionValidator : IResourceMani
     };
 
     private static bool Exact(DataSourceFlowTarget flow) => !flow.UseActiveVersion
-        && flow.ScopeRef is { } owner && owner != default && flow.Namespace is not null
+        && (flow.ScopeRef is not { } owner || owner != default) && flow.Namespace is not null
         && !string.IsNullOrWhiteSpace(flow.Version);
 
     private static bool Exact(ResourceReference? reference) => reference is { ScopeRef: { } owner, Namespace: not null }

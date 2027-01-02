@@ -43,7 +43,7 @@ public sealed class FlowManagedManifestHttpTests
         var bundle = new AepDataSourceProfileBundleContribution("ops", "Operations", "1.0.0",
             [ResourceManifestSerializer.ToYaml(Document("extension-flow", Namespace.Value, "supplied"))]);
         await using var services = factory.Services.CreateAsyncScope();
-        var installer = services.ServiceProvider.GetRequiredService<AepDataSourceProfileBundleInstaller>();
+        var installer = ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(services.ServiceProvider);
         using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context))
         using (factory.Services.GetRequiredService<IResourceGovernanceContext>().Push(authority))
         {

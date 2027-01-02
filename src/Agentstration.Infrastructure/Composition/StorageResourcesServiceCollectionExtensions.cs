@@ -1,5 +1,4 @@
 using Agentstration.ConnectedServices.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Runtime.Abstractions;
@@ -64,7 +63,6 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStorageContentGateway, StorageContentGateway>();
         services.AddSingleton<LocalStoragePublicationGateway>();
         services.AddSingleton<IStoragePublicationGateway, StoragePublicationGateway>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
         return services;
     }
 }

@@ -30,15 +30,15 @@ This inventory records every AEP publisher in `src/extensions` and identifies th
 
 The Hindsight reference keeps enrollment, protected connection inputs, Storage, Store profile publication and Tool activation separately authorized. Its AEP catalogue exposes native types, portable connection and Storage references, and a memory draft when retain is available. Bootstrap verifies the enrolled installation before creating managed types and checks the native schema and contract digests during resolution. It journals exact Tool materialization, immutable Store profile publication and activation as separate approvals. The ASC and MCP operation contracts and the bank identities remain the basis of the runtime qualification. [#1628](https://github.com/gbaudrit/agentstration/issues/1628) · [#1760](https://github.com/gbaudrit/agentstration/issues/1760)
 
-### Legacy enrollment paths to retire
+### Native provisioning and retained runtime contracts
 
-| Legacy effect | Current publishers | Evidence required before removal |
+| Former enrollment effect | Publishers | Provisioning after enrollment |
 | --- | --- | --- |
-| Synchronize `StorageType` definitions on enrollment | Hindsight, OpenDAL, PostgreSQL | Select the native catalogue declarations through Bootstrap. Verify they match the authenticated ASC and Storage descriptors, preserve managed scope and version, and retain exact references when the registration generation advances. Requalify the storage declarations in `hindsight-development`, `nantes-alertes`, `preview-postgresql-documents` and `rss-2-0-complete`. |
-| Synchronize `ConnectedServiceType` definitions on enrollment | Hindsight, older OpenAPI manifests, PostgreSQL | Compare the catalogue definitions with the existing service identities. Verify exact versions and protected inputs in `hindsight-development`, `nantes-postgresql`, `preview-postgresql-documents`, `nantes-alertes` and `rss-2-0-complete`. |
-| Synchronize `ConnectedServiceOperationType` definitions on enrollment | Older OpenAPI manifests | The current OpenAPI publisher opts out of both legacy type synchronizers. Its native `openapi-connected-service-types` profile retains the acquisition Flow publication and the type UID used by existing operations. Remove the older compatibility path after completing the shared cutover. |
-| Discover and materialize AEP tools on enrollment | Crawl4AI, Hindsight, OpenAPI, Utilities | Keep the technical MCP mappings. Qualify explicit materialization with the exact installed registration, provider and tool receipts, and exercise consumers using the resulting tool reference. |
-| Install `DataSourceProfileBundles` on enrollment | Crawl4AI, OpenAPI | Replace each bundle with native roots, dependencies and versioned profiles. Use the `bootstrap-openapi` startup profile to check that the acquired source still resolves its expected profile and exact Tool bindings. |
+| Synchronize `StorageType` definitions | Hindsight, OpenDAL, PostgreSQL | Select the native declarations in Bootstrap. The authenticated ASC and Storage descriptors continue to provide binding and execution contracts. |
+| Synchronize `ConnectedServiceType` definitions | Hindsight, OpenAPI, PostgreSQL | Select the native type profiles. The native handlers resolve exact owner, schema versions and protected inputs. |
+| Synchronize `ConnectedServiceOperationType` definitions | OpenAPI | Select `openapi-connected-service-types`. Its plan includes the type and the acquisition Flow publication used by existing operations. |
+| Materialize Tools | Crawl4AI, Hindsight, OpenAPI, Utilities | Select the exact registration and advertised MCP contribution for materialization. Bootstrap records the registration, provider and Tool receipts. |
+| Install `DataSourceProfileBundles` | Crawl4AI, OpenAPI | Select native ToolSet and DataSourceProfile units and versioned Flow profiles. The extensions publish the immutable declarations and expose the MCP tools needed at runtime. |
 
 Git publishes a Source provider and Channel option-set contract. Foundry,
 llama.cpp, LocalAI and Ollama publish model-provider runtime contracts. Verify
@@ -51,16 +51,18 @@ For each publisher, exercise enrollment alone and confirm that it creates the
 registration without creating the declared native resources. Then approve an
 exact profile or unit selection, inspect each effect receipt and reopen the same
 application from history. Exercise a stale or incompatible publication and a
-retained reference before removing the corresponding enrollment path. Keep
-existing owner and version references during any persisted-data transition.
+retained reference. Keep existing owner and version references during any
+persisted-data transition.
 
 OpenDAL publishes `opendal-types@1.0.0` in the `opendal@1.0.0` catalogue. It
 selects the filesystem, S3 and Azure Blob `StorageType` definitions. PostgreSQL
 publishes `postgresql-types@1.0.0` in the `postgresql@1.0.0` catalogue. It selects
 the PostgreSQL `ConnectedServiceType` and the JSONB `StorageType`, including
-storage versions `1.0.0` and `1.1.0`. Both are Instance profiles. Their catalogue
-releases are independent from the extension executable versions. Use the exact
-enrolled installation when selecting either profile for approval.
+storage versions `1.0.0` and `1.1.0`. Both are Instance profiles. The `1.1.0`
+catalogue releases add Tenant and Workspace profiles for each provider, and
+`hindsight@1.5.0` adds the corresponding Hindsight type profiles. Catalogue
+releases are independent from extension executable versions. Select the profile
+that matches the exact enrolled installation and its owner.
 
 Crawl4AI publishes `crawl4ai-transfer@1.0.0` in the `crawl4ai@1.0.0` catalogue.
 It also publishes `crawl4ai-acquisition@1.0.0` in `crawl4ai@1.1.0`. Apply the
@@ -73,6 +75,8 @@ at `1.0.0`. The `crawl4ai@1.2.0` catalogue exposes the native Data Source profil
 `crawl4ai-web@1.0.0`. Bind it to the exact acquisition Flow publication.
 The `crawl4ai@1.3.0` catalogue exposes the native `crawl4ai-web-acquisition@1.0.0`
 ToolSet. Bind its members to the Tools from the enrolled Crawl4AI installation.
+`crawl4ai@1.4.0` supplies owner-relative Flows and a `DataSourceProfile` unit for
+Tenant and Workspace installations.
 
 OpenAPI publishes `openapi-connected-service-flows@1.0.0` in the
 `openapi@1.0.0` catalogue. The Instance profile declares the existing discovery
@@ -99,8 +103,12 @@ available. The acquisition Flow references the exact built-in Artifact storage
 publication. Apply the Flows before selecting the Data Source profile. Bind
 the discovery and invocation Tools to the enrolled OpenAPI provider. The
 `openapi@1.2.0` catalogue exposes the native `openapi-governed@1.0.0` ToolSet.
-The remaining enrollment cutover includes migration of providers and startup
-profiles that still use legacy installers.
+`openapi@1.4.0` supplies owner-relative Flows and a `DataSourceProfile` unit for
+Tenant and Workspace installations.
+
+Tenant and Workspace acquisition profiles for OpenAPI and Crawl4AI refer to
+the exact Instance Artifact persistence Flow. The Instance owner must grant
+the consuming scope access to that Flow before Bootstrap can approve the plan.
 
 For new instances, enroll the exact AEP registration with the enrollment-only
 operation. Use the registration pin to approve materialization of each required
@@ -111,10 +119,20 @@ when both registrations have the same name. For Crawl4AI and OpenAPI,
 as a Store operation follows the separate Store profile approval. Bind the exact Instance Tools to the catalogue ToolSet
 and verify the published version and its member UIDs. Keep existing ToolSet
 references and publication identities in upgraded stores. Use the owning
-configuration for changes to an existing definition. The existing startup profiles that consume
-`extensionContribution` still require the corresponding enrollment installers.
-Keep the current deployment path until its native catalogue sequence has been
-qualified with the same stores and resource identities. [Enrollment decision](../decisions/0378-aep-enrollment-separates-installation-trust-from-provisioning.md) · [Manifest catalogue decision](../decisions/0368-aep-publishes-frozen-declarative-catalogues.md) · [System graph](../architecture/data/system-graph.md)
+configuration for changes to an existing definition. The shipped startup
+profiles declare the exact `startupAep` steps for their prerequisites. Their
+`extensionContribution` references resolve resources created or retained by
+those steps. The standard host no longer registers resource installers for
+enrollment. The former installer implementations are compiled only into test
+fixtures that reproduce pre-cutover stores. Historical bundle records remain
+readable in existing stores.
+
+For a disposable development deployment, start a fresh workspace and store on
+the coordinated core and extension builds, enroll the extensions, then start
+with the updated profile directory. To upgrade a retained store, keep the same
+registration, scopes and resource identities, take a snapshot, and apply the
+matching catalogue selections. An incompatible declaration requires its own
+reviewed native replace or migration plan. [Enrollment decision](../decisions/0378-aep-enrollment-separates-installation-trust-from-provisioning.md) · [Manifest catalogue decision](../decisions/0368-aep-publishes-frozen-declarative-catalogues.md) · [System graph](../architecture/data/system-graph.md)
 
 ## Reproduce the offline evidence
 
@@ -131,7 +149,7 @@ For the Nantes qualification, produce the archive with `NantesPackQualificationT
 | M12 Compose | Startup and restart returned HTTP 200 on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The seven services, Worker, Data Source identity and profile history were retained. This evidence uses the historical runtime images and the documented Cloud certificate and proxy configuration. Independent acceptance remains pending. [#2033 evidence](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) |
 | Live Nantes acquisition | After the Cloud network change, .NET resolved both source hosts. The isolated Release replay of `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire` applied the catalogue, then skipped every resource on the second application. The OpenAPI alerts acquisition succeeded and retained a local publication with SHA-256 `32f0479e99ce8249345853333490fff6a65268ea2e92a04a5485bbab5ed8a279`. The RSS acquisition stopped with `http_acquisition_failed`. The Cloud proxy could reach the feed, but its private address was denied by the acquisition transport. Direct connections to the resolved public endpoint also failed in this environment. The RSS publication and joined Snapshot still require a replay with public egress from the acquisition runtime. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
 | Mixed-origin application | The focused restart suite covers the journal, Pack activation and rejection of an old registration pin after replacement. `ExpiredStageRejectsACompositionWithAVerifiedPackWithoutWrites` loads a verified Pack with a valid staged AEP profile, then rejects the same selection after expiry without reading more profile files or writing resources. The provisional and bundled Pack suites passed 16 cases. Recheck mixed-origin evidence after the provider cutover. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
-| Extension migration | The new OpenAPI and Crawl4AI releases are exposed through authenticated AEP catalogue routes. The native ToolSet test checks the exact Tool and provider UIDs retained in the immutable publication. OpenAPI service and operation types use the approved native profile. The remaining startup profiles and shared implicit installers still require the full cutover. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
+| Extension migration | The OpenAPI delayed-enrollment and restart smoke verifies that the registration and Bootstrap consumers retain their identities. Five hosted OpenAPI cases cover fresh Instance, Tenant and Workspace installations and retention of pre-existing types, operations and Data Source Profile publications. The hosted Crawl4AI case creates a Workspace Data Source using the profile selected by the shipped startup recipe and checks its identity after replay. The registration contract checks that production composition has no enrollment resource installers. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
 | Scoped maintenance | The completed maintenance qualification records replacement and withdrawal behavior for the retained publications and data. [#2959](https://github.com/gbaudrit/agentstration/issues/2959) |
 | CI and merge compatibility | The synchronized baseline `4b86fc85` incorporates `main@fbbdbea972ca2345746d989cbb7024750d16b486`. CI and consolidated coverage passed on that baseline. Consult the checks for subsequent commits on the PR. [Baseline CI](https://github.com/gbaudrit/agentstration/actions/runs/53226688321) · [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106) |
 

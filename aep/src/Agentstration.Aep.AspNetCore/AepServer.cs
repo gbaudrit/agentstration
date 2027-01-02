@@ -233,6 +233,12 @@ public static partial class AepServerExtensions
         capabilities.Remove(AepDeclarativeCatalogueProtocol.Capability);
         if (declarativeCatalogue)
             capabilities[AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path);
+        else
+        {
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.StorageTypesCapability);
+        }
         if (modelProviders.Length > 0) capabilities[AepCapabilityNames.ModelProvider] = new(AepProtocol.ModelProviderCapabilityVersion, AepProtocol.ModelProvidersPath);
         if (sources.Length > 0) capabilities[AepCapabilityNames.SourceProvider] = new("1.0", AepProtocol.SourceProvidersPath);
         if (options.Tools.Count > 0) capabilities[AepCapabilityNames.Tools] = new("1.0");

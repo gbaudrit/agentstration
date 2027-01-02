@@ -106,8 +106,13 @@ internal static class BootstrapResourceDependencyFamilies
         foreach (var field in new[] { "acquisitionFlow", "discoveryFlow" })
         {
             var flow = Field(definition, field);
-            if (Field(flow, "useActiveVersion").ValueKind == JsonValueKind.False && Text(flow, "scopeRef") is not null)
-                dependencies.Add(Reference(definition, "Flow", field));
+            if (Field(flow, "useActiveVersion").ValueKind == JsonValueKind.False
+                && (Text(flow, "scopeRef") is not null || Text(flow, "namespace") is not null))
+            {
+                var requirement = Reference(definition, "Flow", field);
+                dependencies.Add(requirement with
+                { References = requirement.References.Select(reference => reference with { InConsumerScope = true }).ToArray() });
+            }
         }
         foreach (var field in new[] { "toolBindings", "discoveryToolBindings" })
         {
@@ -261,7 +266,8 @@ internal static class BootstrapResourceDependencyFamilies
         {
             References = id is null ? [] : [new(new(id, scope is null ? null : Agentstration.Resources.ResourceScopeRef.Parse(scope),
                 ns is null ? null : Agentstration.Resources.ResourceNamespace.Parse(ns)), exactVersion,
-                Uid: Guid.TryParse(Text(value, "resourceUid"), out var uid) ? uid : null)]
+                Uid: Guid.TryParse(Text(value, "resourceUid"), out var uid) ? uid : null)
+                { InConsumerScope = kind == "Flow" && exactVersion is not null && ns is not null }]
         };
     }
 

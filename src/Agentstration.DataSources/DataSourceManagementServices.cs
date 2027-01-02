@@ -139,6 +139,13 @@ public sealed class DataSourceProfileService(
         return await GetRevisionCoreAsync(profile.Value, version, cancellationToken);
     }
 
+    internal async Task<bool> MatchesPublishedDependenciesAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        DataSourceProfileProperties definition, DataSourceProfileRevisionResource published, CancellationToken cancellationToken)
+    {
+        var dependencies = await compositions.ResolveDependenciesAsync(owner, ns, definition, cancellationToken);
+        return string.Equals(published.DependencyHash, Hash(dependencies), StringComparison.Ordinal);
+    }
+
     public async Task<StoredResource<DataSourceProfileRevisionResource>> PublishAsync(
         ResourceNamespace @namespace,
         string name,

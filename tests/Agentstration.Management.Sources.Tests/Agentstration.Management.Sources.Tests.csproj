@@ -40,4 +40,5 @@
     <ProjectReference Include="../../src/Agentstration.Security.Contracts/Agentstration.Security.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Work/Agentstration.Work.csproj" />
   </ItemGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

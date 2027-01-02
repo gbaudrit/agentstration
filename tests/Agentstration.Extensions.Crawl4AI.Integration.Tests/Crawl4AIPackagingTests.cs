@@ -46,13 +46,14 @@ public sealed class Crawl4AIPackagingTests
             Assert.AreEqual(typeof(Agentstration.Extensions.Crawl4AI.Crawl4AiOptions).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0], manifest.Extension.Version);
             Assert.AreEqual(AepProtocol.Version, manifest.ProtocolVersion);
             Assert.IsTrue(manifest.Contributions.Tools!.Any(value => value.Id == "crawl4ai.web.fetch"));
-            var legacy = manifest.Contributions.DataSourceProfileBundles!.Single();
-            CollectionAssert.AreEqual(Crawl4AiDataSourceProfileBundle.Create().ResourceManifests.ToArray(), legacy.ResourceManifests.ToArray());
+            Assert.IsTrue(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
+            Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
+            var legacy = Crawl4AiDataSourceProfileBundle.Create();
 
             var inventory = await client.GetDeclarativeCataloguesAsync();
             Assert.IsNotNull(inventory);
             Assert.AreEqual(manifest.Extension.Version, inventory.ExtensionVersion);
-            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0", "1.2.0", "1.3.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
+            CollectionAssert.AreEquivalent(new[] { "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0" }, inventory.Catalogues.Select(value => value.Version).ToArray());
             var release = inventory.Catalogues.Single(value => value.Version == "1.0.0");
             Assert.AreEqual("crawl4ai", release.Namespace);
             Assert.AreEqual("sha256:f003fa6e1f3fb88718dbf525304c275ca4c3ea8bfeec3d196e308de11afa5449",
@@ -108,6 +109,15 @@ public sealed class Crawl4AIPackagingTests
             Assert.IsTrue(definition.GetProperty("publish").GetBoolean());
             CollectionAssert.AreEqual(new[] { "crawl", "read", "delete" }, definition.GetProperty("members").EnumerateArray()
                 .Select(member => member.GetProperty("tool").GetProperty("binding").GetString()).ToArray());
+
+            var scoped = inventory.Catalogues.Single(value => value.Version == "1.4.0");
+            var scopedFile = scoped.ManifestFiles.Single(value => value.Path == "manifests/crawl4ai-web.json");
+            using var scopedDataSource = JsonDocument.Parse(await client.ReadDeclarativeManifestFileAsync(scoped, scopedFile));
+            var flow = scopedDataSource.RootElement.GetProperty("definition").GetProperty("acquisitionFlow");
+            Assert.AreEqual("default", flow.GetProperty("namespace").GetString());
+            Assert.AreEqual("1.0.0", flow.GetProperty("version").GetString());
+            Assert.IsFalse(flow.TryGetProperty("scopeRef", out _));
+            Assert.HasCount(2, scoped.Profiles);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

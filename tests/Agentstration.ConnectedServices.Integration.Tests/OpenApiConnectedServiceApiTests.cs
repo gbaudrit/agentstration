@@ -65,6 +65,14 @@ public sealed partial class ConnectedServiceApiTests
             builder.UseSetting("OpenApi:AllowedDomains:0", "example.test");
             builder.ConfigureTestServices(services =>
             {
+                services.PostConfigure<Agentstration.Aep.AspNetCore.AepExtensionOptions>(options =>
+                {
+                    options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
+                    options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
+                    options.DataSourceProfileBundles.Add(OpenApi.OpenApiDataSourceProfileBundle.Create());
+                    options.DataSourceProfileBundles.Add(new("openapi-connected-services", "OpenAPI Connected Service operations", "1.0.0",
+                        [OpenApi.OpenApiConnectedService.Flow, OpenApi.OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
+                });
                 services.RemoveAll<OpenApi.IOpenApiAddressResolver>();
                 services.AddSingleton<OpenApi.IOpenApiAddressResolver, PublicAddressResolver>();
                 services.AddHttpClient<OpenApi.OpenApiService>().ConfigurePrimaryHttpMessageHandler(() => new ContractHandler(() =>
@@ -79,6 +87,11 @@ public sealed partial class ConnectedServiceApiTests
             builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "https://localhost");
             builder.ConfigureTestServices(services =>
             {
+                services.AddScoped<Agentstration.Infrastructure.Bootstrap.AepDataSourceProfileBundleInstaller>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Bootstrap.AepEnrollmentBundleProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceOperationTypeProvisioner>();
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceTypeProvisioner>();
                 foreach (var name in new[] { "agentstration-aep", "agentstration-aep-tools", "agentstration-aep-mcp-tools", "agentstration-mcp-tools" })
                     services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() =>
                         new DiscoveryRequestHandler(extension.Server.CreateHandler(), () => Interlocked.Increment(ref providerCalls)));
