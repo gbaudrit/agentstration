@@ -224,7 +224,8 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.AreEqual(sourceSchema.ETag, (await storeAfterRestart.GetExactAsync<SchemaResource>(sourceAddress, default))?.ETag);
             Assert.AreEqual(service.ETag, (await storeAfterRestart.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
             Assert.IsNull(service.Value.Governance.ManagedBy);
-            var deployment = (await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))!.Value;
+            var storedDeployment = (await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))!;
+            var deployment = storedDeployment.Value;
             var active = deployment.Definition.Active!;
             var deployedProfile = active.Profiles.Single();
             var approvedPack = completed.ApprovedPlan.PackDeployments!.Single() with { DeploymentUid = deployment.Uid };
@@ -232,6 +233,20 @@ public sealed partial class AepDeclarativeCatalogueReaderTests
             Assert.AreEqual(packPin.Selection.Archive.ArchiveDigest[7..], active.Release.ArchiveSha256);
             Assert.AreEqual(schema.Value.Uid, deployedProfile.ManagedInventory.Single().Native.Uid);
             Assert.AreEqual(schema.ETag, deployedProfile.ManagedInventory.Single().Native.ETag);
+
+            // A provider can enroll again while an older application remains readable.
+            // Its changed registration cannot authorize another application of the old pin.
+            aep.RegistrationRevision = "replacement";
+            var staleSelection = result.Definition.Selection!;
+            await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+                () => resumed.PreviewAsync(staleSelection, actor, default));
+            var historical = (await resumed.GetApplicationAsync(applicationName, actor, default))!;
+            Assert.AreEqual(result.ETag, historical.ETag);
+            Assert.AreEqual(completed.ApprovedPlan.Fingerprint, historical.Definition.DeclarativeExecution!.ApprovedPlan.Fingerprint);
+            AssertReceipt(historical.Definition.DeclarativeExecution, serviceAddress, service.Value, service.ETag);
+            Assert.AreEqual(service.ETag, (await storeAfterRestart.GetExactAsync<ConnectedServiceResource>(serviceAddress, default))?.ETag);
+            Assert.AreEqual(storedDeployment.ETag, (await tracker.GetAsync(scope, packPin.Selection.Archive.Identity, default))?.ETag);
+            Assert.AreEqual(1, serviceCalls);
         }
         finally
         {
