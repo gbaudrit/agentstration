@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
 import { selectResourceSection } from './resource-sections.js';
@@ -49,7 +50,7 @@ export class ResourceAccessPage {
     }).toPass({ timeout: 30_000 });
 
     if (!available) {
-      const assigned = await this.page.request.post(`${consoleUrl}/api/aep/enrollments/${requestId}/assign`, {
+      const assigned = await this.page.request.post(`${consoleUrl}/api/aep/enrollments/${requestId}/assign-enrollment-only`, {
         headers: instanceHeaders,
         data: { scopeRef: '/instance' },
       });
@@ -81,13 +82,77 @@ export class ResourceAccessPage {
       }).toPass({ timeout: 30_000 });
     }
 
-    const toolName = `${registrationName}.hash.compute`;
+    const contributionId = 'hash.compute';
+    const toolName = `${registrationName}.${contributionId}`;
+    const scopeQuery = `scopeRef=${encodeURIComponent('/instance')}`;
+    const toolUrl = `${consoleUrl}/api/tools/${encodeURIComponent(toolName)}?${scopeQuery}`;
+    const existing = await this.page.request.get(toolUrl, { headers: instanceHeaders });
+    if (existing.ok()) return toolName;
+    expect(existing.status(), await existing.text()).toBe(404);
+
+    const enrollment = await this.page.request.get(
+      `${consoleUrl}/api/aep/enrollments/${requestId}/summary?${scopeQuery}`,
+      { headers: instanceHeaders },
+    );
+    expect(enrollment.status(), await enrollment.text()).toBe(200);
+    const enrollmentResource = await enrollment.json() as {
+      uid: string;
+      generation: number;
+      definition: { extensionId: string; extensionVersion: string };
+    };
+    const registration = await this.page.request.get(
+      `${consoleUrl}/api/extensionregistrations/${encodeURIComponent(registrationName)}?${scopeQuery}`,
+      { headers: instanceHeaders },
+    );
+    expect(registration.status(), await registration.text()).toBe(200);
+    const registrationResource = await registration.json() as { uid: string; generation: number };
+    const enrollmentETag = enrollment.headers()['etag'];
+    const registrationETag = registration.headers()['etag'];
+    expect(enrollmentETag).toBeTruthy();
+    expect(registrationETag).toBeTruthy();
+
+    const selection = {
+      profiles: [],
+      declarativePlanOptions: {
+        mode: 'explicit',
+        maximumEffects: 2,
+        materializeAepTool: {
+          installation: {
+            extensionId: enrollmentResource.definition.extensionId,
+            extensionVersion: enrollmentResource.definition.extensionVersion,
+            instanceId: requestId,
+            registration: { uid: registrationResource.uid, generation: registrationResource.generation, eTag: registrationETag },
+            enrollment: { uid: enrollmentResource.uid, generation: enrollmentResource.generation, eTag: enrollmentETag },
+          },
+          contributionId,
+          enableOnCreate: true,
+        },
+      },
+    };
+    const preview = await this.page.request.post(`${consoleUrl}/api/bootstrap/profiles/preview`, {
+      headers: instanceHeaders,
+      data: selection,
+    });
+    const previewBody = await preview.text();
+    expect(preview.status(), previewBody).toBe(200);
+    const plan = JSON.parse(previewBody) as { canApply: boolean; digest: string };
+    expect(plan.canApply, previewBody).toBe(true);
+
+    const apply = await this.page.request.post(`${consoleUrl}/api/bootstrap/applications`, {
+      headers: instanceHeaders,
+      data: { ...selection, expectedDigest: plan.digest, requestId: randomUUID() },
+    });
+    expect(apply.status(), await apply.text()).toBe(202);
+    const application = await apply.json() as { metadata: { name: string } };
     await expect(async () => {
       const response = await this.page.request.get(
-        `${consoleUrl}/api/tools/${encodeURIComponent(toolName)}?scopeRef=${encodeURIComponent('/instance')}`,
-        { headers: { 'X-Agentstration-Context': '/instance' } },
+        `${consoleUrl}/api/bootstrap/applications/${encodeURIComponent(application.metadata.name)}`,
+        { headers: instanceHeaders },
       );
-      expect(response.status(), await response.text()).toBe(200);
+      const body = await response.text();
+      expect(response.status(), body).toBe(200);
+      const current = JSON.parse(body) as { definition: { status: string } };
+      expect(current.definition.status, body).toBe('succeeded');
     }).toPass({ timeout: 30_000 });
     return toolName;
   }
