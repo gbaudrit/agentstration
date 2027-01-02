@@ -3,8 +3,6 @@
     <Compile Include="../BootstrapApiOnlyWebApplicationFactory.cs" Link="BootstrapApiOnlyWebApplicationFactory.cs" />
     <Compile Include="../BootstrapApplicationTestFixture.cs" Link="BootstrapApplicationTestFixture.cs" />
     <Compile Include="../BootstrapDeclarativeTestFixture.cs" Link="BootstrapDeclarativeTestFixture.cs" />
-    <Compile Include="../Agentstration.Management.Bootstrap.Scenarios.Tests/AssemblyInfo.cs" Link="AssemblyInfo.cs" />
-    <Compile Include="../Agentstration.Management.Bootstrap.Scenarios.Tests/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Profiles/Agentstration.Runtime.Profiles.csproj" />
     <ProjectReference Include="../../src/Agentstration.Bootstrap.Contracts/Agentstration.Bootstrap.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
