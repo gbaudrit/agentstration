@@ -171,6 +171,16 @@ Both exceeded the former 2432 MiB ceiling. The 3072 MiB ceiling keeps about
 memory growth. Exit codes, missing reports and test failures remain separate
 failure signals. A working-set warning alone does not establish an OOM.
 
+On [PR #3041](https://github.com/gbaudrit/agentstration/pull/3041), the full Data Sources
+diagnostic process peaked at [3269.6 MiB](https://github.com/gbaudrit/agentstration/actions/runs/53168926295/job/164650313402)
+and [3402 MiB](https://github.com/gbaudrit/agentstration/actions/runs/53314279273/job/165111842011).
+Both runs had zero test failures. The diagnostic job now runs the same assembly in
+two separate processes, selecting deferred execution, workflows and recovery in
+one and all remaining tests in the other. The filters are complementary. Each
+process retains the 2048/3072 MiB limits and writes its own report. The execution
+floors of 30 and 45 retain the former total of 75. The Integration and coverage
+lanes continue to run the full assembly.
+
 Bootstrap retains its original 500/700 MiB warning/failure limits in both the framework and scenario processes. The [PR #1224 investigation](ci-memory-1224.md) records the cumulative working-set breach and the unchanged 60-case inventory. Both modules remain in Integration and coverage shard A; module concurrency is unchanged.
 
 The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET 10.0.10/10.0.11, collected during #298. `Agentstration.Management.Api.Tests` was recalibrated during #745 from 108-test Release runs: 1784.1 MiB peak working set on Ubuntu 24.04.5 with .NET 10.0.12 and 1757.6 MiB on Windows 11 10.0.26200 with .NET 10.0.11. `Agentstration.Management.Security.Tests` was recalibrated from 59-test runs in the same change: 1193.7 MiB on Ubuntu and 1127.6 MiB on Windows. The consolidated `Agentstration.Api.Tests` baseline was collected on the same Windows build with .NET 10.0.11 during #142: 191 tests in 200 seconds, 1503.7 MiB peak working set, 1176.6 MiB peak private memory, and 1621.2 MiB aggregate `dotnet` working set. A warning is evidence to review the Linux and Windows trend; a failure caps regression relative to the retained baseline. Adjust these values only after retaining representative artifacts from both runner families.

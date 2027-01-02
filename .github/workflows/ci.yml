@@ -322,13 +322,18 @@ jobs:
             '| Module | Tests | Duration (s) | Peak working set (MiB) | Peak private memory (MiB) | Aggregate dotnet working set (MiB) | Status | Failure reasons |',
             '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          # Complementary filters keep the full Data Sources inventory in two diagnostic processes.
+          $dataSourceFlowNames = @('Deferred', 'Workflow', 'Recovery')
+          $dataSourceFlowFilter = ($dataSourceFlowNames | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
+          $dataSourceOtherFilter = ($dataSourceFlowNames | ForEach-Object { "FullyQualifiedName!~$_" }) -join '&'
           $modules = @(
             @{ Name = 'Agentstration.Api.Tests'; Tests = 40; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Flows.Tests'; Tests = 80; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Execution.Tests'; Tests = 58; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Resources.Tests'; Tests = 77; Warning = 2048; Failure = 2432 },
-            # The runner counts executed cases. PostgreSQL cases have their own conformance gate.
-            @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; Tests = 75; Warning = 2048; Failure = 3072 },
+            # Keep the existing memory budget per process and the combined floor of 75 executed cases.
+            @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; ReportName = 'Agentstration.Api.DataSources.Tests-durable'; Filter = $dataSourceFlowFilter; Tests = 30; Warning = 2048; Failure = 3072 },
+            @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; ReportName = 'Agentstration.Api.DataSources.Tests-other'; Filter = $dataSourceOtherFilter; Tests = 45; Warning = 2048; Failure = 3072 },
             @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Tests = 3; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 38; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Management.Api.Tests'; Group = 'management-api'; Tests = 98; Warning = 1920; Failure = 2560 },

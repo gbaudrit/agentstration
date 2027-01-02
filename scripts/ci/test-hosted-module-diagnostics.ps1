@@ -15,6 +15,8 @@ try {
     @'
 var mode = Environment.GetEnvironmentVariable("AGENTSTRATION_DIAGNOSTICS_TEST_MODE");
 string Argument(string name) => args[Array.IndexOf(args, name) + 1];
+if (mode == "filtered" && (!args.Contains("--filter") || Argument("--filter") is not ("Name~F1|Name~F2" or "Name!~F1&Name!~F2")))
+    return 8;
 var report = Path.Combine(Argument("--results-directory"), Argument("--report-trx-filename"));
 if (mode != "missing")
 {
@@ -98,6 +100,15 @@ return mode == "exit" ? 7 : mode == "skipped-minimum" ? 9 : 0;
     )
     Require ((Get-Content $summary -Raw) -match 'working-set-budget-exceeded') 'Summary omitted failure reasons.'
     Require ((Get-Content $summary -Raw) -notmatch 'PRIVATE_TEST_') 'Test payload leaked into summary.'
+    $env:AGENTSTRATION_DIAGNOSTICS_TEST_MODE = 'filtered'
+    & (Join-Path $PSScriptRoot 'run-hosted-module-diagnostics.ps1') -AssemblyRoot $assemblyRoot -ReportDirectory $reports -Modules @(
+        @{ Name = 'Fixture'; ReportName = 'Fixture-selected'; Filter = 'Name~F1|Name~F2'; Tests = 2; Warning = 0; Failure = 0 },
+        @{ Name = 'Fixture'; ReportName = 'Fixture-remaining'; Filter = 'Name!~F1&Name!~F2'; Tests = 2; Warning = 0; Failure = 0 }
+    )
+    $selected = Get-Content (Join-Path $reports 'Fixture-selected.json') -Raw | ConvertFrom-Json
+    $remaining = Get-Content (Join-Path $reports 'Fixture-remaining.json') -Raw | ConvertFrom-Json
+    Require ($selected.module -eq 'Fixture' -and $selected.testFilter -eq 'Name~F1|Name~F2') 'Selected report lost its assembly or test filter.'
+    Require ($remaining.module -eq 'Fixture' -and $remaining.testFilter -eq 'Name!~F1&Name!~F2') 'Remaining report lost its assembly or test filter.'
     Write-Host 'Hosted diagnostic classification, budget enforcement and complete batch collection passed.'
 }
 finally {
