@@ -91,12 +91,13 @@ The managed service and operation type migration is still required for the
 enrollment cutover.
 
 For new instances, enroll the exact AEP registration with the enrollment-only
-operation. Approve explicit materialization and activation of the required
-Tools, then bind those exact Instance Tools to the catalogue ToolSet. Check
-the native publication version, UID and ETag in the application receipt when
-`publish` is enabled. Keep the existing ToolSet references and publication
-identities in upgraded stores, and use the owning configuration for any
-changes to an existing definition. The existing startup profiles that consume
+operation. Use the registration pin to approve materialization of each required
+Tool. For Crawl4AI and OpenAPI, `enableOnCreate` can include activation in that
+approval. A Tool also advertised as a Store operation follows the separate
+Store profile approval. Bind the exact Instance Tools to the catalogue ToolSet
+and verify the published version and its member UIDs. Keep existing ToolSet
+references and publication identities in upgraded stores. Use the owning
+configuration for changes to an existing definition. The existing startup profiles that consume
 `extensionContribution` still require the corresponding enrollment installers.
 Keep the current deployment path until its native catalogue sequence has been
 qualified with the same stores and resource identities. [Enrollment decision](../decisions/0378-aep-enrollment-separates-installation-trust-from-provisioning.md) · [Manifest catalogue decision](../decisions/0368-aep-publishes-frozen-declarative-catalogues.md) · [System graph](../architecture/data/system-graph.md)
@@ -105,7 +106,7 @@ qualified with the same stores and resource identities. [Enrollment decision](..
 
 Build the changed modules in Release before starting their filtered test runners. A single filtered run per module can test several adjacent features against the same built artifacts. Run the native SQLite checks and PostgreSQL checks with the same revision and independent scratch stores. The latter use `AGENTSTRATION_TEST_POSTGRES` when the selected suite opts in. Record exit codes, test counts and skips for each store. Rebuild consumers whenever a shared Razor component or API contract changes.
 
-Run `VerifiedAepAndPackPinsSurviveASqliteJournalRestart` and `ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem` together in `Agentstration.Infrastructure.Tests`. The first seeds a Local profile, an exact Source Snapshot, an exact AEP release and a Pack in a new SQLite store. It checks permutation stability, retained selection and lease fencing after a restart. Catalogue unavailability or changed pins block plan reproduction while the stored approval is preserved. The second writes native resources from all four origins in one application on SQLite and PostgreSQL. It checks interruptions before the AEP write, between the write and its receipt, and after the receipt. It pauses reconciliation when the actor's rights are revoked and resumes with the same fingerprint once access is restored. Recovery verifies observed identities and ETags, and activates the Pack only after the required effects are confirmed. [#2404](https://github.com/gbaudrit/agentstration/issues/2404)
+Run `VerifiedAepAndPackPinsSurviveASqliteJournalRestart` and `ResumedMixedApplicationConfirmsBothNativeEffectsWithoutRepeatingThem` together in `Agentstration.Infrastructure.Tests`. The first seeds a Local profile, an exact Source Snapshot, an exact AEP release and a Pack in a new SQLite store. It checks permutation stability, retained selection and lease fencing after a restart. Catalogue unavailability or changed pins block plan reproduction while the stored approval is preserved. The second writes native resources from all four origins in one application on SQLite and PostgreSQL. It checks interruptions before the AEP write, between the write and its receipt, and after the receipt. It pauses reconciliation when the actor's rights are revoked and resumes with the same fingerprint once access is restored. Recovery verifies observed identities and ETags, and activates the Pack only after the required effects are confirmed. After simulated provider registration replacement, a stale selection is rejected and the completed application, native receipt and Pack deployment keep their revisions. [#2404](https://github.com/gbaudrit/agentstration/issues/2404)
 
 For the Nantes qualification, produce the archive with `NantesPackQualificationTests` and point `AGENTSTRATION_TEST_NANTES_CANONICAL_PACK` to that exact archive. Check the same archive digest for both targets before any application. Run `EmbeddedHindsightCatalogueCompletesCanonicalNantesWorkspaceApplicationsOffline` in `Agentstration.Management.Sources.Tests` to exercise the embedded Hindsight release and both Workspace applications on SQLite. The fixture enrolls Hindsight, verifies the published manifests and applies the Store profile and Tools through Bootstrap. It uses offline provider transports. Check the final classified-record Store binding receipt and Pack activation in each Workspace. [#2957](https://github.com/gbaudrit/agentstration/issues/2957) · [#2958](https://github.com/gbaudrit/agentstration/issues/2958)
 
@@ -114,11 +115,11 @@ For the Nantes qualification, produce the archive with `NantesPackQualificationT
 | Area | Evidence and remaining work |
 | --- | --- |
 | M12 Compose | Startup and restart returned HTTP 200 on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The seven services, Worker, Data Source identity and profile history were retained. This evidence uses the historical runtime images and the documented Cloud certificate and proxy configuration. Independent acceptance remains pending. [#2033 evidence](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) |
-| Live Nantes acquisition | The application reached the OpenAPI adapter. Its upstream DNS lookup failed with `openapi_dns_failed` in the qualified environment. The offline Pack fixture and the separate proxy response remain available as narrower evidence. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
-| Mixed-origin application | The focused restart suite above covers the journal and Pack activation. Close fixture gaps for the mixed application, including stale provisional access and retained pins through provider cutover, before accepting the full matrix. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
+| Live Nantes acquisition | The isolated Release replay reached `ConnectedServiceOperationDiscovery/nantes-operations` and stopped with `bootstrap_discovery_failed`. The current Cloud proxy returned HTTP 200 for both sources. The .NET DNS resolver in the executor returned `TryAgain` for both names, consistent with the earlier OpenAPI response `openapi_dns_failed`. Verify DNS from the OpenAPI extension and acquisition runtime before replaying `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire`. Both live publications and the joined Snapshot remain unverified. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
+| Mixed-origin application | The focused restart suite covers the journal, Pack activation and rejection of an old registration pin after replacement. PairingCode and SharedKeyFile expiry pass in the isolated provisional enrollment suite. Exercise an expired provisional session in an approved mixed application before accepting the full matrix. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
 | Extension migration | The new OpenAPI and Crawl4AI releases are exposed through authenticated AEP catalogue routes. The native ToolSet test checks the exact Tool and provider UIDs retained in the immutable publication. Qualify migration of the remaining startup profiles, the OpenAPI service and operation types and the retirement of implicit installers. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
 | Scoped maintenance | The completed maintenance qualification records replacement and withdrawal behavior for the retained publications and data. [#2959](https://github.com/gbaudrit/agentstration/issues/2959) |
-| CI and merge compatibility | The candidate incorporates `main@fbbdbea972ca2345746d989cbb7024750d16b486` with the original delivery history. The previous fallback run on `0dd55eaf` failed in Fast, Integration B and both coverage shards. The ToolSet catalogue validator is now included in the registration contract tests. Follow the checks on the synchronized head. [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106) |
+| CI and merge compatibility | The synchronized baseline `4b86fc85` incorporates `main@fbbdbea972ca2345746d989cbb7024750d16b486`. CI and consolidated coverage passed on that baseline. Consult the checks for subsequent commits on the PR. [Baseline CI](https://github.com/gbaudrit/agentstration/actions/runs/53226688321) · [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106) |
 
 The focused Release validation for `da864fa9079f2cf44eae09698bfd96628f697bd4`
 completed with zero build warnings or errors and no test skips. The
@@ -143,6 +144,15 @@ The model response format follows the effective invocation contract. Generate
 fresh test archives for this revision and use isolated fixture stores. Its
 canonical Nantes archive has SHA-256
 `db7b2f1e42efc508257324c115cbf558f4666757b68286f6e0873d7427db8027`.
+
+The Release checks for `35567e6d` passed 43 focused Infrastructure cases
+with PostgreSQL 17 and SQLite, without skips. The scenario using the
+authenticated Crawl4AI extension passed separately. Enrollment created no Tools.
+The approved materialization created three enabled Tools and the catalogue
+published the ToolSet and Data Source Profile with their exact references.
+The scenario uses in-process HTTP and MCP transport. The startup profiles that
+still depend on implicit installation and the OpenAPI service and operation
+types remain in the cutover inventory. [#1632](https://github.com/gbaudrit/agentstration/issues/1632)
 
 See the testing and migration items for prior evidence and open checks.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)
