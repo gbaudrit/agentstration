@@ -13,6 +13,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
@@ -73,7 +74,7 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres: false, legacyCollections: false);
-        var (query, context) = await PublishNantesNewsAsync(services, bootstrap.PrincipalId, storage, ct);
+        var (query, context, publishedQuery) = await PublishNantesNewsAsync(services, bootstrap.PrincipalId, storage, ct);
         var directAgent = await NantesAgentAsync(services, "rss-http", ct, http: true);
         var queryAgent = await NantesAgentAsync(services, "rss-query", ct, knowledge: query);
         var contextAgent = await NantesAgentAsync(services, "rss-context", ct, knowledge: context);
@@ -159,6 +160,51 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
 
+        var summarizer = await NantesAgentAsync(services, "rss-single-summary", ct,
+            instructions: "Summarize the supplied article.");
+        var singlePage = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ToolFlowStepDefinition
+                {
+                    Name = "read-news",
+                    Tool = new(publishedQuery.Name, Namespace: publishedQuery.Namespace, ScopeRef: publishedQuery.ScopeRef),
+                    ArgumentsMapping = JsonSerializer.SerializeToElement(new { request = new { pageSize = 1 } })
+                },
+                new AgentFlowStepDefinition
+                {
+                    Name = "summarize",
+                    Agent = new(summarizer.Name, ScopeRef: Owner),
+                    InputMapping = JsonSerializer.SerializeToElement(new
+                    {
+                        singlePage = true,
+                        documents = "${steps.read-news.output.result.page.documents}"
+                    })
+                },
+                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success }
+            ],
+            Transitions =
+            [
+                new("read", "input", "completed", "read-news"),
+                new("summarize", "read-news", "success", "summarize"),
+                new("done", "summarize", "success", "done")
+            ]
+        };
+        var pageRun = await RunFlowAsync("rss-one-page", new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
+            false, singlePage);
+        var page = pageRun.Steps.Single(step => step.StepName == "read-news").Output!.Value;
+        Assert.AreEqual(JsonValueKind.String, page.GetProperty("nextCursor").ValueKind);
+        var document = page.GetProperty("result").GetProperty("page").GetProperty("documents").EnumerateArray().Single();
+        Assert.AreEqual(document.GetProperty("value").GetProperty("title").GetString(), pageRun.Output?.GetString());
+        var pageEvents = await services.GetRequiredService<IFlowRepository>()
+            .ListRunEventsExactAsync(pageRun.ExecutionScopeRef, pageRun.Id, 0, ct);
+        var modelCall = pageEvents.Select(FlowModelCall.Read).OfType<FlowModelCall>().Single();
+        Assert.IsFalse(modelCall.RequestedTools);
+        Assert.AreEqual(1, pageEvents.Count(item => item.Type == FlowRunEventType.StepRunCompleted && item.StepId == "read-news"));
+
         async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
         {
             var uri = $"/api/runtime/runs/{run.Id}";
@@ -178,15 +224,15 @@ public sealed partial class DataSourceDatasetTests
         static FlowTargetReference Target(AgentResource agent) => new(FlowTargetKind.Agent, agent.Name,
             agent.Generation.ToString(CultureInfo.InvariantCulture), ScopeRef: Owner, ResourceUid: agent.Uid);
 
-        async Task<FlowRun> RunFlowAsync(string name, FlowDefinition definition, bool deferred)
+        async Task<FlowRun> RunFlowAsync(string name, FlowDefinition definition, bool deferred, FlowGraphDefinition? graph = null)
         {
             var flows = services.GetRequiredService<FlowService>();
             var flow = await flows.CreateExactAsync(Owner, new(name, null, "1.0.0", true, definition,
-                deferred ? new Dictionary<string, string> { [FlowMetadataKeys.DeferredTools] = "true" } : null),
+                deferred ? new Dictionary<string, string> { [FlowMetadataKeys.DeferredTools] = "true" } : null, Graph: graph),
                 ResourceNamespace.Default, ct);
             var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
             using var response = await client.PostAsJsonAsync($"/api/flows/{name}/runs", new CreateFlowRunRequest(
-                JsonSerializer.SerializeToElement(NantesQuestion), published.Value.Version), ct);
+                graph is null ? JsonSerializer.SerializeToElement(NantesQuestion) : Empty, published.Value.Version), ct);
             Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
             var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
             var runs = services.GetRequiredService<FlowRunService>();
@@ -196,7 +242,7 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
-            Assert.AreEqual(NantesAnswer, run.Output?.GetString());
+            if (graph is null) Assert.AreEqual(NantesAnswer, run.Output?.GetString());
             return run;
         }
     }
@@ -207,7 +253,7 @@ public sealed partial class DataSourceDatasetTests
         return ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path))[index];
     }
 
-    private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context)> PublishNantesNewsAsync(
+    private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context, ScopedResourceAddress Tool)> PublishNantesNewsAsync(
         IServiceProvider services, Guid actor, StructuredStorageFixture storage, CancellationToken ct)
     {
         Assert.AreEqual("1.1.0", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
@@ -263,7 +309,7 @@ public sealed partial class DataSourceDatasetTests
             new("news", tool.UnitUid, tool.Operation, Empty, "/result/page/documents", 4096), saved.ETag, ct);
         var exact = new RuntimeBoundResourceReference(address, saved.Value.Uid);
         return (new("nantes", true, exact, ToolOfferDigest: publication.Digest, Operations: [new(tool.UnitUid, tool.Name)]),
-            new("nantes", true, exact, ContextProviders: [provider.Digest]));
+            new("nantes", true, exact, ContextProviders: [provider.Digest]), tool.Contract.Source.Address);
 
         async Task ApplyAsync(BootstrapResourceDocument declaration) =>
             Assert.AreEqual(BootstrapResourceApplyResult.Created,
@@ -271,7 +317,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> NantesAgentAsync(IServiceProvider services, string name, CancellationToken ct,
-        bool http = false, RuntimeKnowledgeRequirement? knowledge = null)
+        bool http = false, RuntimeKnowledgeRequirement? knowledge = null, string? instructions = null)
     {
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
@@ -283,7 +329,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = name,
-                Instructions = http || knowledge is not null ? "Read the supplied news and answer with citations." : "Repeat the question unchanged.",
+                Instructions = instructions ?? (http || knowledge is not null ? "Read the supplied news and answer with citations." : "Repeat the question unchanged."),
                 ModelProfile = new("reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
                 Tools = http ? [new("agentstration.http.get", Owner)] : [],
@@ -484,6 +530,13 @@ public sealed partial class DataSourceDatasetTests
         {
             var history = messages.ToArray();
             var question = history.Last(message => message.Role == ChatRole.User).Text;
+            if (question.Contains("\"singlePage\"", StringComparison.Ordinal))
+            {
+                Assert.IsTrue(options?.Tools is null or { Count: 0 });
+                var input = JsonSerializer.Deserialize<JsonElement>(question);
+                var document = input.GetProperty("documents").EnumerateArray().Single();
+                return Answer(document.GetProperty("value").GetProperty("title").GetString()!);
+            }
             Assert.Contains(NantesQuestion, question);
             var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
             var tool = options?.Tools?.OfType<AIFunctionDeclaration>().SingleOrDefault();
