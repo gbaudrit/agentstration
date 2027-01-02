@@ -177,6 +177,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
     id: 'tool-categories', host: 'console', source: `${consolePages}/ToolCategories.razor`, routes: ['/tools/categories'], fixtureKeys: [],
     pageObject: 'src/pages/resource-administration.page.ts', specification: 'tests/resource-administration.spec.ts', coverage: 'partial', trackingIssue: 1121,
   },
+  planned('resource-lifecycle-inventory', `${consolePages}/ResourceLifecycleInventory.razor`, ['/resource-lifecycle'], 1624),
   coveredDistribution('resource-plans', `${consolePages}/ResourcePlans.razor`, ['/resource-plans']),
   coveredDistribution('resource-plan-details', `${consolePages}/ResourcePlanDetails.razor`, ['/resource-plans/{Id:guid}'], ['id']),
   {

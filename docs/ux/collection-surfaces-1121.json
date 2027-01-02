@@ -3,6 +3,16 @@
   "baseline": "8f1645446d7ae9082ed2d00bd28cce98ebaa023a merged with previous promotion8b568e36; old captures retain recorded immutable sources",
   "frames": [
     {
+      "id": "resource-lifecycle-inventory",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ResourceLifecycleInventory.razor",
+      "host": "console",
+      "routes": [
+        "/resource-lifecycle"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "ResourceLifecycleSnapshot"
+    },
+    {
       "id": "pack-deployment-inventory",
       "source": "src/Agentstration.Console.Components/Components/Pages/PackDeployments.razor",
       "host": "console",
@@ -7850,6 +7860,28 @@
     }
   ],
   "specialized": [
+    {
+      "id": "bootstrap-aep-catalogue-selection",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapAepSelectionPanel.razor",
+      "host": "console",
+      "routes": [
+        "/extensions",
+        "/extensions/{RegistrationName}",
+        "/extensions/enrollment/{EnrollmentInstanceId:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists selectable AEP profiles and prior applications for the exact extension and target."
+    },
+    {
+      "id": "bootstrap-resource-selection",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapResourceSelector.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists selected resources with their dependency reasons and plan diagnostics."
+    },
     {
       "id": "pack-deployment-inventory-effects",
       "source": "src/Agentstration.Console.Components/Components/Pages/PackDeploymentDetails.razor",
@@ -18925,6 +18957,11 @@
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapSourceDependencyChoice.razor",
+      "classification": "non-collection-control",
+      "reason": "The Source and version loops provide options for selecting an exact dependency catalogue."
+    },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
       "classification": "inventoried",
