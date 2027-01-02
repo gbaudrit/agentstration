@@ -41,7 +41,7 @@ def image_record(delivery, kind, registry):
                 and re.fullmatch(r"extension-[a-z][a-z0-9-]{0,31}", entry.get("imageName", ""))
                 and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", entry.get("extensionId", ""))
                 and "__" not in entry["extensionId"] and entry.get("aepVersion") == "agentstration.io/v1"
-                and entry.get("contributionKind") in ("modelProviders", "tools", "sourceProviders", "dataSourceProfileBundles", "schemaFormats", "connectedServiceTypes", "connectedServiceOperationTypes", "storageTypes")
+                and entry.get("contributionKind") in ("modelProviders", "tools", "sourceProviders", "schemaFormats", "connectedServiceTypes", "connectedServiceOperationTypes", "storageTypes")
                 and isinstance(entry.get("contributionId"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", entry["contributionId"]),
                 "Unsupported AEP delivery identity/protocol/contribution metadata.")
         expected_id, expected_name = entry["id"], entry["imageName"]

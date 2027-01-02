@@ -1,5 +1,4 @@
 using Agentstration.Aep.Abstractions;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
@@ -8,12 +7,12 @@ namespace Agentstration.Infrastructure.Tools;
 
 public sealed class AepEnrollmentToolProvisioner(
     ToolManagementService tools,
-    IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
+    IResourceGovernanceContext governance)
 {
     public async Task ProvisionAsync(
         ExtensionRegistrationResource registration,
         AepManifest? authenticatedManifest,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<string>? requiredTools = null)
     {
         if (authenticatedManifest?.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability) == true) return;
         var scopeRef = registration.ScopeRef
@@ -60,10 +59,8 @@ public sealed class AepEnrollmentToolProvisioner(
         if (existing is null || !ConfigurationEquals(existing.Value, provider))
             _ = await tools.PutProviderAsync(provider, existing?.ETag, existing is null, cancellationToken);
 
-        var requiredTools = (authenticatedManifest?.Contributions.DataSourceProfileBundles ?? [])
-            .SelectMany(value => value.RequiredTools ?? [])
-            .ToHashSet(StringComparer.Ordinal);
-        _ = await tools.RefreshDiscoveryExactAsync(scopeRef, provider.Name, provider.Namespace, requiredTools, cancellationToken);
+        _ = await tools.RefreshDiscoveryExactAsync(scopeRef, provider.Name, provider.Namespace,
+            (requiredTools ?? []).ToHashSet(StringComparer.Ordinal), cancellationToken);
     }
 
     private static bool IsOwnedBy(ToolProviderResource provider, ResourceReference extension) =>

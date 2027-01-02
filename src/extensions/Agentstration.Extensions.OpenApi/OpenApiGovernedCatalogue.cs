@@ -18,8 +18,8 @@ internal static class OpenApiGovernedCatalogue
             new("openapi-governed-flows", "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
             {
                 ["profile.yaml"] = Encode(Profile),
-                ["10-discovery-flow.yaml"] = Encode(InstanceFlow(OpenApiDataSourceProfileBundle.DiscoveryFlow)),
-                ["20-acquisition-flow.yaml"] = Encode(InstanceFlow(OpenApiDataSourceProfileBundle.AcquisitionFlow).Replace(
+                ["10-discovery-flow.yaml"] = Encode(InstanceFlow(OpenApiFlowManifests.DiscoveryFlow)),
+                ["20-acquisition-flow.yaml"] = Encode(InstanceFlow(OpenApiFlowManifests.AcquisitionFlow).Replace(
                     "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: active, scopeRef: /instance",
                     "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: exact, version: 1.0.0, scopeRef: /instance, namespace: default",
                     StringComparison.Ordinal))
@@ -58,8 +58,8 @@ internal static class OpenApiGovernedCatalogue
         {
             ["profile.yaml"] = Encode(Profile.Replace("name: openapi-governed-flows", $"name: {name}", StringComparison.Ordinal)
                 .Replace("targetScope: instance", $"targetScope: {scope}", StringComparison.Ordinal)),
-            ["10-discovery-flow.yaml"] = Encode(OpenApiDataSourceProfileBundle.DiscoveryFlow),
-            ["20-acquisition-flow.yaml"] = Encode(OpenApiDataSourceProfileBundle.AcquisitionFlow.Replace(
+            ["10-discovery-flow.yaml"] = Encode(OpenApiFlowManifests.DiscoveryFlow),
+            ["20-acquisition-flow.yaml"] = Encode(OpenApiFlowManifests.AcquisitionFlow.Replace(
                 "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: active, scopeRef: /instance",
                 "resourceId: artifact-storage-filesystem-write-builtin, versionStrategy: exact, version: 1.0.0, scopeRef: /instance, namespace: default",
                 StringComparison.Ordinal))

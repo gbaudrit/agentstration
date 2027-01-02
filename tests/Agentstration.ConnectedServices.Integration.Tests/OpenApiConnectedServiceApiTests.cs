@@ -7,7 +7,6 @@ using Agentstration.Aep.Client;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -69,9 +68,6 @@ public sealed partial class ConnectedServiceApiTests
                 {
                     options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
                     options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
-                    options.DataSourceProfileBundles.Add(OpenApi.OpenApiDataSourceProfileBundle.Create());
-                    options.DataSourceProfileBundles.Add(new("openapi-connected-services", "OpenAPI Connected Service operations", "1.0.0",
-                        [OpenApi.OpenApiConnectedService.Flow, OpenApi.OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
                 });
                 services.RemoveAll<OpenApi.IOpenApiAddressResolver>();
                 services.AddSingleton<OpenApi.IOpenApiAddressResolver, PublicAddressResolver>();
@@ -87,11 +83,6 @@ public sealed partial class ConnectedServiceApiTests
             builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "https://localhost");
             builder.ConfigureTestServices(services =>
             {
-                services.AddScoped<Agentstration.Infrastructure.Bootstrap.AepDataSourceProfileBundleInstaller>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Bootstrap.AepEnrollmentBundleProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceOperationTypeProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceTypeProvisioner>();
                 foreach (var name in new[] { "agentstration-aep", "agentstration-aep-tools", "agentstration-aep-mcp-tools", "agentstration-mcp-tools" })
                     services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() =>
                         new DiscoveryRequestHandler(extension.Server.CreateHandler(), () => Interlocked.Increment(ref providerCalls)));
@@ -125,13 +116,13 @@ public sealed partial class ConnectedServiceApiTests
                     ExpectedExtensionId = manifest.Extension.Id
                 }
             }, null, true, default)).Value;
-            foreach (var provisioner in factory.Services.GetServices<IAepEnrollmentResourceProvisioner>())
-                await provisioner.ProvisionAsync(registration, manifest, default);
+            await LegacyOpenApiStoreFixture.SeedAsync(factory.Services, registration, manifest,
+                [OpenApi.OpenApiConnectedService.Flow, OpenApi.OpenApiConnectedService.AcquisitionFlow], default);
             var installed = await store.ListExactAsync<ExtensionBundleInstallationResource>(owner,
                 ExtensionKinds.ExtensionBundleInstallation, 0, 10, default);
             Assert.HasCount(2, installed);
-            foreach (var provisioner in factory.Services.GetServices<IAepEnrollmentResourceProvisioner>())
-                await provisioner.ProvisionAsync(registration, manifest, default);
+            await LegacyOpenApiStoreFixture.SeedAsync(factory.Services, registration, manifest,
+                [OpenApi.OpenApiConnectedService.Flow, OpenApi.OpenApiConnectedService.AcquisitionFlow], default);
             var repeated = await store.ListExactAsync<ExtensionBundleInstallationResource>(owner,
                 ExtensionKinds.ExtensionBundleInstallation, 0, 10, default);
             CollectionAssert.AreEquivalent(installed.Select(item => item.ETag).ToArray(), repeated.Select(item => item.ETag).ToArray());

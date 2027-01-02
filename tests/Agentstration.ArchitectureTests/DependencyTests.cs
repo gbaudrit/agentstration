@@ -1684,6 +1684,8 @@ public sealed class DependencyTests
                 project is "Agentstration.Extensions.OpenApi.Tests" or "Agentstration.Extensions.OpenApi.Integration.Tests",
             "tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs" =>
                 project is "Agentstration.Extensions.PostgreSql.Tests" or "Agentstration.Extensions.PostgreSql.Integration.Tests",
+            "tests/LegacyAepFixtures/HistoricalCrawl4AiBundle.cs" or "tests/LegacyAepFixtures/HistoricalDataSourceProfileBundle.cs" =>
+                project is "Agentstration.Extensions.Crawl4AI.Integration.Tests",
             _ => false
         };
     }

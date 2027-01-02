@@ -1,10 +1,8 @@
-using Agentstration.Aep.Abstractions;
+namespace Agentstration.Infrastructure.Bootstrap;
 
-namespace Agentstration.Extensions.OpenApi;
-
-public static class OpenApiDataSourceProfileBundle
+internal static class HistoricalOpenApiBundle
 {
-    public static AepDataSourceProfileBundleContribution Create() => new(
+    public static HistoricalDataSourceProfileBundle Create() => new(
         "openapi-governed", "Governed OpenAPI", "1.0.0", [ToolSet, DiscoveryFlow, AcquisitionFlow, Profile],
         "Discovers bounded OpenAPI operations and acquires responses only through explicitly promoted targets.",
         ["openapi.contract.discover", "openapi.operation.invoke"]);
@@ -23,7 +21,7 @@ public static class OpenApiDataSourceProfileBundle
             - { tool: { binding: openapi.operation.invoke }, capability: openapi.invoke, route: default }
         """;
 
-    internal const string DiscoveryFlow = """
+    private const string DiscoveryFlow = """
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: openapi-discovery }
@@ -81,7 +79,7 @@ public static class OpenApiDataSourceProfileBundle
           activate: true
         """;
 
-    internal const string AcquisitionFlow = """
+    private const string AcquisitionFlow = """
         apiVersion: agentstration.io/v1
         kind: Flow
         metadata: { name: openapi-acquisition }

@@ -1,4 +1,3 @@
-using Agentstration.Aep.Abstractions;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -17,7 +16,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         var installer = new AepDataSourceProfileBundleInstaller([flow, profile]);
         var toolScope = ResourceScopeRef.Workspace(Guid.NewGuid());
         var tool = new ResourceReference("crawl", toolScope, new("extensions"));
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web",
             "Crawl4AI Web",
             "1.0.0",
@@ -43,7 +42,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
     {
         var profile = new RecordingHandler("DataSourceProfile");
         var installer = new AepDataSourceProfileBundleInstaller([profile]);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web",
             "Crawl4AI Web",
             "1.0.0",
@@ -65,7 +64,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
     {
         var profile = new RecordingHandler("DataSourceProfile");
         var installer = new AepDataSourceProfileBundleInstaller([profile]);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web", "Crawl4AI Web", "1.0.0", [ProfileManifest]);
         var target = scope switch
         {
@@ -89,7 +88,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         var profile = new RecordingHandler("DataSourceProfile");
         var installer = new AepDataSourceProfileBundleInstaller([profile]);
         var manifest = ProfileManifest.Replace("definition:", "scopeRef: /instance\ndefinition:", StringComparison.Ordinal);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web", "Crawl4AI Web", "1.0.0", [manifest]);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => installer.InstallAsync(
@@ -108,7 +107,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         var flow = new RecordingHandler("Flow");
         var profile = new RecordingHandler("DataSourceProfile") { PlanDisposition = disposition };
         var installer = new AepDataSourceProfileBundleInstaller([flow, profile]);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web", "Crawl4AI Web", "1.0.0", [FlowManifest, ProfileManifest]);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => installer.InstallAsync(
@@ -126,7 +125,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         var flow = new RecordingHandler("Flow") { ApplyResult = BootstrapResourceApplyResult.Conflict };
         var profile = new RecordingHandler("DataSourceProfile");
         var installer = new AepDataSourceProfileBundleInstaller([flow, profile]);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web", "Crawl4AI Web", "1.0.0", [FlowManifest, ProfileManifest]);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => installer.InstallAsync(
@@ -144,7 +143,7 @@ public sealed class AepDataSourceProfileBundleInstallerTests
         var flow = new RecordingHandler("Flow") { ApplyResult = BootstrapResourceApplyResult.Skipped };
         var profile = new RecordingHandler("DataSourceProfile");
         var installer = new AepDataSourceProfileBundleInstaller([flow, profile]);
-        var bundle = new AepDataSourceProfileBundleContribution(
+        var bundle = new HistoricalDataSourceProfileBundle(
             "crawl4ai-web", "Crawl4AI Web", "1.0.0", [FlowManifest, ProfileManifest]);
 
         var result = await installer.InstallAsync(bundle, new(), ToolBindings(), default);

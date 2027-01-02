@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
+using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
@@ -15,8 +16,6 @@ using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Artifacts;
 using Agentstration.Infrastructure.Bootstrap;
-using Agentstration.Infrastructure.ConnectedServices;
-using Agentstration.Infrastructure.Tools;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -61,9 +60,6 @@ public sealed partial class DeclarativeBootstrapTests
                 {
                     options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
                     options.Capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
-                    options.DataSourceProfileBundles.Add(openapi::Agentstration.Extensions.OpenApi.OpenApiDataSourceProfileBundle.Create());
-                    options.DataSourceProfileBundles.Add(new("openapi-connected-services", "OpenAPI Connected Service operations", "1.0.0",
-                        [OpenApiConnectedService.Flow, OpenApiConnectedService.AcquisitionFlow], RequiredTools: []));
                 }));
         });
         await using var core = LoadTestFactory(catalogPath: directory.Path).WithWebHostBuilder(builder =>
@@ -75,14 +71,6 @@ public sealed partial class DeclarativeBootstrapTests
             {
                 services.RemoveAll<IMasterKeyProvider>();
                 services.AddSingleton<IMasterKeyProvider, Crawl4AiTestMasterKeyProvider>();
-                if (upgrade)
-                {
-                    services.AddScoped<AepDataSourceProfileBundleInstaller>();
-                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentToolProvisioner>();
-                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
-                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceOperationTypeProvisioner>();
-                    services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceTypeProvisioner>();
-                }
                 foreach (var client in new[] { "agentstration-aep", "agentstration-aep-catalogue", "agentstration-aep-tools", "agentstration-aep-mcp-tools" })
                     services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
             });
@@ -118,9 +106,23 @@ public sealed partial class DeclarativeBootstrapTests
             await enrollment.AssignEnrollmentOnlyAsync(actor, installation, owner, default);
         var trusted = (await enrollment.ListAsync(actor, default)).Single(value => value.Definition.InstanceId == installation);
         Assert.AreEqual(AepEnrollmentState.Available, trusted.Definition.State, trusted.Definition.Outcome);
+        Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, trusted.Definition.ProvisioningState);
 
         var serviceTypes = services.GetRequiredService<ConnectedServiceTypeManagementService>();
         var operationTypes = services.GetRequiredService<ConnectedServiceOperationTypeManagementService>();
+        Assert.IsNull(await serviceTypes.GetExactAsync(owner, ns, "openapi", default));
+        Assert.IsNull(await operationTypes.GetExactAsync(owner, ns, "openapi-operation", default));
+        var store = services.GetRequiredService<IResourceStore>();
+        if (upgrade)
+        {
+            var registration = await store.GetExactAsync<ExtensionRegistrationResource>(new(owner,
+                ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, trusted.Definition.RegistrationName!), default);
+            Assert.IsNotNull(registration);
+            using var provider = extension.CreateClient();
+            var manifest = await new AepClient(provider, new StaticAepAccessTokenProvider(key)).GetManifestAsync(default);
+            await LegacyOpenApiStoreFixture.SeedAsync(services, registration.Value, manifest,
+                [OpenApiConnectedService.Flow, OpenApiConnectedService.AcquisitionFlow], default);
+        }
         var beforeService = await serviceTypes.GetExactAsync(owner, ns, "openapi", default);
         var beforeOperation = await operationTypes.GetExactAsync(owner, ns, "openapi-operation", default);
         Assert.AreEqual(upgrade, beforeService is not null);
@@ -128,7 +130,6 @@ public sealed partial class DeclarativeBootstrapTests
         var flows = services.GetRequiredService<FlowService>();
         Assert.AreEqual(upgrade, await flows.GetExactAsync(owner, new("openapi-operation-discovery", ns), default) is not null);
         Assert.AreEqual(upgrade, await flows.GetExactAsync(owner, new("openapi-operation-acquisition", ns), default) is not null);
-        var store = services.GetRequiredService<IResourceStore>();
         ConnectedServiceOperationRevisionReference? savedOperation = null;
         if (upgrade)
         {

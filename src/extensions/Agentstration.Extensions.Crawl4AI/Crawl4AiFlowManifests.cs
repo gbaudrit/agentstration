@@ -1,34 +1,7 @@
-using Agentstration.Aep.Abstractions;
-
 namespace Agentstration.Extensions.Crawl4AI;
 
-public static class Crawl4AiDataSourceProfileBundle
+internal static class Crawl4AiFlowManifests
 {
-    public static AepDataSourceProfileBundleContribution Create() => new(
-        "crawl4ai-web",
-        "Crawl4AI Web",
-        "1.0.0",
-        [ToolSet, TransferFlow(), AcquisitionFlow(), Profile],
-        "Acquires any allowed Web origin through Crawl4AI and publishes one governed durable corpus Artifact.",
-        ["crawl4ai.web.crawl", "crawl4ai.content.read", "crawl4ai.content.delete"]);
-
-    private const string ToolSet = """
-        apiVersion: agentstration.io/v1
-        kind: ToolSet
-        metadata:
-          name: crawl4ai-web-acquisition
-          tags: { agentstration.io/category: data-source }
-        definition:
-          displayName: Crawl4AI Web acquisition
-          description: Exact Crawl4AI Tools used by the reusable Web Data Source Profile.
-          version: 1.0.0
-          publish: true
-          members:
-            - { tool: { binding: crawl4ai.web.crawl }, capability: web.crawl, route: default }
-            - { tool: { binding: crawl4ai.content.read }, capability: content.read, route: default }
-            - { tool: { binding: crawl4ai.content.delete }, capability: content.delete, route: default }
-        """;
-
     internal static string InstanceTransferFlow() => TransferFlow(", scopeRef: /instance");
 
     internal static string TransferFlow(string toolSetScope = "") => $$"""
@@ -192,31 +165,5 @@ public static class Crawl4AiDataSourceProfileBundle
               additionalProperties: false
           publish: true
           activate: true
-        """;
-
-    private const string Profile = """
-        apiVersion: agentstration.io/v1
-        kind: DataSourceProfile
-        metadata: { name: crawl4ai-web }
-        definition:
-          displayName: Crawl4AI Web
-          description: Acquires any allowed Web origin through Crawl4AI as one governed corpus Artifact.
-          enabled: true
-          version: 1.0.0
-          configurationSchema:
-            type: object
-            properties:
-              url: { type: string, format: uri, minLength: 8, maxLength: 2048 }
-              maximumDepth: { type: integer, minimum: 0, maximum: 10 }
-              maximumPages: { type: integer, minimum: 1, maximum: 1000 }
-            required: [url, maximumDepth, maximumPages]
-            additionalProperties: false
-          acquisitionFlow: { name: crawl4ai-web-acquisition, version: 1.0.0, useActiveVersion: false }
-          toolBindings:
-            - { name: crawl, capability: web.crawl, tool: { binding: crawl4ai.web.crawl } }
-            - { name: read, capability: content.read, tool: { binding: crawl4ai.content.read } }
-            - { name: delete, capability: content.delete, tool: { binding: crawl4ai.content.delete } }
-          limits: { maximumPages: 1000, maximumDepth: 10 }
-          policies: { publicNetworkOnly: true }
         """;
 }

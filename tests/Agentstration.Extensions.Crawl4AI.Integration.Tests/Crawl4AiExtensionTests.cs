@@ -32,7 +32,6 @@ public sealed class Crawl4AiExtensionTests
         CollectionAssert.AreEquivalent(
             new[] { "crawl4ai.web.fetch", "crawl4ai.web.crawl", "crawl4ai.content.extract", "crawl4ai.content.read", "crawl4ai.content.delete" },
             manifest.Contributions.Tools?.Select(tool => tool.Id).ToArray());
-        Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
         Assert.IsFalse(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
         Assert.AreEqual("/mcp", manifest.Mcp?.Servers.Single().Endpoint);
     }

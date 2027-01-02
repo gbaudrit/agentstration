@@ -126,7 +126,6 @@ Multiple registrations below are intentional enumerable or framework contributio
 | `ISecretVaultProvider` | Local encrypted and shared-key file providers in Security. |
 | `IBootstrapResourceHandler` | Sixteen Infrastructure handlers plus Identity's administrator/local-account handler. |
 | `IPackResourceHandler` | Eleven resource-family handlers in Packs, in explicit source order. |
-| `IAepEnrollmentResourceProvisioner` | Tool and bundle provisioners in Tools. |
 | `IToolExecutionEventSink` | Runtime and Flow sinks in Tools. |
 | `IFlowVersionActivationGuard` | Tool Definition, Knowledge, Artifact transformation and Data Source guards in Flow. |
 | `IFlowDeletionGuard` | Flow composition registers Tool Definition, Knowledge and Entry guards in that order; Work owns the concrete shared Entry guard. |

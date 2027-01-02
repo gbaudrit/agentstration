@@ -128,10 +128,14 @@ configuration for changes to an existing definition. The shipped startup
 profiles declare the exact `startupAep` steps for their prerequisites. Their
 `extensionContribution` references resolve resources created or retained by
 those steps. The standard host no longer registers resource installers for
-enrollment. The former installer implementations are compiled only into test
-fixtures that reproduce pre-cutover stores. Those fixtures still use the
-shared enrollment service's provisioning hook. Historical bundle records
-remain readable in existing stores.
+enrollment. The enrollment service establishes installation trust on both
+assignment routes. Bootstrap materializes the resources selected for that
+installation. Upgrade tests explicitly seed pre-cutover stores before applying
+the native selections. Historical bundle records remain readable in existing stores.
+The AEP SDK no longer publishes a Data Source Profile bundle contribution.
+Build extensions with the matching SDK and publish their resource declarations
+as catalogue units and profiles. The authenticated runtime descriptors continue
+to advertise the capabilities used after provisioning.
 
 For a disposable development deployment, start a fresh workspace and store on
 the coordinated core and extension builds, enroll the extensions, then start

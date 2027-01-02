@@ -98,7 +98,10 @@ public sealed partial class OpenApiExtensionTests
         Assert.AreEqual("openapi", manifest.Contributions.SchemaFormats?.Single().Format);
         CollectionAssert.AreEquivalent(new[] { "openapi.contract.discover", "openapi.operation.invoke" },
             manifest.Contributions.Tools?.Select(value => value.Id).ToArray());
-        Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
+        using var descriptor = await http.GetAsync(AepProtocol.DiscoveryPath);
+        descriptor.EnsureSuccessStatusCode();
+        using var wire = JsonDocument.Parse(await descriptor.Content.ReadAsStreamAsync());
+        Assert.IsFalse(wire.RootElement.GetProperty("contributions").TryGetProperty("dataSourceProfileBundles", out _));
         Assert.IsTrue(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
         Assert.AreEqual("openapi", manifest.Contributions.ConnectedServiceTypes!.Single().Id);
         Assert.AreEqual("openapi-operation", manifest.Contributions.ConnectedServiceOperationTypes!.Single().Id);

@@ -46,8 +46,8 @@ internal static class Crawl4AiDataSourceCatalogue
                   displayName: Crawl4AI Flows
                   targetScope: {{scope}}
                 """),
-            ["10-transfer-flow.yaml"] = Encode(Crawl4AiDataSourceProfileBundle.TransferFlow()),
-            ["20-acquisition-flow.yaml"] = Encode(Crawl4AiDataSourceProfileBundle.AcquisitionFlow(
+            ["10-transfer-flow.yaml"] = Encode(Crawl4AiFlowManifests.TransferFlow()),
+            ["20-acquisition-flow.yaml"] = Encode(Crawl4AiFlowManifests.AcquisitionFlow(
                 dependencyOwner: ", namespace: default", artifactNamespace: ", namespace: default"))
         });
     }

@@ -10,7 +10,7 @@ internal static class Crawl4AiAcquisitionCatalogue
         new("crawl4ai-acquisition", "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
         {
             ["profile.yaml"] = Encode(Profile),
-            ["10-acquisition-flow.yaml"] = Encode(Crawl4AiDataSourceProfileBundle.InstanceAcquisitionFlow())
+            ["10-acquisition-flow.yaml"] = Encode(Crawl4AiFlowManifests.InstanceAcquisitionFlow())
         })
     ]);
 

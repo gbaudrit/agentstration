@@ -4,7 +4,6 @@ using System.Net;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.ModelProviders;
@@ -77,7 +76,6 @@ public sealed partial class AepEnrollmentTests
                 builder.UseSetting($"Agentstration:Extensions:{extensionId}:SharedKeyFile:Path", keyPath);
                 builder.ConfigureServices(services =>
                 {
-                    services.RemoveAll<IAepEnrollmentResourceProvisioner>();
                     services.RemoveAll<IExtensionInspector>();
                     services.AddSingleton<IExtensionInspector>(provider => provider.GetRequiredService<AepModelProvider>());
                     foreach (var name in new[] { "agentstration-aep", "agentstration-aep-catalogue", "agentstration-aep-tools", "agentstration-aep-mcp-tools" })

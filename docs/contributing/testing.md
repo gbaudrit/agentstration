@@ -206,7 +206,7 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Management.Bootstrap.Progress.Tests` | Pending | 500 | 700 | 7 |
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
 | `Agentstration.Management.Aep.Tests` | Pending CI baseline after redistribution | 832 | 1024 | 32 |
-| `Agentstration.Management.Aep.Automatic.Tests` | Pending CI baseline after redistribution | 832 | 1024 | 20 |
+| `Agentstration.Management.Aep.Automatic.Tests` | Pending CI baseline after redistribution | 832 | 1024 | 19 |
 
 The Management API module passed all 130 tests and peaked at 2676.7 MiB on the hosted diagnostics runner. The Knowledge module covers definitions, instances, and portable Packs. The Stores module covers Storage and Store contracts. At that point, all 130 cases (117 + 4 + 9) ran in Integration and coverage shard A. Hosted diagnostics ran the three modules sequentially with the same per-process budgets. [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614) and [hosted diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/49482636111/job/152333418433)
 

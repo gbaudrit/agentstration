@@ -2,7 +2,6 @@ using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -15,7 +14,7 @@ public sealed class AepEnrollmentConnectedServiceTypeProvisioner(
     ConnectedServiceTypeManagementService types,
     ConnectedServiceOperationTypeManagementService operationTypes,
     FlowService flows,
-    IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
+    IResourceGovernanceContext governance)
 {
     public async Task ProvisionAsync(
         ExtensionRegistrationResource registration,
@@ -145,7 +144,7 @@ public sealed class AepEnrollmentConnectedServiceTypeProvisioner(
 public sealed class AepEnrollmentConnectedServiceOperationTypeProvisioner(
     ConnectedServiceOperationTypeManagementService types,
     FlowService flows,
-    IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
+    IResourceGovernanceContext governance)
 {
     public async Task ProvisionAsync(
         ExtensionRegistrationResource registration,

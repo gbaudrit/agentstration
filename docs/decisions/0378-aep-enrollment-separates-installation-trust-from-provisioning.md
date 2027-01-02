@@ -6,11 +6,11 @@ Accepted
 
 ## Context
 
-Extensions can expose technical capabilities before an operator chooses operational resources to apply. The original enrollment workflow also invokes contribution installers. That couples an installation's trust to the outcome of unrelated resource changes.
+Extensions can expose technical capabilities before an operator chooses operational resources to apply. The original enrollment workflow invoked contribution installers and coupled installation trust to the outcome of resource changes.
 
 ## Decision
 
-The enrollment-only assignment records `provisioningState: notRequested` alongside the existing enrollment state. `POST /api/aep/enrollments/{requestId}/assign-enrollment-only` takes the existing exact `scopeRef` and applies the same assignment authorization. SharedKeyFile uses the signed announcement and the registration credential configured for that installation. PairingCode retains code issuance, claiming and authenticated readiness verification. Both modes can reach `available` for technical operation and later catalogue selection before any contribution installers run.
+Assignment records `provisioningState: notRequested` alongside the enrollment state. Both assignment routes take the exact `scopeRef` and apply the same authorization. SharedKeyFile uses the signed announcement and the registration credential configured for that installation. PairingCode retains code issuance, claiming and authenticated readiness verification. Both modes reach `available` for technical operation and later catalogue selection.
 
 An operator selects a contribution separately through the normal Bootstrap preview and approved execution contracts. The exact enrolled installation and catalogue revisions remain part of the selection. Installation trust stays established while the application journal records or recovers the outcome of resource operations.
 
@@ -20,4 +20,4 @@ PairingCode grants are process-local and valid for at most ten minutes from stag
 
 ## Deployment and migration
 
-The persisted provisioning state is additive. With the production installers retired in [#1632](https://github.com/gbaudrit/agentstration/issues/1632), both assignment endpoints establish installation trust. Historical enrollment and bundle records retain their original identities and receipts. New resource effects use the separate catalogue selection and approved application path defined in ADR-0368.
+The persisted provisioning state is additive. Both assignment endpoints and automatic enrollment establish installation trust through the same enrollment path. Historical enrollment and bundle records retain their original identities and receipts. Upgrade fixtures seed historical resources explicitly. New resource effects use the separate catalogue selection and approved application path defined in ADR-0368. [#1632](https://github.com/gbaudrit/agentstration/issues/1632)

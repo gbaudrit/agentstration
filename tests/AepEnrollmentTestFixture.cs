@@ -1,5 +1,3 @@
-extern alias crawl4ai;
-extern alias openapi;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -8,7 +6,6 @@ using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -28,7 +25,6 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Crawl4AiDataSourceProfileBundle = crawl4ai::Agentstration.Extensions.Crawl4AI.Crawl4AiDataSourceProfileBundle;
 
 namespace Agentstration.Management.Tests;
 
@@ -81,13 +77,6 @@ public sealed partial class AepEnrollmentTests
             builder.UseSetting("Logging:LogLevel:Default", "Warning");
             builder.ConfigureServices(services =>
             {
-                // Recreate pre-cutover installations to verify their stored references and recovery.
-                services.AddScoped<AepDataSourceProfileBundleInstaller>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceOperationTypeProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.ConnectedServices.AepEnrollmentConnectedServiceTypeProvisioner>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, Agentstration.Infrastructure.Storage.AepStorageTypeProvisioner>();
                 services.RemoveAll<IPlatformAuthorizationService>();
                 services.RemoveAll<IExtensionInspector>();
                 services.AddSingleton<IPlatformAuthorizationService, AllowEnrollmentPlatformAdministrator>();
@@ -130,7 +119,7 @@ public sealed partial class AepEnrollmentTests
 
     private static async Task AssertBundleDriftRejectedAsync(WebApplicationFactory<Program> factory,
         ResourceScopeRef scope, ExtensionRegistrationResource registration, AepManifest manifest,
-        ExtensionBundleInstallationResource installation, StoredResource<ToolSetResource> original, string drift)
+        HistoricalDataSourceProfileBundle bundle, ExtensionBundleInstallationResource installation, StoredResource<ToolSetResource> original, string drift)
     {
         var store = factory.Services.GetRequiredService<IResourceStore>();
         var address = ScopedResourceAddress.Create(scope, original.Value.Namespace, original.Value.Kind, original.Value.Name);
@@ -179,20 +168,14 @@ public sealed partial class AepEnrollmentTests
             _ = await store.PutExactAsync(scope, original.Value with { Governance = ResourceGovernance.User }, null, true, default);
         }
         if (drift == "manifest")
-        {
-            var bundle = manifest.Contributions.DataSourceProfileBundles!.Single();
-            manifest = manifest with
+            bundle = bundle with
             {
-                Contributions = manifest.Contributions with
-                {
-                    DataSourceProfileBundles = [bundle with { ResourceManifests = bundle.ResourceManifests
-                    .Select(value => value.Replace("Crawl4AI Web acquisition", "Changed acquisition", StringComparison.Ordinal)).ToArray() }]
-                }
+                ResourceManifests = bundle.ResourceManifests
+                    .Select(value => value.Replace("Crawl4AI Web acquisition", "Changed acquisition", StringComparison.Ordinal)).ToArray()
             };
-        }
         var conflict = await Assert.ThrowsExactlyAsync<AepBundleConflictException>(() =>
-            factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentBundleProvisioner>()
-                .Single().ProvisionAsync(registration, manifest, default));
+            ActivatorUtilities.CreateInstance<AepEnrollmentBundleProvisioner>(factory.Services)
+                .ProvisionAsync(registration, manifest, bundle, default));
         Assert.AreEqual(drift switch
         {
             "owner" => "extension_bundle_owner_conflict",
@@ -236,23 +219,6 @@ public sealed partial class AepEnrollmentTests
     {
         public Task<bool> IsPlatformAdministratorAsync(Guid principalId, CancellationToken cancellationToken) =>
             Task.FromResult(false);
-    }
-
-    private sealed class RecordingResourceProvisioner : IAepEnrollmentResourceProvisioner
-    {
-        public ExtensionRegistrationResource? Registration { get; private set; }
-        public AepManifest? Manifest { get; private set; }
-        public Exception? Failure { get; init; }
-
-        public Task ProvisionAsync(
-            ExtensionRegistrationResource registration,
-            AepManifest? authenticatedManifest,
-            CancellationToken cancellationToken)
-        {
-            Registration = registration;
-            Manifest = authenticatedManifest;
-            return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
-        }
     }
 
     private sealed class StaticToolDiscovery : IToolProviderDiscovery
@@ -350,10 +316,12 @@ public sealed partial class AepEnrollmentTests
     private sealed class EnrollmentLifecycleHandler(
         string extensionId,
         bool advertiseTool = false,
-        bool advertiseBundle = false,
-        AepDataSourceProfileBundleContribution? bundleOverride = null) : HttpMessageHandler
+        bool advertiseCrawlTools = false,
+        IReadOnlyList<string>? toolIds = null) : HttpMessageHandler
     {
         public AepManifest? DiscoveryManifest { get; init; }
+        public string? ExpectedDiscoveryBearer { get; set; }
+        public int DiscoveryCalls { get; private set; }
         public AepCredentialRotation? Rotation { get; private set; }
         public int PreviousRevocationCount { get; private set; }
         public int UnenrollmentCount { get; private set; }
@@ -369,15 +337,19 @@ public sealed partial class AepEnrollmentTests
 
             if (request.RequestUri?.AbsolutePath != AepProtocol.DiscoveryPath)
                 return new(HttpStatusCode.OK);
+            DiscoveryCalls++;
+            if (ExpectedDiscoveryBearer is { } bearer
+                && (request.Headers.Authorization?.Scheme != "Bearer" || request.Headers.Authorization.Parameter != bearer))
+                return new(HttpStatusCode.Unauthorized);
             var manifest = DiscoveryManifest ?? Manifest();
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(manifest, options: AepProtocol.JsonOptions) };
         }
 
         public AepManifest Manifest()
         {
-            var tools = bundleOverride is not null
-                ? bundleOverride.RequiredTools!.Select(id => new AepToolContribution(id, id, new AepMcpToolMapping("main", id))).ToArray()
-                : advertiseBundle
+            var tools = toolIds is not null
+                ? toolIds.Select(id => new AepToolContribution(id, id, new AepMcpToolMapping("main", id))).ToArray()
+                : advertiseCrawlTools
                 ? new[]
                 {
                     new AepToolContribution("crawl4ai.web.fetch", "Fetch", new AepMcpToolMapping("main", "web_fetch")),
@@ -393,8 +365,8 @@ public sealed partial class AepEnrollmentTests
                 AepProtocol.Version,
                 new(extensionId, "Pairing test", "1.0.0"),
                 new Dictionary<string, AepCapabilityDescriptor>(),
-                new AepContributions([], tools, DataSourceProfileBundles: bundleOverride is not null ? [bundleOverride] : advertiseBundle ? [Crawl4AiDataSourceProfileBundle.Create()] : []),
-                advertiseTool || advertiseBundle || bundleOverride is not null ? new AepMcpDescriptor([new AepMcpServerDescriptor("main", "/mcp")]) : null);
+                new AepContributions([], tools),
+                tools.Length == 0 ? null : new AepMcpDescriptor([new AepMcpServerDescriptor("main", "/mcp")]));
         }
     }
 }

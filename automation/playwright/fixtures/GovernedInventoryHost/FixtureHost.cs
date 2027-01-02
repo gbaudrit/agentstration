@@ -58,8 +58,6 @@ internal sealed class InventoryFactory : WebApplicationFactory<Program>
             services.RemoveAll<IExtensionInspector>();
             services.AddSingleton<IExtensionInspector, InventoryInspector>();
             services.AddSingleton<IHttpMessageHandlerBuilderFilter, InventoryTransportFilter>();
-            services.AddScoped<AepDataSourceProfileBundleInstaller>();
-            services.AddSingleton<AepEnrollmentBundleProvisioner>();
             services.AddSingleton<InventorySeeder>();
         });
     }
@@ -165,9 +163,9 @@ internal sealed class InventorySeeder(
             var manifest = new AepManifest(AepProtocol.Version,
                 new("example.governed-inventory", registration.Definition.DisplayName, "9.0.0"),
                 new Dictionary<string, AepCapabilityDescriptor>(),
-                new AepContributions([], [], DataSourceProfileBundles: [bundle]));
-            await services.ServiceProvider.GetRequiredService<AepEnrollmentBundleProvisioner>()
-                .ProvisionAsync(registration, manifest, cancellationToken);
+                new AepContributions([], []));
+            await ActivatorUtilities.CreateInstance<AepEnrollmentBundleProvisioner>(services.ServiceProvider)
+                .ProvisionAsync(registration, manifest, bundle, cancellationToken);
             if (degraded)
             {
                 var record = (await store.ListExactAsync<ExtensionBundleInstallationResource>(Scope,
@@ -201,12 +199,12 @@ internal sealed class InventorySeeder(
                 }
             }, null, true, cancellationToken);
         }
-        await services.ServiceProvider.GetRequiredService<AepDataSourceProfileBundleInstaller>()
+        await ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(services.ServiceProvider)
             .InstallAsync(Bundle("qa-user"), new(), new Dictionary<string, ResourceReference>
             { ["fixture.ready"] = new("qa-managed.ready", Scope, Namespace) }, cancellationToken);
     }
 
-    private static AepDataSourceProfileBundleContribution Bundle(string name) => new(
+    private static HistoricalDataSourceProfileBundle Bundle(string name) => new(
         name, "Governed fixture bundle", "2.4.0",
         [$$"""
         apiVersion: agentstration.io/v1

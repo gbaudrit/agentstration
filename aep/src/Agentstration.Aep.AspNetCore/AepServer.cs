@@ -39,7 +39,6 @@ public sealed class AepExtensionOptions
     public IDictionary<string, AepCapabilityDescriptor> Capabilities { get; } = new Dictionary<string, AepCapabilityDescriptor>(StringComparer.Ordinal);
     public IList<AepMcpServerDescriptor> McpServers { get; } = [];
     public IList<AepToolContribution> Tools { get; } = [];
-    public IList<AepDataSourceProfileBundleContribution> DataSourceProfileBundles { get; } = [];
     public IList<AepSchemaFormatContribution> SchemaFormats { get; } = [];
     public IList<AepConnectedServiceTypeContribution> ConnectedServiceTypes { get; } = [];
     public IList<AepConnectedServiceOperationTypeContribution> ConnectedServiceOperationTypes { get; } = [];
@@ -267,7 +266,7 @@ public static partial class AepServerExtensions
             options.Extension,
             capabilities,
             new AepContributions(modelProviders, options.Tools.ToArray(), sources,
-                options.DataSourceProfileBundles.ToArray(), options.SchemaFormats.ToArray(),
+                options.SchemaFormats.ToArray(),
                 options.ConnectedServiceTypes.ToArray(), options.ConnectedServiceOperationTypes.ToArray(), options.StorageTypes.ToArray(),
                 options.StoreTypes.Count > 0 ? options.StoreTypes.ToArray() : null),
             options.McpServers.Count == 0 ? null : new AepMcpDescriptor(options.McpServers.ToArray()),

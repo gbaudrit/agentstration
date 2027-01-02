@@ -176,7 +176,6 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(ISourceCatalogHandler)] = 2,
             [typeof(IResourceManifestDefinitionValidator)] = ManifestKinds.Length,
             [typeof(IResourceIdentityContributor)] = IdentityContributors.Length,
-            [typeof(IAepEnrollmentResourceProvisioner)] = 0,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,
             [typeof(IInternalMcpToolHandler)] = 63,

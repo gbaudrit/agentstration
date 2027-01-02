@@ -11,6 +11,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -38,25 +39,17 @@ public sealed partial class AepEnrollmentTests
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task PairingReadyUsesTheAuthenticatedManifestAndRespectsProvisioningIntent(bool nativeOnly, bool enrollmentOnly)
+    public async Task PairingVerifiesTheAuthenticatedManifestAndLeavesResourcesUnprovisioned(bool advertisesStorage, bool enrollmentOnly)
     {
-        var recorder = new RecordingResourceProvisioner
+        const string extensionId = "extension.tools-test";
+        var handler = new EnrollmentLifecycleHandler(extensionId, advertiseTool: true)
         {
-            Failure = enrollmentOnly ? new InvalidOperationException("The enrollment-only path must never invoke this installer.") : null
-        };
-        var backend = NativeBackend();
-        var handler = new EnrollmentLifecycleHandler("extension.tools-test", advertiseTool: true)
-        {
-            DiscoveryManifest = nativeOnly ? NativeManifest("extension.tools-test", "Tools test", backend) : null
+            DiscoveryManifest = advertisesStorage ? NativeManifest(extensionId, "Tools test", NativeBackend()) : null
         };
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHttpClientFactory>();
             services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
-            services.RemoveAll<IAepEnrollmentResourceProvisioner>();
-            services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
-            if (nativeOnly)
-                services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
         }));
         var context = await GetBootstrapContextAsync(factory);
         var service = factory.Services.GetRequiredService<AepEnrollmentService>();
@@ -64,7 +57,7 @@ public sealed partial class AepEnrollmentTests
         var target = ResourceScopeRef.Tenant(context.TenantId);
         _ = await service.AnnounceAsync(new(
             instanceId,
-            new AepExtensionIdentity("extension.tools-test", "Tools test", "1.0.0"),
+            new AepExtensionIdentity(extensionId, "Tools test", "1.0.0"),
             new Uri("https://tools.example/"),
             new Uri("https://tools.example/aep/enrollment/pair")), default);
         using var ownerScope = PushOwnerScope(factory, context, target);
@@ -74,61 +67,31 @@ public sealed partial class AepEnrollmentTests
             await service.AssignAsync(context, instanceId, target, default);
         var code = await service.RotateAsync(context, instanceId, default);
         var credential = await service.ClaimAsync(new(instanceId, instanceId, code.Code), default);
+        handler.ExpectedDiscoveryBearer = credential.AccessToken;
 
         var result = await service.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
 
         Assert.AreEqual("available", result.State);
-        if (enrollmentOnly)
-        {
-            var enrollment = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == instanceId);
-            Assert.AreEqual(AepEnrollmentState.Available, enrollment.Definition.State);
-            Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrollment.Definition.ProvisioningState);
-            Assert.IsNull(recorder.Registration);
-            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            Assert.IsNotNull(await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
-                .GetExactAsync(target, ResourceNamespace.Default, $"paired-{instanceId:N}", default));
-            Assert.IsNull(await factory.Services.GetRequiredService<StorageTypeManagementService>()
-                .GetExactAsync(target, ResourceNamespace.Parse("extension.tools-test"), "backend", default));
-            return;
-        }
-        Assert.IsNotNull(recorder.Registration);
-        Assert.AreEqual(target, recorder.Registration.ScopeRef);
-        Assert.AreEqual($"paired-{instanceId:N}", recorder.Registration.Name);
-        if (nativeOnly)
-        {
-            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            var installed = await factory.Services.GetRequiredService<StorageTypeManagementService>()
-                .GetExactAsync(target, ResourceNamespace.Parse("extension.tools-test"), "backend", default);
-            Assert.IsNotNull(installed);
-            var version = installed.Value.Definition.Versions.Single();
-            Assert.IsNull(version.Asc);
-            Assert.AreEqual(AepStorageProtocol.Digest(backend), version.Contribution!.Digest);
-            Assert.AreEqual(recorder.Registration!.Uid, version.Contribution.ProviderUid);
-            Assert.IsEmpty(recorder.Manifest!.Contributions.StoreTypes ?? []);
-        }
-        else
-        {
-            Assert.HasCount(1, recorder.Manifest!.Contributions.Tools!);
-            Assert.AreEqual("lookup", recorder.Manifest.Contributions.Tools![0].Id);
-        }
+        Assert.AreEqual(1, handler.DiscoveryCalls);
+        var enrollment = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == instanceId);
+        Assert.AreEqual(AepEnrollmentState.Available, enrollment.Definition.State);
+        Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrollment.Definition.ProvisioningState);
+        var registrationName = $"paired-{instanceId:N}";
+        Assert.IsNotNull(await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
+            .GetExactAsync(target, ResourceNamespace.Default, registrationName, default));
+        Assert.IsNull(await factory.Services.GetRequiredService<StorageTypeManagementService>()
+            .GetExactAsync(target, ResourceNamespace.Parse(extensionId), "backend", default));
+        Assert.IsNull(await factory.Services.GetRequiredService<ToolManagementService>()
+            .GetProviderExactAsync(target, registrationName, ResourceNamespace.Default, default));
     }
 
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
-    [DataRow(true, true)]
-    public async Task SharedKeyAnnouncementProvesPossessionAndCreatesTheRegistration(bool enableInstallers, bool enrollmentOnly)
+    [DataRow(false, true)]
+    public async Task SharedKeyEnrollmentPreservesRegistrationAndPreviouslyPublishedStorage(bool hasHistoricalStorage, bool enrollmentOnly)
     {
-        var recorder = new RecordingResourceProvisioner
-        {
-            Failure = enrollmentOnly ? new InvalidOperationException("The enrollment-only path must never invoke this installer.") : null
-        };
-        var provisionContributions = enableInstallers && !enrollmentOnly;
         var backend = NativeBackend();
-        var handler = new EnrollmentLifecycleHandler("extension.shared-key")
-        {
-            DiscoveryManifest = NativeManifest("extension.shared-key", "Shared key extension", backend)
-        };
         var path = Path.GetTempFileName();
         var sharedKey = new string('s', 43);
         await File.WriteAllTextAsync(path, sharedKey + "\n");
@@ -138,17 +101,6 @@ public sealed partial class AepEnrollmentTests
             {
                 builder.UseSetting("Agentstration:Extensions:extension.shared-key:EnrollmentMode", "SharedKeyFile");
                 builder.UseSetting("Agentstration:Extensions:extension.shared-key:SharedKeyFile:Path", path);
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<IAepEnrollmentResourceProvisioner>();
-                    if (enableInstallers)
-                    {
-                        services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
-                        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
-                        services.RemoveAll<IHttpClientFactory>();
-                        services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
-                    }
-                });
             });
             var context = await GetBootstrapContextAsync(factory);
             var service = factory.Services.GetRequiredService<AepEnrollmentService>();
@@ -172,12 +124,7 @@ public sealed partial class AepEnrollmentTests
             var enrollment = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == announcement.InstanceId);
             Assert.AreEqual(AepEnrollmentState.Available, enrollment.Definition.State);
             Assert.AreEqual(AepEnrollmentMode.SharedKeyFile, enrollment.Definition.EnrollmentMode);
-            if (provisionContributions)
-            {
-                Assert.IsNotNull(recorder.Manifest);
-                Assert.AreEqual("extension.shared-key", recorder.Manifest.Extension.Id);
-                Assert.AreEqual(targetScope, recorder.Registration!.ScopeRef);
-            }
+            Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrollment.Definition.ProvisioningState);
             Assert.AreEqual("extension-shared-key", enrollment.Definition.RegistrationName);
             using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
             var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>().GetExactAsync(
@@ -190,17 +137,15 @@ public sealed partial class AepEnrollmentTests
             Assert.AreEqual(AepEnrollmentMode.SharedKeyFile, registration.Value.Definition.EnrollmentMode);
             var types = factory.Services.GetRequiredService<StorageTypeManagementService>();
             var ns = ResourceNamespace.Parse(announcement.Extension.Id);
+            Assert.IsNull(await types.GetExactAsync(targetScope, ns, "backend", default));
+            await service.AssignEnrollmentOnlyAsync(context, announcement.InstanceId, targetScope, default);
+            await service.AssignAsync(context, announcement.InstanceId, targetScope, default);
+            Assert.AreEqual(registration.ETag, (await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
+                .GetExactAsync(targetScope, ResourceNamespace.Default, registration.Value.Name, default))!.ETag);
+            var storageSeed = ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(factory.Services);
+            if (hasHistoricalStorage)
+                await storageSeed.ProvisionAsync(registration.Value, NativeManifest(ns.Value, "Shared key extension", backend), default);
             var installed = await types.GetExactAsync(targetScope, ns, "backend", default);
-            if (enrollmentOnly)
-            {
-                Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrollment.Definition.ProvisioningState);
-                Assert.IsNull(recorder.Registration);
-                Assert.IsNull(installed);
-                var conflict = await Assert.ThrowsExactlyAsync<AepEnrollmentException>(() =>
-                    service.AssignAsync(context, announcement.InstanceId, targetScope, default));
-                Assert.AreEqual("enrollment_intent_conflict", conflict.Code);
-                return;
-            }
             var selector = new BootstrapContributionSelector
             {
                 Kind = StorageResourceKinds.StorageType,
@@ -214,7 +159,7 @@ public sealed partial class AepEnrollmentTests
                 new(WorkspaceId: context.WorkspaceId));
             BootstrapResourceDocument? storage = null;
             string? storageETag = null;
-            if (provisionContributions)
+            if (hasHistoricalStorage)
             {
                 Assert.IsNotNull(installed);
                 Assert.AreEqual(StorageAvailability.Ready, installed.Value.ObservedVersions.Single().Availability);
@@ -264,7 +209,7 @@ public sealed partial class AepEnrollmentTests
             Assert.IsTrue(enabled.Value.Definition.Enabled);
             Assert.AreEqual(registration.Value.Uid, enabled.Value.Uid);
             Assert.IsTrue(enabled.Value.Generation > registration.Value.Generation);
-            if (provisionContributions)
+            if (hasHistoricalStorage)
             {
                 Assert.IsNotNull(installed);
                 var retained = await types.GetExactAsync(targetScope, ns, "backend", default);
@@ -287,13 +232,12 @@ public sealed partial class AepEnrollmentTests
                     resolver.ResolveAsync(enabled.Value, selector, default));
                 Assert.AreEqual("contribution_unavailable", unavailable.Code);
 
-                var provisioner = factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepStorageTypeProvisioner>().Single();
                 var changed = backend with { Limits = new(2, 1, 1) };
                 var conflict = await Assert.ThrowsExactlyAsync<StorageException>(() =>
-                    provisioner.ProvisionAsync(enabled.Value, NativeManifest(ns.Value, "Shared key extension", changed), default));
+                    storageSeed.ProvisionAsync(enabled.Value, NativeManifest(ns.Value, "Shared key extension", changed), default));
                 Assert.AreEqual("storage_type_version_immutable", conflict.Code);
 
-                await provisioner.ProvisionAsync(enabled.Value,
+                await storageSeed.ProvisionAsync(enabled.Value,
                     NativeManifest(ns.Value, "Shared key extension", backend, changed with { Version = "2.0.0" }), default);
                 var updated = await types.GetExactAsync(targetScope, ns, "backend", default);
                 Assert.IsNotNull(updated);

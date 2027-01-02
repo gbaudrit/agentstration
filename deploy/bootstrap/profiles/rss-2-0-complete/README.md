@@ -1,6 +1,6 @@
 # Nantes — RSS, OpenAPI and Knowledge
 
-Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete@1.1.0`) at Instance
+Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete@1.1.1`) at Instance
 scope in **System → Bootstrap profiles**. The profile installs both Data Sources,
 their Stores and Queries, the **Nantes - Alertes et actualités** Knowledge
 definition and its local binding, and the **Nantes - Assistant de veille avec mémoire** Agent.
@@ -29,7 +29,12 @@ OpenAPI and Ollama enrollment before applying the Nantes profile. If the
 installation already completed initial Bootstrap, apply `hindsight-development`
 and then `hindsight-memory-development` in the Instance context before reapplying
 `rss-2-0-complete`. Use the managed Hindsight server from the updated AppHost so the
-bank creation validator is active.
+bank creation validator is active. If the preview reports missing types, use
+the enrolled extension catalogues to apply `postgresql-types@1.0.0` and
+`openapi-connected-service-types@1.0.0` at Instance scope, then refresh it.
+
+The [Nantes Workspace Pack](../../../../docs/qualification/nantes-workspace-pack.md)
+offers Ollama and Foundry variants in the same Bootstrap approval screen.
 
 For this Development profile, the PostgreSQL role needs permission to create
 the `asc_jsonb` layout. It allows plain PostgreSQL connections on loopback.

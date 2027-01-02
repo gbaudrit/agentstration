@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Agentstration.Aep.Abstractions;
 using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -16,7 +15,7 @@ public sealed record AepDataSourceProfileBundleInstallResult(
 public sealed class AepDataSourceProfileBundleInstaller(IEnumerable<IBootstrapResourceHandler> handlers)
 {
     public async Task<AepDataSourceProfileBundleInstallResult> InstallAsync(
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         BootstrapApplicationTarget target,
         IReadOnlyDictionary<string, ResourceReference> toolBindings,
         CancellationToken cancellationToken,
@@ -83,7 +82,7 @@ public sealed class AepDataSourceProfileBundleInstaller(IEnumerable<IBootstrapRe
         return BootstrapProfileScope.Instance;
     }
 
-    internal static IReadOnlyList<BootstrapResourceDocument> ResolveDocuments(AepDataSourceProfileBundleContribution bundle,
+    internal static IReadOnlyList<BootstrapResourceDocument> ResolveDocuments(HistoricalDataSourceProfileBundle bundle,
         IReadOnlyDictionary<string, ResourceReference> toolBindings) =>
         bundle.ResourceManifests.Select(value => Resolve(value, toolBindings)).ToArray();
 

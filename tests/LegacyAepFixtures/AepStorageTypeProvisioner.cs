@@ -1,5 +1,4 @@
 using Agentstration.Aep.Abstractions;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -8,7 +7,7 @@ using Agentstration.Storage.Contracts;
 namespace Agentstration.Infrastructure.Storage;
 
 public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types,
-    IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
+    IResourceGovernanceContext governance)
 {
     public async Task ProvisionAsync(ExtensionRegistrationResource registration, AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)

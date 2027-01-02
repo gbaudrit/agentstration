@@ -60,7 +60,6 @@ public static class AepContributionKinds
     public const string ModelProvider = "model-provider";
     public const string SourceProvider = "source-provider";
     public const string Tool = "tool";
-    public const string DataSourceProfileBundle = "data-source-profile-bundle";
     public const string SchemaFormat = "schema-format";
     public const string ConnectedServiceType = "connected-service-type";
     public const string ConnectedServiceOperationType = "connected-service-operation-type";
@@ -426,7 +425,6 @@ public sealed record AepContributions(
     IReadOnlyList<AepModelProviderDescriptor> ModelProviders,
     IReadOnlyList<AepToolContribution>? Tools = null,
     IReadOnlyList<AepSourceProviderDescriptor>? SourceProviders = null,
-    IReadOnlyList<AepDataSourceProfileBundleContribution>? DataSourceProfileBundles = null,
     IReadOnlyList<AepSchemaFormatContribution>? SchemaFormats = null,
     IReadOnlyList<AepConnectedServiceTypeContribution>? ConnectedServiceTypes = null,
     IReadOnlyList<AepConnectedServiceOperationTypeContribution>? ConnectedServiceOperationTypes = null,
@@ -559,14 +557,6 @@ public sealed record AepSchemaValidationIssue(string Path, string Code, string M
 
 public sealed record AepSchemaValidationResult(IReadOnlyList<AepSchemaValidationIssue> Issues);
 
-public sealed record AepDataSourceProfileBundleContribution(
-    string Id,
-    string DisplayName,
-    string Version,
-    IReadOnlyList<string> ResourceManifests,
-    string? Description = null,
-    IReadOnlyList<string>? RequiredTools = null);
-
 public sealed record AepSourceProviderDescriptor(
     string Id,
     string DisplayName,
@@ -694,19 +684,6 @@ public static class AepDescriptorValidator
             else if (!sourceProviders.Add(provider.Id)) errors.Add($"Source provider contribution '{provider.Id}' is duplicated.");
             if (string.IsNullOrWhiteSpace(provider.DisplayName)) errors.Add($"Source provider contribution '{provider.Id}' displayName is required.");
         }
-        var profileBundles = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var bundle in descriptor.Contributions.DataSourceProfileBundles ?? [])
-        {
-            if (string.IsNullOrWhiteSpace(bundle.Id)) errors.Add("Data Source Profile bundle contribution id is required.");
-            else if (!profileBundles.Add(bundle.Id)) errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' is duplicated.");
-            if (string.IsNullOrWhiteSpace(bundle.DisplayName)) errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' displayName is required.");
-            if (string.IsNullOrWhiteSpace(bundle.Version)) errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' version is required.");
-            if (bundle.ResourceManifests.Count == 0) errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' requires resource manifests.");
-            if (bundle.ResourceManifests.Count > 32 || bundle.ResourceManifests.Any(value => value.Length > 256 * 1024))
-                errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' exceeds resource manifest limits.");
-            if (bundle.RequiredTools?.Any(string.IsNullOrWhiteSpace) == true)
-                errors.Add($"Data Source Profile bundle contribution '{bundle.Id}' contains an invalid required Tool id.");
-        }
         var requirements = descriptor.ValueRequirements ?? [];
         var hasCapability = descriptor.Capabilities.TryGetValue(AepCapabilityNames.ValueRequirements, out var valueCapability);
         if (requirements.Count > 0 && !hasCapability)
@@ -793,8 +770,6 @@ public static class AepDescriptorValidator
             && (contributions.SourceProviders ?? []).Any(value => string.Equals(value.Id, id, StringComparison.OrdinalIgnoreCase))
         || string.Equals(kind, AepContributionKinds.Tool, StringComparison.Ordinal)
             && (contributions.Tools ?? []).Any(value => string.Equals(value.Id, id, StringComparison.OrdinalIgnoreCase))
-        || string.Equals(kind, AepContributionKinds.DataSourceProfileBundle, StringComparison.Ordinal)
-            && (contributions.DataSourceProfileBundles ?? []).Any(value => string.Equals(value.Id, id, StringComparison.OrdinalIgnoreCase))
         || string.Equals(kind, AepContributionKinds.SchemaFormat, StringComparison.Ordinal)
             && (contributions.SchemaFormats ?? []).Any(value => string.Equals(value.Id, id, StringComparison.OrdinalIgnoreCase))
         || string.Equals(kind, AepContributionKinds.ConnectedServiceType, StringComparison.Ordinal)

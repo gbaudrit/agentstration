@@ -10,7 +10,7 @@ internal static class Crawl4AiTransferCatalogue
         new("crawl4ai-transfer", "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
         {
             ["profile.yaml"] = Encode(Profile),
-            ["10-transfer-flow.yaml"] = Encode(Crawl4AiDataSourceProfileBundle.InstanceTransferFlow())
+            ["10-transfer-flow.yaml"] = Encode(Crawl4AiFlowManifests.InstanceTransferFlow())
         })
     ]);
 

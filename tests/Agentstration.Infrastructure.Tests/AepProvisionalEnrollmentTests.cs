@@ -94,13 +94,12 @@ public sealed class AepProvisionalEnrollmentTests
             Assert.AreEqual(catalogue.Digest, AepDeclarativeCatalogueProtocol.ReleaseDigest(observed.Catalogues.Catalogues.Single()));
         }
         Assert.IsEmpty(await fixture.Store.ListExactAsync<ExtensionRegistrationResource>(target, ExtensionKinds.ExtensionRegistration, 0, 10, default));
-        Assert.AreEqual(0, fixture.ContributionCalls);
     }
 
     [TestMethod]
     [DataRow(AepEnrollmentMode.PairingCode)]
     [DataRow(AepEnrollmentMode.SharedKeyFile)]
-    public async Task EnrollmentOnlyUsesTechnicalTrustWithoutCallingContributionInstallers(AepEnrollmentMode mode)
+    public async Task EnrollmentOnlyEstablishesTechnicalTrust(AepEnrollmentMode mode)
     {
         var clock = new ProvisionalTestClock();
         using var handler = new ProvisionalExtensionHandler();
@@ -126,7 +125,6 @@ public sealed class AepProvisionalEnrollmentTests
         Assert.AreEqual(AepEnrollmentState.Available, enrolled.Definition.State);
         Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrolled.Definition.ProvisioningState);
         Assert.HasCount(1, await fixture.Store.ListExactAsync<ExtensionRegistrationResource>(target, ExtensionKinds.ExtensionRegistration, 0, 10, default));
-        Assert.AreEqual(0, fixture.ContributionCalls);
     }
 
     [TestMethod]
@@ -246,7 +244,6 @@ public sealed class AepProvisionalEnrollmentTests
             Assert.IsNull(enrollment.Definition.CredentialSecretName);
             Assert.IsEmpty(registrations);
         }
-        Assert.AreEqual(0, fixture.ContributionCalls);
     }
 
     [TestMethod]
@@ -354,7 +351,6 @@ public sealed class AepProvisionalEnrollmentTests
         Assert.AreEqual("provisional_catalogue_unavailable", refused.Message);
         Assert.AreEqual(readsBeforeExpiry, handler.ProfileReads);
         Assert.AreEqual(writesBeforePreview, fixture.Store.Writes);
-        Assert.AreEqual(0, fixture.ContributionCalls);
     }
 
     private static Task<AepEnrollmentAnnouncementResponse> AnnounceAsync(AepEnrollmentService service, string sharedKey,
@@ -381,7 +377,6 @@ public sealed class AepProvisionalEnrollmentTests
         private readonly TimeProvider time;
         private readonly IHttpClientFactory clients;
         private readonly ISecretVaultProvider vault;
-        private readonly IAepEnrollmentResourceProvisioner installer;
 
         public Fixture(TimeProvider time, HttpMessageHandler handler)
         {
@@ -412,11 +407,6 @@ public sealed class AepProvisionalEnrollmentTests
             credentials.Setup(value => value.GetAsync(It.IsAny<SecretVaultContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => pairedToken is null ? null : new SecretValue(Encoding.UTF8.GetBytes(pairedToken)));
             vault = credentials.Object;
-            var contribution = new Mock<IAepEnrollmentResourceProvisioner>();
-            contribution.Setup(value => value.ProvisionAsync(It.IsAny<ExtensionRegistrationResource>(), It.IsAny<AepManifest>(), It.IsAny<CancellationToken>()))
-                .Callback(() => ContributionCalls++)
-                .ThrowsAsync(new InvalidOperationException("The selected path cannot run the contribution installer."));
-            installer = contribution.Object;
         }
 
         private string? pairedToken;
@@ -424,12 +414,11 @@ public sealed class AepProvisionalEnrollmentTests
         public RequestContext Context { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         public MemoryResourceStore Store { get; }
         public string SharedKey { get; } = new('s', 43);
-        public int ContributionCalls { get; private set; }
 
         public AepEnrollmentSettingsService CreateSettings() => new(Store, authorization, Current);
 
         public AepEnrollmentService CreateService() => new(Store, authorization, platformAuthorization, scopes,
-            [vault], clients, new(), Current, audit, CreateSettings(), [new SharedKeyCatalogue(SharedKey, Store)], [installer], time);
+            [vault], clients, new(), Current, audit, CreateSettings(), [new SharedKeyCatalogue(SharedKey, Store)], time);
     }
 
     private sealed class HttpClients(HttpMessageHandler handler) : IHttpClientFactory

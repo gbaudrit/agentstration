@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
-using Agentstration.Extensions.Crawl4AI;
+using Agentstration.Infrastructure.Bootstrap;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -47,8 +47,11 @@ public sealed class Crawl4AIPackagingTests
             Assert.AreEqual(AepProtocol.Version, manifest.ProtocolVersion);
             Assert.IsTrue(manifest.Contributions.Tools!.Any(value => value.Id == "crawl4ai.web.fetch"));
             Assert.IsTrue(manifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability));
-            Assert.IsEmpty(manifest.Contributions.DataSourceProfileBundles ?? []);
-            var legacy = Crawl4AiDataSourceProfileBundle.Create();
+            using var descriptor = await http.GetAsync(AepProtocol.DiscoveryPath);
+            descriptor.EnsureSuccessStatusCode();
+            using var wire = JsonDocument.Parse(await descriptor.Content.ReadAsStreamAsync());
+            Assert.IsFalse(wire.RootElement.GetProperty("contributions").TryGetProperty("dataSourceProfileBundles", out _));
+            var legacy = HistoricalCrawl4AiBundle.Create();
 
             var inventory = await client.GetDeclarativeCataloguesAsync();
             Assert.IsNotNull(inventory);

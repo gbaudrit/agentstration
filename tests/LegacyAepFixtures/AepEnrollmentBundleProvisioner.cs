@@ -4,7 +4,6 @@ using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -29,28 +28,16 @@ public sealed class AepEnrollmentBundleProvisioner(
     ToolSetService toolSets,
     DataSourceProfileService profiles,
     FlowService flows,
-    IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
+    IResourceGovernanceContext governance)
 {
     public async Task ProvisionAsync(
         ExtensionRegistrationResource registration,
-        AepManifest? authenticatedManifest,
+        AepManifest manifest,
+        HistoricalDataSourceProfileBundle bundle,
         CancellationToken cancellationToken)
     {
-        if (authenticatedManifest is null) return;
         var scopeRef = registration.ScopeRef
             ?? throw new InvalidOperationException("The Extension Registration has no ownership scope.");
-        if (authenticatedManifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability)) return;
-        foreach (var bundle in authenticatedManifest.Contributions.DataSourceProfileBundles ?? [])
-            await InstallAsync(registration, authenticatedManifest, bundle, scopeRef, cancellationToken);
-    }
-
-    private async Task InstallAsync(
-        ExtensionRegistrationResource registration,
-        AepManifest manifest,
-        AepDataSourceProfileBundleContribution bundle,
-        ResourceScopeRef scopeRef,
-        CancellationToken cancellationToken)
-    {
         var name = InstallationName(registration, bundle);
         var address = ScopedResourceAddress.Create(scopeRef, registration.Namespace,
             ExtensionKinds.ExtensionBundleInstallation, name);
@@ -104,7 +91,7 @@ public sealed class AepEnrollmentBundleProvisioner(
             };
             stored = await store.PutExactAsync(scopeRef, installing, existing?.ETag, existing is null, cancellationToken);
             using var serviceScope = scopes.CreateScope();
-            var installer = serviceScope.ServiceProvider.GetRequiredService<AepDataSourceProfileBundleInstaller>();
+            var installer = ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(serviceScope.ServiceProvider);
             _ = await installer.InstallAsync(bundle, Target(scopeRef), bindings, cancellationToken,
                 (document, token) => CompletePublicationsAsync(document, scopeRef, token));
             var inventory = await InventoryAsync(bundle, scopeRef, installationReference, allowMissing: false, cancellationToken);
@@ -143,7 +130,7 @@ public sealed class AepEnrollmentBundleProvisioner(
 
     private async Task<IReadOnlyDictionary<string, ResourceReference>> ResolveToolBindingsAsync(
         ExtensionRegistrationResource registration,
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken)
     {
@@ -168,7 +155,7 @@ public sealed class AepEnrollmentBundleProvisioner(
     }
 
     private async Task EnsureResourcesAreOwnedOrAbsentAsync(
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         ResourceScopeRef scopeRef,
         string installationReference,
         CancellationToken cancellationToken)
@@ -194,7 +181,7 @@ public sealed class AepEnrollmentBundleProvisioner(
     }
 
     private async Task<IReadOnlyList<ExtensionManagedResource>> InventoryAsync(
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         ResourceScopeRef scopeRef,
         string installationReference,
         bool allowMissing,
@@ -368,7 +355,7 @@ public sealed class AepEnrollmentBundleProvisioner(
     private static ExtensionBundleInstallationResource Installation(
         ExtensionRegistrationResource registration,
         AepManifest manifest,
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         ResourceScopeRef scopeRef,
         string name,
         string digest,
@@ -401,7 +388,7 @@ public sealed class AepEnrollmentBundleProvisioner(
         ExtensionBundleInstallationResource existing,
         ExtensionRegistrationResource registration,
         AepManifest manifest,
-        AepDataSourceProfileBundleContribution bundle,
+        HistoricalDataSourceProfileBundle bundle,
         string digest,
         IReadOnlyDictionary<string, ResourceReference> bindings)
     {
@@ -422,7 +409,7 @@ public sealed class AepEnrollmentBundleProvisioner(
         IReadOnlyDictionary<string, ResourceReference> right) =>
         left.Count == right.Count && left.All(value => right.TryGetValue(value.Key, out var other) && other == value.Value);
 
-    private static IReadOnlyList<BootstrapResourceDocument> Documents(AepDataSourceProfileBundleContribution bundle) =>
+    private static IReadOnlyList<BootstrapResourceDocument> Documents(HistoricalDataSourceProfileBundle bundle) =>
         bundle.ResourceManifests.Select(ResourceManifestSerializer.FromYaml<BootstrapResourceDocument>).ToArray();
 
     private static string? Version(BootstrapResourceDocument document) =>
@@ -442,10 +429,10 @@ public sealed class AepEnrollmentBundleProvisioner(
 
     private static string InstallationName(
         ExtensionRegistrationResource registration,
-        AepDataSourceProfileBundleContribution bundle) =>
+        HistoricalDataSourceProfileBundle bundle) =>
         $"aep-{Sha256($"{registration.ScopeRef}|{registration.Namespace}|{registration.Name}|{bundle.Id}|{bundle.Version}")[..24]}";
 
-    private static string Digest(AepDataSourceProfileBundleContribution bundle) =>
+    private static string Digest(HistoricalDataSourceProfileBundle bundle) =>
         Sha256(JsonSerializer.Serialize(bundle, AepProtocol.JsonOptions));
 
     private static string Sha256(string value) =>
