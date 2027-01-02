@@ -635,8 +635,10 @@ public sealed partial class RuntimeWorkerOperationGateway(
                     ? exception.Code : exception.Message,
                 request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
-            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
-            { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
+            var publicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs;
+            var message = request.TransientPayloads ? "Ephemeral execution failed."
+                : request.Tool.Continuation is not null && !publicDiagnostic ? "The paginated Tool invocation failed." : exception.Message;
+            throw new RuntimeGovernedOperationException(exception.Code, message, exception) { IsPublicDiagnostic = publicDiagnostic };
         }
     }
 
