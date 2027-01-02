@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.Client;
 using Agentstration.Aep.MicrosoftExtensionsAI;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -115,9 +116,13 @@ public sealed partial class RuntimeWorkerOperationGateway(
         {
             response = await client.GetResponseAsync(messages, options, cancellationToken);
         }
-        catch
+        catch (Exception exception)
         {
             await RecordInterruptedModelCallAsync(request, call, messages, options);
+            if (exception is AepProtocolException { Code: AepProtocol.ModelContinuationMissing })
+                throw new RuntimeGovernedOperationException(AepProtocol.ModelContinuationMissing,
+                    "The model requested a Tool without returning its required continuation.", exception);
+
             throw;
         }
         var contents = response.Messages.SelectMany(value => value.Contents).Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();

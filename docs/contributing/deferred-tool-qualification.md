@@ -4,6 +4,11 @@ Configure `Deferred` on an exact published ToolDefinition and attach that public
 
 The Run's argument and response retention options also apply to calls dispatched from a deferred batch, including after an authority restart. Diagnostic captures use the existing bounded Run inspection stores. Protected continuation data follows the Assignment lifecycle and is purged when the Run reaches a terminal state.
 
+When Ollama's effective `think` option explicitly enables reasoning (including
+an effort level), a response requesting a Tool must include usable reasoning
+from that model turn. The Ollama extension rejects a missing continuation
+with `model_continuation_missing` before the worker can dispatch the Tool.
+
 For a root Graph, publish a static Agent or Tool reference and start a manual
 Run with a worker advertising material `1.9`. Check the selected transitions,
 the notification count and the original Run ID after a restart. Filter
