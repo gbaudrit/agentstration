@@ -48,6 +48,7 @@ public sealed partial class DataSourceDatasetTests
         const string deliveryFlow = "corrected-delivery";
         using var probe = new DeferredKnowledgeProbe();
         var useNativeFixture = behavior == "restart-native" || behavior == "tool-call" && preserveToolDefinitions;
+        var retainModelPrompt = behavior == "restart-native" && preserveToolDefinitions;
         using var model = new GraphCorrectionModel(behavior, useNativeFixture, preserveToolDefinitions);
         var required = behavior == "required-then-repair";
         await using var ollama = useNativeFixture ? new GraphOllamaFixture(model) : null;
@@ -98,7 +99,10 @@ public sealed partial class DataSourceDatasetTests
             Graph: DeliveryGraph(delivery, agent.Name, rule, required ? lookup.Name : null)), ResourceNamespace.Default, ct);
         var published = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
         using var response = await client.PostAsJsonAsync($"/api/flows/{flow.Value.Id.Value}/runs",
-            new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { message = "prepare a summary" }), published.Value.Version), ct);
+            new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { message = "prepare a summary" }), published.Value.Version)
+            {
+                PersistModelPrompt = retainModelPrompt
+            }, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
         var run = (await response.Content.ReadFromJsonAsync<FlowRun>(ct))!;
         var runs = factory.Services.GetRequiredService<FlowRunService>();
@@ -143,6 +147,28 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual("compose", call.StepName);
             Assert.AreNotEqual(Guid.Empty, call.ModelCallId);
             Assert.IsTrue(call.CompletedAt >= call.StartedAt);
+            Assert.AreEqual(retainModelPrompt, call.HasPrompt);
+            var promptPath = $"/api/tool-governance/flow/{run.Id}/model-calls/{call.ModelCallId:D}/prompt?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}";
+            using var promptResponse = await client.GetAsync(promptPath, ct);
+            if (!retainModelPrompt)
+            {
+                Assert.AreEqual(HttpStatusCode.NotFound, promptResponse.StatusCode);
+                continue;
+            }
+
+            Assert.AreEqual(HttpStatusCode.OK, promptResponse.StatusCode, await promptResponse.Content.ReadAsStringAsync(ct));
+            Assert.IsTrue(promptResponse.Headers.CacheControl?.NoStore == true);
+            var capture = await promptResponse.Content.ReadFromJsonAsync<ToolResponseCapture>(ct);
+            Assert.IsNotNull(capture);
+            Assert.Contains("invalid draft", capture.Content);
+            var correction = capture.OutputCorrection;
+            Assert.IsNotNull(correction);
+            Assert.StartsWith("Correct the previous answer.", correction.Instruction);
+            Assert.IsFalse(correction.IsTruncated);
+            Assert.IsNotNull(correction.Response);
+            using var corrected = JsonDocument.Parse(correction.Response);
+            Assert.AreEqual(model.Summary, corrected.RootElement.GetProperty("message").GetString());
+            Assert.DoesNotContain("synthetic continuation", JsonSerializer.Serialize(capture));
         }
         if (ollama is not null) Assert.AreEqual(4, ollama.RequestCount);
         Assert.AreEqual(required, model.ReceivedRequiredToolCorrection);

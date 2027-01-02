@@ -140,7 +140,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             RequestedToolCallIds = RequestedToolIds(contents),
             Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens),
             InferenceMetrics = result.InferenceMetrics
-        }, messages, options, cancellationToken);
+        }, messages, options, cancellationToken, contents);
         return result;
     }
 
@@ -213,14 +213,15 @@ public sealed partial class RuntimeWorkerOperationGateway(
         contents.OfType<RuntimeGovernedModelToolCall>().Select(call => RuntimeToolCallIdentity.FromModelCallId(call.CallId))
             .Distinct().ToArray();
 
-    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, ChatOptions options, CancellationToken cancellationToken)
+    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages,
+        ChatOptions options, CancellationToken cancellationToken, IReadOnlyList<RuntimeGovernedModelContent>? output = null)
     {
         if (request.RunId is not { } runId) return;
         var completedAt = timeProvider.GetUtcNow();
         if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
         {
             var captured = await CaptureModelPromptAsync(request, runId, call.Id,
-                messages[request.PreparedContext.Count..], options, completedAt, cancellationToken);
+                messages[request.PreparedContext.Count..], options, output, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
         }
         if (call.Succeeded)
@@ -277,7 +278,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
     }
 
     private async Task<bool> CaptureModelPromptAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
-        ChatMessage[] messages, ChatOptions options, DateTimeOffset completedAt, CancellationToken cancellationToken)
+        ChatMessage[] messages, ChatOptions options, IReadOnlyList<RuntimeGovernedModelContent>? output,
+        DateTimeOffset completedAt, CancellationToken cancellationToken)
     {
         if (captures is null || captureOptions is null) return false;
 
@@ -293,7 +295,10 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 }).Where(message => message.Content.Length > 0)
             }, CaptureJson);
             var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
-            var payload = ToolResponseCapture.Bounded(prompt, captureOptions.MaximumResponseLength);
+            var limit = captureOptions.MaximumResponseLength;
+            var payload = ToolResponseCapture.Bounded(prompt, limit);
+            if (request.IsOutputCorrection && messages.LastOrDefault() is { } instruction && instruction.Role == ChatRole.User)
+                payload = payload with { OutputCorrection = CaptureOutputCorrection(instruction, output, limit) };
             await captures.StoreModelPromptAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
             return true;
         }
@@ -303,6 +308,18 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 modelCallId, runId, exception.GetType().Name);
             return false;
         }
+    }
+
+    private static ModelOutputCorrectionCapture CaptureOutputCorrection(ChatMessage instruction,
+        IReadOnlyList<RuntimeGovernedModelContent>? output, int limit)
+    {
+        var instructionText = string.Concat(instruction.Contents.OfType<TextContent>().Select(content => content.Text));
+        var responseText = string.Concat((output ?? []).OfType<RuntimeGovernedModelText>().Select(content => content.Text));
+        var reservedForResponse = Math.Min(responseText.Length, limit / 2);
+        var capturedInstruction = ToolResponseCapture.Bounded(instructionText, limit - reservedForResponse);
+        var capturedResponse = ToolResponseCapture.Bounded(responseText, limit - capturedInstruction.Content.Length);
+        return new(capturedInstruction.Content, responseText.Length == 0 ? null : capturedResponse.Content,
+            capturedInstruction.IsTruncated || capturedResponse.IsTruncated);
     }
 
     private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call,

@@ -56,6 +56,11 @@
   <data name="ModelAfterAndRequestsTool" xml:space="preserve"><value>Model call after tool result, requesting a tool</value></data>
   <data name="ModelRequestsTool" xml:space="preserve"><value>Model call · tool request</value></data>
   <data name="ModelAfterTool" xml:space="preserve"><value>Model call · after tool result</value></data>
+  <data name="ShowCorrection" xml:space="preserve"><value>View correction</value></data>
+  <data name="ModelCorrection" xml:space="preserve"><value>Model correction</value></data>
+  <data name="CorrectionInstruction" xml:space="preserve"><value>Instruction sent to the model</value></data>
+  <data name="CorrectionResponse" xml:space="preserve"><value>Model response</value></data>
+  <data name="CorrectionResponseUnavailable" xml:space="preserve"><value>No model response was retained for this correction.</value></data>
   <data name="ModelCorrectionRequest" xml:space="preserve"><value>Model call · correction request</value></data>
   <data name="ModelCall" xml:space="preserve"><value>Model call</value></data>
   <data name="SavedStepUsage" xml:space="preserve"><value>Recorded step usage</value></data>

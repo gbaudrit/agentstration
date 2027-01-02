@@ -127,7 +127,10 @@ public sealed partial class FlowRunService
             .OrderBy(item => item.Entry.Sequence)
             .DistinctBy(item => item.Call!.Id)
             .Select(item => new FlowRunOutputCorrectionCall(
-                item.Call!.Id, item.Entry.StepId!, item.Call.StartedAt, item.Entry.Timestamp, item.Call.Succeeded))
+                item.Call!.Id, item.Entry.StepId!, item.Call.StartedAt, item.Entry.Timestamp, item.Call.Succeeded)
+            {
+                HasPrompt = item.Call.HasPrompt
+            })
             .ToArray();
 
     private static IReadOnlyList<FlowRunToolCall> ProjectToolCalls(IReadOnlyList<FlowRunEvent> events)

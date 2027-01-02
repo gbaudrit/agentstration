@@ -98,6 +98,15 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
 }
+.causality-details.causality-corrections { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.causality-details > .causality-correction, .causality-correction-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+}
+.causality-details > .causality-correction { justify-content: space-between; }
+.causality-correction time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .causality-agent-heading { justify-content: space-between; }
 .causality-agent-meta { margin: 0; font-size: .85rem; }
 .causality-agent-meta > div { display: flex; align-items: baseline; gap: var(--space-1); }

@@ -652,6 +652,14 @@ public sealed partial class FlowDetailsDesignerTests
             CreatedAt = FlowClientStub.Now,
             DefinitionSnapshot = new FlowVersion(ResourceScopeRef.Workspace(workspaceId.Value), flowId, "2.0.0", null, definition, new Dictionary<string, string>(), FlowClientStub.Now)
         };
+        var correctionId = Guid.NewGuid();
+        const string instruction = "Correct the previous answer.";
+        const string response = """{"message":"Corrected."}""";
+        var audit = new ExecutionInspectionTests.CaptureClient(new("{}", 2)
+        {
+            OutputCorrection = new(instruction, response, false)
+        });
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
         const string logicalCallId = "flow:flowrun-news:step:notify";
         const string invocationId = "flow:flowrun-news:step:notify:attempt:1";
         var node = new FlowRunCausalityNode(
@@ -661,7 +669,11 @@ public sealed partial class FlowDetailsDesignerTests
                 [new(invocationId, 1, "succeeded", run.CreatedAt, run.CreatedAt.AddMilliseconds(12), 12, null, null, 1)])])
         {
             Processes = new Dictionary<string, FlowProcessAdmission> { ["notify"] = new(1, "process", true, []) },
-            OutputCorrectionCalls = [new(Guid.NewGuid(), "compose", run.CreatedAt, run.CreatedAt.AddSeconds(1), true)]
+            OutputCorrectionCalls =
+            [
+                new(correctionId, "compose", run.CreatedAt, run.CreatedAt.AddSeconds(1), true) { HasPrompt = true },
+                new(Guid.NewGuid(), "compose", run.CreatedAt.AddSeconds(2), run.CreatedAt.AddSeconds(3), false)
+            ]
         };
         var causality = new FlowRunCausalityPageResponse(
             new(run.Id, FlowInvocationOrigin.Trigger, FlowRunTrigger.Event, "news-watcher", "news-item-42", "news-42", Guid.NewGuid().ToString("D")),
@@ -701,6 +713,21 @@ public sealed partial class FlowDetailsDesignerTests
             Assert.IsTrue(rendered.FindAll(".tool-detail-identifiers .copyable-value code").Any(value => value.TextContent == invocationId));
             Assert.Contains(strings["Status.Succeeded"].Value, rendered.Find(".execution-tool-calls .status-badge").TextContent);
             Assert.HasCount(0, rendered.FindAll(".causality-node a button"));
+        });
+
+        var correctionRows = rendered.FindAll(".causality-corrections > .causality-correction");
+        Assert.HasCount(2, correctionRows);
+        Assert.IsNull(correctionRows[1].QuerySelector(".response-trigger"));
+        Assert.AreEqual(0, audit.Reads);
+        correctionRows[0].QuerySelector(".response-trigger")!.Click();
+        rendered.WaitForAssertion(() =>
+        {
+            var details = rendered.FindAll("dialog .response-correction-details pre");
+            Assert.HasCount(2, details);
+            Assert.AreEqual(instruction, details[0].TextContent);
+            Assert.AreEqual(response, details[1].TextContent);
+            Assert.AreEqual((run.ExecutionScopeRef, run.Id, correctionId), audit.PromptRequest);
+            Assert.AreEqual(1, audit.Reads);
         });
     }
 

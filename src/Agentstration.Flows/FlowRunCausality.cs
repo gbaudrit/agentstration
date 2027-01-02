@@ -45,7 +45,10 @@ public sealed record FlowRunOutputCorrectionCall(
     string StepName,
     DateTimeOffset StartedAt,
     DateTimeOffset CompletedAt,
-    bool Succeeded);
+    bool Succeeded)
+{
+    public bool HasPrompt { get; init; }
+}
 
 public sealed record FlowRunAgentExecution(
     string StepName,

@@ -541,7 +541,7 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
     }
 
-    private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
+    internal sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
     {
         public int Reads { get; private set; }
         public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }
