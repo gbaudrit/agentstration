@@ -22,6 +22,7 @@ public static class AepProtocol
     public const string ConnectedServiceTypesCapabilityVersion = "1.0";
     public const string ConnectedServiceOperationTypesCapabilityVersion = "1.0";
     public const string SecretAccessPath = "/api/aep/secrets/redeem";
+    public const string ModelContinuationMissing = "model_continuation_missing";
 
     public static JsonSerializerOptions JsonOptions { get; } = CreateJsonOptions();
 

@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.AspNetCore;
 using Agentstration.Aep.Client;
 using Agentstration.Models;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using OllamaSharp;
 
@@ -18,6 +20,48 @@ public sealed partial class OllamaReasoningPropagationTests
         """{"type":"object","properties":{"key":{"type":"integer"}},"required":["key"]}""");
 
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OllamaStreamingToolTurnRequiresContinuationBeforeCompletion(bool includeContinuation)
+    {
+        const string call = """
+            {"model":"qwen3.5:4b","message":{"role":"assistant","content":"","tool_calls":[{"id":"lookup-1","function":{"index":0,"name":"lookup_record","arguments":{"key":1}}}]},"done":false}
+            """;
+        const string continuation = """
+            {"model":"qwen3.5:4b","message":{"role":"assistant","content":"","thinking":"synthetic continuation"},"done":false}
+            """;
+        const string stop = """
+            {"model":"qwen3.5:4b","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}
+            """;
+        var frames = includeContinuation ? new[] { call, continuation, stop } : [call, stop];
+        using var capture = new NativeRequestHandler(reply: string.Join("\n", frames) + "\n");
+        await using var extension = new OllamaExtensionFactory(capture);
+        var provider = extension.Services.GetRequiredService<IEnumerable<IAepModelProvider>>().Single();
+        var request = new AepChatRequest("qwen3.5:4b", [new(AepRole.User, [AepContent.FromText(UserInput)])],
+            new AepModelOptions { AdditionalOptions = new Dictionary<string, JsonElement> { ["reasoning_enabled"] = JsonSerializer.SerializeToElement(true) } },
+            [new(Lookup, "Read a synthetic record.", LookupSchema)]);
+        var updates = new List<AepChatUpdate>();
+        async Task ReadUpdatesAsync()
+        {
+            await foreach (var update in provider.ChatStreamingAsync(request, TestContext.CancellationToken))
+                updates.Add(update);
+        }
+
+        if (includeContinuation)
+        {
+            await ReadUpdatesAsync();
+            Assert.HasCount(1, updates.SelectMany(update => update.Contents).Where(content => content.Kind == AepContentKind.ToolCall));
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<AepServerException>(ReadUpdatesAsync);
+            Assert.AreEqual(AepProtocol.ModelContinuationMissing, failure.Code);
+        }
+        Assert.AreEqual(includeContinuation, updates.Any(update => update.FinishReason is not null));
+        Assert.IsTrue(capture.LastRequest.GetProperty("think").GetBoolean());
+    }
 
     [TestMethod]
     [DataRow("none", false, ReasoningMode.Disabled)]
