@@ -22,8 +22,11 @@ internal sealed class KnowledgeSnapshotReplayVerifier(ToolDefinitionService tool
             // The admitted release bypasses acquisition preparation. The exact Query reopens its
             // protected selection, checks current grants and reads the retained snapshot again.
             return RuntimeToolContinuations.IsKnowledgeQuery(tool)
-                && tool is { ProviderId: AgentstrationToolProvider.Name, Uid: not null, Generation: not null,
-                    KnowledgeDataSource: { Operation: "query", SnapshotRelease: not null } };
+                && tool is
+                {
+                    ProviderId: AgentstrationToolProvider.Name, Uid: not null, Generation: not null,
+                    KnowledgeDataSource: { Operation: "query", SnapshotRelease: not null }
+                };
         }
 
         if (tool.ProviderId != AgentstrationToolProvider.Name

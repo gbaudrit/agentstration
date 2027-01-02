@@ -124,9 +124,19 @@ public sealed class RuntimeToolContinuationsTests
         const string handle = "p_AAAAAAAAAAAAAAAAAAAAAA";
         var legacy = JsonSerializer.SerializeToElement(new
         {
-            Owner = new { Workspace = first.WorkspaceId, Tenant = first.TenantId, Principal = first.PrincipalId, Consumer = first.ExecutionScopeRef,
-                Agent = first.Agent.AgentId, Participant = first.Agent.ParticipantId, Step = first.StepExecutionId, Tool = tool.Id,
-                ToolUid = tool.Uid, ToolGeneration = tool.Generation },
+            Owner = new
+            {
+                Workspace = first.WorkspaceId,
+                Tenant = first.TenantId,
+                Principal = first.PrincipalId,
+                Consumer = first.ExecutionScopeRef,
+                Agent = first.Agent.AgentId,
+                Participant = first.Agent.ParticipantId,
+                Step = first.StepExecutionId,
+                Tool = tool.Id,
+                ToolUid = tool.Uid,
+                ToolGeneration = tool.Generation
+            },
             Cursor = "legacy-provider-cursor",
             ExpiresAt = clock.Now.AddMinutes(1)
         });
@@ -246,7 +256,8 @@ public sealed class RuntimeToolContinuationsTests
             JsonSerializer.SerializeToElement(new { type = "object" }), null, false, "provider", ResourceNamespace.Default, "query")
         { Uid = Guid.NewGuid(), Generation = 1, Continuation = Generic, ContinuationPublicationUid = Guid.NewGuid() };
         return new(agent, tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", null, null) { ExecutionAssignmentId = new(Guid.NewGuid()) };
+            new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", null, null)
+        { ExecutionAssignmentId = new(Guid.NewGuid()) };
     }
 
     private sealed class TestClock : TimeProvider

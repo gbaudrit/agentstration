@@ -276,7 +276,7 @@ public sealed partial class DataSourceDatasetTests
             var name = options!.Tools!.OfType<AIFunctionDeclaration>().Single().Name;
             var id = results.Length == 0 ? "page-one" : "page-two";
             return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent(id, name, arguments)]))
-                { FinishReason = ChatFinishReason.ToolCalls };
+            { FinishReason = ChatFinishReason.ToolCalls };
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

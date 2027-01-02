@@ -27,7 +27,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
                 "prompt-agent", "Agent", "", "", "deterministic", default, [tool]);
             request = new(agent, tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), Workspace, Guid.NewGuid(),
-                original.RunId, null, null) { ExecutionScopeRef = scope, ExecutionAssignmentId = original.AssignmentId };
+                original.RunId, null, null)
+            { ExecutionScopeRef = scope, ExecutionAssignmentId = original.AssignmentId };
 
             using var continuations = new RuntimeToolContinuations(original.ExecutionStates, original.Clock, protector);
             var page = await continuations.ShortenAsync(request, JsonSerializer.SerializeToElement(new { next = "fixture-original" }), default);
