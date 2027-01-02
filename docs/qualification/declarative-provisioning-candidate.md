@@ -92,9 +92,11 @@ enrollment cutover.
 
 For new instances, enroll the exact AEP registration with the enrollment-only
 operation. Use the registration pin to approve materialization of each required
-Tool. For Crawl4AI and OpenAPI, `enableOnCreate` can include activation in that
-approval. A Tool also advertised as a Store operation follows the separate
-Store profile approval. Bind the exact Instance Tools to the catalogue ToolSet
+Tool. Select the Tenant or Workspace when the installation belongs to that
+scope. Binder approval rejects a registration pin from another scope, even
+when both registrations have the same name. For Crawl4AI and OpenAPI,
+`enableOnCreate` can include activation in that approval. A Tool also advertised
+as a Store operation follows the separate Store profile approval. Bind the exact Instance Tools to the catalogue ToolSet
 and verify the published version and its member UIDs. Keep existing ToolSet
 references and publication identities in upgraded stores. Use the owning
 configuration for changes to an existing definition. The existing startup profiles that consume

@@ -342,9 +342,12 @@ stage pin. See the [delivery candidate and migration inventory](../qualification
 ## Materialize one AEP Tool
 
 After enrollment, use `declarativePlanOptions.materializeAepTool` with the exact
-Instance `installation` pin and its `contributionId`. The preview contains the
-ToolProvider and the selected Tool in order. Allow two effects if both records
-are new, or one if the approved provider already exists. The catalogue's Tool
+`installation` pin and its `contributionId`. For a Tenant installation, set the
+selection's `target.tenantId`. For a Workspace installation, also set
+`target.workspaceId`. An Instance installation needs no target. Both the
+ToolProvider and selected Tool are owned by the installation scope. The preview
+contains the ToolProvider first. Allow two effects if both records are new,
+or one if the approved provider already exists. The catalogue's Tool
 contribution ID selects the technical mapping. Hindsight uses `recall` and
 `retain` when those contributions are advertised.
 

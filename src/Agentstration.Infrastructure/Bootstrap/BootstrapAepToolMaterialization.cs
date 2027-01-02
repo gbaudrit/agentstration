@@ -15,18 +15,18 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
     ToolManagementService tools, IResourceGovernanceContext governance)
 {
     private const string Profile = "aep-tool";
-    private static readonly ResourceScopeRef Scope = ResourceScopeRef.Instance;
 
-    internal async Task<IReadOnlyList<BootstrapDeclarativePlanAction>> InspectAsync(BootstrapAepToolMaterializationRequest request, CancellationToken ct)
+    internal async Task<IReadOnlyList<BootstrapDeclarativePlanAction>> InspectAsync(BootstrapAepToolMaterializationRequest request,
+        ResourceScopeRef owner, CancellationToken ct)
     {
-        var (installation, provider, selected) = await DiscoverAsync(request, ct);
-        var providerAddress = new ScopedResourceAddress(Scope, provider.Namespace, provider.Kind, provider.Name);
-        var toolAddress = new ScopedResourceAddress(Scope, provider.Namespace, ToolResourceKinds.Tool,
+        var (installation, provider, selected) = await DiscoverAsync(request, owner, ct);
+        var providerAddress = new ScopedResourceAddress(owner, provider.Namespace, provider.Kind, provider.Name);
+        var toolAddress = new ScopedResourceAddress(owner, provider.Namespace, ToolResourceKinds.Tool,
             ToolManagementService.ToolResourceName(provider.Name, request.ContributionId));
         var approval = new BootstrapAepToolMaterializationApproval(request, installation.Registration, providerAddress, toolAddress,
             selected.MappingDigest, ToolManagementService.ExactAepDescriptorDigest(selected.Descriptor));
-        var existingProvider = await tools.GetProviderExactAsync(Scope, provider.Name, provider.Namespace, ct);
-        var existingTool = await tools.GetToolExactAsync(Scope, toolAddress.Name, toolAddress.Namespace, ct);
+        var existingProvider = await tools.GetProviderExactAsync(owner, provider.Name, provider.Namespace, ct);
+        var existingTool = await tools.GetToolExactAsync(owner, toolAddress.Name, toolAddress.Namespace, ct);
         if (existingProvider is not null && !MatchesProvider(existingProvider.Value, approval, installation)
             || existingTool is not null && (existingProvider is null || !MatchesTool(existingTool.Value, approval, installation)))
             throw Changed();
@@ -42,7 +42,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         BootstrapDeclarativePlanAction Action<T>(ScopedResourceAddress address, StoredResource<T>? existing, IReadOnlyList<string> dependencies,
             string reason) where T : Resource => new(NativeGraph.Id(address),
             existing is null ? BootstrapDeclarativeActionKind.Create : BootstrapDeclarativeActionKind.Retain,
-            address.Address, Scope, null, existing is null ? null : Revision(existing),
+            address.Address, owner, null, existing is null ? null : Revision(existing),
             existing?.Value.Governance ?? ToolManagementService.AepToolAuthority(installation), dependencies, [reason])
             { AepToolMaterialization = approval };
     }
@@ -57,7 +57,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
             return await ObserveAsync(execution, action, key, ct) ?? throw Changed();
         }
 
-        var (installation, provider, discovered) = await DiscoverAsync(approval.Request, ct);
+        var (installation, provider, discovered) = await DiscoverAsync(approval.Request, approval.Registration.ScopeRef, ct);
         if (installation.Registration != approval.Registration || discovered.MappingDigest != approval.MappingDigest
             || ToolManagementService.ExactAepDescriptorDigest(discovered.Descriptor) != approval.DescriptorDigest
             || approval.Request.EnableOnCreate && discovered.RequiresStoreProfile)
@@ -70,10 +70,10 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         var current = address == approval.Provider ? null : await ProviderPrerequisiteAsync(execution, approval, installation, ct);
         using var nativeAuthority = governance.PushExact(ToolManagementService.AepToolAuthority(installation), address);
         using var provenance = governance.PushBootstrap(new(InstallationProfile(installation), Profile, installation.ExtensionVersion,
-            execution.ApplicationId, Scope, key),
+            execution.ApplicationId, address.ScopeRef, key),
             (kind, ns, name, _) => kind == address.Kind && ns == address.Namespace && name == address.Name,
             (_, _, _, _, _) => { });
-        _ = await ResolveInstallationAsync(approval.Request, ct);
+        _ = await ResolveInstallationAsync(approval.Request, address.ScopeRef, ct);
         await fence(ct);
         if (current is null)
             _ = await tools.CreateExactAepProviderAsync(provider, installation, ct);
@@ -89,12 +89,13 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
     {
         if (action.AepToolMaterialization is not { } approval) return null;
         AepToolDiscoveryInstallation installation;
-        try { (installation, _) = await ResolveInstallationAsync(approval.Request, ct); }
+        var owner = approval.Registration.ScopeRef;
+        try { (installation, _) = await ResolveInstallationAsync(approval.Request, owner, ct); }
         catch (BootstrapApprovedPreflightException) { return null; }
         if (installation.Registration != approval.Registration) return null;
         if (action.Resource == approval.Provider.Address)
         {
-            var provider = await tools.GetProviderExactAsync(Scope, approval.Provider.Name, approval.Provider.Namespace, ct);
+            var provider = await tools.GetProviderExactAsync(owner, approval.Provider.Name, approval.Provider.Namespace, ct);
             if (provider is null || !MatchesProvider(provider.Value, approval, installation)
                 || action.Kind == BootstrapDeclarativeActionKind.Create && provider.Value.Definition.Discovery.LastDiscoveryAt is not null
                 || !Verified(provider, execution.ApplicationId, action, installation, key)) return null;
@@ -103,7 +104,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         if (action.Resource != approval.Tool.Address) return null;
         try { _ = await ProviderPrerequisiteAsync(execution, approval, installation, ct); }
         catch (BootstrapApprovedPreflightException) { return null; }
-        var tool = await tools.GetToolExactAsync(Scope, approval.Tool.Name, approval.Tool.Namespace, ct);
+        var tool = await tools.GetToolExactAsync(owner, approval.Tool.Name, approval.Tool.Namespace, ct);
         if (tool is null || !MatchesTool(tool.Value, approval, installation)
             || action.Kind == BootstrapDeclarativeActionKind.Create && tool.Value.Definition.Enabled != approval.Request.EnableOnCreate
             || !Verified(tool, execution.ApplicationId, action, installation, key)) return null;
@@ -111,9 +112,9 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
     }
 
     private async Task<(AepToolDiscoveryInstallation Installation, ToolProviderResource Provider, ExactAepToolDiscovery Selection)> DiscoverAsync(
-        BootstrapAepToolMaterializationRequest request, CancellationToken ct)
+        BootstrapAepToolMaterializationRequest request, ResourceScopeRef owner, CancellationToken ct)
     {
-        var (installation, registration) = await ResolveInstallationAsync(request, ct);
+        var (installation, registration) = await ResolveInstallationAsync(request, owner, ct);
         var provider = ToolManagementService.AepProvider(registration);
         try
         {
@@ -128,22 +129,24 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
     }
 
     private async Task<(AepToolDiscoveryInstallation Installation, ExtensionRegistrationResource Registration)> ResolveInstallationAsync(
-        BootstrapAepToolMaterializationRequest request, CancellationToken ct)
+        BootstrapAepToolMaterializationRequest request, ResourceScopeRef owner, CancellationToken ct)
     {
         if (request.Installation is not { InstanceId: var id, ExtensionId.Length: >= 1 and <= 128, ExtensionVersion.Length: >= 1 and <= 128 } pin
             || id == Guid.Empty || !ValidRevision(pin.Registration) || !ValidRevision(pin.Enrollment)
             || request.ContributionId is not { Length: >= 1 and <= 128 } contribution || contribution.Any(char.IsControl)
             || string.IsNullOrWhiteSpace(contribution)) throw Changed();
-        var enrollmentAddress = new ScopedResourceAddress(Scope, ResourceNamespace.Default, ExtensionKinds.AepEnrollmentRequest, id.ToString("N"));
+        var enrollmentAddress = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            ExtensionKinds.AepEnrollmentRequest, id.ToString("N"));
         var enrollment = await store.GetExactAsync<AepEnrollmentRequestResource>(enrollmentAddress, ct);
         if (enrollment is not { Value.Definition: { State: AepEnrollmentState.Available, RegistrationName: { Length: > 0 } name } enrolled }
-            || enrollment.Value.ScopeRef != Scope || enrollment.Value.Address != enrollmentAddress.Address
+            || enrollment.Value.ScopeRef != enrollmentAddress.ScopeRef || enrollment.Value.Address != enrollmentAddress.Address
+            || enrolled.TargetScopeRef != owner
             || enrolled.InstanceId != id || enrolled.ExtensionId != pin.ExtensionId
             || new BootstrapAepResourceRevision(enrollment.Value.Uid, enrollment.Value.Generation, enrollment.ETag) != pin.Enrollment)
             throw Changed();
-        var registrationAddress = new ScopedResourceAddress(Scope, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, name);
+        var registrationAddress = new ScopedResourceAddress(owner, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, name);
         var registration = await store.GetExactAsync<ExtensionRegistrationResource>(registrationAddress, ct);
-        if (registration is not { Value: { Definition.Enabled: true } value } || value.ScopeRef != Scope || value.Address != registrationAddress.Address
+        if (registration is not { Value: { Definition.Enabled: true } value } || value.ScopeRef != owner || value.Address != registrationAddress.Address
             || value.Definition.ExpectedExtensionId != pin.ExtensionId || value.Definition.Credential is null
             || value.Definition.AuthenticationMode != AepTransportAuthenticationMode.StaticBearer
             || !BootstrapExtensionReferenceResolver.MatchesInstallation(enrolled, value)
@@ -156,7 +159,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         BootstrapAepToolMaterializationApproval approval, AepToolDiscoveryInstallation installation, CancellationToken ct)
     {
         var prerequisite = execution.Steps.SingleOrDefault(step => step.Id == NativeGraph.Id(approval.Provider));
-        var stored = await tools.GetProviderExactAsync(Scope, approval.Provider.Name, approval.Provider.Namespace, ct);
+        var stored = await tools.GetProviderExactAsync(approval.Provider.ScopeRef, approval.Provider.Name, approval.Provider.Namespace, ct);
         if (prerequisite is not
             {
                 State: BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained,
@@ -171,12 +174,12 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
     private static bool MatchesProvider(ToolProviderResource provider, BootstrapAepToolMaterializationApproval approval,
         AepToolDiscoveryInstallation installation) => SameOwner(provider, approval.Provider, installation)
         && provider.Definition is { Enabled: true, ProviderType: ToolProviderType.Aep }
-        && provider.Definition.Aep?.Extension == new ResourceReference(approval.Registration.Name, Scope, approval.Registration.Namespace);
+        && provider.Definition.Aep?.Extension == new ResourceReference(approval.Registration.Name, approval.Registration.ScopeRef, approval.Registration.Namespace);
 
     private static bool MatchesTool(ToolResource tool, BootstrapAepToolMaterializationApproval approval,
         AepToolDiscoveryInstallation installation) => SameOwner(tool, approval.Tool, installation)
         && tool.Definition.Discovery is { Discovered: true, Available: true }
-        && tool.Definition.Provider == new ResourceReference(approval.Provider.Name, Scope, approval.Provider.Namespace)
+        && tool.Definition.Provider == new ResourceReference(approval.Provider.Name, approval.Provider.ScopeRef, approval.Provider.Namespace)
         && tool.Definition.ExternalId == approval.Request.ContributionId
         && ToolManagementService.ExactAepDescriptorDigest(tool) == approval.DescriptorDigest;
 
@@ -210,22 +213,30 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
 
     internal static bool ValidPlan(BootstrapAepToolMaterializationRequest request, BootstrapDeclarativePlanTarget target,
         IReadOnlyList<BootstrapProfileRevisionEvidence> profiles, IReadOnlyList<BootstrapDeclarativePlanAction> actions) =>
-        profiles.Count == 0 && target.ExistingScope == Scope
+        profiles.Count == 0 && target.ExistingScope is { } owner
+        && target.PlannedWorkspace is null && target.Scope == ProfileScope(owner)
         && actions is [{ AepToolMaterialization: { } approval, DependsOn: [] } provider,
         { AepToolMaterialization: { } toolApproval, DependsOn: [var prerequisite] } tool]
         && approval == toolApproval && approval.Request == request && prerequisite == provider.Id
-        && approval.Registration is { ScopeRef: var scope, Kind: ExtensionKinds.ExtensionRegistration } && scope == Scope
-        && approval.Provider == new ScopedResourceAddress(Scope, approval.Registration.Namespace, ToolResourceKinds.ToolProvider, approval.Registration.Name)
-        && approval.Tool == new ScopedResourceAddress(Scope, approval.Registration.Namespace, ToolResourceKinds.Tool,
+        && approval.Registration is { ScopeRef: var scope, Kind: ExtensionKinds.ExtensionRegistration } && scope == owner
+        && approval.Provider == new ScopedResourceAddress(owner, approval.Registration.Namespace, ToolResourceKinds.ToolProvider, approval.Registration.Name)
+        && approval.Tool == new ScopedResourceAddress(owner, approval.Registration.Namespace, ToolResourceKinds.Tool,
             ToolManagementService.ToolResourceName(approval.Registration.Name, request.ContributionId))
         && ToolManagementService.AepToolDigest(approval.DescriptorDigest) && ToolManagementService.AepToolDigest(approval.MappingDigest)
         && ValidAction(provider, approval.Provider) && ValidAction(tool, approval.Tool);
 
     private static bool ValidAction(BootstrapDeclarativePlanAction action, ScopedResourceAddress target) =>
-        action.Owner == Scope && action.Resource == target.Address && action.Id == NativeGraph.Id(target)
+        action.Owner == target.ScopeRef && action.Resource == target.Address && action.Id == NativeGraph.Id(target)
         && action.Manifest is null && action.ExpectedPack is null && action.ExpectedGovernance is not null
         && (action.Kind == BootstrapDeclarativeActionKind.Create && action.ExpectedRevision is null
             || action.Kind == BootstrapDeclarativeActionKind.Retain && action.ExpectedRevision is not null);
+
+    internal static BootstrapProfileScope ProfileScope(ResourceScopeRef owner) => owner.Kind switch
+    {
+        ResourceScopeKind.Workspace => BootstrapProfileScope.Workspace,
+        ResourceScopeKind.Tenant => BootstrapProfileScope.Tenant,
+        _ => BootstrapProfileScope.Instance
+    };
 
     private static BootstrapApprovedPreflightException Changed() => new("bootstrap_aep_tool_selection_changed");
 }

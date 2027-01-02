@@ -5,6 +5,7 @@ using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
@@ -205,6 +206,66 @@ public sealed class BootstrapAepToolMaterializationTests
         finally { root.Delete(recursive: true); }
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ScopedToolUsesItsOwnInstallationEvenWhenAnInstanceProviderHasTheSameName(bool useWorkspace)
+    {
+        var root = Directory.CreateTempSubdirectory("bootstrap-aep-tool-scoped-");
+        try
+        {
+            var clock = new FakeTimeProvider();
+            var actor = Guid.NewGuid();
+            var discovery = new FixtureDiscovery();
+            var connection = $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            await using var host = Host(connection, clock, new ResourceGovernanceContext());
+            var store = host.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(default);
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var identities = host.GetRequiredService<IIdentityStore>();
+            var tenant = Guid.NewGuid();
+            var workspace = Guid.NewGuid();
+            await identities.AddTenantAsync(new(tenant, "aep-owner", "AEP owner", TenantStatus.Active, clock.GetUtcNow()), default);
+            await identities.AddWorkspaceAsync(new(workspace, tenant, "aep-owner", "AEP owner", WorkspaceStatus.Active, clock.GetUtcNow()), default);
+            var targetScope = useWorkspace ? ResourceScopeRef.Workspace(workspace) : ResourceScopeRef.Tenant(tenant);
+            var instancePin = await SeedInstallationAsync(store);
+            var targetPin = await SeedInstallationAsync(store, targetScope);
+            var worker = Worker(host, clock, actor, discovery);
+            var instanceSelection = Selection(instancePin, Recall, 2);
+            var instancePlan = (await worker.PreviewAsync(instanceSelection, actor, default)).DeclarativePlan!;
+            _ = await StartAsync(worker, instanceSelection, instancePlan, actor);
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            var original = (await store.GetExactAsync<ToolResource>(Tool(Recall), default))!;
+
+            var requestedTarget = new BootstrapApplicationTarget(tenant, useWorkspace ? workspace : null);
+            var foreign = Selection(instancePin, Recall, 2, enableOnCreate: true) with { Target = requestedTarget };
+            var refused = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+                () => worker.PreviewAsync(foreign, actor, default));
+            Assert.AreEqual("bootstrap_aep_tool_selection_changed", refused.Message);
+            var exact = Selection(targetPin, Recall, 2, enableOnCreate: true) with { Target = requestedTarget };
+            var preview = await worker.PreviewAsync(exact, actor, default);
+            var plan = preview.DeclarativePlan!;
+            Assert.IsTrue(plan.CanApprove);
+            Assert.AreEqual(targetScope, plan.Target.ExistingScope);
+            Assert.AreEqual(requestedTarget, preview.Target);
+            Assert.IsTrue(plan.Actions.All(action => action.Owner == targetScope));
+            var application = await StartAsync(worker, exact, plan, actor);
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+
+            var storedTool = (await store.GetExactAsync<ToolResource>(Tool(Recall) with { ScopeRef = targetScope }, default))!;
+            Assert.IsTrue(storedTool.Value.Definition.Enabled);
+            Assert.AreNotEqual(original.Value.Uid, storedTool.Value.Uid);
+            Assert.AreEqual(targetScope, storedTool.Value.Definition.Provider!.ScopeRef);
+            var applied = (await worker.GetApplicationAsync(application, actor, default))!.Definition;
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Status);
+            Assert.AreEqual(storedTool.ETag, applied.DeclarativeExecution!.Steps[1].Receipt?.Revision?.ETag);
+            Assert.AreEqual(original.ETag, (await store.GetExactAsync<ToolResource>(Tool(Recall), default))?.ETag);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static BootstrapProfileSelection Selection(BootstrapAepInstallationPin pin, string contribution, int budget, bool enableOnCreate = false) => new([])
     {
         DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, budget)
@@ -214,7 +275,7 @@ public sealed class BootstrapAepToolMaterializationTests
     };
 
     private static async Task<string> StartAsync(BootstrapProfileManagementService worker, BootstrapProfileSelection selection,
-        BootstrapDeclarativePlan plan, Guid actor) => (await worker.StartAsync(new([], plan.Fingerprint, RequestId: Guid.NewGuid())
+        BootstrapDeclarativePlan plan, Guid actor) => (await worker.StartAsync(new([], plan.Fingerprint, selection.Target, RequestId: Guid.NewGuid())
         { DeclarativePlanOptions = selection.DeclarativePlanOptions }, actor, default)).Name;
 
     private static ScopedResourceAddress Tool(string id) =>
@@ -241,13 +302,14 @@ public sealed class BootstrapAepToolMaterializationTests
             aepTools: new(store, tools, governance));
     }
 
-    private static async Task<BootstrapAepInstallationPin> SeedInstallationAsync(IResourceStore store)
+    private static async Task<BootstrapAepInstallationPin> SeedInstallationAsync(IResourceStore store, ResourceScopeRef? owner = null)
     {
+        var registrationScope = owner ?? Scope;
         var instanceId = Guid.NewGuid();
-        var registration = await store.PutExactAsync(Scope, new ExtensionRegistrationResource
+        var registration = await store.PutExactAsync(registrationScope, new ExtensionRegistrationResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            ScopeRef = Scope,
+            ScopeRef = registrationScope,
             Generation = 1,
             Kind = ExtensionKinds.ExtensionRegistration,
             Metadata = new() { Name = RegistrationName, Namespace = Namespace },
@@ -258,7 +320,7 @@ public sealed class BootstrapAepToolMaterializationTests
                 Endpoint = Endpoint,
                 EnrollmentMode = AepEnrollmentMode.PairingCode,
                 AuthenticationMode = AepTransportAuthenticationMode.StaticBearer,
-                Credential = new("fixture-secret", Scope, Namespace)
+                Credential = new("fixture-secret", registrationScope, Namespace)
             }
         }, null, true, default);
         var enrollment = await store.PutExactAsync(Scope, new AepEnrollmentRequestResource
@@ -271,7 +333,7 @@ public sealed class BootstrapAepToolMaterializationTests
             Definition = new()
             {
                 InstanceId = instanceId,
-                TargetScopeRef = Scope,
+                TargetScopeRef = registrationScope,
                 ExtensionId = ExtensionId,
                 ExtensionName = "Fixture",
                 ExtensionVersion = ExtensionVersion,

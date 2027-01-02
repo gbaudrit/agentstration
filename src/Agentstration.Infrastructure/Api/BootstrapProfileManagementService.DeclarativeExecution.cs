@@ -195,6 +195,7 @@ public sealed partial class BootstrapProfileManagementService
             return await ExecuteApprovedAepEnrollmentAsync(application, execution, claim, action, key, actor, cancellationToken);
         if (action.AepToolMaterialization is not null)
         {
+            _ = await ResolveTargetContextAsync(application.Definition.Selection?.Target, actor, cancellationToken);
             using var system = scopes.PushSystem();
             return await (aepTools ?? throw new BootstrapApprovedPreflightException("bootstrap_aep_tool_unavailable"))
                 .ExecuteAsync(execution, action, key, token => RequireDeclarativeFenceAsync(application, claim, token), cancellationToken);
