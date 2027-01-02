@@ -20,10 +20,11 @@
       "crawl4ai.content.extract",
       "crawl4ai.content.read",
       "crawl4ai.content.delete"
-    ],
-    "dataSourceProfileBundles": [
-      "crawl4ai-web"
     ]
+  },
+  "declarativeCatalogue": {
+    "namespace": "crawl4ai",
+    "releases": ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]
   },
   "smokeEnvironment": {
     "Crawl4AI__AllowedDomains__0": "fixture.example.test"

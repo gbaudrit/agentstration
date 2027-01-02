@@ -21,16 +21,16 @@
       "openapi.contract.discover",
       "openapi.operation.invoke"
     ],
-    "dataSourceProfileBundles": [
-      "openapi-governed",
-      "openapi-connected-services"
-    ],
     "connectedServiceTypes": [
       "openapi"
     ],
     "connectedServiceOperationTypes": [
       "openapi-operation"
     ]
+  },
+  "declarativeCatalogue": {
+    "namespace": "openapi",
+    "releases": ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]
   },
   "ci": {
     "sharedPaths": ["tests/ExtensionTestFixtures/OpenApiContractFixture.cs"]
