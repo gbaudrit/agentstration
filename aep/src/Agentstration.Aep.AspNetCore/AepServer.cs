@@ -39,7 +39,6 @@ public sealed class AepExtensionOptions
     public IDictionary<string, AepCapabilityDescriptor> Capabilities { get; } = new Dictionary<string, AepCapabilityDescriptor>(StringComparer.Ordinal);
     public IList<AepMcpServerDescriptor> McpServers { get; } = [];
     public IList<AepToolContribution> Tools { get; } = [];
-    public IList<AepDataSourceProfileBundleContribution> DataSourceProfileBundles { get; } = [];
     public IList<AepSchemaFormatContribution> SchemaFormats { get; } = [];
     public IList<AepConnectedServiceTypeContribution> ConnectedServiceTypes { get; } = [];
     public IList<AepConnectedServiceOperationTypeContribution> ConnectedServiceOperationTypes { get; } = [];
@@ -81,10 +80,12 @@ public static partial class AepServerExtensions
     public static IEndpointRouteBuilder MapAgentstrationAep(this IEndpointRouteBuilder endpoints)
     {
         var protocolEndpoints = new List<IEndpointConventionBuilder>();
-        protocolEndpoints.Add(endpoints.MapGet(AepProtocol.DiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
-            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators), AepProtocol.JsonOptions)));
+        var catalogueEndpoints = new List<IEndpointConventionBuilder>();
+        var declarativeCatalogue = MapDeclarativeCatalogue(endpoints, catalogueEndpoints);
+        catalogueEndpoints.Add(endpoints.MapGet(AepProtocol.DiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
+            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.LegacyDiscoveryPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepModelProvider> providers, IEnumerable<IAepSourceProvider> sourceProviders, IEnumerable<IAepOptionMigrator> migrators) =>
-            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators), AepProtocol.JsonOptions)));
+            Results.Json(CreateManifest(options.Value, providers, sourceProviders, migrators, declarativeCatalogue), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.HealthPath, () => Results.Json(new AepHealth("available"), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.ModelProvidersPath, (IEnumerable<IAepModelProvider> providers) =>
         {
@@ -162,6 +163,11 @@ public static partial class AepServerExtensions
         endpoints.MapHealthChecks("/health").AllowAnonymous();
         if (endpoints.ServiceProvider.GetService<AepPairingCoordinator>() is { } pairing)
         {
+            endpoints.MapPost(AepEnrollmentProtocol.CatalogueActivationPath,
+                async (AepProvisionalCatalogueActivation activation, AepProvisionalPairingCatalogue catalogue, CancellationToken token) =>
+                    await catalogue.ActivateAsync(activation, token)
+                        ? Results.Ok(new AepCredentialLifecycleResponse("activated")) : Results.Unauthorized())
+                .AllowAnonymous();
             endpoints.MapGet(AepPairingBrand.MarkPath, () =>
                 Results.Stream(AepPairingBrand.OpenMark(), "image/png"))
                 .AllowAnonymous();
@@ -193,6 +199,8 @@ public static partial class AepServerExtensions
         {
             foreach (var endpoint in protocolEndpoints)
                 endpoint.RequireAuthorization(AepAuthenticationDefaults.Policy);
+            foreach (var endpoint in catalogueEndpoints)
+                endpoint.WithMetadata(new AepCatalogueReadEndpoint()).RequireAuthorization(AepAuthenticationDefaults.CataloguePolicy);
         }
         return endpoints;
     }
@@ -210,7 +218,8 @@ public static partial class AepServerExtensions
         AepExtensionOptions options,
         IEnumerable<IAepModelProvider> providers,
         IEnumerable<IAepSourceProvider> sourceProviders,
-        IEnumerable<IAepOptionMigrator> migrators)
+        IEnumerable<IAepOptionMigrator> migrators,
+        bool declarativeCatalogue)
     {
         var modelProviders = providers.Select(value => value.Descriptor).ToArray();
         var sources = sourceProviders.Select(value => value.Descriptor).ToArray();
@@ -220,6 +229,15 @@ public static partial class AepServerExtensions
         {
             [AepCapabilityNames.Health] = new("1.0", AepProtocol.HealthPath)
         };
+        capabilities.Remove(AepDeclarativeCatalogueProtocol.Capability);
+        if (declarativeCatalogue)
+            capabilities[AepDeclarativeCatalogueProtocol.Capability] = new(AepDeclarativeCatalogueProtocol.Version, AepDeclarativeCatalogueProtocol.Path);
+        else
+        {
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability);
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability);
+            capabilities.Remove(AepDeclarativeCatalogueProtocol.StorageTypesCapability);
+        }
         if (modelProviders.Length > 0) capabilities[AepCapabilityNames.ModelProvider] = new(AepProtocol.ModelProviderCapabilityVersion, AepProtocol.ModelProvidersPath);
         if (sources.Length > 0) capabilities[AepCapabilityNames.SourceProvider] = new("1.0", AepProtocol.SourceProvidersPath);
         if (options.Tools.Count > 0) capabilities[AepCapabilityNames.Tools] = new("1.0");
@@ -248,7 +266,7 @@ public static partial class AepServerExtensions
             options.Extension,
             capabilities,
             new AepContributions(modelProviders, options.Tools.ToArray(), sources,
-                options.DataSourceProfileBundles.ToArray(), options.SchemaFormats.ToArray(),
+                options.SchemaFormats.ToArray(),
                 options.ConnectedServiceTypes.ToArray(), options.ConnectedServiceOperationTypes.ToArray(), options.StorageTypes.ToArray(),
                 options.StoreTypes.Count > 0 ? options.StoreTypes.ToArray() : null),
             options.McpServers.Count == 0 ? null : new AepMcpDescriptor(options.McpServers.ToArray()),

@@ -1,0 +1,12 @@
+.pack-deployments ::deep .pack-deployment-installation {
+    display: block;
+    margin-bottom: .35rem;
+}
+
+.pack-deployments ::deep .pack-deployment-group-start:not(:first-child) > td {
+    border-top: 2px solid var(--agentstration-border, currentColor);
+}
+
+.pack-deployments ::deep time {
+    display: block;
+}

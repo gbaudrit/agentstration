@@ -81,6 +81,24 @@ public sealed class AgentToolSetConfigurationTests
     }
 
     [TestMethod]
+    public void RetainedToolSetIsOnlyVisibleWhileItsAssignmentExists()
+    {
+        using var context = CreateContext();
+        var ns = new ResourceNamespace("agent-catalogue");
+        var retained = Version("documentation", "1.0.0", ns);
+        var listed = Version("documentation", "2.0.0", ns);
+        var rendered = context.Render<AgentToolSetConfiguration>(parameters => parameters
+            .Add(value => value.OwnerNamespace, ns.Value)
+            .Add(value => value.Versions, [listed])
+            .Add(value => value.RetainedVersions, [retained])
+            .Add(value => value.Selected, [new() { ToolSet = new ResourceReference("documentation"), Version = "1.0.0" }]));
+        Assert.IsNotNull(rendered.Find("[data-version='1.0.0'].selected"));
+        rendered.Render(parameters => parameters.Add(value => value.Selected, []));
+        Assert.IsEmpty(rendered.FindAll("[data-version='1.0.0']"));
+        Assert.IsNotNull(rendered.Find("[data-version='2.0.0']"));
+    }
+
+    [TestMethod]
     public async Task MemberSelectionPreservesCatalogNamespaceAndClearingLastMemberRevokesGrant()
     {
         using var context = CreateContext();
@@ -104,11 +122,11 @@ public sealed class AgentToolSetConfigurationTests
         return context;
     }
 
-    internal static ToolSetVersionResource Version(string name, string version) => new()
+    internal static ToolSetVersionResource Version(string name, string version, ResourceNamespace? ns = null) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
         Kind = ToolResourceKinds.ToolSetVersion,
-        Metadata = new ResourceMetadata { Name = $"{name}-{version}" },
+        Metadata = new ResourceMetadata { Name = $"{name}-{version}", Namespace = ns ?? ResourceNamespace.Default },
         Uid = Guid.NewGuid(),
         ToolSetUid = Guid.NewGuid(),
         ToolSetName = name,

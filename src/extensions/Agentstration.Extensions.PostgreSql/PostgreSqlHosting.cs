@@ -158,12 +158,16 @@ public static class PostgreSqlHosting
                 ?? throw new InvalidOperationException("The PostgreSQL extension version is required.");
             o.Extension = new(PostgreSqlStorageTypes.ExtensionId, "PostgreSQL structured storage", version);
             o.Capabilities[AepCapabilityNames.BoundValues] = new(AepProtocol.BoundValuesCapabilityVersion);
+            o.Capabilities[AepDeclarativeCatalogueProtocol.StorageTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
+            o.Capabilities[AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
             o.Capabilities[AepCapabilityNames.SecretAccess] = new(AepProtocol.SecretAccessVersion);
             o.McpServers.Add(new("documents", "/mcp"));
             foreach (var type in PostgreSqlStorageTypes.Contributions) o.StorageTypes.Add(type);
             o.StoreTypes.Add(PostgreSqlStorageTypes.StoreType);
             o.ConnectedServiceTypes.Add(PostgreSqlConnectedServiceType.Contribution);
         });
+        services.AddDeclarativeCatalogue(PostgreSqlCatalogue.Types());
+        services.AddDeclarativeCatalogue(PostgreSqlCatalogue.ScopedTypes());
         services.AddAepEnrollmentAuthentication(configuration);
         services.AddSingleton(sp => new AscDocumentAepBindings(sp.GetRequiredService<IAscDocumentAepBindingFactory>(),
             sp.GetRequiredService<IHttpContextAccessor>(), caller => sp.GetRequiredService<IOptionsMonitor<PostgreSqlOptions>>().CurrentValue.Authorizes(caller),

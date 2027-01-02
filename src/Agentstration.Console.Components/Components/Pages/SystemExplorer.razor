@@ -40,6 +40,8 @@
                 <FormField Label="@T("DefinitionCompare")"><ClearableSelect TValue="string" aria-label="@T("DefinitionCompare")" Value="@(CompareQuery ?? "")" ValueChanged="value => ChangeComparison(new ChangeEventArgs { Value = value })"><option value="">@T("DefinitionSingle")</option>
                     @foreach (var value in catalog.Revisions.Where(value => value.Id != graphRoot)) { <option value="@value.Id">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }
                 </ClearableSelect></FormField>
+                @if (catalog.Revisions.FirstOrDefault(value => value.Id == graphRoot) is { } primaryRevision)
+                { <ResourceLifecycleLink Uid="primaryRevision.Identity.ResourceUid" /> }
             </div>
             <p>@T("DefinitionDynamicNote")</p>
         }
@@ -76,11 +78,18 @@
                     <p>@T("DeploymentRevisionHelp") <a class="text-button" href="@PerspectiveUrl("definition")">@T("DeploymentOpenDefinition")</a></p>
                 }
             }
-            @if (catalog?.Revisions.Count > 0 && contextScope.Kind == ResourceScopeKind.Workspace && canWrite)
+            @if (CanEditAssignment && (DeploymentRevisionChoices.Count > 0 || PinnedDeploymentRevision is not null))
             {
                 <form @onsubmit="() => SaveAssignmentAsync(true)" @onsubmit:preventDefault>
                     <FormField Label="@T("DeploymentName")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentName" maxlength="63" required /></FormField>
-                    <FormField Label="@T("DeploymentRevision")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DeploymentRevision")" @bind-Value="deploymentRevision">@foreach (var value in catalog.Revisions) { <option value="@value.Identity.ResourceUid.ToString("D")">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("DeploymentRevision")" Required="true">
+                        <ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DeploymentRevision")" @bind-Value="deploymentRevision">
+                            @if (PinnedDeploymentRevision is { } pinned)
+                            { <option value="@pinned.Identity.ResourceUid.ToString("D")">@Localizer["DeploymentPinnedRevision", pinned.Evidence?.Publication ?? ""]</option> }
+                            @foreach (var value in DeploymentRevisionChoices)
+                            { <option value="@value.Identity.ResourceUid.ToString("D")">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }
+                        </ClearableSelect>
+                    </FormField>
                     <FormField Label="@T("DeploymentEnvironment")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentEnvironment" maxlength="100" required /></FormField>
                     <FormField Label="@T("DeploymentTargetId")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentTargetId" maxlength="200" required /></FormField>
                     <FormField Label="@T("DeploymentTargetName")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentTargetName" maxlength="200" required /></FormField>
@@ -90,6 +99,10 @@
                     @if (assignment is not null) { <button type="button" class="button-secondary" disabled="@(!CanReassign)" @onclick="() => SaveAssignmentAsync(false)">@T("DeploymentReassign")</button> }
                 </form>
                 <p>@T("DeploymentAssignHint")</p>
+            }
+            else if (catalog is not null && CanEditAssignment)
+            {
+                <p role="status">@T("DeploymentNoSelectableRevision")</p>
             }
             else if (catalog is not null)
             {

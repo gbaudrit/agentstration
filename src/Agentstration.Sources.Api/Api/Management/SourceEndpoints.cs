@@ -1,5 +1,7 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
 using Agentstration.Web.Security;
@@ -35,6 +37,14 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/verification", GetChannelSnapshotVerificationAsync);
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/status", GetChannelStatusAsync);
         sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs", BrowseCatalogsAsync);
+        sources.MapGet("/{publisher}/{name}/versions/{versionUid:guid}/channels/{channel}/snapshots/{snapshotUid:guid}/catalogs/{catalogName}/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadManifestAsync);
+        var localManifests = group.MapGroup("/resource-manifest-catalog").RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        localManifests.MapGet("", BrowseLocalManifestCatalogAsync)
+            .Produces<ResourceManifestCatalogIndex>()
+            .WithSummary("Browse the local resource manifest catalog");
+        localManifests.MapGet("/manifests/{kind}/{resourceNamespace}/{resourceName}/{manifestVersion}", ReadLocalManifestAsync)
+            .Produces<CatalogResourceManifest>()
+            .WithSummary("Read an exact version from the local resource manifest catalog");
         sources.MapPut("/{publisher}/{name}/display-name", UpdateDisplayNameAsync);
     }
 
@@ -125,8 +135,13 @@ internal sealed class SourceEndpoints : IManagementEndpoint
                 : StatusCodes.Status200OK);
         });
 
-    private static Task<IResult> ListAsync(SourceManagementService service, CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await service.ListAsync(cancellationToken)));
+    private static Task<IResult> ListAsync(SourceManagementService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var sources = await service.ListAsync(cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(sources.Select(item => item.Source.Uid).ToArray(), cancellationToken);
+            return Results.Ok(sources.Where(item => !unlisted.Contains(item.Source.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetSavedSummaryAsync(string publisher, string name, string scopeRef,
         SourceManagementService service, CancellationToken cancellationToken) => SourcesApiHttp.ExecuteAsync(async () =>
@@ -205,10 +220,16 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         string name,
         string? scopeRef,
         SourceManagementService service,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(Scope(scopeRef) is { } scope
-            ? await service.ListVersionsExactAsync(scope, publisher, name, cancellationToken)
-            : await service.ListVersionsAsync(publisher, name, cancellationToken)));
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var versions = Scope(scopeRef) is { } scope
+                ? await service.ListVersionsExactAsync(scope, publisher, name, cancellationToken)
+                : await service.ListVersionsAsync(publisher, name, cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(versions.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(versions.Where(item => !unlisted.Contains(item.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetVersionAsync(
         string publisher,
@@ -331,10 +352,15 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         string? scopeRef,
         SourceChannelSnapshotService service,
         SourceManagementService sources,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
-        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await service.ListAsync(
-            await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken),
-            publisher, name, versionUid, channel, cancellationToken)));
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var snapshots = await service.ListAsync(await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken),
+                publisher, name, versionUid, channel, cancellationToken);
+            var unlisted = await lifecycle.FindUnlistedAsync(snapshots.Select(item => item.Uid).ToArray(), cancellationToken);
+            return Results.Ok(snapshots.Where(item => !unlisted.Contains(item.Uid)).ToArray());
+        });
 
     private static Task<IResult> GetChannelSnapshotAsync(
         string publisher,
@@ -418,6 +444,58 @@ internal sealed class SourceEndpoints : IManagementEndpoint
         if (request.ContentLength is > MaximumRequestBytes)
             throw new SourceValidationException("source_import_request_size_limit", $"Source import requests cannot exceed {MaximumRequestBytes} bytes.");
     }
+
+    private static Task<IResult> ReadManifestAsync(
+        string publisher,
+        string name,
+        Guid versionUid,
+        string channel,
+        Guid snapshotUid,
+        string catalogName,
+        string kind,
+        string resourceNamespace,
+        string resourceName,
+        string manifestVersion,
+        string indexDigest,
+        string? scopeRef,
+        string? locale,
+        SourceResourceManifestCatalog catalog,
+        SourceManagementService sources,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.GetAsync(
+            new(await ResolveScopeAsync(scopeRef, publisher, name, sources, cancellationToken), publisher, name, versionUid,
+                channel, snapshotUid, SourceCatalogKinds.ResourceManifest, catalogName),
+            indexDigest, new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral"),
+            cancellationToken)));
+
+    private static Task<IResult> BrowseLocalManifestCatalogAsync(
+        IResourceManifestCatalog catalog,
+        IInstallationIdentity installation,
+        HttpContext context,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () =>
+        {
+            var index = await catalog.BrowseAsync(cancellationToken);
+            var origin = await installation.ReadAsync(cancellationToken);
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Agentstration-Installation-Uid"] = origin.Value.ToString("D");
+            return Results.Ok(index);
+        });
+
+    private static Task<IResult> ReadLocalManifestAsync(
+        string kind,
+        string resourceNamespace,
+        string resourceName,
+        string manifestVersion,
+        string catalogName,
+        string indexDigest,
+        string? locale,
+        IResourceManifestCatalog catalog,
+        CancellationToken cancellationToken) =>
+        SourcesApiHttp.ExecuteAsync(async () => Results.Ok(await catalog.GetAsync(
+            new(new("local", catalogName), new(kind, new ResourceNamespace(resourceNamespace), resourceName, manifestVersion, locale ?? "neutral")),
+            indexDigest,
+            cancellationToken)));
 
     private static Agentstration.Resources.ResourceScopeRef? Scope(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : Agentstration.Resources.ResourceScopeRef.Parse(value);

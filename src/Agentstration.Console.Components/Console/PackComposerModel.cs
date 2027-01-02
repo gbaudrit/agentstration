@@ -26,7 +26,8 @@ public sealed class PackComposerModel
         Purpose = Purpose,
         Categories = Split(Categories),
         Tags = Split(Tags),
-        Resources = resources
+        Resources = resources,
+        PortableProfile = true
     };
     private static string? Empty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static IReadOnlyList<string> Split(string value) => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

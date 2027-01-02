@@ -76,7 +76,7 @@
         loading = true;
         try
         {
-            versions = await Schemas.GetVersionsAsync(scope, schema.Namespace, schema.Name, cancellation.Token);
+            versions = await Schemas.GetSelectableVersionsAsync(scope, schema.Namespace, schema.Name, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { error = true; }

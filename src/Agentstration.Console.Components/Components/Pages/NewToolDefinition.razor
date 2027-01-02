@@ -224,7 +224,7 @@ else
         loadingFlow = true;
         try
         {
-            var available = await Flows.GetFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, identity.ScopeRef!.Value, cancellation.Token);
+            var available = await Flows.GetSelectableFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, cancellation.Token, identity.ScopeRef!.Value);
             if (request != contractRequest) return;
             versions = available;
             selectedVersion = available.FirstOrDefault(value => value.Version == flow.ActiveVersion)?.Version ?? available.FirstOrDefault()?.Version ?? "";

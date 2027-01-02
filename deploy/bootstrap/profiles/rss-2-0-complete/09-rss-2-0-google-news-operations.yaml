@@ -1,0 +1,28 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ConnectedServiceOperationDiscovery",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "rss-2-0-google-news-operations",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "connectedService": {
+      "resourceRef": {
+        "name": "rss-2-0-google-news",
+        "namespace": "agentstration.nantes"
+      }
+    },
+    "operations": [
+      {
+        "name": "rss",
+        "selector": {
+          "method": "GET",
+          "endpoint": "https://news.google.com/rss/search"
+        },
+        "enabled": true
+      }
+    ]
+  }
+}

@@ -67,10 +67,10 @@ internal static class DataSourceDiscoveryEndpoints
         return Results.Json(stored.Value, statusCode: StatusCodes.Status201Created);
     });
 
-    private static Task<IResult> ListTargetsAsync(string name, string? @namespace, string? scopeRef,
+    private static Task<IResult> ListTargetsAsync(string name, string? @namespace, string? scopeRef, bool? selectable,
         DataSourceAcquisitionTargetService service, CancellationToken token) => ExecuteAsync(async () => Results.Ok(
             await service.ListAsync(ResourceNamespace.Parse(@namespace), name,
-                string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef), token)));
+                string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef), token, selectable: selectable is true)));
 
     private static Task<IResult> PutTargetAsync(string name, string? @namespace, PutDataSourceAcquisitionTargetRequest body,
         HttpRequest request, HttpResponse response, DataSourceAcquisitionTargetService service, CancellationToken token) => ExecuteAsync(async () =>

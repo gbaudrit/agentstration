@@ -1,0 +1,66 @@
+@page "/packs/available"
+@page "/pack-projects/{ProjectId:guid}/builds/{BuildId:guid}/profiles"
+@implements IDisposable
+@inject IPacksClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapMaintenanceStrings> MaintenanceLabels
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels
+
+<PageTitle>@T("Catalogue.AvailableVersions") · Agentstration</PageTitle>
+
+<ResourceCollectionTemplate TItem="PackAvailableVersion" Title="@T("Catalogue.AvailableVersions")" TestId="pack-available-versions"
+    RowTestId="pack-available-version" ContextKey="@loadedKey" IdentityColumn="IdentityColumn" Columns="Columns" Items="Items"
+    AdditionalFilters="Filters" ApplyMode="CollectionFilterApplyMode.Explicit" SearchEnabled="@IsBuild"
+    Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
+    OnRefresh="ResetAndLoadAsync" OnRetry="ResetAndLoadAsync" EmptyTitle="@T("Catalogue.Empty")" EmptyMessage="@T("Catalogue.EmptyHelp")">
+    <Actions>
+        <a class="button-secondary" href="@BackLink" data-testid="pack-catalogue-back">@T(AgentReturn is not null ? "Catalogue.BackToAgent" : DeploymentReturn is not null ? "Deployments.DetailTitle" : IsBuild ? "PackProject" : "Packs")</a>
+    </Actions>
+</ResourceCollectionTemplate>
+
+@code {
+    private CollectionColumn<PackAvailableVersion> IdentityColumn => new("identity", T("Pack"), version => @<text>
+        <CollectionIdentity DisplayName="@($"{version.Archive.Identity.Publisher}/{version.Archive.Identity.Name}")" IconName="package">
+            <Versions><CollectionVersion Label="@T("Version")" Value="@version.Archive.Version" /></Versions>
+        </CollectionIdentity>
+        @if (version.ImportCatalogueUid is { } uid && Context.Current?.SelectedScopeRef == ResourceScopeRef.Instance.Value)
+        {
+            <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Archive.Version)">@LifecycleLabels["Title"]</a>
+        }
+        @if (UpgradeLink(version) is { } upgrade)
+        {
+            <a class="text-button" href="@upgrade" data-testid="pack-catalogue-bootstrap-upgrade">@MaintenanceLabels["ReviewUpgrade"]</a>
+        }
+    </text>);
+
+    private IReadOnlyList<CollectionColumn<PackAvailableVersion>> Columns =>
+    [
+        new("active", T("Deployments.ActiveVersion"), version => @<text>
+            @(version.ActiveRelease?.Version ?? (WorkspaceContext is null ? "—" : T("Deployments.NotActive")))
+            <StatusBadge Text="@T(AvailabilityKey(version))" Status="@(AvailabilityKey(version) == "Catalogue.Active" ? UiStatus.Success : UiStatus.Info)" />
+        </text>),
+        new("profiles", T("Catalogue.Profiles"), version => @<text>
+            @if (version.Profiles.Count == 0) { <span>@T("Catalogue.NoProfiles")</span> }
+            else
+            {
+                <ul class="bootstrap-detail-list">
+                    @foreach (var profile in version.Profiles)
+                    {
+                        <li>
+                            <strong>@profile.Identity.Namespace.Value/@profile.Identity.Name</strong>
+                            <span> @profile.Identity.Version · @profile.Identity.Locale</span>
+                            @if (PackImport.CanReview(Context))
+                            {
+                                <a class="text-button" href="@ProfileLink(version, profile)" data-testid="configure-pack-profile"
+                                   aria-label="@T("Catalogue.ConfigureProfile", profile.Identity.Name, profile.Identity.Version, profile.Identity.Locale)">@T("Catalogue.Configure")</a>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </text>)
+    ];
+}

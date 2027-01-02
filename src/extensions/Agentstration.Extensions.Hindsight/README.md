@@ -2,6 +2,22 @@
 
 This optional extension contributes a Hindsight ConnectedServiceType, a StorageType and an independent bank StoreType. It uses the Hindsight 1.3.2 REST API.
 
+Authenticated AEP clients can read catalogue `hindsight@1.0.0`. Its neutral `hindsight-types@1.0.0` profile selects the native Connected Service and Storage type manifests. Bootstrap resolves installation authority and applies approved selections. Store lifecycle and business operations use their existing ASC and MCP contracts.
+
+Catalogue `hindsight@1.1.0` includes `hindsight-connection@1.0.0`. Supply the Hindsight API origin in the Connected Service unit's `endpoint` slot and an exact Instance Secret reference in its `token` slot. The Storage unit maps the resulting service exports to the Hindsight requirements.
+
+With `Hindsight:RetainEnabled` enabled, catalogue `hindsight@1.2.0` offers `hindsight-memory@1.0.0`. It adds the `hindsight-memory` read-write Store profile draft. After approval creates or retains the draft, publish its exact version. Materialize `recall` and `retain` from the exact enrolled installation when needed, then activate them using the published Store profile. Each step uses its own [approved Bootstrap operation](../../../docs/reference/declarative-bootstrap.md).
+
+Catalogue `hindsight@1.3.0` offers `hindsight-recall@1.0.0` in every configuration. It uses `hindsight-bank-recall` and keeps the existing Instance Store profile address `default/hindsight-recall`.
+
+With `Hindsight:ReflectEnabled` enabled, catalogue `hindsight@1.4.0` offers `hindsight-reflect@1.0.0`. It uses `hindsight-bank` with both `recall` and `reflect`. Both catalogues reuse the connection inputs above. Publish the selected draft and activate its Tools through the separate approved operations.
+
+## Migrate an installation to catalogue delivery
+
+For a new installation, select **Enroll only** to establish authenticated AEP discovery. Use the resulting exact installation pin for subsequent Bootstrap approvals. A dependency-only composition can select the Connected Service unit and offer the ConnectedServiceType unit as its exact prerequisite. Approve a complete profile separately to add the Storage and the selected Store profile draft. Review the additional publication and Tool effects before approving them. [Bootstrap catalogue and approval contracts](../../../docs/reference/declarative-bootstrap.md)
+
+For an existing installation, keep its registration, owning scope, protected credentials and bank identity key. Retain the existing exact Store profile publications and Storage that current Stores already adopted. Review any new catalogue selection against those native identities before approval. An explicit compatible migration can change a mutable selection, while existing Stores continue to use their adopted publication and bank locator. [Store profile adoption](../../../docs/decisions/0311-store-profiles-select-storage-and-store-type.md)
+
 ## Develop with Aspire
 
 ```sh

@@ -75,12 +75,32 @@ public sealed class ToolCategoryService(
     {
         var existing = await GetAsync(@namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolCategory, name, @namespace));
+        await DeleteAsync(existing, ifMatch, cancellationToken);
+    }
+
+    public Task<bool> CanDeleteAsync(ResourceScopeRef owner, CancellationToken cancellationToken) =>
+        scopeOperations.CanWriteAsync(owner, AuthorizationPermissions.ResourcesDelete, cancellationToken);
+
+    public async Task DeleteApprovedAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, Guid expectedUid,
+        long expectedGeneration, string expectedETag, CancellationToken cancellationToken)
+    {
+        var existing = await GetExactAsync(owner, ns, name, cancellationToken);
+        if (existing?.Value is not { Governance: { Origin.Kind: ResourceOriginKind.User, IsManaged: false } } category
+            || owner.Kind != ResourceScopeKind.Workspace || category.ScopeRef != owner || category.Kind != ToolResourceKinds.ToolCategory
+            || category.Namespace != ns || category.Name != name || expectedUid == Guid.Empty || category.Uid != expectedUid || category.Generation != expectedGeneration
+            || string.IsNullOrWhiteSpace(expectedETag) || existing.ETag != expectedETag)
+            throw new ResourceConcurrencyException("The approved Tool Category revision has changed.");
+        await DeleteAsync(existing, expectedETag, cancellationToken);
+    }
+
+    private async Task DeleteAsync(StoredResource<ToolCategoryResource> existing, string? ifMatch, CancellationToken cancellationToken)
+    {
         var scopeRef = existing.Value.ScopeRef
-            ?? throw new ToolCategoryValidationException($"ToolCategory '{name}' has no ownership scope.");
+            ?? throw new ToolCategoryValidationException($"ToolCategory '{existing.Value.Name}' has no ownership scope.");
         await scopeOperations.WriteAsync(existing.Value, scopeRef, AuthorizationPermissions.ResourcesDelete, async token =>
         {
             await store.DeleteExactAsync(
-                ScopedResourceAddress.Create(scopeRef, @namespace, ToolResourceKinds.ToolCategory, name),
+                ScopedResourceAddress.Create(scopeRef, existing.Value.Namespace, ToolResourceKinds.ToolCategory, existing.Value.Name),
                 ifMatch,
                 token);
             return true;

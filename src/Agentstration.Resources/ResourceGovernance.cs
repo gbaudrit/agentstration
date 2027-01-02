@@ -104,20 +104,28 @@ public sealed record ResourceGovernance
 public interface IResourceGovernanceContext
 {
     ResourceGovernance? Current { get; }
+    ResourceGovernance? CurrentFor(ScopedResourceAddress target) => Current;
     IDisposable Push(ResourceGovernance governance);
+    IDisposable PushExact(ResourceGovernance governance, ScopedResourceAddress target) =>
+        throw new NotSupportedException("This governance context does not support resource-scoped authority.");
     IDisposable PushBootstrap(ResourceBootstrapApplication application, Func<string, ResourceNamespace, string, ResourceGovernance?, bool> matches,
         Action<ResourceScopeRef, ResourceNamespace, string, string, Guid?> observe);
     ResourceBootstrapApplication? GetBootstrapApplication(string kind, ResourceNamespace @namespace, string name);
+    ResourceBootstrapApplication? GetBootstrapApplication(ScopedResourceAddress target) =>
+        GetBootstrapApplication(target.Kind, target.Namespace, target.Name);
     void ObserveBootstrapCreation(ResourceScopeRef scope, ResourceNamespace @namespace, string kind, string name, Guid? uid);
 }
 
 public sealed class ResourceGovernanceContext : IResourceGovernanceContext
 {
-    private readonly AsyncLocal<ResourceGovernance?> current = new();
+    private readonly AsyncLocal<GovernanceScope?> current = new();
 
     private readonly AsyncLocal<BootstrapScope?> bootstrap = new();
 
-    public ResourceGovernance? Current => current.Value;
+    public ResourceGovernance? Current => current.Value is { Active: true } frame ? frame.Authority : null;
+
+    public ResourceGovernance? CurrentFor(ScopedResourceAddress target) =>
+        current.Value is { Active: true } frame && (frame.Target is null || frame.Target == target) ? frame.Authority : null;
 
     public IDisposable PushBootstrap(ResourceBootstrapApplication application, Func<string, ResourceNamespace, string, ResourceGovernance?, bool> matches,
         Action<ResourceScopeRef, ResourceNamespace, string, string, Guid?> observe)
@@ -131,13 +139,20 @@ public sealed class ResourceGovernanceContext : IResourceGovernanceContext
     public ResourceBootstrapApplication? GetBootstrapApplication(string kind, ResourceNamespace @namespace, string name)
     {
         var frame = bootstrap.Value;
-        if (frame is null || !frame.Active) return null;
+        if (frame is null || !frame.Active || current.Value?.Target is not null) return null;
         return frame.Matches(kind, @namespace, name, Current) ? frame.Application : null;
+    }
+
+    public ResourceBootstrapApplication? GetBootstrapApplication(ScopedResourceAddress target)
+    {
+        var frame = bootstrap.Value;
+        if (frame is null || !frame.Active || current.Value?.Target is { } exact && exact != target) return null;
+        return frame.Matches(target.Kind, target.Namespace, target.Name, CurrentFor(target)) ? frame.Application : null;
     }
 
     public void ObserveBootstrapCreation(ResourceScopeRef scope, ResourceNamespace @namespace, string kind, string name, Guid? uid)
     {
-        if (GetBootstrapApplication(kind, @namespace, name) is not null)
+        if (GetBootstrapApplication(new ScopedResourceAddress(scope, @namespace, kind, name)) is not null)
             bootstrap.Value!.Observe(scope, @namespace, kind, name, uid);
     }
 
@@ -157,25 +172,33 @@ public sealed class ResourceGovernanceContext : IResourceGovernanceContext
         }
     }
 
-    public IDisposable Push(ResourceGovernance governance)
+    public IDisposable Push(ResourceGovernance governance) => PushCore(governance, null);
+
+    public IDisposable PushExact(ResourceGovernance governance, ScopedResourceAddress target) => PushCore(governance, target);
+
+    private IDisposable PushCore(ResourceGovernance governance, ScopedResourceAddress? target)
     {
         ArgumentNullException.ThrowIfNull(governance);
         if (!governance.IsManaged)
             throw new ArgumentException("A reconciliation context requires an exact management authority.", nameof(governance));
         var previous = current.Value;
-        current.Value = governance;
-        return new PopScope(current, previous);
+        var frame = new GovernanceScope(governance, target);
+        current.Value = frame;
+        return new PopScope(current, frame, previous);
     }
 
-    private sealed class PopScope(AsyncLocal<ResourceGovernance?> current, ResourceGovernance? previous) : IDisposable
+    private sealed record GovernanceScope(ResourceGovernance Authority, ScopedResourceAddress? Target)
     {
-        private bool disposed;
+        public volatile bool Active = true;
+    }
 
+    private sealed class PopScope(AsyncLocal<GovernanceScope?> current, GovernanceScope frame, GovernanceScope? previous) : IDisposable
+    {
         public void Dispose()
         {
-            if (disposed) return;
+            if (!frame.Active) return;
+            frame.Active = false;
             current.Value = previous;
-            disposed = true;
         }
     }
 }

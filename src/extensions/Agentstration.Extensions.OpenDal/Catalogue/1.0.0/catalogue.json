@@ -1,0 +1,50 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ResourceManifestCatalog",
+  "metadata": {
+    "name": "opendal"
+  },
+  "definition": {
+    "entries": [
+      {
+        "identity": {
+          "kind": "StorageType",
+          "namespace": "agentstration.extensions.opendal",
+          "name": "opendal.fs",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/opendal.fs.json",
+        "contentDigest": "sha256:3c194093a60155ad6c150a895a430ed3a64527b54e2de0770b24fb6326bb7b57",
+        "canonicalDigest": "sha256:cf7abc6e4623d50ccd71917d1e78e866a216b96e88f29010187b5e2a69ddd086",
+        "managementIntent": "extensionManaged"
+      },
+      {
+        "identity": {
+          "kind": "StorageType",
+          "namespace": "agentstration.extensions.opendal",
+          "name": "opendal.s3",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/opendal.s3.json",
+        "contentDigest": "sha256:c2f64f4ca6de6595366ade4f10fea71064723484a7094172fd3d7ea0107458fe",
+        "canonicalDigest": "sha256:17265b4e59cd66fd45cd5a7539a30879b969ac350185b67e027e8d1c8860389e",
+        "managementIntent": "extensionManaged"
+      },
+      {
+        "identity": {
+          "kind": "StorageType",
+          "namespace": "agentstration.extensions.opendal",
+          "name": "opendal.azblob",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/opendal.azblob.json",
+        "contentDigest": "sha256:b44268221cb0922eae4190307e5a58b100b58a48137e68a00ca9d2639ecd7bd1",
+        "canonicalDigest": "sha256:ae55e219203785b1d54cc82e2fee2697441a025559bb3360775b63fd2665faa5",
+        "managementIntent": "extensionManaged"
+      }
+    ]
+  }
+}

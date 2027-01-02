@@ -25,7 +25,8 @@ public sealed class ExtensionRegistrationManagementService(
     IResourceReferenceResolver references,
     ResourceScopeOperationService scopeOperations,
     Agentstration.Aep.Client.AepTransportSecurityOptions? transportOptions = null,
-    IRequestContextScopeFactory? requestScopes = null)
+    IRequestContextScopeFactory? requestScopes = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public Task<StoredResource<ExtensionRegistrationResource>?> GetAsync(
         ResourceNamespace @namespace,
@@ -47,6 +48,10 @@ public sealed class ExtensionRegistrationManagementService(
     public Task<IReadOnlyList<StoredResource<ExtensionRegistrationResource>>> ListAsync(
         CancellationToken cancellationToken) =>
         store.ListAllAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration, cancellationToken);
+
+    public async Task<IReadOnlyList<StoredResource<ExtensionRegistrationResource>>> ListCataloguedAsync(
+        CancellationToken cancellationToken) =>
+        await lifecycle.FilterListedAsync(await ListAsync(cancellationToken), cancellationToken);
 
     public async Task<StoredResource<ExtensionRegistrationResource>> CreateAsync(
         ExtensionRegistrationResource resource,

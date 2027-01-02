@@ -3,6 +3,17 @@ kind: BootstrapProfile
 metadata:
   name: preview-postgresql-documents
 definition:
+  version: 1.0.2
   displayName: Preview PostgreSQL documents
   description: Example document storage using connection parameters supplied locally by the preview deployment recipe.
   targetScope: instance
+  startupAep:
+    - extensionId: agentstration.extensions.postgresql
+      catalogue: postgresql
+      tools: []
+      publications:
+        - kind: profile
+          name: postgresql-types
+          release: "1.0.0"
+          version: "1.0.0"
+          digest: sha256:e8f2eb78edd6daaa052e669b973e918861c67002375db8562841b92ae37e9530

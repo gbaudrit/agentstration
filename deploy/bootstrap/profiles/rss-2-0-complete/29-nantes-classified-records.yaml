@@ -1,0 +1,49 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Projection",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-classified-records",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Nantes — Publication des contenus classés",
+    "dataSources": [
+      {
+        "name": "news",
+        "dataSource": {
+          "name": "rss-2-0-actualites",
+          "namespace": "agentstration.nantes"
+        },
+        "maximumAge": "01:00:00"
+      },
+      {
+        "name": "alerts",
+        "dataSource": {
+          "name": "nantes-metropole-alertes",
+          "namespace": "agentstration.nantes"
+        },
+        "maximumAge": "01:00:00"
+      }
+    ],
+    "projectionFlow": {
+      "name": "nantes-classification-projection",
+      "version": "1.0.0",
+      "useActiveVersion": false,
+      "namespace": "agentstration.nantes"
+    },
+    "materializationBinding": {
+      "materialization": {
+        "name": "nantes-classified-records-mapping",
+        "version": "1.0.0",
+        "namespace": "agentstration.nantes"
+      },
+      "store": {
+        "name": "nantes-classified-records",
+        "namespace": "agentstration.nantes"
+      },
+      "modelVersion": "1.0.0"
+    }
+  }
+}

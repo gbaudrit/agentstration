@@ -1,0 +1,50 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ConnectedService",
+  "metadata": {
+    "name": "hindsight-development",
+    "namespace": "default"
+  },
+  "definition": {
+    "displayName": "Hindsight development API",
+    "options": {},
+    "type": {
+      "resourceRef": {
+        "kind": "ConnectedServiceType",
+        "name": "hindsight",
+        "namespace": "agentstration.extensions.hindsight",
+        "version": "1.0.0",
+        "schemaDigest": "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f",
+        "contractDigest": "sha256:0988889e8f9ebbe9f02924778ec43e05924b834220f358fa9eea5656e18585a1"
+      }
+    },
+    "bindings": [
+      {
+        "inputId": "endpoint",
+        "kind": "literal",
+        "literal": {
+          "binding": "endpoint"
+        }
+      },
+      {
+        "inputId": "token",
+        "kind": "secret",
+        "secret": {
+          "binding": "token"
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "name": "endpoint",
+      "kind": "string",
+      "required": true
+    },
+    {
+      "name": "token",
+      "kind": "secretReference",
+      "required": true
+    }
+  ]
+}

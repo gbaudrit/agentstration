@@ -1,10 +1,7 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using Agentstration.Extensions;
-using Agentstration.Extensions.Aep;
-using Agentstration.Identity;
-using Agentstration.Models;
 using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using YamlDotNet.Core;
@@ -14,16 +11,15 @@ namespace Agentstration.Infrastructure.Packs;
 public sealed class ZipPackArchiveReader : IPackArchiveReader
 {
     private const int MaximumEntries = 128;
-    private const long MaximumFileBytes = 4 * 1024 * 1024;
-    private const long MaximumExpandedBytes = 16 * 1024 * 1024;
+    private const int MaximumFileBytes = 4 * 1024 * 1024;
+    private const int MaximumExpandedBytes = 16 * 1024 * 1024;
+    private const int MaximumArchiveBytes = MaximumExpandedBytes + 1024 * 1024;
 
     public async Task<PackArchive> ReadAsync(Stream archive, string source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(archive);
         if (!archive.CanRead) throw new PackValidationException("pack_archive_unreadable", "The Pack archive stream is not readable.");
-        await using var buffered = new MemoryStream();
-        await archive.CopyToAsync(buffered, cancellationToken);
-        var content = buffered.ToArray();
+        var content = await ReadBoundedAsync(archive, MaximumArchiveBytes, cancellationToken);
         using var zip = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
         var files = zip.Entries.Where(entry => !string.IsNullOrEmpty(entry.Name)).ToArray();
         if (files.Length == 0) throw new PackValidationException("pack_archive_empty", "The Pack archive is empty.");
@@ -41,29 +37,51 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
 
         if (!byPath.TryGetValue("pack.yaml", out var manifestEntry) && !byPath.TryGetValue("pack.yml", out manifestEntry) && !byPath.TryGetValue("pack.json", out manifestEntry))
             throw new PackValidationException("pack_manifest_missing", "The Pack archive must contain pack.yaml, pack.yml, or pack.json at its root.");
-        var manifestText = await ReadTextAsync(manifestEntry, cancellationToken);
+        var archiveFiles = new ArchiveFiles(byPath);
+        var manifestBytes = await archiveFiles.ReadAsync(manifestEntry, cancellationToken);
+        var manifestText = ReadText(manifestEntry, manifestBytes);
         var manifestDocument = Parse<JsonElement>(manifestEntry, manifestText);
-        if (!manifestDocument.TryGetProperty("definition", out var definition) || definition.ValueKind != JsonValueKind.Object)
+        if (manifestDocument.ValueKind != JsonValueKind.Object
+            || !manifestDocument.TryGetProperty("definition", out var definition) || definition.ValueKind != JsonValueKind.Object)
             throw new PackValidationException("pack_definition_missing", "The Pack manifest requires an object-valued 'definition'. The legacy 'spec' envelope is not supported.");
-        var manifest = Parse<PackManifest>(manifestEntry, manifestText);
+        var hasProfiles = definition.EnumerateObject().Any(property => property.Name.Equals("profiles", StringComparison.OrdinalIgnoreCase));
+        var manifest = hasProfiles ? PackProfileIndexReader.ReadManifest(manifestBytes, manifestEntry.FullName)
+            : Parse<PackManifest>(manifestEntry, manifestText);
+        if (manifest.Definition.Resources is null)
+            throw new PackValidationException("pack_resource_list_invalid", "The Pack resource list must be an array.");
+        var (profileIndex, profileContents) = hasProfiles
+            ? await PackProfileIndexReader.ReadAsync(manifest, content, archiveFiles.ReadClaimAsync, cancellationToken)
+            : ((PackProfileIndex?)null, Array.Empty<PackProfileContent>());
 
         var documents = new List<PackResourceDocument>(manifest.Definition.Resources.Count);
+        var legacyResourceFiles = new List<PackProfileFilePin>(manifest.Definition.Resources.Count);
+        var legacyProfileByteCount = manifestBytes.LongLength;
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var declaredPath in manifest.Definition.Resources)
         {
             var path = NormalizePath(declaredPath);
             if (!listed.Add(path)) throw new PackValidationException("pack_resource_path_duplicate", $"Resource path '{path}' is listed more than once.");
             if (!byPath.TryGetValue(path, out var entry)) throw new PackValidationException("pack_resource_missing", $"Resource file '{path}' was not found in the archive.");
-            if (path.Equals("pack.yaml", StringComparison.OrdinalIgnoreCase) || path.Equals("pack.yml", StringComparison.OrdinalIgnoreCase) || path.Equals("pack.json", StringComparison.OrdinalIgnoreCase))
+            if (IsPackManifest(path))
                 throw new PackValidationException("pack_resource_manifest_self_reference", "The Pack manifest cannot be installed as a contained resource.");
-            var text = await ReadTextAsync(entry, cancellationToken);
+            var bytes = await archiveFiles.ReadAsync(entry, cancellationToken);
+            var text = ReadText(entry, bytes);
             var json = Parse<JsonElement>(entry, text);
             documents.Add(ReadDocument(path, json));
+            legacyResourceFiles.Add(new(path, ResourceManifestCatalogReader.Digest(bytes)));
+            legacyProfileByteCount += bytes.LongLength;
         }
 
         var safeSource = string.IsNullOrWhiteSpace(source) ? "local-archive" : Path.GetFileName(source.Trim());
         if (safeSource.Length > 256) safeSource = safeSource[..256];
-        return new PackArchive(manifest, documents, safeSource, content);
+        return new PackArchive(manifest, documents.AsReadOnly(), safeSource, content)
+        {
+            ProfileIndex = profileIndex,
+            ProfileContents = profileContents,
+            ManifestPin = new(NormalizePath(manifestEntry.FullName), ResourceManifestCatalogReader.Digest(manifestBytes)),
+            LegacyResourceFiles = legacyResourceFiles.AsReadOnly(),
+            LegacyProfileByteCount = legacyProfileByteCount
+        };
     }
 
     private static PackResourceDocument ReadDocument(string path, JsonElement manifest)
@@ -84,13 +102,13 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
         return element.GetString()!;
     }
 
-    private static async Task<string> ReadTextAsync(ZipArchiveEntry entry, CancellationToken cancellationToken)
+    private static string ReadText(ZipArchiveEntry entry, byte[] bytes)
     {
         try
         {
-            await using var stream = entry.Open();
+            using var stream = new MemoryStream(bytes, writable: false);
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true, leaveOpen: false);
-            return await reader.ReadToEndAsync(cancellationToken);
+            return reader.ReadToEnd();
         }
         catch (DecoderFallbackException exception)
         {
@@ -124,6 +142,58 @@ public sealed class ZipPackArchiveReader : IPackArchiveReader
         var segments = path.Split('/', StringSplitOptions.None);
         if (segments.Any(segment => segment is "" or "." or "..")) throw new PackValidationException("pack_archive_path_invalid", $"Archive path '{value}' is not safe.");
         return string.Join('/', segments);
+    }
+
+    private static bool IsPackManifest(string path) => path.Equals("pack.yaml", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("pack.yml", StringComparison.OrdinalIgnoreCase) || path.Equals("pack.json", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<byte[]> ReadBoundedAsync(Stream stream, int maximumBytes, CancellationToken cancellationToken)
+    {
+        using var content = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                if (read > maximumBytes - content.Length)
+                    throw new PackValidationException("pack_archive_size_limit", "The Pack archive exceeds the configured byte limit.");
+                content.Write(buffer, 0, read);
+            }
+            return content.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    private sealed class ArchiveFiles(IReadOnlyDictionary<string, ZipArchiveEntry> files)
+    {
+        private readonly Dictionary<ZipArchiveEntry, byte[]> contents = [];
+        private int remainingBytes = MaximumExpandedBytes;
+
+        internal Task<byte[]> ReadClaimAsync(string path, CancellationToken cancellationToken)
+        {
+            if (IsPackManifest(path) || !files.TryGetValue(path, out var entry) || entry.FullName != path)
+                throw new PackValidationException("pack_profile_file_missing", "A Pack profile file must name an exact archive member other than the Pack manifest.");
+            if (entry.Length > ResourceManifestCatalogContract.MaximumManifestBytes)
+                throw new PackValidationException("pack_archive_size_limit", "A Pack profile file exceeds the configured manifest byte limit.");
+            return ReadAsync(entry, cancellationToken);
+        }
+
+        internal async Task<byte[]> ReadAsync(ZipArchiveEntry entry, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (contents.TryGetValue(entry, out var existing)) return existing;
+            await using var stream = entry.Open();
+            var bytes = await ReadBoundedAsync(stream, Math.Min(MaximumFileBytes, remainingBytes), cancellationToken);
+            if (bytes.LongLength != entry.Length)
+                throw new PackValidationException("pack_archive_size_invalid", "An archive member does not match its declared length.");
+            remainingBytes -= bytes.Length;
+            contents.Add(entry, bytes);
+            return bytes;
+        }
     }
 
     private static bool IsJson(string name) => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);

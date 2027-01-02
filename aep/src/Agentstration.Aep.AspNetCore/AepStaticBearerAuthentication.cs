@@ -19,6 +19,8 @@ public static class AepAuthenticationDefaults
     public const string ClientIdClaim = "aep:client_id";
     public const string PairedClientClaim = "aep:paired_client";
     public const string InvokePermission = "aep.invoke";
+    internal const string CataloguePolicy = "AepCatalogueRead";
+    internal const string CataloguePermission = "aep.catalogue.read";
 }
 
 public sealed class AepStaticBearerOptions : AuthenticationSchemeOptions
@@ -89,16 +91,16 @@ internal sealed class AepStaticBearerAuthenticationHandler(
     UrlEncoder encoder)
     : AuthenticationHandler<AepStaticBearerOptions>(options, logger, encoder)
 {
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var authorization = Request.Headers.Authorization.ToString();
         const string prefix = "Bearer ";
         if (!authorization.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
 
         var suppliedToken = authorization[prefix.Length..].Trim();
         if (suppliedToken.Length == 0)
-            return Task.FromResult(AuthenticateResult.Fail("Invalid AEP workload credential."));
+            return AuthenticateResult.Fail("Invalid AEP workload credential.");
 
         var suppliedBytes = Encoding.UTF8.GetBytes(suppliedToken);
         var suppliedDigest = SHA256.HashData(suppliedBytes);
@@ -122,12 +124,27 @@ internal sealed class AepStaticBearerAuthenticationHandler(
             if (CryptographicOperations.FixedTimeEquals(suppliedDigest, candidate.Digest))
                 matched = candidate;
         }
-        CryptographicOperations.ZeroMemory(suppliedDigest);
         var isUnenrollmentRetry = dynamicMatch == AepDynamicCredentialMatch.Revoked
             && string.Equals(Request.Path.Value, AepEnrollmentProtocol.UnenrollmentPath, StringComparison.Ordinal);
+        Guid? catalogueStage = null;
+        try
+        {
+            if (matched is null && dynamicClientId is null && dynamicMatch == AepDynamicCredentialMatch.None
+                && HttpMethods.IsGet(Request.Method) && Context.GetEndpoint()?.Metadata.GetMetadata<AepCatalogueReadEndpoint>() is not null
+                && Context.RequestServices.GetService<AepProvisionalPairingCatalogue>() is { } catalogue)
+                catalogueStage = await catalogue.AuthenticateReadAsync(suppliedDigest, Context.RequestAborted);
+        }
+        finally { CryptographicOperations.ZeroMemory(suppliedDigest); }
         if (dynamicMatch == AepDynamicCredentialMatch.Revoked && !isUnenrollmentRetry
-            || matched is null && dynamicClientId is null && !isUnenrollmentRetry)
-            return Task.FromResult(AuthenticateResult.Fail("Invalid AEP workload credential."));
+            || matched is null && dynamicClientId is null && !isUnenrollmentRetry && catalogueStage is null)
+            return AuthenticateResult.Fail("Invalid AEP workload credential.");
+
+        if (catalogueStage is { } stage)
+        {
+            var cataloguePrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+                [new(ClaimTypes.NameIdentifier, stage.ToString("N")), new(AepAuthenticationDefaults.PermissionClaim, AepAuthenticationDefaults.CataloguePermission)], Scheme.Name));
+            return AuthenticateResult.Success(new AuthenticationTicket(cataloguePrincipal, Scheme.Name));
+        }
 
         var clientId = matched?.ClientId ?? dynamicClientId ?? "agentstration:unenrollment-retry";
         var claims = new List<Claim>
@@ -141,7 +158,7 @@ internal sealed class AepStaticBearerAuthenticationHandler(
         claims.AddRange((matched?.Permissions ?? [AepAuthenticationDefaults.InvokePermission])
             .Select(value => new Claim(AepAuthenticationDefaults.PermissionClaim, value)));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
-        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+        return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
@@ -161,6 +178,8 @@ internal sealed class AepAuthenticationMarker
 {
 }
 
+internal sealed class AepCatalogueReadEndpoint;
+
 public static class AepAuthenticationServiceCollectionExtensions
 {
     public static IServiceCollection AddAepStaticBearerAuthentication(
@@ -171,11 +190,19 @@ public static class AepAuthenticationServiceCollectionExtensions
         services.AddSingleton<AepAuthenticationMarker>();
         services.AddAuthentication()
             .AddScheme<AepStaticBearerOptions, AepStaticBearerAuthenticationHandler>(AepAuthenticationDefaults.Scheme, configure);
-        services.AddAuthorizationBuilder().AddPolicy(AepAuthenticationDefaults.Policy, policy =>
+        var policies = services.AddAuthorizationBuilder();
+        policies.AddPolicy(AepAuthenticationDefaults.Policy, policy =>
         {
             policy.AddAuthenticationSchemes(AepAuthenticationDefaults.Scheme);
             policy.RequireAuthenticatedUser();
             policy.RequireClaim(AepAuthenticationDefaults.PermissionClaim, AepAuthenticationDefaults.InvokePermission);
+        });
+        policies.AddPolicy(AepAuthenticationDefaults.CataloguePolicy, policy =>
+        {
+            policy.AddAuthenticationSchemes(AepAuthenticationDefaults.Scheme);
+            policy.RequireAuthenticatedUser();
+            policy.RequireClaim(AepAuthenticationDefaults.PermissionClaim,
+                AepAuthenticationDefaults.InvokePermission, AepAuthenticationDefaults.CataloguePermission);
         });
         return services;
     }

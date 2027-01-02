@@ -15,11 +15,10 @@ The Development profile listens on `http://localhost:5310`. Enroll that endpoint
 
 - schema format `openapi` with OpenAPI 3.0 and 3.1 JSON/YAML validation;
 - technical Tools `openapi.contract.discover` and `openapi.operation.invoke`;
-- autonomous `openapi` Connected Service and `openapi-operation` operation types;
-- the `openapi-connected-services` discovery Flow bundle and retained
-  `openapi-governed` Data Source Profile bundle.
+- autonomous execution contracts for `openapi` Connected Services and `openapi-operation` operations;
+- a native declarative catalogue with the type declarations, published Flow profiles, `openapi-governed` ToolSet and Data Source Profile.
 
-Enrollment installs the advertised bundle at the exact Extension Registration scope (Instance, Tenant, or Workspace), resolves and enables only its two required technical Tools, and records a durable governed inventory. Its ToolSet, published Flows, and Data Source Profile remain read-only through ordinary administration, including while the extension is offline. Identical enrollment retries are idempotent; ownership or definition drift produces a conflict. The former `openapi-testing` and `crawl4ai-testing` bootstrap profiles and temporary Tool activation bridge have been removed in favor of this lifecycle.
+Enroll the installation at the intended Instance, Tenant or Workspace scope. Then select the matching catalogue publications in Bootstrap. The `bootstrap-openapi` startup profile selects its Instance publications and materializes the two required Tools. The Bootstrap journal retains exact application and publication references. Historical bundle records remain readable after an upgrade. [Bootstrap catalogue prerequisites](declarative-bootstrap.md#native-catalogue-prerequisites-at-startup)
 
 For the Aspire development topology, set `OpenApi:Enabled=true`. `OpenApi:AllowedDomains` is optional: on a fresh installation without an initial list, the extension starts and enrolls with all outbound destinations denied. Configure its Instance allowlist afterward from **Extensions → Installation options** or the `openapi-configuration` Bootstrap profile. The flag is `false` by default, so the standalone topology remains offline and does not launch this optional extension. The AppHost forwards the configured domain, port, method, media-type and execution bounds, enrolls the extension through the selected development AEP enrollment mode, and registers it with the Console automatically.
 
@@ -61,12 +60,10 @@ includes FR #1058 and its server-side discovery Tool.
 
 ## Connected Service operation discovery
 
-The extension also contributes an autonomous `ConnectedServiceType` named
-`openapi`, a `ConnectedServiceOperationType` named `openapi-operation`, and the
-`openapi-connected-services` bundle containing a published discovery Flow.
-These contributions are independent of the builtin HTTP type and of other
-extensions. Enrollment installs operation types, bundle Flows, then service types
-with exact local revision pins.
+Select the `openapi-connected-service-types` catalogue profile corresponding to
+the installation scope. The native plan applies the discovery and acquisition
+Flows and binds the `openapi-operation` and `openapi` types to their exact local
+publications. These resources are independent of the built-in HTTP type.
 
 Create a Connected Service using the exact enrolled `openapi` type revision.
 Bind `baseUrl` to a scoped string Parameter and optionally bind `bearerToken` to

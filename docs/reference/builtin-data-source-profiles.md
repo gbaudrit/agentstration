@@ -39,13 +39,9 @@ These annotations describe provenance; the protection boundary is the reserved i
 
 ## Optional extension profiles
 
-An AEP extension may contribute a declarative Data Source Profile bundle containing ToolSets, Flows, and a profile. Agentstration resolves contributed Tool bindings and installs the documents through the ordinary host-owned Bootstrap handlers; the extension never writes the resource store directly.
+An AEP extension may publish native ToolSet and Data Source Profile units and versioned Flow profiles. After enrollment, select the catalogue publications at the exact registration scope and bind the advertised Tools. Bootstrap installs the selected declarations through the resource handlers and journals the exact effects.
 
-The optional Crawl4AI extension contributes `crawl4ai-web`. Successful enrollment installs that bundle at the exact extension-registration scope and records its governed resources in the durable extension installation inventory.
-
-The inventory records both the extension version and the independent bundle version, exact resource identities, published versions, definition evidence, and resolved Tool bindings. It remains readable when the extension is unavailable or unenrolled. The Console shows this ownership on Data Source Profile lists and details and links back to the exact managing registration.
-
-An interrupted installation retains its partial inventory and can complete missing publications on retry. An already installed bundle is a no-op only when its recorded identities, generations, versions, owners, and definition evidence still match the stored resources. A mismatch marks the installation degraded and returns a stable conflict instead of adopting, overwriting, or silently repairing the changed resource. Ordinary administration cannot mutate the managed resources or their published versions, including after unenrollment.
+Crawl4AI publishes `crawl4ai-web` and its Flow and ToolSet dependencies. The `agentstration-documentation` startup profile selects its Workspace publications. Historical bundle inventory remains readable on upgraded stores. [Crawl4AI acquisition reference](crawl4ai-web-acquisition.md)
 
 The optional OpenAPI extension contributes `openapi-governed`. Its discovery Flow returns bounded hierarchical operation choices, and its acquisition Flow requires an explicitly promoted current target before invoking and persisting a response. See [Governed OpenAPI extension](openapi-extension.md).
 

@@ -93,10 +93,15 @@
                 @if (!versionsKnown) { <ErrorState Title="@Shared["Unavailable"]" Message="@T("HistoryUnavailable")" /> }
                 else
                 {
-                    <CollectionView TItem="FlowVersionResponse" Items="versions" InformationLabels="@(new string[] { T("Version"), T("Published") })" IdentityLabel="@T("Deployment")" StateLabel="@T("Status")">
+                    <CollectionView TItem="FlowVersionResponse" Items="versions" InformationLabels="@PublicationColumns" IdentityLabel="@T("Deployment")" StateLabel="@T("Status")">
                         <Identity Context="version"><code>local</code></Identity>
                         <State Context="version"><StatusBadge Text="@(version.Version == flow?.ActiveVersion ? T("Active") : T("Published"))" Status="@(version.Version == flow?.ActiveVersion ? UiStatus.Success : UiStatus.Info)" /></State>
-                        <Information Context="version"><CollectionValue Label="@T("Version")">@version.Version</CollectionValue><CollectionValue Label="@T("Published")">@version.PublishedAt.LocalDateTime.ToString("g")</CollectionValue></Information>
+                        <Information Context="version"><CollectionValue Label="@T("Version")">@version.Version</CollectionValue><CollectionValue Label="@T("Published")">@version.PublishedAt.LocalDateTime.ToString("g")</CollectionValue>
+                            @if (ShowLifecyclePublications && flow?.Uid is Guid flowUid)
+                            {
+                                <CollectionValue Label="@LifecycleLabels["Title"]"><a href="@ResourceLifecycleLocations.Resource(Services, flowUid, version.Version)">@LifecycleLabels["Title"]</a></CollectionValue>
+                            }
+                        </Information>
                     </CollectionView>
                 }
             }
@@ -111,6 +116,13 @@
 </div>
 
 @code {
+    private Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels =>
+        Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings>>();
+    private bool ShowLifecyclePublications => flow?.Uid is Guid uid && uid != Guid.Empty
+        && Services.GetService(typeof(IResourceLifecycleClient)) is not null;
+    private string[] PublicationColumns => ShowLifecyclePublications
+        ? [T("Version"), T("Published"), LifecycleLabels["Title"]]
+        : [T("Version"), T("Published")];
     private RenderFragment IdentityFields => @<ResourceIdentityEditor
         ResourceKind="@FlowResourceKinds.Flow" DisplayName="@definitionModel.DisplayName" DisplayNameChanged="value => definitionModel.DisplayName = value" DisplayNameExpression="@(() => definitionModel.DisplayName)"
         TechnicalName="@definitionModel.Name" TechnicalNameChanged="value => definitionModel.Name = value" TechnicalNameExpression="@(() => definitionModel.Name)"

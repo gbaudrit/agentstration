@@ -17,6 +17,10 @@ They may be:
 The builtin `http-endpoint` type is Instance-scoped and Core-owned. Its required
 standard `baseUrl` input is also exposed as a standard `baseUrl` export.
 
+Native `ConnectedServiceType` manifest catalogues validate the declared versions,
+schemas, and exact operation references before publishing the catalogue entry.
+Application checks the target scope and verifies authority for managed types.
+
 ### Discover a GET operation from an HTTP URL
 
 The preferred builtin version, `http-endpoint@1.0.0`, supports discovery without an

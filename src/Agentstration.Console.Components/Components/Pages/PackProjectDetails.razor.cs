@@ -76,7 +76,10 @@ public partial class PackProjectDetails
     private string ProjectStatus => project is null || !Enum.IsDefined(project.Value.Definition.State) ? T("Project.UnknownState") : T($"ProjectState.{project.Value.Definition.State}");
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/packs", Services);
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
-    private IReadOnlyList<ResourceNavigationItem> AdditionalSections => [new("sources", T("PackResources"), "files"), new("builds", T("Builds"), "history"), new("installation", T("LocalDeployment"), "package")];
+    private bool IsPortable => project?.Value.Definition.SourceKind == PackProjectSourceKind.PortableProfile;
+    private IReadOnlyList<ResourceNavigationItem> AdditionalSections => IsPortable
+        ? [new("sources", T("PackResources"), "files"), new("builds", T("Builds"), "history")]
+        : [new("sources", T("PackResources"), "files"), new("builds", T("Builds"), "history"), new("installation", T("LocalDeployment"), "package")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { Fields = [nameof(model.ResourceName), nameof(model.Namespace), nameof(model.ScopeRef), nameof(model.MetadataTags), nameof(model.DisplayName), nameof(model.Description), nameof(model.Publisher), nameof(model.PackName)], ReadOnlyActions = DiscardReadOnlyMetadata },
@@ -233,7 +236,12 @@ public partial class PackProjectDetails
             var incoming = await ReadProjectAsync(); if (!Current(request, key)) return;
             if (!Matches(incoming, previous)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
             var sameDefinition = JsonSerializer.Serialize(PackProjectEditorModel.From(previous.Value)) == JsonSerializer.Serialize(PackProjectEditorModel.From(incoming.Value)) && previous.Value.Definition.SourceArtifact.Sha256 == incoming.Value.Definition.SourceArtifact.Sha256;
-            AcknowledgeEnvelope(incoming, metadataSaved: false, rebaseSources: sameDefinition); await SetPreviewAsync(built, request, key);
+            AcknowledgeEnvelope(incoming, metadataSaved: false, rebaseSources: sameDefinition);
+            if (built.Definition.PortableProfile)
+            {
+                hasError = false; message = T("PortablePackBuilt"); await ShowSection("builds"); return;
+            }
+            await SetPreviewAsync(built, request, key);
             if (!Current(request, key)) return; hasError = false; message = PreviewMessage(built.Definition.Version); await ShowSection("installation");
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
@@ -258,7 +266,7 @@ public partial class PackProjectDetails
     }
     private async Task PreviewAsync(PackProjectBuildResource build)
     {
-        if (busy || !MatchesBuild(build)) return; var request = loadVersion; var key = loadedKey; commandBusy = true;
+        if (busy || build.Definition.PortableProfile || !MatchesBuild(build)) return; var request = loadVersion; var key = loadedKey; commandBusy = true;
         try { await SetPreviewAsync(build, request, key); if (Current(request, key)) { hasError = false; message = PreviewMessage(build.Definition.Version); await ShowSection("installation"); } }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
         catch (Exception exception) { if (Current(request, key)) SetError(exception); }

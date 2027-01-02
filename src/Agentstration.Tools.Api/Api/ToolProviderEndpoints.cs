@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
@@ -34,10 +35,11 @@ internal static class ToolProviderEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
     }
 
-    private static Task<IResult> ListProvidersAsync(ToolManagementService service, CancellationToken cancellationToken) =>
+    private static Task<IResult> ListProvidersAsync(ToolManagementService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
-            return Results.Ok(new ValueResponse<ToolProviderResource>((await service.ListProvidersAsync(cancellationToken)).Select(value => value.Value).ToArray()));
+            var providers = await lifecycle.FilterListedAsync(await service.ListProvidersAsync(cancellationToken), cancellationToken);
+            return Results.Ok(new ValueResponse<ToolProviderResource>(providers.Select(value => value.Value).ToArray()));
         });
 
     private static Task<IResult> GetProviderAsync(string providerName, string? scopeRef, string? resourceNamespace,
@@ -98,18 +100,21 @@ internal static class ToolProviderEndpoints
             : service.GetProviderExactAsync(ResourceScopeRef.Parse(scopeRef), name, ResourceNamespace.Parse(resourceNamespace), token))
         ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolProvider, name, ResourceNamespace.Parse(resourceNamespace)));
 
-    private static Task<IResult> ListProviderToolsAsync(string providerName, string? scopeRef, ToolManagementService service, CancellationToken cancellationToken) =>
+    private static Task<IResult> ListProviderToolsAsync(string providerName, string? scopeRef, ToolManagementService service,
+        IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
             var providerId = ToolManagementService.ToolProviderId(providerName);
             var tools = string.IsNullOrWhiteSpace(scopeRef)
                 ? await service.ListToolsAsync(cancellationToken)
                 : await service.ListVisibleToolsAsync(ResourceScopeRef.Parse(scopeRef), cancellationToken);
-            return Results.Ok(new ValueResponse<ToolResource>(tools.Where(value => value.Value.Definition.Provider?.Name == providerId).Select(value => value.Value).ToArray()));
+            return Results.Ok(new ValueResponse<ToolResource>(await ListedToolsAsync(lifecycle,
+                tools.Where(value => value.Value.Definition.Provider?.Name == providerId).Select(value => value.Value), cancellationToken)));
         });
 
     private static Task<IResult> ListToolsAsync(bool? enabled, bool? available, string? scopeRef, ToolManagementService service,
-        ToolDefinitionService definitions, ICurrentRequestContext current, IRequestContextScopeFactory scopes, CancellationToken cancellationToken) =>
+        ToolDefinitionService definitions, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
+        IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
             var stored = string.IsNullOrWhiteSpace(scopeRef)
@@ -130,8 +135,27 @@ internal static class ToolProviderEndpoints
             }
             if (enabled.HasValue) values = values.Where(value => value.Definition.Enabled == enabled.Value);
             if (available.HasValue) values = values.Where(value => value.Definition.Discovery?.Available == available.Value);
-            return Results.Ok(new ValueResponse<ToolResource>(values.ToArray()));
+            return Results.Ok(new ValueResponse<ToolResource>(await ListedToolsAsync(lifecycle, values, cancellationToken)));
         });
+
+    private static async Task<ToolResource[]> ListedToolsAsync(IResourceLifecycleStore lifecycle, IEnumerable<ToolResource> tools,
+        CancellationToken cancellationToken)
+    {
+        var candidates = tools.Select(tool => (Tool: tool, Owners: CatalogueIdentities(tool).ToArray())).ToArray();
+        var unlisted = await lifecycle.FindUnlistedAsync(candidates.SelectMany(candidate => candidate.Owners).ToArray(), cancellationToken);
+        return candidates.Where(candidate => !candidate.Owners.Any(unlisted.Contains)).Select(candidate => candidate.Tool).ToArray();
+
+        static IEnumerable<Guid> CatalogueIdentities(ToolResource tool)
+        {
+            yield return tool.Uid;
+            if (tool.Definition.Provider?.Name != AgentstrationToolProvider.Name) yield break;
+            foreach (var key in new[] { "agentstration.toolPublicationUid", "agentstration.toolDefinitionUid" })
+            {
+                if (tool.Definition.Metadata.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String
+                    && value.TryGetGuid(out var uid)) yield return uid;
+            }
+        }
+    }
 
     private static Task<IResult> GetToolAsync(string toolName, string? @namespace, string? scopeRef,
         HttpResponse response, ToolManagementService service, ICurrentRequestContext current, IRequestContextScopeFactory scopes,

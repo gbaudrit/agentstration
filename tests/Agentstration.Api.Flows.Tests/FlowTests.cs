@@ -26,9 +26,9 @@ namespace Agentstration.Application.Tests;
 [TestClass]
 public sealed partial class FlowTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 8, 1, 12, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Now = new(2026, 8, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed class FlowApiTestFactory : WebApplicationFactory<Program>
     {

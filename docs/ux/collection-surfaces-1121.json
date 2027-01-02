@@ -3,6 +3,37 @@
   "baseline": "8f1645446d7ae9082ed2d00bd28cce98ebaa023a merged with previous promotion8b568e36; old captures retain recorded immutable sources",
   "frames": [
     {
+      "id": "resource-lifecycle-inventory",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ResourceLifecycleInventory.razor",
+      "host": "console",
+      "routes": [
+        "/resource-lifecycle"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "ResourceLifecycleSnapshot"
+    },
+    {
+      "id": "pack-deployment-inventory",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackDeployments.razor",
+      "host": "console",
+      "routes": [
+        "/packs/deployments"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "PackDeploymentInventoryRow"
+    },
+    {
+      "id": "pack-verified-catalogue",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackAvailableVersions.razor",
+      "host": "console",
+      "routes": [
+        "/packs/available",
+        "/pack-projects/{ProjectId:guid}/builds/{BuildId:guid}/profiles"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "PackAvailableVersion"
+    },
+    {
       "id": "agent-runner-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
       "line": 67,
@@ -7829,6 +7860,68 @@
     }
   ],
   "specialized": [
+    {
+      "id": "bootstrap-aep-catalogue-selection",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapAepSelectionPanel.razor",
+      "host": "console",
+      "routes": [
+        "/extensions",
+        "/extensions/{RegistrationName}",
+        "/extensions/enrollment/{EnrollmentInstanceId:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists selectable AEP profiles and prior applications for the exact extension and target."
+    },
+    {
+      "id": "bootstrap-resource-selection",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapResourceSelector.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists selected resources with their dependency reasons and plan diagnostics."
+    },
+    {
+      "id": "pack-deployment-inventory-effects",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackDeploymentDetails.razor",
+      "host": "console",
+      "routes": [
+        "/packs/deployments/{Publisher}/{PackName}/{DeploymentUid:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists managed, borrowed and partial effects at the exact deployment scope."
+    },
+    {
+      "id": "pack-import-exact-profiles",
+      "source": "src/Agentstration.Console.Components/Components/Pages/PackImport.razor",
+      "host": "console",
+      "routes": [
+        "/packs/import"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Displays the exact archive contents reviewed before import."
+    },
+    {
+      "id": "bootstrap-scoped-effect-history",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ScopedBootstrapApplicationDetails.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap/applications/{ApplicationId:guid}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists immutable outcomes for the selected application."
+    },
+    {
+      "id": "bootstrap-authoritative-preview-effects",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapDeclarativePlanPreview.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows the ordered effects and diagnostics returned by the planner."
+    },
     {
       "id": "execution-comparison-selection",
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
@@ -18841,9 +18934,34 @@
         "routeEvidence": [],
         "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
       }
+    },
+    {
+      "id": "bootstrap-workspace-destination-inherited-resources",
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapWorkspaceDestinationPicker.razor",
+      "host": "console",
+      "routes": [
+        "/settings/bootstrap"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The destination preview shows bounded, authorized inherited resources in a native disclosure. The Tenant selector is a form control.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 3011,
+      "verification": {
+        "sourceReviewed": true,
+        "domainSpecifications": [
+          "tests/distribution.spec.ts"
+        ],
+        "routeEvidence": [],
+        "interpretation": "The distribution smoke checks keyboard access to the dialog. The component and API tests cover the preview; the reusable browser journey is tracked in #3011."
+      }
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/BootstrapSourceDependencyChoice.razor",
+      "classification": "non-collection-control",
+      "reason": "The Source and version loops provide options for selecting an exact dependency catalogue."
+    },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
       "classification": "inventoried",

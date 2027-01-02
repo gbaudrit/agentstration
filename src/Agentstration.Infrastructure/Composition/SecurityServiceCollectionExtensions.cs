@@ -29,9 +29,20 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<DescendantResourceUseAuthorizer>();
         services.AddSingleton<IResourceIdentityContributor, FlowResourceIdentityContributor>();
         services.AddSingleton<IResourceIdentityCatalog, ResourceIdentityCatalog>();
+        services.AddSingleton<ResourceLifecycleService>();
         services.AddSingleton<ResourceAccessPolicyService>();
         services.AddSingleton<IResourceAccessPolicyService>(provider => provider.GetRequiredService<ResourceAccessPolicyService>());
         services.AddSingleton<ParameterManagementService>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ParameterManifestDefinitionValidator>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            Agentstration.Infrastructure.Provisioning.FlowCatalogManifestDefinitionValidator>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ConnectedServiceManifestDefinitionValidator>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ConnectedServiceTypeManifestDefinitionValidator>();
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IResourceManifestDefinitionValidator,
+            ConnectedServiceOperationTypeManifestDefinitionValidator>();
         services.AddSingleton<IParameterResolver>(provider => provider.GetRequiredService<ParameterManagementService>());
         services.AddSingleton<ConnectedServiceManagementService>();
         services.AddSingleton<ConnectedServiceTypeManagementService>();

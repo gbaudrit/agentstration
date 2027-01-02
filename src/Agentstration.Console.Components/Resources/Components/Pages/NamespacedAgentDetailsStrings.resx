@@ -21,6 +21,10 @@
   <data name="Deployment"><value>Execution revision</value></data>
   <data name="DeploymentHelp"><value>The immutable revision supplied to external Runtime Workers for this exact Agent generation.</value></data>
   <data name="NamespacedProvenance"><value>This Agent is managed by its namespaced source. Fork or repack its Pack to change the definition.</value></data>
+  <data name="PackProvenance"><value>Pack provenance</value></data>
+  <data name="ManagedDefinitionReadOnly"><value>The Pack manages this Agent’s definition.</value></data>
+  <data name="PackProfile"><value>Bootstrap profile</value></data>
+  <data name="PackDeployment"><value>Profile deployment</value></data>
   <data name="Namespace"><value>Namespace</value></data>
   <data name="ResourceName"><value>Resource name</value></data>
   <data name="Handler"><value>Handler</value></data>

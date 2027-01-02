@@ -1,0 +1,357 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StorageType",
+  "metadata": {
+    "name": "postgresql.jsonb",
+    "namespace": "agentstration.extensions.postgresql"
+  },
+  "definition": {
+    "displayName": "PostgreSQL JSONB documents",
+    "preferredVersion": "1.1.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f",
+        "configurationSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "envelopeSchemaDigest": "sha256:8983243c7fac274162f2277a65a2eb528fa7ba1761c3af1f1883326bf26d2dc2",
+        "envelopeSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "get": {
+              "type": "boolean"
+            },
+            "put": {
+              "type": "boolean"
+            },
+            "delete": {
+              "type": "boolean"
+            },
+            "query": {
+              "type": "boolean"
+            },
+            "publish": {
+              "type": "boolean"
+            },
+            "maximumPageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "maximumDocumentBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            "maximumResultBytes": {
+              "type": "integer",
+              "minimum": 65536,
+              "maximum": 196608
+            },
+            "writeModes": {
+              "type": "array",
+              "maxItems": 6,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "append",
+                  "replace",
+                  "upsert",
+                  "create",
+                  "update",
+                  "delete"
+                ]
+              }
+            },
+            "queryProfiles": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "requiresConnectedService": true,
+        "requirements": [
+          {
+            "id": "host",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "port",
+            "required": true,
+            "type": "integer",
+            "protection": "standard"
+          },
+          {
+            "id": "database",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "username",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "password",
+            "required": true,
+            "type": "string",
+            "protection": "secured"
+          }
+        ],
+        "capabilities": {
+          "list": false,
+          "stat": false,
+          "read": false,
+          "write": false,
+          "delete": false,
+          "stableVersions": false,
+          "durableRetention": false
+        },
+        "limits": {
+          "maximumPageSize": 100,
+          "maximumReadBytes": 65536,
+          "maximumWriteBytes": 65536
+        },
+        "asc": {
+          "profile": "asc.documents/1",
+          "mcpServer": "documents",
+          "toolPrefix": "ascdoc",
+          "providerId": "postgresql-jsonb",
+          "providerVersion": "1.0.0",
+          "bindingPath": "/aep/storage/bindings",
+          "contract": "agentstration.storage.contracts.mcp.v1",
+          "revision": "1.0",
+          "mcpProtocolVersion": "2026-07-28"
+        },
+        "documents": {
+          "get": true,
+          "put": true,
+          "delete": true,
+          "query": true,
+          "immutablePublications": true,
+          "queryProfiles": [
+            {
+              "id": "odata/4.01",
+              "version": "1.0",
+              "encoding": "odata-options+json"
+            }
+          ],
+          "documentSelection": true,
+          "structured": [
+            {
+              "modelFormat": "csdl-json",
+              "modelDialect": "4.01",
+              "ingestion": {
+                "id": "json-schema-to-csdl/1",
+                "version": "1",
+                "encoding": "json"
+              },
+              "query": {
+                "id": "odata/4.01",
+                "version": "1.0",
+                "encoding": "odata-options+json"
+              },
+              "supportedConstructs": [
+                "entity-set",
+                "entity-type",
+                "complex-type",
+                "simple-key",
+                "primitive-scalar",
+                "embedded-collection",
+                "required-reference",
+                "write-append",
+                "write-replace",
+                "write-upsert",
+                "write-create",
+                "write-update",
+                "write-delete"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.1.0",
+        "schemaDigest": "sha256:51da7ceec6376f5f1caac4b422cfa832718adde8bb2de8fda7940d2aff2b043f",
+        "configurationSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "envelopeSchemaDigest": "sha256:0a19d713098e44a728b174cfad6cc8cac426f0fc63e84f0c8bbcf9da7e4b9c6c",
+        "envelopeSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "get": {
+              "type": "boolean"
+            },
+            "put": {
+              "type": "boolean"
+            },
+            "delete": {
+              "type": "boolean"
+            },
+            "query": {
+              "type": "boolean"
+            },
+            "publish": {
+              "type": "boolean"
+            },
+            "maximumPageSize": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maximumDocumentBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maximumResultBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "writeModes": {
+              "type": "array",
+              "maxItems": 6,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "append",
+                  "replace",
+                  "upsert",
+                  "create",
+                  "update",
+                  "delete"
+                ]
+              }
+            },
+            "queryProfiles": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "requiresConnectedService": true,
+        "requirements": [
+          {
+            "id": "host",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "port",
+            "required": true,
+            "type": "integer",
+            "protection": "standard"
+          },
+          {
+            "id": "database",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "username",
+            "required": true,
+            "type": "string",
+            "protection": "standard"
+          },
+          {
+            "id": "password",
+            "required": true,
+            "type": "string",
+            "protection": "secured"
+          }
+        ],
+        "capabilities": {
+          "list": false,
+          "stat": false,
+          "read": false,
+          "write": false,
+          "delete": false,
+          "stableVersions": false,
+          "durableRetention": false
+        },
+        "limits": {
+          "maximumPageSize": 100,
+          "maximumReadBytes": 65536,
+          "maximumWriteBytes": 65536
+        },
+        "asc": {
+          "profile": "asc.documents/1",
+          "mcpServer": "documents",
+          "toolPrefix": "ascdoc",
+          "providerId": "postgresql-jsonb",
+          "providerVersion": "1.0.0",
+          "bindingPath": "/aep/storage/bindings",
+          "contract": "agentstration.storage.contracts.mcp.v1",
+          "revision": "1.0",
+          "mcpProtocolVersion": "2026-07-28"
+        },
+        "documents": {
+          "get": true,
+          "put": true,
+          "delete": true,
+          "query": true,
+          "immutablePublications": true,
+          "queryProfiles": [
+            {
+              "id": "odata/4.01",
+              "version": "1.0",
+              "encoding": "odata-options+json"
+            }
+          ],
+          "documentSelection": true,
+          "structured": [
+            {
+              "modelFormat": "csdl-json",
+              "modelDialect": "4.01",
+              "ingestion": {
+                "id": "json-schema-to-csdl/1",
+                "version": "1",
+                "encoding": "json"
+              },
+              "query": {
+                "id": "odata/4.01",
+                "version": "1.0",
+                "encoding": "odata-options+json"
+              },
+              "supportedConstructs": [
+                "entity-set",
+                "entity-type",
+                "complex-type",
+                "simple-key",
+                "primitive-scalar",
+                "embedded-collection",
+                "required-reference",
+                "write-append",
+                "write-replace",
+                "write-upsert",
+                "write-create",
+                "write-update",
+                "write-delete"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

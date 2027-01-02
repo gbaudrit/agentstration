@@ -20,9 +20,13 @@ internal static class ToolExecutionHookEndpoints
 
     private static Task<IResult> ListAsync(
         ToolExecutionHookManagementService service,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
-        ToolsApiHttp.ExecuteAsync(async () => Results.Ok(new ValueResponse<ToolExecutionHookResource>(
-            (await service.ListAsync(cancellationToken)).Select(value => value.Value).ToArray())));
+        ToolsApiHttp.ExecuteAsync(async () =>
+        {
+            var hooks = await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken);
+            return Results.Ok(new ValueResponse<ToolExecutionHookResource>(hooks.Select(value => value.Value).ToArray()));
+        });
 
     private static Task<IResult> GetAsync(
         string hookName,

@@ -24,6 +24,7 @@ public sealed record ModelProviderConfiguration
     public ExtensionRegistrationSource RegistrationSource { get; init; } = ExtensionRegistrationSource.Manual;
     public string? EndpointDisplayName { get; init; }
     public ResourceScopeRef? ExtensionScopeRef { get; init; }
+    public Guid? ExtensionRegistrationUid { get; init; }
     public AepTransportAuthenticationMode AuthenticationMode { get; init; }
     public ResourceReference? Credential { get; init; }
     public IReadOnlyList<ModelProviderValueBinding> ValueBindings { get; init; } = [];

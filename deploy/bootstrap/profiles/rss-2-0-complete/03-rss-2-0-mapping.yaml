@@ -2,7 +2,10 @@
   "apiVersion": "agentstration.io/v1",
   "kind": "Schema",
   "metadata": {
-    "name": "rss-2-0-mapping"
+    "namespace": "agentstration.nantes",
+    "name": "rss-2-0-mapping",
+    "tags": {},
+    "annotations": {}
   },
   "definition": {
     "displayName": "RSS 2.0 XML to feed JSON mapping",
@@ -12,15 +15,18 @@
       "engine": {
         "name": "xml-to-json-builtin",
         "version": "1.0.0",
-        "scopeRef": "/instance"
+        "scopeRef": "/instance",
+        "namespace": "default"
       },
       "input": {
         "name": "rss-2-0-xml",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "namespace": "agentstration.nantes"
       },
       "output": {
         "name": "rss-2-0-json",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "namespace": "agentstration.nantes"
       },
       "rules": {
         "namespaces": {

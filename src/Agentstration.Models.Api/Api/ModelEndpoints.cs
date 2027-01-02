@@ -11,9 +11,9 @@ internal sealed class ListModelsEndpoint : IModelManagementEndpoint
     public static void Map(RouteGroupBuilder group) =>
         group.MapGet("/", HandleAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
 
-    private static Task<IResult> HandleAsync(ModelDiscoveryService service, CancellationToken cancellationToken) =>
+    private static Task<IResult> HandleAsync(ModelDiscoveryService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         ModelsApiHttp.ExecuteAsync(async () => Results.Ok(new ValueResponse<ModelResource>(
-            (await service.ListAsync(cancellationToken)).Select(value => value.Value).ToArray())));
+            (await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken)).Select(value => value.Value).ToArray())));
 }
 
 internal sealed class GetModelEndpoint : IModelManagementEndpoint

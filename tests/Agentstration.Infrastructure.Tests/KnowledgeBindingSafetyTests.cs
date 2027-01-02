@@ -700,7 +700,8 @@ public sealed partial class KnowledgeBindingSafetyTests
             Profiles = new(Resources, this, access.Object, resolver.Object, null!, implementations.Object, Clock);
             Stores = new(Resources, this, null!, resolver.Object, access.Object, null!, [], Clock, profiles: Profiles);
             Allocations = new(identities.Object, Stores, Profiles, Resources, this, access.Object, Provider.Object, Clock);
-            Retirement = new(Stores, Profiles, identities.Object, this, access.Object, Resources, context, Provider.Object, Clock);
+            Retirement = new(Stores, Profiles, identities.Object, this, access.Object, Resources, context, Provider.Object, Clock,
+                new ResourceGovernanceContext());
             Access = access.Object;
             Installation = identities.Object;
             Definitions = new(Resources, this, access.Object, Clock);

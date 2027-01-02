@@ -1,0 +1,28 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Store",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-classified-records",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Contenus Nantes classés",
+    "storeType": {
+      "id": "postgresql-jsonb-store",
+      "version": "1.0.0"
+    },
+    "storage": {
+      "name": "rss-2-0-postgresql",
+      "namespace": "agentstration.nantes"
+    },
+    "materialization": {
+      "name": "nantes-classified-records-mapping",
+      "version": "1.0.0",
+      "namespace": "agentstration.nantes"
+    },
+    "pinMaterializationModel": true,
+    "modelVersion": "1.0.0"
+  }
+}

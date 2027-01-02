@@ -427,8 +427,11 @@ else
         var revision = loadRevision; var key = binding.DataSourceKey;
         try
         {
-            var targets = await DataSources.GetAcquisitionTargetsAsync(
-                ResourceNamespace.Parse(parts[1]), parts[2], ResourceScopeRef.Parse(parts[0]), cancellation.Token);
+            var ns = ResourceNamespace.Parse(parts[1]);
+            var scope = ResourceScopeRef.Parse(parts[0]);
+            var targets = IsNew
+                ? await DataSources.GetSelectableAcquisitionTargetsAsync(ns, parts[2], scope, cancellation.Token)
+                : await DataSources.GetAcquisitionTargetsAsync(ns, parts[2], scope, cancellation.Token);
             if (revision == loadRevision && !disposed && binding.DataSourceKey == key) acquisitionTargets[key] = targets;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

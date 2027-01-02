@@ -10,12 +10,8 @@ public sealed class FileSystemSourceSnapshotArtifactStore(string rootPath) : ISo
         MaterializedSourceRevision content,
         CancellationToken cancellationToken)
     {
-        if (content.Content.IsEmpty)
-            throw new SourceRetrievalException("source_archive_empty", "The source provider returned an empty archive.");
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.Content.Span));
-        if (!string.Equals(content.Integrity.Algorithm, "sha256", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(content.Integrity.Digest, sha256, StringComparison.OrdinalIgnoreCase))
-            throw new SourceRetrievalException("source_integrity_mismatch", "The materialized source archive does not match its integrity metadata.");
+        cancellationToken.ThrowIfCancellationRequested();
+        var sha256 = SourceSnapshotArtifactVerification.VerifyIntegrity(content);
 
         var key = $"{sha256}.source";
         var path = Resolve(key);
@@ -26,8 +22,7 @@ public sealed class FileSystemSourceSnapshotArtifactStore(string rootPath) : ISo
         }
         catch (IOException) when (File.Exists(path))
         {
-            if (new FileInfo(path).Length != content.Content.Length)
-                throw new SourceRetrievalException("source_artifact_collision", "A stored source artifact has an unexpected length.");
+            await VerifyStoredArtifactAsync(path, content.Content.Length, sha256, cancellationToken);
         }
         return new(key, content.MediaType, sha256, content.Content.Length, content.ExpandedBytes, content.EntryCount);
     }
@@ -37,9 +32,37 @@ public sealed class FileSystemSourceSnapshotArtifactStore(string rootPath) : ISo
         cancellationToken.ThrowIfCancellationRequested();
         var path = Resolve(reference.StorageKey);
         if (!File.Exists(path)) throw new FileNotFoundException("The source snapshot artifact is unavailable.", reference.StorageKey);
-        Stream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return Task.FromResult(stream);
+        return Task.FromResult<Stream>(OpenStoredFile(path));
     }
+
+    private static FileStream OpenStoredFile(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+    private static async Task VerifyStoredArtifactAsync(
+        string path, int expectedLength, string expectedDigest, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = OpenStoredFile(path);
+        if (stream.Length != expectedLength) throw StoredLengthMismatch();
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[Math.Min(81920, expectedLength)];
+        var remaining = expectedLength;
+        while (remaining > 0)
+        {
+            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), cancellationToken);
+            if (bytesRead == 0) throw StoredLengthMismatch();
+            hash.AppendData(buffer.AsSpan(0, bytesRead));
+            remaining -= bytesRead;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (stream.Length != expectedLength) throw StoredLengthMismatch();
+        if (!string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), expectedDigest, StringComparison.Ordinal))
+            throw new SourceRetrievalException("source_artifact_collision", "A stored source artifact has an unexpected SHA-256 digest.");
+    }
+
+    private static SourceRetrievalException StoredLengthMismatch() =>
+        new("source_artifact_collision", "A stored source artifact has an unexpected length.");
 
     private string Resolve(string key)
     {

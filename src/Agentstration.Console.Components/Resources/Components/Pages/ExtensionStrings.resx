@@ -100,4 +100,48 @@
 <data name="Installation.Readiness" xml:space="preserve"><value>Functional readiness</value></data>
 <data name="Installation.Ready" xml:space="preserve"><value>Ready</value></data>
 <data name="Installation.NotReady" xml:space="preserve"><value>Not ready for functional use</value></data>
+  <data name="Provisioning.Title" xml:space="preserve"><value>Resource provisioning</value></data>
+  <data name="Provisioning.PrepareSelection" xml:space="preserve"><value>Prepare enrollment with resources</value></data>
+  <data name="Provisioning.EnrollOnly" xml:space="preserve"><value>Enroll only</value></data>
+  <data name="Provisioning.ExistingIntentConflict" xml:space="preserve"><value>This request has an earlier provisioning intent. Cancel it and start a new enrollment to enroll only.</value></data>
+  <data name="Provisioning.ContinuePairing" xml:space="preserve"><value>Continue pairing for catalog access</value></data>
+  <data name="Provisioning.PendingApproval" xml:space="preserve"><value>The catalogue is ready for selection. Enrollment with resources awaits approval.</value></data>
+  <data name="Provisioning.State" xml:space="preserve"><value>Provisioning</value></data>
+  <data name="Provisioning.State.NotRequested" xml:space="preserve"><value>Not requested</value></data>
+  <data name="Provisioning.State.PendingApproval" xml:space="preserve"><value>Awaiting approval</value></data>
+  <data name="Provisioning.State.Approved" xml:space="preserve"><value>Approved</value></data>
+  <data name="Provisioning.Reading" xml:space="preserve"><value>Reading the authorized catalogue…</value></data>
+  <data name="Provisioning.Target" xml:space="preserve"><value>Application target</value></data>
+  <data name="Provisioning.TargetUnavailable" xml:space="preserve"><value>The exact application target is unavailable.</value></data>
+  <data name="Provisioning.Instance" xml:space="preserve"><value>Instance</value></data>
+  <data name="Provisioning.Retry" xml:space="preserve"><value>Check catalogue access again</value></data>
+  <data name="Provisioning.Profiles" xml:space="preserve"><value>Optional Bootstrap profiles</value></data>
+  <data name="Provisioning.NoProfiles" xml:space="preserve"><value>This catalogue publishes no Bootstrap profiles.</value></data>
+  <data name="Provisioning.ReadingProfile" xml:space="preserve"><value>Verifying the selected profile…</value></data>
+  <data name="Provisioning.ProfileUnavailable" xml:space="preserve"><value>The selected profile could not be verified for this target.</value></data>
+  <data name="Provisioning.OtherOrigin" xml:space="preserve"><value>Dependencies from another extension</value></data>
+  <data name="Provisioning.DependencyCatalogue" xml:space="preserve"><value>Additional dependency catalogue</value></data>
+  <data name="Provisioning.NoOtherOrigin" xml:space="preserve"><value>No additional extension catalogue</value></data>
+  <data name="Provisioning.PeerUnavailable" xml:space="preserve"><value>The additional dependency catalogue is unavailable for this target.</value></data>
+  <data name="Provisioning.Applications" xml:space="preserve"><value>Applications for this target</value></data>
+  <data name="Provisioning.DiscardStage" xml:space="preserve"><value>Discard staged enrollment</value></data>
+  <data name="Provisioning.CannotDiscardStage" xml:space="preserve"><value>The staged enrollment changed. Refresh its current state before discarding it.</value></data>
+  <data name="Provisioning.AccessDenied" xml:space="preserve"><value>You do not have access to these provisioning choices.</value></data>
+  <data name="Provisioning.Unavailable" xml:space="preserve"><value>This extension has no authorized catalogue available for the selected target.</value></data>
+  <data name="Provisioning.StageUnavailable" xml:space="preserve"><value>The staged catalogue is unavailable. Check that pairing has completed and the preparation has not expired.</value></data>
+  <data name="EnrollmentStatus.ProvisionalCatalogue" xml:space="preserve"><value>Catalogue ready for selection</value></data>
+  <data name="Provisioning.SourceDependencyTitle" xml:space="preserve"><value>Dependencies from a Source</value></data>
+  <data name="Provisioning.BrowseDependencySources" xml:space="preserve"><value>Browse authorized Sources</value></data>
+  <data name="Provisioning.NoDependencySources" xml:space="preserve"><value>There are no Sources available for this target.</value></data>
+  <data name="Provisioning.DependencySource" xml:space="preserve"><value>Source catalogue origin</value></data>
+  <data name="Provisioning.NoDependencySource" xml:space="preserve"><value>No Source catalogue</value></data>
+  <data name="Provisioning.DependencySourceVersion" xml:space="preserve"><value>Published Source version</value></data>
+  <data name="Provisioning.ChooseDependencySourceVersion" xml:space="preserve"><value>Choose a published version</value></data>
+  <data name="Provisioning.DependencySnapshot" xml:space="preserve"><value>Channel, catalogue and exact Snapshot</value></data>
+  <data name="Provisioning.ChooseDependencySnapshot" xml:space="preserve"><value>Choose a Snapshot catalogue</value></data>
+  <data name="Provisioning.NoDependencySnapshots" xml:space="preserve"><value>There are no retained resource catalogues for this version.</value></data>
+  <data name="Provisioning.DependencySourceUnavailable" xml:space="preserve"><value>The selected Source catalogue cannot be verified for this target.</value></data>
+<data name="ObserveOptionVersions"><value>Verify option versions</value></data>
+<data name="OptionVersionsObservationFailed"><value>The option versions could not be verified. Check the enrolled extension and try again.</value></data>
+<data name="OptionVersionUnverified"><value>Verification required</value></data>
 </root>

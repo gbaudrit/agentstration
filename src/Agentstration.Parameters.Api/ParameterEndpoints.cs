@@ -11,8 +11,8 @@ internal static class ParameterEndpoints
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         var parameters = endpoints.MapGroup("/api/parameters");
-        parameters.MapGet("/", async (ParameterManagementService service, CancellationToken token) =>
-            Results.Ok((await service.ListAsync(token)).Select(value => value.Value)))
+        parameters.MapGet("/", async (ParameterManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+            Results.Ok((await lifecycle.FilterListedAsync(await service.ListAsync(token), token)).Select(value => value.Value)))
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         parameters.MapGet("/{name}", async (string name, string? scopeRef, HttpResponse response,
             ParameterManagementService service, CancellationToken token) => await Execute(async () =>

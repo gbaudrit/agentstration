@@ -123,11 +123,11 @@ public static partial class FlowEndpoints
                 ? "/api/flows?"
                 : $"/api/namespaces/{@namespace.Value.Value}/flows?";
         var next = page.HasMore ? $"{prefix}skip={actualSkip + actualTop}&top={actualTop}" : null;
-        var publications = await service.ListPublishedVersionsAsync(page.Items.Select(item => item.Value)
-            .Where(item => item.ActiveVersion is null).ToArray(), token);
-        return Results.Ok(new FlowPageResponse(page.Items.Select(item => ToSummary(item.Value) with
+        var publications = await service.ListCataloguePublicationsAsync(page.Items.Select(item => item.Value).ToArray(), token);
+        return Results.Ok(new FlowPageResponse(page.Items.Select(item =>
         {
-            PublishedVersion = item.Value.ActiveVersion ?? publications.GetValueOrDefault((item.Value.ScopeRef, item.Value.Id))
+            var publication = publications[(item.Value.ScopeRef, item.Value.Id)];
+            return ToSummary(item.Value) with { ActiveVersion = publication.ActiveVersion, PublishedVersion = publication.PreferredVersion };
         }).ToArray(), next));
     });
 
@@ -180,17 +180,22 @@ public static partial class FlowEndpoints
         return Results.Ok(ToVersion(stored.Value, flow.Value));
     });
 
-    private static Task<IResult> ListVersionsAsync(string id, string? scopeRef, FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
-    {
-        var flowId = new FlowId(id);
-        var flow = await RequiredVisibleAsync(flowId, scopeRef, service, requestContext, token);
-        return Results.Ok((await service.ListVersionsExactAsync(flow.Value.ScopeRef, flowId, token)).Select(item => ToVersion(item.Value, flow.Value)));
-    });
+    private static Task<IResult> ListVersionsAsync(string id, string? scopeRef, bool? selectable,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) =>
+        ListVersionsCoreAsync(ResourceNamespace.Default.Value, id, scopeRef, selectable, service, requestContext, token);
 
-    private static Task<IResult> ListNamespacedVersionsAsync(string @namespace, string id, string? scopeRef, FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> ListNamespacedVersionsAsync(string @namespace, string id, string? scopeRef, bool? selectable,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) =>
+        ListVersionsCoreAsync(@namespace, id, scopeRef, selectable, service, requestContext, token);
+
+    private static Task<IResult> ListVersionsCoreAsync(string @namespace, string id, string? scopeRef, bool? selectable,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var flowId = new FlowId(id, ResourceNamespace.Parse(@namespace));
         var flow = await RequiredVisibleAsync(flowId, scopeRef, service, requestContext, token);
-        return Results.Ok((await service.ListVersionsExactAsync(flow.Value.ScopeRef, flowId, token)).Select(item => ToVersion(item.Value, flow.Value)));
+        var versions = selectable is false
+            ? await service.ListVersionsExactAsync(flow.Value.ScopeRef, flowId, token)
+            : await service.ListCatalogueVersionsAsync(flow.Value, token);
+        return Results.Ok(versions.Select(item => ToVersion(item.Value, flow.Value)));
     });
 }

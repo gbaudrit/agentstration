@@ -3,6 +3,17 @@ kind: BootstrapProfile
 metadata:
   name: nantes-postgresql
 definition:
+  version: 1.0.2
   displayName: Nantes - Local PostgreSQL connection
   description: Optional local PostgreSQL connection for the Nantes scenario. Requires a separately provisioned database and protected password.
   targetScope: instance
+  startupAep:
+    - extensionId: agentstration.extensions.postgresql
+      catalogue: postgresql
+      tools: []
+      publications:
+        - kind: profile
+          name: postgresql-types
+          release: "1.0.0"
+          version: "1.0.0"
+          digest: sha256:e8f2eb78edd6daaa052e669b973e918861c67002375db8562841b92ae37e9530

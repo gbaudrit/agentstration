@@ -22,7 +22,10 @@
             }
         </ol>
     </nav>
-    <div class="creation-wizard-actions creation-wizard-actions-top">@NavigationButtons(true)</div>
+    @if (ShowTopNavigation)
+    {
+        <div class="creation-wizard-actions creation-wizard-actions-top">@NavigationButtons(true)</div>
+    }
     @foreach (var step in visibleSteps)
     {
         <section @key="step.Id" @ref="panes[step.Id]" tabindex="-1" class="creation-wizard-content" hidden="@(step.Id != CurrentStepId)"
@@ -44,6 +47,7 @@
     [Parameter] public bool Busy { get; set; }
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public bool CanFinish { get; set; } = true;
+    [Parameter] public bool ShowTopNavigation { get; set; } = true;
     [Parameter] public string? FinishLabel { get; set; }
     [Parameter] public string? TestId { get; set; }
     [Parameter] public string FinishTestId { get; set; } = "creation-wizard-finish";

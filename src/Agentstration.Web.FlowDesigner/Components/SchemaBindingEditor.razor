@@ -1,4 +1,6 @@
 @inject IStringLocalizer<FlowDesignerStrings> Localizer
+@inject IServiceProvider Services
+@implements IDisposable
 
 <section class="flow-schema-binding" data-testid="@TestId">
     <div class="flow-schema-binding-heading">
@@ -35,7 +37,7 @@
     }
     else if (mode == BindingMode.Shared)
     {
-        @if (SchemaVersions.Count == 0)
+        @if (SchemaVersions.Count == 0 && selectedVersion is null && Binding?.Reference is null)
         {
             <p class="form-alert form-alert-warning" role="status">@Localizer["NoCompatibleSchemas"]</p>
         }
@@ -96,6 +98,7 @@
     [Parameter] public SchemaBinding? Binding { get; set; }
     [Parameter] public JsonElement? LegacySchema { get; set; }
     [Parameter] public IReadOnlyList<FlowDesignerSchemaVersion> SchemaVersions { get; set; } = [];
+    [Parameter] public Func<SchemaVersionReference, CancellationToken, Task<FlowDesignerSchemaVersion?>>? ResolveExactVersion { get; set; }
     [Parameter] public EventCallback<SchemaBindingEditorValue> ValueChanged { get; set; }
     [Parameter] public Func<ValidateSchemaDefinitionRequest, Task<SchemaFormatValidationResult>>? DefinitionValidator { get; set; }
     [Parameter] public Func<ValidateSchemaInstanceRequest, Task<SchemaFormatValidationResult>>? InstanceValidator { get; set; }
@@ -115,18 +118,20 @@
         }
     }
     private BindingMode mode;
+    private readonly CancellationTokenSource lifetime = new();
     private JsonElement inlineContent = JsonSerializer.SerializeToElement(new { type = "object", properties = new { } });
     private FlowDesignerSchemaVersion? selectedVersion;
     private string stateKey = string.Empty;
-    private IReadOnlyList<FlowDesignerSchemaVersion> Schemas => SchemaVersions
+    private IEnumerable<FlowDesignerSchemaVersion> VisibleVersions => selectedVersion is null ? SchemaVersions : SchemaVersions.Append(selectedVersion);
+    private IReadOnlyList<FlowDesignerSchemaVersion> Schemas => VisibleVersions
         .GroupBy(SchemaKey, StringComparer.Ordinal).Select(group => group.First()).ToArray();
     private IEnumerable<FlowDesignerSchemaVersion> VersionsForSelectedSchema => selectedVersion is null
         ? []
-        : SchemaVersions.Where(candidate => SchemaKey(candidate) == SchemaKey(selectedVersion));
+        : VisibleVersions.Where(candidate => SchemaKey(candidate) == SchemaKey(selectedVersion)).DistinctBy(candidate => candidate.Version);
     private string SelectedSchemaKey => selectedVersion is null ? string.Empty : SchemaKey(selectedVersion);
     private bool HasContract => Binding is not null || LegacySchema is not null;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         var versionsKey = string.Join(';', SchemaVersions.Select(version =>
             $"{version.ScopeRef.Value}/{version.Namespace.Value}/{version.Name}:{version.Version}"));
@@ -140,6 +145,19 @@
         selectedVersion = Binding?.Reference is { } reference
             ? SchemaVersions.FirstOrDefault(candidate => Matches(candidate, reference))
             : SchemaVersions.FirstOrDefault();
+        if (selectedVersion is not null || Binding?.Reference is not { ScopeRef: not null } exact) return;
+        var resolve = ResolveExactVersion;
+        if (resolve is null && Services.GetService(typeof(IFlowDesignerResourceProvider)) is IFlowDesignerResourceProvider provider)
+            resolve = provider.GetExactSchemaVersionAsync;
+        if (resolve is null) return;
+        var token = lifetime.Token;
+        try
+        {
+            var retained = await resolve(exact, token);
+            if (!token.IsCancellationRequested && stateKey == nextKey && selectedVersion is null && retained is not null && Matches(retained, exact))
+                selectedVersion = retained;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private async Task ChangeModeAsync(BindingMode value)
@@ -223,4 +241,10 @@
         && (reference.ScopeRef is null || candidate.ScopeRef == reference.ScopeRef);
     private static string SchemaKey(FlowDesignerSchemaVersion schema) => $"{schema.ScopeRef.Value}\u001f{schema.Namespace.Value}\u001f{schema.Name}";
     private enum BindingMode { Inline, Shared }
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        GC.SuppressFinalize(this);
+    }
 }

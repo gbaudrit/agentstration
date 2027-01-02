@@ -13,7 +13,7 @@ namespace Agentstration.Stores;
 
 public sealed class DataMaterializationService(
     IResourceStore resources, IResourceScopeOperations scopes, IResourceAccessPolicyService access,
-    ISchemaBindingResolver bindings, TimeProvider clock)
+    ISchemaBindingResolver bindings, TimeProvider clock, IResourceLifecycleStore? lifecycle = null)
 {
     public const string MappingVersion = "1";
     private const string Kind = DataMaterializationKinds.DataMaterialization;
@@ -24,7 +24,14 @@ public sealed class DataMaterializationService(
     {
         if (skip < 0 || take is < 1 or > 101)
             throw Error("data_materialization_page_invalid", "The requested page is invalid.");
-        return resources.ListVisibleAsync<DataMaterializationResource>(scopes.DefaultScopeRef(Kind), Kind, skip, take, ct);
+        return lifecycle.ListPageAsync((offset, limit, token) => resources.ListVisibleAsync<DataMaterializationResource>(
+            scopes.DefaultScopeRef(Kind), Kind, offset, limit, token), skip, take, ProjectSelectablePublicationsAsync, ct);
+
+        Task<IReadOnlyList<StoredResource<DataMaterializationResource>>> ProjectSelectablePublicationsAsync(
+            IReadOnlyList<StoredResource<DataMaterializationResource>> candidates, CancellationToken token) =>
+            lifecycle.ProjectListedVersionsAsync(candidates, ResourceLifecycleKinds.DataMaterializationVersion,
+                materialization => (materialization.Versions.LastOrDefault()?.Version ?? "", materialization.Versions),
+                version => (version.Version, false), (materialization, _, listed) => materialization with { Versions = listed }, token);
     }
 
     public Task<StoredResource<DataMaterializationResource>?> FindAsync(

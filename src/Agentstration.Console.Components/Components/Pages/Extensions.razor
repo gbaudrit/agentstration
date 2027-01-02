@@ -1,4 +1,5 @@
 @page "/extensions"
+@using Agentstration.Web.Components.Bootstrap
 @implements IDisposable
 @inject IExtensionsClient Client
 @inject IModelProfilesClient ProfilesClient
@@ -180,14 +181,20 @@
                 @if (enrollment.Definition.PairingUri is { } pairingUri) { <FormField Label="@T("PairingOriginLabel")"><div class="enrollment-origin-field"><ClearableText Value="@pairingUri.GetLeftPart(UriPartial.Authority)" ReadOnly AllowClear="false" /><a class="icon-button" href="@pairingUri.AbsoluteUri" target="_blank" rel="noopener noreferrer" aria-label="@T("OpenExtension")" title="@pairingUri.AbsoluteUri"><UiIcon Name="external-link" /></a></div></FormField> }
             </FormGrid>
             <FormActions Class="enrollment-action-layout" Busy="pairingBusy">
+        @if (CanStageCatalogue(enrollment))
+        {
+            <button type="button" class="button-secondary" @onclick="() => StageCatalogueAsync(enrollment)"
+                disabled="@(pairingBusy || EnrollmentScope(enrollment) is null)" data-testid="aep-stage-resources">@T("Provisioning.PrepareSelection")</button>
+        }
         @if (enrollment.Definition.EnrollmentMode == AepEnrollmentMode.PairingCode && CanRotate(enrollment.Definition.State))
         {
-            <div class="enrollment-actions"><CollectionActions ResourceName="@enrollment.Definition.ExtensionName"><Primary><button class="button-secondary" @onclick="() => CancelEnrollmentAsync(enrollment)" disabled="@pairingBusy">@T("CancelEnrollmentRequest")</button><button class="button-secondary" @onclick="() => RejectAsync(enrollment)" disabled="@pairingBusy">@T("Reject")</button><button class="button-primary" @onclick="() => EnrollAsync(enrollment)" disabled="@pairingBusy">@T("EnrollExtension")</button></Primary></CollectionActions></div>
+            @if (HasLegacyEnrollmentIntent(enrollment)) { <p role="status">@T("Provisioning.ExistingIntentConflict")</p> }
+            <div class="enrollment-actions"><CollectionActions ResourceName="@enrollment.Definition.ExtensionName"><Primary><button class="button-secondary" @onclick="() => CancelEnrollmentAsync(enrollment)" disabled="@pairingBusy">@T("CancelEnrollmentRequest")</button><button class="button-secondary" @onclick="() => RejectAsync(enrollment)" disabled="@pairingBusy">@T("Reject")</button><button class="button-primary" @onclick="() => EnrollAsync(enrollment)" disabled="@(pairingBusy || HasLegacyEnrollmentIntent(enrollment))" data-testid="aep-enroll-only">@T(enrollment.Definition.ProvisionalStageId is null ? "Provisioning.EnrollOnly" : "Provisioning.ContinuePairing")</button></Primary></CollectionActions></div>
         }
         else if (enrollment.Definition.EnrollmentMode == AepEnrollmentMode.SharedKeyFile
             && (requiresScope || enrollment.Definition.State == AepEnrollmentState.Unpaired))
         {
-            <div class="enrollment-actions"><CollectionActions ResourceName="@enrollment.Definition.ExtensionName"><Primary><button class="button-primary" @onclick="() => AssignSharedKeyAsync(enrollment)" disabled="@pairingBusy">@T("EnrollExtension")</button>@if (requiresScope) { <button class="button-secondary" @onclick="() => RejectAsync(enrollment)" disabled="@pairingBusy">@T("Reject")</button> }</Primary></CollectionActions></div>
+            <div class="enrollment-actions"><CollectionActions ResourceName="@enrollment.Definition.ExtensionName"><Primary><button class="button-primary" @onclick="() => AssignSharedKeyAsync(enrollment)" disabled="@pairingBusy" data-testid="aep-enroll-only">@T("Provisioning.EnrollOnly")</button>@if (requiresScope) { <button class="button-secondary" @onclick="() => RejectAsync(enrollment)" disabled="@pairingBusy">@T("Reject")</button> }</Primary></CollectionActions></div>
         }
         else if (enrollment.Definition.EnrollmentMode == AepEnrollmentMode.PairingCode && enrollment.Definition.State == AepEnrollmentState.Available)
         {
@@ -199,6 +206,12 @@
         }
 
             </FormActions>
+            @if (enrollment.Definition is { State: AepEnrollmentState.ProvisionalCatalogue, ProvisionalStageId: { } stage, TargetScopeRef: { } target })
+            {
+                <p role="status">@T("Provisioning.PendingApproval")</p>
+                <BootstrapAepSelectionPanel ExtensionId="@enrollment.Definition.ExtensionId" Owner="@target" StageId="@stage"
+                    ContextKey="@($"{CurrentCatalogContext}|{enrollment.Uid:D}|{enrollment.Generation}")" StageCancelled="LoadAsync" />
+            }
         </div>
     }</text>;
 }

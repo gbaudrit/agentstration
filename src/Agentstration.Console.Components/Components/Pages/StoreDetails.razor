@@ -252,6 +252,7 @@ else
                     </dl>
                 </div>
             </FormSection>
+            <ResourceLifecycleLink Uid="saved.Uid" Version="@selected.Version" />
             <StoreModelSchema @key="selected.Uid" Content="selected.Model.Content" Dialect="@selected.Model.Dialect" />
         }
         else
@@ -565,7 +566,7 @@ else
         versionsLoading = true;
         try
         {
-            var available = await Schemas.GetVersionsAsync(owner, schema.Namespace, schema.Name, cancellation.Token);
+            var available = await Schemas.GetSelectableVersionsAsync(owner, schema.Namespace, schema.Name, cancellation.Token);
             if (request == adoptionRequest)
                 versions = available.Where(version => version.SchemaUid == schema.Uid && version.Format == SchemaFormatIds.CsdlJson).ToArray();
         }

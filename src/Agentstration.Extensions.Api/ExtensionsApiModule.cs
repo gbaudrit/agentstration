@@ -25,6 +25,15 @@ public static class ExtensionsApiModule
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
                     }));
+            rateLimiting.AddPolicy("aep-catalogue-lease", context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 2 * AepDeclarativeCatalogueProtocol.MaximumFiles + 32,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    }));
         });
         return services;
     }

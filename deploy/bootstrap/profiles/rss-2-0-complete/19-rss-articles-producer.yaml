@@ -1,0 +1,27 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StoreProducerBinding",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "rss-articles-producer",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "store": {
+      "name": "rss-2-0-articles",
+      "namespace": "agentstration.nantes"
+    },
+    "producer": {
+      "kind": "DataSource",
+      "name": "rss-2-0-actualites",
+      "namespace": "agentstration.nantes"
+    },
+    "modelVersion": "1.0.0",
+    "entitySet": "RssItems",
+    "freshness": {
+      "maximumAge": "01:00:00",
+      "refreshOnDemand": true
+    }
+  }
+}

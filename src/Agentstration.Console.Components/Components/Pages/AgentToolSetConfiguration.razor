@@ -15,7 +15,7 @@
     <div class="catalog-hint"><UiIcon Name="info-circle" />@T("Access.SetHint")</div>
     @if (Filtered is not { Count: > 0 } visible)
     {
-        <p class="muted">@T(Versions.Count == 0 ? "NoPublishedToolSets" : "Access.NoResults")</p>
+        <p class="muted">@T(VisibleVersions.Count == 0 ? "NoPublishedToolSets" : "Access.NoResults")</p>
     }
     else
     {
@@ -88,7 +88,7 @@
         previousFocus = FocusVersion;
     }
 
-    private IReadOnlyList<ToolSetVersionResource> Filtered => Versions
+    private IReadOnlyList<ToolSetVersionResource> Filtered => VisibleVersions
         .Where(v => (filter.Length == 0 || (filter == "on") == (Assignment(v) is not null))
             && (Matches(v.ToolSetName) || Matches(v.Version) || v.Members.Any(m => Matches(m.ToolName) || Matches(m.Capability)
                 || toolsByUid.TryGetValue(m.ToolUid, out var tool) && Matches(tool.Definition.DisplayName))))
@@ -96,11 +96,13 @@
     private bool Matches(string value) => value.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase);
 
     [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> RetainedVersions { get; set; } = [];
     [Parameter] public IReadOnlyList<AgentToolSetSelection> Selected { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> SelectedChanged { get; set; }
+    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => AgentToolAccess.IncludeRetained(Versions, RetainedVersions, Selected, OwnerNamespace);
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private AgentToolSetSelection? Assignment(ToolSetVersionResource version) =>
-        Selected.FirstOrDefault(selection => AgentToolAccess.Resolve(selection, Versions, OwnerNamespace) == version);
+        Selected.FirstOrDefault(selection => AgentToolAccess.Resolve(selection, VisibleVersions, OwnerNamespace) == version);
 
     private async Task ToggleFullAsync(ToolSetVersionResource version, bool selected)
     {

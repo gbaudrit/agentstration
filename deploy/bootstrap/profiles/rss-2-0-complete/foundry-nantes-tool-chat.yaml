@@ -1,0 +1,27 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ModelProfile",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-tool-chat",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Nantes tool chat",
+    "provider": {
+      "binding": "model-provider"
+    },
+    "model": {
+      "name": {
+        "valueFrom": {
+          "configuration": "Agentstration:Bootstrap:Parameters:NantesFoundryChatModel",
+          "type": "string"
+        }
+      }
+    },
+    "generation": {
+      "temperature": 0.2
+    }
+  }
+}

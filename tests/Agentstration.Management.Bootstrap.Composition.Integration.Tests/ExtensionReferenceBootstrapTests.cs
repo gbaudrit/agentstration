@@ -85,6 +85,39 @@ public sealed partial class DeclarativeBootstrapTests
     }
 
     [TestMethod]
+    public async Task PublicExtensionSelectorsPreserveNamespaceAndExcludeOtherTenants()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var factory = Factory(directory.Path, InitialPassword);
+        using var client = factory.CreateClient();
+        using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        var resolver = factory.Services.GetRequiredService<IBootstrapExtensionReferenceResolver>();
+        var owner = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await identities.AddTenantAsync(new(owner, "owner", "Owner", TenantStatus.Active, now), default);
+        await identities.AddTenantAsync(new(other, "other", "Other", TenantStatus.Active, now), default);
+        var scope = ResourceScopeRef.Tenant(owner);
+        var selector = new BootstrapExtensionSelector { Id = "extension.public" };
+        var registration = await store.PutExactAsync(scope, new ExtensionRegistrationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ExtensionKinds.ExtensionRegistration,
+            Metadata = new() { Name = "local-name", Namespace = new("tenant.provider") },
+            ScopeRef = scope,
+            Definition = new() { DisplayName = "Provider", Endpoint = new("https://provider.example/"), ExpectedExtensionId = selector.Id }
+        }, null, true, default);
+
+        var resolved = await resolver.ResolveExtensionAsync(selector, scope, default);
+        Assert.AreEqual(new ResourceReference(registration.Value.Name, scope, registration.Value.Namespace), resolved.Reference);
+        var failure = await Assert.ThrowsAsync<BootstrapDependencyException>(() =>
+            resolver.ResolveExtensionAsync(selector, ResourceScopeRef.Tenant(other), default));
+        Assert.AreEqual("extension_unavailable", failure.Code);
+    }
+
+    [TestMethod]
     public async Task PublicContributionResolutionUsesProvenanceAndPreservesNativeTypePins()
     {
         using var directory = new TemporaryDirectory();

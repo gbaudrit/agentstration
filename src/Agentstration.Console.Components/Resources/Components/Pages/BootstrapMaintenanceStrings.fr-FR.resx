@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Examiner un plan de maintenance</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>Cette cible de maintenance est indisponible ou a changé. Rouvrez-la depuis sa page d’origine.</value></data>
+  <data name="MissingProfiles" xml:space="preserve"><value>L’archive conservée ne propose pas de profil correspondant à chaque déploiement actif.</value></data>
+  <data name="Loading" xml:space="preserve"><value>Recherche de la cible exacte de maintenance…</value></data>
+  <data name="ReviewLifecycle" xml:space="preserve"><value>Examiner le retrait ou le remplacement</value></data>
+  <data name="PreviewWithdrawal" xml:space="preserve"><value>Prévisualiser le retrait</value></data>
+  <data name="Replacement" xml:space="preserve"><value>Remplacer ce schéma</value></data>
+  <data name="SuccessorProfile" xml:space="preserve"><value>Profil de remplacement</value></data>
+  <data name="SuccessorVersion" xml:space="preserve"><value>Version à publier pour le successeur (facultatif)</value></data>
+  <data name="PreviewReplacement" xml:space="preserve"><value>Prévisualiser le remplacement</value></data>
+  <data name="ReviewUpgrade" xml:space="preserve"><value>Examiner la mise à niveau du Pack</value></data>
+  <data name="Upgrade" xml:space="preserve"><value>Mettre à niveau le déploiement actif du Pack</value></data>
+  <data name="PreviousArchive" xml:space="preserve"><value>Archive active</value></data>
+  <data name="RequestedArchive" xml:space="preserve"><value>Archive demandée</value></data>
+  <data name="UpgradedProfile" xml:space="preserve"><value>Profil de l’archive pour {0}</value></data>
+  <data name="PreviewUpgrade" xml:space="preserve"><value>Prévisualiser la mise à niveau</value></data>
+  <data name="PreviewDeletion" xml:space="preserve"><value>Prévisualiser la suppression</value></data>
+  <data name="ApproveDeletion" xml:space="preserve"><value>Approuver la suppression</value></data>
+  <data name="ApproveDeletionText" xml:space="preserve"><value>Supprimer définitivement {0} (UID {1}) conformément au plan examiné.</value></data>
+  <data name="ApproveMaintenance" xml:space="preserve"><value>Approuver le plan de maintenance</value></data>
+  <data name="ApproveMaintenanceText" xml:space="preserve"><value>Appliquer le plan de maintenance examiné à {0}.</value></data>
+  <data name="ReviewVariant" xml:space="preserve"><value>Examiner le changement de variante de modèles</value></data>
+  <data name="CurrentVariant" xml:space="preserve"><value>Variante active : {0}</value></data>
+  <data name="RequestedVariant" xml:space="preserve"><value>Nouvelle variante</value></data>
+  <data name="PreviewVariant" xml:space="preserve"><value>Comparer les variantes</value></data>
+  <data name="ReviewPackDeletion" xml:space="preserve"><value>Examiner la suppression de définitions gérées</value></data>
+  <data name="ApprovePackDeletionText" xml:space="preserve"><value>Supprimer définitivement ces {0} définitions dans {1} conformément au plan examiné.</value></data>
+  <data name="RemovalHistory" xml:space="preserve"><value>Historique des suppressions</value></data>
+  <data name="SeeRemoval" xml:space="preserve"><value>Voir la suppression {0}</value></data>
+</root>

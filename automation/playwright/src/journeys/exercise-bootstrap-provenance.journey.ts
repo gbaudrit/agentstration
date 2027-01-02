@@ -47,7 +47,9 @@ export const exerciseBootstrapProvenance: Journey<ExerciseBootstrapProvenanceInp
   });
   expect(applicationResponse.status(), await applicationResponse.text()).toBe(202);
   const started = await applicationResponse.json() as { metadata: { name: string } };
-  const applicationUrl = `${context.consoleUrl}/api/bootstrap/applications/${encodeURIComponent(started.metadata.name)}`;
+  const applicationPath = `/api/bootstrap/applications/${encodeURIComponent(started.metadata.name)}`;
+  expect(applicationResponse.headers().location).toBe(applicationPath);
+  const applicationUrl = `${context.consoleUrl}${applicationPath}`;
   const readApplication = async () => {
     const current = await page.request.get(applicationUrl);
     expect(current.status(), await current.text()).toBe(200);

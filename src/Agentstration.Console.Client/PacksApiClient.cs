@@ -9,6 +9,12 @@ namespace Agentstration.Web.Console;
 public interface IPacksClient
 {
     Task<IReadOnlyList<InstalledPackResource>> GetPacksAsync(CancellationToken cancellationToken);
+    Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
+        PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack deployment inventory.");
+    Task<PackDeploymentInventoryDetails> GetDeploymentInventoryAsync(ResourceScopeRef workspace, PackIdentity identity,
+        Guid deploymentUid, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack deployment inventory.");
     Task<ResourceSnapshot<InstalledPackResource>> GetPackAsync(string publisher, string name, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> GetPackAtScopeAsync(ResourceScopeRef scopeRef, string publisher, string name, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This client does not support exact scoped Pack inspection.");
@@ -17,6 +23,14 @@ public interface IPacksClient
     Task<IReadOnlyList<PackProjectSourceDocument>> GetPackResourcesAsync(string publisher, string name, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<PackProjectSourceDocument>>([]);
     Task<PackInstallationPreview> PreviewAsync(byte[] archive, string fileName, CancellationToken cancellationToken);
+    Task<PackImportPreview> PreviewImportAsync(byte[] archive, string fileName, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack imports.");
+    Task<PackImportResult> ImportAsync(byte[] archive, string fileName, string archiveDigest, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Pack imports.");
+    Task<PackImportPreview> PreviewSourceImportAsync(SourcePackSelection selection, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Source Pack imports.");
+    Task<PackImportResult> ImportSourceAsync(PackImportProof proof, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support Source Pack imports.");
     Task<ResourceSnapshot<InstalledPackResource>> InstallAsync(byte[] archive, string fileName, bool replaceExisting, bool removeDashboardReferences, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken);
     Task UninstallAsync(string publisher, string name, string etag, bool removeDashboardReferences, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> AttachSourceAsync(string publisher, string name, byte[] archive, string fileName, string etag, CancellationToken cancellationToken);
@@ -38,6 +52,12 @@ public interface IPacksClient
         throw new NotSupportedException("This client does not support Pack Project source editing.");
     Task<PackProjectBuildResource> BuildAsync(Guid projectId, CancellationToken cancellationToken);
     Task<IReadOnlyList<PackProjectBuildResource>> GetBuildsAsync(Guid projectId, CancellationToken cancellationToken);
+    Task<PackAvailableVersion> GetBuildProfilesAsync(ResourceScopeRef owner, Guid project, Guid build, PackArchivePin archive,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
+        PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null) => throw new NotSupportedException();
+    async Task<PackAvailableVersion?> GetRetainedVersionAsync(PackArchivePin archive, ResourceScopeRef? workspace, CancellationToken cancellationToken) =>
+        (await ListRetainedVersionsAsync(archive.Identity, workspace, null, cancellationToken, archive.Version)).Items.SingleOrDefault(item => item.Archive == archive);
     Task<PackInstallationPreview> PreviewBuildAsync(Guid projectId, Guid buildId, CancellationToken cancellationToken);
     Task<ResourceSnapshot<InstalledPackResource>> InstallBuildAsync(Guid projectId, Guid buildId, bool replaceExisting, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken);
 }
@@ -45,6 +65,50 @@ public interface IPacksClient
 public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public Task<PackAvailableVersion> GetBuildProfilesAsync(ResourceScopeRef owner, Guid project, Guid build, PackArchivePin archive,
+        CancellationToken cancellationToken) => ApiResponse.ReadAsync<PackAvailableVersion>(httpClient,
+            $"{ProjectPath(project)}/builds/{build:D}/profiles?scopeRef={Uri.EscapeDataString(owner.Value)}&publisher={Uri.EscapeDataString(archive.Identity.Publisher)}"
+            + $"&name={Uri.EscapeDataString(archive.Identity.Name)}&version={Uri.EscapeDataString(archive.Version)}&archiveDigest={Uri.EscapeDataString(archive.ArchiveDigest)}",
+            owner, cancellationToken);
+
+    public Task<PackAvailableVersionPage> ListRetainedVersionsAsync(PackIdentity? identity, ResourceScopeRef? workspace,
+        PackAvailableVersionCursor? cursor, CancellationToken cancellationToken, string? version = null)
+    {
+        var path = "api/pack-imports/catalogue?limit=20";
+        if (identity is { } pack)
+            path += $"&publisher={Uri.EscapeDataString(pack.Publisher)}&name={Uri.EscapeDataString(pack.Name)}";
+        if (version is not null) path += $"&version={Uri.EscapeDataString(version)}";
+        if (cursor is not null)
+            path += FormattableString.Invariant($"&packOffset={cursor.PackOffset}&versionOffset={cursor.VersionOffset}");
+        return ReadRetainedVersionsAsync(path, workspace, cancellationToken);
+    }
+
+    public async Task<PackAvailableVersion?> GetRetainedVersionAsync(PackArchivePin archive, ResourceScopeRef? workspace, CancellationToken cancellationToken)
+    {
+        var path = $"api/pack-imports/catalogue?publisher={Uri.EscapeDataString(archive.Identity.Publisher)}&name={Uri.EscapeDataString(archive.Identity.Name)}"
+            + $"&version={Uri.EscapeDataString(archive.Version)}&archiveDigest={Uri.EscapeDataString(archive.ArchiveDigest)}";
+        return (await ReadRetainedVersionsAsync(path, workspace, cancellationToken)).Items.SingleOrDefault(item => item.Archive == archive);
+    }
+
+    private Task<PackAvailableVersionPage> ReadRetainedVersionsAsync(string path, ResourceScopeRef? workspace, CancellationToken cancellationToken) =>
+        workspace is { } owner
+            ? ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, $"{path}&scopeRef={Uri.EscapeDataString(owner.Value)}", owner, cancellationToken)
+            : ApiResponse.ReadAsync<PackAvailableVersionPage>(httpClient, path, cancellationToken);
+
+    public Task<PackDeploymentInventoryPage> ListDeploymentInventoryAsync(ResourceScopeRef workspace, int limit,
+        PackDeploymentInventoryCursor? cursor, CancellationToken cancellationToken)
+    {
+        var path = FormattableString.Invariant($"api/pack-deployments?scopeRef={Uri.EscapeDataString(workspace.Value)}&limit={limit}");
+        if (cursor is not null)
+            path += FormattableString.Invariant($"&installationOffset={cursor.InstallationOffset}&profileOffset={cursor.ProfileOffset}");
+        return ApiResponse.ReadAsync<PackDeploymentInventoryPage>(httpClient, path, workspace, cancellationToken);
+    }
+
+    public Task<PackDeploymentInventoryDetails> GetDeploymentInventoryAsync(ResourceScopeRef workspace, PackIdentity identity,
+        Guid deploymentUid, CancellationToken cancellationToken) => ApiResponse.ReadAsync<PackDeploymentInventoryDetails>(httpClient,
+            $"api/pack-deployments/{Uri.EscapeDataString(identity.Publisher)}/{Uri.EscapeDataString(identity.Name)}/profiles/{deploymentUid:D}?scopeRef={Uri.EscapeDataString(workspace.Value)}",
+            workspace, cancellationToken);
 
     public async Task<IReadOnlyList<InstalledPackResource>> GetPacksAsync(CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<InstalledPackResource[]>(httpClient, "api/packs", cancellationToken);
@@ -70,6 +134,30 @@ public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
 
     public async Task<IReadOnlyList<PackProjectSourceDocument>> GetPackResourcesAsync(string publisher, string name, CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<PackProjectSourceDocument[]>(httpClient, $"{Path(publisher, name)}/resources/source", cancellationToken);
+
+    public async Task<PackImportPreview> PreviewImportAsync(byte[] archive, string fileName, CancellationToken cancellationToken)
+    {
+        using var response = await SendArchiveAsync("api/pack-imports/preview", archive, fileName, cancellationToken);
+        return await ReadImportAsync<PackImportPreview>(response, cancellationToken);
+    }
+
+    public async Task<PackImportResult> ImportAsync(byte[] archive, string fileName, string archiveDigest, CancellationToken cancellationToken)
+    {
+        using var response = await SendArchiveAsync("api/pack-imports", archive, fileName, cancellationToken, archiveDigest);
+        return await ReadImportAsync<PackImportResult>(response, cancellationToken);
+    }
+
+    public async Task<PackImportPreview> PreviewSourceImportAsync(SourcePackSelection selection, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/pack-imports/source/preview", selection, cancellationToken);
+        return await ReadImportAsync<PackImportPreview>(response, cancellationToken);
+    }
+
+    public async Task<PackImportResult> ImportSourceAsync(PackImportProof proof, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/pack-imports/source", proof, cancellationToken);
+        return await ReadImportAsync<PackImportResult>(response, cancellationToken);
+    }
 
     public async Task<PackInstallationPreview> PreviewAsync(byte[] archive, string fileName, CancellationToken cancellationToken)
     {
@@ -194,13 +282,21 @@ public sealed class PacksApiClient(HttpClient httpClient) : IPacksClient
         return await ReadInstalledAsync(response, cancellationToken);
     }
 
-    private async Task<HttpResponseMessage> SendArchiveAsync(string path, byte[] archive, string fileName, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendArchiveAsync(string path, byte[] archive, string fileName, CancellationToken cancellationToken,
+        string? importDigest = null)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, path);
         message.Headers.Add("X-Pack-File-Name", fileName);
+        if (importDigest is not null) message.Headers.Add("X-Pack-Archive-Digest", importDigest);
         message.Content = new ByteArrayContent(archive);
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
         return await httpClient.SendAsync(message, cancellationToken);
+    }
+
+    private static async Task<T> ReadImportAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken) ?? throw Empty("Pack import response");
     }
 
     private async Task<HttpResponseMessage> SendInstallationAsync(

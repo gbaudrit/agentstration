@@ -16,9 +16,10 @@ internal sealed class ListModelProfilesEndpoint : IModelManagementEndpoint
         string? status,
         string? search,
         ModelProfileManagementService service,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) => ModelsApiHttp.ExecuteAsync(async () =>
         {
-            var profiles = await service.ListAsync(cancellationToken);
+            var profiles = await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken);
             var usagesByProfile = await service.GetUsagesAsync(
                 profiles.Select(value => value.Value).ToArray(), cancellationToken);
             var responses = new List<ModelProfileSummaryResponse>(profiles.Count);

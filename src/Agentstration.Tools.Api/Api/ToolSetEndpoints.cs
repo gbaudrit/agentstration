@@ -31,10 +31,10 @@ internal static class ToolSetEndpoints
             .WithSummary("Delete an unpublished ToolSet");
     }
 
-    private static Task<IResult> ListAsync(string? resourceNamespace, ToolSetService service, CancellationToken token) =>
+    private static Task<IResult> ListAsync(string? resourceNamespace, ToolSetService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
-            var values = (await service.ListAsync(token)).Select(value => value.Value);
+            var values = (await lifecycle.FilterListedAsync(await service.ListAsync(token), token)).Select(value => value.Value);
             if (!string.IsNullOrWhiteSpace(resourceNamespace))
             {
                 var ns = ResourceNamespace.Parse(resourceNamespace);
@@ -53,13 +53,37 @@ internal static class ToolSetEndpoints
         return ToolsApiHttp.ResourceResult(stored, response, StatusCodes.Status200OK);
     });
 
-    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string? scopeRef,
-        ToolSetService service, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>
-            Results.Ok(new ValueResponse<ToolSetVersionResource>(
-                (await (scopeRef is null ? service.ListVersionsAsync(ResourceNamespace.Parse(resourceNamespace), name, token)
-                    : service.ListVersionsExactAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, token)))
-                .Select(value => value.Value)
-                .ToArray())));
+    private static Task<IResult> ListVersionsAsync(string name, string? resourceNamespace, string? scopeRef, bool? selectable,
+        ToolSetService service, IResourceLifecycleStore lifecycle, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>
+    {
+        var ns = ResourceNamespace.Parse(resourceNamespace);
+        var scope = scopeRef is null ? (ResourceScopeRef?)null : ResourceScopeRef.Parse(scopeRef);
+        if (selectable is false)
+        {
+            var history = scope is { } exact ? await service.ListVersionsExactAsync(exact, ns, name, token)
+                : await service.ListVersionsAsync(ns, name, token);
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>(history.Select(value => value.Value).ToArray()));
+        }
+
+        if (scope is null)
+        {
+            var visibleParents = (await service.ListAsync(token)).Where(value => value.Value.Namespace == ns && value.Value.Name == name).ToArray();
+            var listedParents = (await lifecycle.FilterListedAsync(visibleParents, token)).Select(value => value.Value.Uid).ToHashSet();
+            var visibleVersions = (await service.ListVersionsAsync(ns, name, token))
+                .Where(value => listedParents.Contains(value.Value.ToolSetUid)).ToArray();
+            var listedVersions = await lifecycle.FilterListedAsync(visibleVersions, token);
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>(listedVersions.Select(value => value.Value).ToArray()));
+        }
+
+        var parent = await service.GetExactAsync(scope.Value, ns, name, token);
+        if (parent?.Value.ScopeRef is not { } parentScope
+            || (await lifecycle.FindUnlistedAsync([parent.Value.Uid], token)).Contains(parent.Value.Uid))
+            return Results.Ok(new ValueResponse<ToolSetVersionResource>([]));
+
+        var versions = await service.ListVersionsExactAsync(parentScope, ns, name, token);
+        var listed = await lifecycle.FilterListedAsync(versions.Where(value => value.Value.ToolSetUid == parent.Value.Uid).ToArray(), token);
+        return Results.Ok(new ValueResponse<ToolSetVersionResource>(listed.Select(value => value.Value).ToArray()));
+    });
 
     private static Task<IResult> GetVersionAsync(string name, string version, string? resourceNamespace, string? scopeRef,
         ToolSetService service, CancellationToken token) => ToolsApiHttp.ExecuteAsync(async () =>

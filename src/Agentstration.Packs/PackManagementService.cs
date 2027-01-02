@@ -91,6 +91,9 @@ public sealed partial class PackManagementService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(archive);
+        if (archive.ProfileIndex is not null)
+            throw new PackValidationException("pack_profile_bootstrap_approval_required",
+                "Select an exact Pack profile and approve its Bootstrap plan.");
         ValidateManifest(archive);
         var identity = new PackIdentity(archive.Manifest.Metadata.Publisher, archive.Manifest.Metadata.Name);
         var @namespace = identity.Namespace;

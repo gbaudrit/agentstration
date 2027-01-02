@@ -6,6 +6,7 @@ using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using static Agentstration.TestFixtures.SourceRegistryBehaviorFixtures;
 
 namespace Agentstration.Sources.Tests;
@@ -37,6 +38,7 @@ public sealed partial class SourceRegistryManagementBehaviorTests
     private sealed class Fixture : IDisposable
     {
         private readonly IDisposable systemScope;
+        public Guid? UnlistedRegistry { get; set; }
 
         public Fixture(TimeProvider? timeProvider = null)
         {
@@ -66,8 +68,12 @@ public sealed partial class SourceRegistryManagementBehaviorTests
             var verification = new SourceVerificationService(new EmptyVerificationIndex(), [Trust]);
             Sources = new(Store, context, new SourceManifestReader(), new NullSourceRetriever(),
                 timeProvider ?? TimeProvider.System, operations, verification);
+            var lifecycle = new Mock<IResourceLifecycleStore>(MockBehavior.Strict);
+            lifecycle.Setup(value => value.FindUnlistedAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IReadOnlyCollection<Guid> candidates, CancellationToken _) =>
+                    candidates.Where(candidate => candidate == UnlistedRegistry).ToHashSet());
             Discovery = new(Store, Cache, new SourceRegistryIndexReader(), new SourceRegistryReader(), new SourceRegistryRuntimeReferenceResolver(),
-                Documents, Version, Trust, Sources, context, Audit, timeProvider ?? TimeProvider.System);
+                Documents, Version, Trust, Sources, context, Audit, timeProvider ?? TimeProvider.System, lifecycle.Object);
             Scheduler = new SourceRefreshScheduler(null!, null!, context, timeProvider ?? TimeProvider.System, Service);
         }
 

@@ -58,7 +58,7 @@ public sealed class StructuredIngestionInputTests
             .Returns(Task.CompletedTask);
         // Model resolution and publication must remain unreachable for a changed retained source.
         var ingestion = new StructuredContentIngestion(null!, null!, null!, null!, null!, content.Object, null!, null!,
-            fixture.Context, authorization.Object, new(), new(), null!, null!, null!);
+            fixture.Context, authorization.Object, new(), new(), null!, null!, null!, new ResourceGovernanceContext());
         var schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"array","items":{"type":"integer"}}""");
         var plan = new AcceptedStructuredIngestion(new(new(owner, ns, "Store", "items"), Guid.NewGuid(), Guid.NewGuid()),
             Guid.NewGuid(), new("input", "json-schema", null, schema, "source"), JsonSerializer.SerializeToElement(new { }), "1",

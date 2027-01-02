@@ -1,0 +1,24 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ResourceManifestCatalog",
+  "metadata": {
+    "name": "openapi"
+  },
+  "definition": {
+    "entries": [
+      {
+        "identity": {
+          "kind": "DataSourceProfile",
+          "namespace": "default",
+          "name": "openapi-governed",
+          "version": "1.1.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/openapi-governed.json",
+        "contentDigest": "sha256:388f6fe418a0db598ef8ee59982c79234b620619e7be8307124db3b19c5a19da",
+        "canonicalDigest": "sha256:eb7a9b3710891b4c3ab1d2feea6021d0a1bd0801d77a0d9b3bdcc1fe7c579284",
+        "managementIntent": "editable"
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+.bootstrap-plan { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.plan-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); gap: var(--space-1) var(--space-3); margin: 0; }
+.plan-facts dt { color: var(--muted); }
+.plan-facts dd { min-width: 0; margin: 0; }
+.bootstrap-plan code { white-space: normal; overflow-wrap: anywhere; }
+.plan-fingerprint ::deep .copyable-value { max-width: 100%; }
+.plan-fingerprint ::deep code { white-space: normal; overflow-wrap: anywhere; }
+.plan-issues, .plan-actions, .plan-profiles ul { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: 1.5rem; }
+.plan-issues { list-style: none; padding: 0; }
+.plan-issues li { display: grid; gap: var(--space-1); }
+.plan-actions details, .plan-profiles { border: 1px solid var(--line); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); }
+.plan-actions summary, .plan-profiles summary { cursor: pointer; }
+.plan-actions summary > * + * { margin-inline-start: var(--space-2); }
+.plan-actions details[open] > summary, .plan-profiles[open] > summary { margin-block-end: var(--space-3); }
+.plan-actions h4 { margin-block: var(--space-3) var(--space-1); }
+.plan-actions ul { padding-inline-start: 1.5rem; }
+@media (max-width: 600px) {
+    .plan-facts { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+    .plan-facts dd { margin-block-end: var(--space-2); }
+}

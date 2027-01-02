@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: nantes-alertes
 definition:
+  version: 1.0.2
   displayName: Nantes - Alertes
   description: Alertes Nantes Métropole et actualités RSS dans une projection sans transformation. Nécessite les extensions OpenAPI et PostgreSQL et un Worker.
   targetScope: instance
@@ -16,3 +17,22 @@ definition:
         name: nantes-alertes-postgresql
         scopeRef: /instance
         namespace: default
+  startupAep:
+    - extensionId: agentstration.extensions.postgresql
+      catalogue: postgresql
+      tools: []
+      publications:
+        - kind: profile
+          name: postgresql-types
+          release: "1.0.0"
+          version: "1.0.0"
+          digest: sha256:e8f2eb78edd6daaa052e669b973e918861c67002375db8562841b92ae37e9530
+    - extensionId: Agentstration.Extensions.OpenApi
+      catalogue: openapi
+      tools: []
+      publications:
+        - kind: profile
+          name: openapi-connected-service-types
+          release: "1.3.0"
+          version: "1.0.0"
+          digest: sha256:d28e905207b80618d3528d7271965755217865ac70c498a70842b841577348b5

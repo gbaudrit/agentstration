@@ -96,8 +96,8 @@ public sealed class OpenDalStorageExecutionTests : ModelManagementApiTestBase
                 }
             }, null, true, default);
             using (services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
-                await services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepStorageTypeProvisioner>().Single()
-                    .ProvisionAsync(registration.Value, manifest, default);
+                await ActivatorUtilities.CreateInstance<AepStorageTypeProvisioner>(services).ProvisionAsync(registration.Value,
+                    manifest with { Capabilities = manifest.Capabilities.Where(capability => capability.Key != AepDeclarativeCatalogueProtocol.StorageTypesCapability).ToDictionary() }, default);
             var type = (await services.GetRequiredService<StorageTypeManagementService>().GetExactAsync(scope,
                 ResourceNamespace.Parse(OpenDalStorageTypes.ExtensionId), OpenDalStorageTypes.FileSystemId, default))!.Value;
             var version = type.Definition.Versions.Single();

@@ -1,0 +1,55 @@
+@implements IDisposable
+@using Agentstration.Web.Components.Pages
+@inject ISourceConsoleApiClient Sources
+@inject IBootstrapProfilesApiClient Bootstrap
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExtensionStrings> Localizer
+
+<FormSection Title="@T("SourceDependencyTitle")"><ChildContent>
+    @if (sources is null)
+    {
+        <button type="button" class="button-secondary" @onclick="LoadSourcesAsync" disabled="@busy"
+            data-testid="aep-load-dependency-sources">@T("BrowseDependencySources")</button>
+    }
+    else if (sources.Count == 0) { <p>@T("NoDependencySources")</p> }
+    else
+    {
+        <FormField Label="@T("DependencySource")"><ChildContent>
+            <ClearableSelect TValue="string" Value="@(source?.Source.Source.Uid.ToString("D") ?? string.Empty)" ValueChanged="SelectSourceAsync"
+                disabled="@busy" data-testid="aep-dependency-source">
+                <option value="">@T("NoDependencySource")</option>
+                @foreach (var entry in sources)
+                { <option value="@entry.Source.Source.Uid.ToString("D")">@entry.Source.Source.Definition.Publisher/@entry.Source.Source.Name</option> }
+            </ClearableSelect>
+        </ChildContent></FormField>
+        @if (source is not null)
+        {
+            <FormField Label="@T("DependencySourceVersion")"><ChildContent>
+                <ClearableSelect TValue="string" Value="@(version?.ToString("D") ?? string.Empty)" ValueChanged="SelectVersionAsync"
+                    disabled="@busy" data-testid="aep-dependency-source-version">
+                    <option value="">@T("ChooseDependencySourceVersion")</option>
+                    @foreach (var item in Versions) { <option value="@item.Uid.ToString("D")">@item.Definition.Version</option> }
+                </ClearableSelect>
+            </ChildContent></FormField>
+        }
+        @if (detail is not null)
+        {
+            @if (Snapshots is { Count: > 0 } snapshots)
+            {
+                <FormField Label="@T("DependencySnapshot")"><ChildContent>
+                    <ClearableSelect TValue="string" Value="@snapshotOption" ValueChanged="SelectSnapshotAsync"
+                        disabled="@busy" data-testid="aep-dependency-snapshot">
+                        <option value="">@T("ChooseDependencySnapshot")</option>
+                        @for (var index = 0; index < snapshots.Count; index++)
+                        {
+                            var option = snapshots[index];
+                            <option value="@index.ToString(System.Globalization.CultureInfo.InvariantCulture)">@option.Pin.Channel · @option.Pin.CatalogName · @option.Pin.SnapshotUid</option>
+                        }
+                    </ClearableSelect>
+                </ChildContent></FormField>
+            }
+            else { <p>@T("NoDependencySnapshots")</p> }
+        }
+    }
+    @if (busy) { <p role="status">@T("Reading")</p> }
+    @if (failed) { <p role="alert" class="form-alert form-alert-danger">@T("DependencySourceUnavailable")</p> }
+</ChildContent></FormSection>

@@ -56,5 +56,7 @@
     <Compile Include="../ApiResourceTestFixtures/ResourceServiceFixture.cs" Link="Fixtures/ResourceServiceFixture.cs" />
     <Compile Include="../ApiResourceTestFixtures/RssTransformationTestData.cs" Link="Fixtures/RssTransformationTestData.cs" />
     <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs" Link="Fixtures/AwpTestWorker.WebApplicationFactory.cs" />
   </ItemGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

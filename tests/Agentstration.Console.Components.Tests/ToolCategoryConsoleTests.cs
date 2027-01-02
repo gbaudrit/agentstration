@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
@@ -8,6 +11,7 @@ using Agentstration.Web.Console;
 using Bunit;
 using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -15,6 +19,34 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class ToolCategoryConsoleTests
 {
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void BootstrapDeletionLinkRequiresApprovalAuthorityAndPinsTheSavedCategory(bool platformAdministrator)
+    {
+        var client = new CategoriesClient();
+        using var http = new HttpClient(new CapabilitiesHandler(platformAdministrator)) { BaseAddress = new("http://localhost/") };
+        using var context = Context(client, identity: new IdentityAdministrationApiClient(http));
+
+        var cut = context.Render<ToolCategoryEditor>(parameters => parameters.Add(value => value.Name, client.Resource.Name));
+
+        cut.WaitForElement(".resource-header button.button-danger");
+        var link = cut.FindAll("[data-testid='category-bootstrap-delete']");
+        Assert.HasCount(platformAdministrator ? 1 : 0, link);
+        if (platformAdministrator)
+        {
+            var href = new Uri(new Uri("http://localhost"), link.Single().GetAttribute("href"));
+            var request = QueryHelpers.ParseQuery(href.Query);
+            Assert.AreEqual("/settings/bootstrap", href.AbsolutePath);
+            Assert.AreEqual("delete", request["maintenance"].ToString());
+            Assert.AreEqual(client.Resource.ScopeRef!.Value.Value, request["maintenanceScope"].ToString());
+            Assert.AreEqual(client.Resource.Namespace.Value, request["maintenanceNamespace"].ToString());
+            Assert.AreEqual(client.Resource.Name, request["maintenanceName"].ToString());
+            Assert.AreEqual(client.Resource.Uid.ToString("D"), request["maintenanceUid"].ToString());
+        }
+        Assert.AreEqual(0, client.Deletes);
+    }
+
     [TestMethod]
     public async Task EditorShowsProviderProvenanceMissingMembersAndSafeDeleteExplanation()
     {
@@ -291,13 +323,27 @@ public sealed class ToolCategoryConsoleTests
         public string? ScopeRef => owner.Value;
         public string AddToUri(string uri) => uri;
     }
-    private static BunitContext Context(CategoriesClient client, bool create = false, string query = "", ResourceScopeRef? current = null, bool emptyCatalog = false)
+
+    private sealed class CapabilitiesHandler(bool platformAdministrator) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual("/api/identity/administration-capabilities", request.RequestUri?.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new IdentityAdministrationCapabilitiesResponse(Guid.NewGuid(), Guid.NewGuid(), platformAdministrator, true))
+            });
+        }
+    }
+    private static BunitContext Context(CategoriesClient client, bool create = false, string query = "", ResourceScopeRef? current = null,
+        bool emptyCatalog = false, IIdentityAdministrationApiClient? identity = null)
     {
         var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
         context.Services.AddSingleton<IToolsClient>(new ToolsClient(emptyCatalog ? [] : null));
         context.Services.AddSingleton<IToolCategoriesClient>(client);
         if (current is { } scope) context.Services.AddSingleton<IConsoleNavigationContext>(new OwnerContext(scope));
+        if (identity is not null) context.Services.AddSingleton(identity);
         ConfigureNavigation(context, "http://localhost/tools/categories/" + (create ? "new" : "operations") + query);
         return context;
     }

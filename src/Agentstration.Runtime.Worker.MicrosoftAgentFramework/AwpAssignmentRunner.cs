@@ -128,9 +128,7 @@ internal sealed class AwpAssignmentRunner(
             logger.LogError(exception, "Assignment {AssignmentId} execution failed with code {ErrorCode}",
                 assignment.AssignmentId.Value, code);
             await TryFailAsync(session, AwpExecutionFailureKind.Execution, code, exception.Message, stoppingToken,
-                exception is DataContractException violation ? JsonSerializer.SerializeToElement(violation.Failure)
-                    : exception is AwpExecutionNotSupportedException { Details: { Length: > 0 } details } ? JsonSerializer.Deserialize<JsonElement>(details)
-                    : exception is AwpClientException { Details: { Length: > 0 } authorityDetails } ? JsonSerializer.Deserialize<JsonElement>(authorityDetails) : null);
+                FailureDetails(exception));
         }
         catch (Exception exception)
         {
@@ -179,6 +177,22 @@ internal sealed class AwpAssignmentRunner(
                 }
             }
         }
+    }
+
+    internal static JsonElement? FailureDetails(Exception failure)
+    {
+        if (failure is DataContractException violation)
+            return JsonSerializer.SerializeToElement(violation.Failure);
+
+        var details = failure switch
+        {
+            AwpExecutionNotSupportedException unsupported => unsupported.Details,
+            AwpClientException authority => authority.Details,
+            _ => null
+        };
+        if (string.IsNullOrWhiteSpace(details)) return null;
+        try { return JsonSerializer.Deserialize<JsonElement>(details); }
+        catch (JsonException) { return null; }
     }
 
     private static async Task TryFailAsync(AwpAssignmentSession session, AwpExecutionFailureKind kind,

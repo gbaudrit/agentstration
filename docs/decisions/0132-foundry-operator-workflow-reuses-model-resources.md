@@ -16,3 +16,7 @@ The isolated Foundry AEP extension and its bounded egress are available, but sta
 ## Consequences
 
 The standalone SQLite and deterministic startup remain offline. The Compose image carries the static Bootstrap catalog, which is inert until an administrator selects a profile. Operators can test a binding and select a real deployment through the normal product flow. Live Azure validation is opt-in and requires an existing project and credentials supplied outside the repository.
+
+## Native scope correction
+
+The version `2.0.0` Foundry Bootstrap profile provisions the Model Provider in the Instance scope, as required by the owning family. The profile binds exact Instance Parameters and Secret references. A Workspace owns its Model Profiles and borrows the Instance provider through an authorized `use` grant. [Bootstrap infrastructure selection #2934](https://github.com/gbaudrit/agentstration/issues/2934)

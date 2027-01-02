@@ -44,7 +44,7 @@ public partial class FlowDesigner
         IReadOnlyList<FlowDesignerFlowVersion>? callVersions = null;
         if (step is FlowCallStepDefinition flowCall)
         {
-            callVersions = await Resources.GetFlowVersionsAsync(ResolveFlowScope(flowCall.Flow), flowCall.Flow.Namespace ?? Namespace, flowCall.Flow.ResourceId, cancellation.Token);
+            callVersions = await ReadCallVersionsAsync(flowCall, cancellation.Token);
             flowVersions = callVersions;
         }
         var errorEvent = step switch
@@ -145,7 +145,7 @@ public partial class FlowDesigner
     private async Task UpdateFlowVersionStrategyAsync(ChangeEventArgs e)
     {
         if (SelectedStep is not FlowCallStepDefinition call || !Enum.TryParse<FlowCallVersionStrategy>(Text(e), out var strategy)) return;
-        var reference = call.Flow with { VersionStrategy = strategy, Version = strategy == FlowCallVersionStrategy.Exact ? flowVersions.FirstOrDefault()?.Version : null };
+        var reference = call.Flow with { VersionStrategy = strategy, Version = strategy == FlowCallVersionStrategy.Exact ? flowVersions.FirstOrDefault(version => version.Selectable)?.Version : null };
         var updated = call with { Flow = reference };
         await UpdateSelectedAsync(updated);
         await SyncFlowCallOutputsAsync(updated, flowVersions);
@@ -153,7 +153,9 @@ public partial class FlowDesigner
     private async Task UpdateFlowExactVersionAsync(ChangeEventArgs e)
     {
         if (SelectedStep is not FlowCallStepDefinition call) return;
-        var updated = call with { Flow = call.Flow with { Version = Text(e) } };
+        var version = Text(e);
+        if (!flowVersions.Any(candidate => candidate.Selectable && candidate.Version == version)) return;
+        var updated = call with { Flow = call.Flow with { Version = version } };
         await UpdateSelectedAsync(updated);
         await SyncFlowCallOutputsAsync(updated, flowVersions);
     }
@@ -238,7 +240,7 @@ public partial class FlowDesigner
         switch (target)
         {
             case FlowCallStepDefinition call when PassesIncomingTransitionOutput(call.InputMapping):
-                var versions = await Resources.GetFlowVersionsAsync(ResolveFlowScope(call.Flow), call.Flow.Namespace ?? Namespace, call.Flow.ResourceId, cancellation.Token);
+                var versions = await ReadCallVersionsAsync(call, cancellation.Token);
                 var version = ResolveFlowVersion(call, versions);
                 if (version?.InputSchema is { } flowSchema)
                     connectionContractPrompt = new(FlowConnectionContractSource.Flow, call.DisplayName ?? call.Name,

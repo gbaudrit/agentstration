@@ -25,9 +25,10 @@ public sealed class BootstrapConfigurationInputTests
         using var http = new HttpClient(new EmptyCatalog()) { BaseAddress = new("http://localhost") };
         context.Services.AddSingleton<IParametersClient>(new ParametersApiClient(http));
         context.Services.AddSingleton<ISecretsClient>(new SecretsApiClient(http));
+        const string passwordKey = "Agentstration:Bootstrap:Secrets:NantesPostgreSqlPassword";
         var inputs = new BootstrapConfigurationInput[]
         {
-            new("nantes", "password", "Agentstration:Bootstrap:Secrets:Password", "string", true, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
+            new("nantes-postgresql", "nantes-alertes-postgresql-password", passwordKey, "string", true, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
             new("nantes", "port", "Agentstration:Bootstrap:Parameters:Port", "integer", false, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
             new("nantes", "rss-2-0-postgresql", "Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsUsername", "string", false, true, ResourceScopeRef.Instance, ResourceNamespace.Default)
         };
@@ -36,6 +37,7 @@ public sealed class BootstrapConfigurationInputTests
         Assert.AreEqual("Review", cut.Find(".bootstrap-inputs > .panel-header button").TextContent);
         cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindComponents<ValueBindingRequirementEditor>()));
         var editors = cut.FindComponents<ValueBindingRequirementEditor>();
+        Assert.AreEqual(passwordKey, editors[0].Find(".panel-header strong").TextContent);
         Assert.HasCount(3, cut.FindAll(".bootstrap-configuration-input .bootstrap-input-summary"));
         Assert.AreEqual(inputs[2].Configuration, cut.FindAll(".bootstrap-input-summary code")[2].TextContent);
         Assert.IsTrue(editors[0].Instance.Requirement.Secured);

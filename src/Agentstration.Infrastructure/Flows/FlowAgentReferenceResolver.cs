@@ -158,14 +158,23 @@ public sealed class FlowAgentReferenceResolver(
             : revision.Definition.OutputSchema ?? revision.Definition.OutputContract?.Schema;
     }
 
-    public async Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
-        ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
+    public Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
+        ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken) =>
+        ResolveAsync(ownerScopeRef, ownerNamespace, reference, existingRevisionOnly: false, cancellationToken);
+
+    public Task<FlowTargetReference> ResolveCatalogPublicationAsync(ResourceScopeRef ownerScopeRef,
+        ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken) =>
+        ResolveAsync(ownerScopeRef, ownerNamespace, reference, existingRevisionOnly: true, cancellationToken);
+
+    private async Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
+        FlowTargetReference reference, bool existingRevisionOnly, CancellationToken cancellationToken)
     {
-        var (agent, agentScopeRef, generation) = await ResolveAuthorizedAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken);
+        var (agent, agentScopeRef, generation) = await ResolveAuthorizedAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken, existingRevisionOnly);
         StoredResource<AgentRevision> revision;
         using (requestScopes.PushSystem())
-            revision = await agents.EnsureExecutionRevisionAsync(agent.Namespace, agent.Name,
-                agentScopeRef, generation, cancellationToken);
+            revision = existingRevisionOnly
+                ? await FindCatalogRevisionAsync(agent, reference, generation, cancellationToken)
+                : await agents.EnsureExecutionRevisionAsync(agent.Namespace, agent.Name, agentScopeRef, generation, cancellationToken);
         return reference with
         {
             Namespace = agent.Namespace,
@@ -183,7 +192,8 @@ public sealed class FlowAgentReferenceResolver(
     }
 
     private async Task<(AgentResource Agent, ResourceScopeRef Scope, long Generation)> ResolveAuthorizedAsync(
-        ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
+        ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken,
+        bool existingRevisionOnly = false)
     {
         var resourceReference = new ResourceReference(reference.Id, reference.ScopeRef, reference.Namespace);
         StoredResource<AgentResource>? stored;
@@ -214,10 +224,23 @@ public sealed class FlowAgentReferenceResolver(
                     $"Agent '{stored.Value.Address}' does not authorize use from '{ownerScopeRef}' ({access.ReasonCode}).");
         }
         var generation = stored.Value.Generation;
-        if (!string.IsNullOrWhiteSpace(reference.Version)
+        if ((existingRevisionOnly || !string.IsNullOrWhiteSpace(reference.Version))
             && (!long.TryParse(reference.Version, out generation) || generation < 1))
             throw new FlowValidationException("agent_version_invalid",
                 $"Agent version '{reference.Version}' is not a positive generation number.");
         return (stored.Value, agentScopeRef, generation);
+    }
+
+    private async Task<StoredResource<AgentRevision>> FindCatalogRevisionAsync(
+        AgentResource agent, FlowTargetReference reference, long generation, CancellationToken cancellationToken)
+    {
+        var stored = await queries.FindRevisionAsync(agent.Uid, generation, cancellationToken);
+        if (stored is null || stored.Value.AgentUid != agent.Uid || stored.Value.AgentVersion != generation
+            || stored.Value.ScopeRef != agent.ScopeRef || stored.Value.Namespace != agent.Namespace
+            || reference.ResourceUid is { } uid && uid != agent.Uid
+            || reference.RevisionUid is { } revisionUid && revisionUid != stored.Value.Uid
+            || reference.DefinitionHash is { } hash && hash != stored.Value.DefinitionHash)
+            throw new FlowValidationException("flow_catalog_target_unresolved", "The Flow publication requires the exact published Agent revision.");
+        return stored;
     }
 }

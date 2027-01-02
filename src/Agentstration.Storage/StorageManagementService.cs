@@ -20,12 +20,14 @@ public sealed class StorageManagementService(
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
     TimeProvider timeProvider,
-    IEnumerable<IStorageDefinitionValidator>? definitionValidators = null) : IStorageResolver
+    IEnumerable<IStorageDefinitionValidator>? definitionValidators = null,
+    IResourceLifecycleStore? lifecycle = null) : IStorageResolver
 {
     public async Task<IReadOnlyList<StoredResource<StorageResource>>> ListAsync(
         ResourceScopeRef scope, int skip, int take, CancellationToken token)
     {
-        var resources = await store.ListVisibleAsync<StorageResource>(scope, StorageResourceKinds.Storage, skip, take, token);
+        var resources = await lifecycle.ListPageAsync<StorageResource>((offset, limit, ct) =>
+            store.ListVisibleAsync<StorageResource>(scope, StorageResourceKinds.Storage, offset, limit, ct), skip, take, token);
         var result = new List<StoredResource<StorageResource>>();
         foreach (var resource in resources) result.Add(await ObservedAsync(resource, token));
         return result;
@@ -265,10 +267,15 @@ public sealed class StorageManagementService(
             throw new StorageException("storage_invalid", "Invalid Storage resource envelope.");
         StorageValidation.Name(resource.Name);
         var definition = resource.Definition ?? throw new StorageException("storage_invalid", "Storage properties are required.");
+        ValidateDefinitionShape(definition);
+    }
+
+    internal static void ValidateDefinitionShape(StorageProperties definition, bool portableType = false)
+    {
         StorageValidation.Display(definition.DisplayName, definition.Description);
-        if (definition.Type?.Type?.ScopeRef is null || string.IsNullOrWhiteSpace(definition.Type.Type.Name)
+        if (!portableType && (definition.Type?.Type?.ScopeRef is null || string.IsNullOrWhiteSpace(definition.Type.Type.Name)
             || definition.Type.TypeUid == Guid.Empty || string.IsNullOrWhiteSpace(definition.Type.Version)
-            || string.IsNullOrWhiteSpace(definition.Type.SchemaDigest) || string.IsNullOrWhiteSpace(definition.Type.ContractDigest))
+            || string.IsNullOrWhiteSpace(definition.Type.SchemaDigest) || string.IsNullOrWhiteSpace(definition.Type.ContractDigest)))
             throw new StorageException("storage_type_reference_invalid", "An exact type UID, scope, version and digests are required.");
         if (definition.Bindings is null || definition.Bindings.Count > 64
             || definition.Bindings.Any(b => b?.Export is null || string.IsNullOrWhiteSpace(b.RequirementId)

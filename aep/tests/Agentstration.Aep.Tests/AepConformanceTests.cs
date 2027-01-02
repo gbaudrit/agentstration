@@ -875,6 +875,36 @@ public sealed class AepConformanceTests
     }
 
     [TestMethod]
+    public async Task CallerCancellationDuringBoundedManifestReadIsPropagated()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var httpClient = new HttpClient(new AbortedManifestHandler(cancellation)) { BaseAddress = new Uri("https://extension.example/") };
+        var client = new AepClient(httpClient);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => client.GetManifestAsync(cancellation.Token));
+    }
+
+    private sealed class AbortedManifestHandler(CancellationTokenSource callerCancellation) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new AbortedManifestContent(callerCancellation) });
+    }
+
+    private sealed class AbortedManifestContent(CancellationTokenSource callerCancellation) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            callerCancellation.Cancel();
+            return Task.FromException(new IOException("The caller aborted the content read."));
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [TestMethod]
     public async Task ValidatorAcceptsTheGenericSample()
     {
         await using var factory = new WebApplicationFactory<global::Program>();

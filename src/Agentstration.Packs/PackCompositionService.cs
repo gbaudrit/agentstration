@@ -29,8 +29,15 @@ public sealed partial class PackCompositionService(
 
     public async Task<PackCompositionPreview> PreviewAsync(
         PreviewPackCompositionCommand command,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => (await ComposeAsync(command, cancellationToken)).Preview;
+
+    private async Task<(PackCompositionPreview Preview, IReadOnlyList<(string Path, JsonElement Manifest)>? Manifests)> ComposeAsync(
+        PreviewPackCompositionCommand command, CancellationToken cancellationToken)
     {
+        if (command.PortableProfile && catalog.WorkspaceScope is null)
+            return (new([], [], [new("pack_portable_workspace_required", "Select a Workspace before composing a portable profile.",
+                PackCompositionIssueSeverity.Error)]), null);
+
         var issues = new List<PackCompositionIssue>();
         var included = new Dictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)>();
         var bindingUsages = new Dictionary<PackCompositionResourceKey, BindingUsage>();
@@ -60,7 +67,7 @@ public sealed partial class PackCompositionService(
             issues.Clear();
             var requiredSelections = new Dictionary<ResourceAddress, PackCompositionResourceKey>();
             foreach (var resource in selected)
-                await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues,
+                await IncludeAsync(resource, true, command.PortableProfile, selectedAddresses, included, bindingUsages, visiting, issues,
                     exactSelections, requiredSelections, snapshots, cancellationToken);
 
             // Only requirements reached in this traversal can constrain the next one.
@@ -78,7 +85,7 @@ public sealed partial class PackCompositionService(
         if (selected.Length == 0)
             issues.Add(new("pack_composition_empty", "Select at least one resource for the Pack.", PackCompositionIssueSeverity.Error));
 
-        var bindingNames = CreateBindingNames(bindingUsages);
+        var bindingNames = CreateBindingNames(bindingUsages, command.PortableProfile);
         var ranks = new Dictionary<ResourceAddress, int>();
         var orderFlows = !issues.Any(issue => issue.Severity == PackCompositionIssueSeverity.Error)
             && included.Values.Any(value => value.Snapshot.Resource.Resource.Kind == FlowResourceKinds.Flow
@@ -104,7 +111,9 @@ public sealed partial class PackCompositionService(
                 pair.Value.UsedBy.OrderBy(value => value.Kind, StringComparer.Ordinal).ThenBy(value => value.Name, StringComparer.Ordinal).ToArray(),
                 pair.Value.Required))
             .ToArray();
-        return new(resources, bindings, issues);
+        var preview = new PackCompositionPreview(resources, bindings, issues);
+        var manifests = command.PortableProfile && preview.CanCreate ? await ExportAsync(preview, issues, cancellationToken) : null;
+        return (preview, manifests);
 
         int FlowRank(ResourceAddress address)
         {
@@ -122,7 +131,8 @@ public sealed partial class PackCompositionService(
         CancellationToken cancellationToken)
     {
         PackAuthoringService.ValidateCoordinate(command.Publisher, command.Name, command.Version);
-        var preview = await PreviewAsync(new(command.Resources), cancellationToken);
+        if (command.PortableProfile) PortablePackProfile.ValidateVersion(command.Version);
+        var (preview, exported) = await ComposeAsync(new(command.Resources) { PortableProfile = command.PortableProfile }, cancellationToken);
         var blocking = preview.Issues.FirstOrDefault(issue => issue.Severity == PackCompositionIssueSeverity.Error);
         if (blocking is not null) throw new PackValidationException(blocking.Code, blocking.Message);
 
@@ -131,15 +141,7 @@ public sealed partial class PackCompositionService(
             && string.Equals(value.Value.Definition.PackName, command.Name, StringComparison.Ordinal));
         if (duplicate) throw new PackValidationException("pack_project_identity_conflict", $"Pack Project '{command.Publisher}/{command.Name}' already exists.");
 
-        var manifests = new List<(string Path, JsonElement Manifest)>();
-        foreach (var resource in preview.Resources)
-        {
-            // One consumer may use identically named resources in several scopes.
-            var bindingMap = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
-                .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
-            manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, resource.Dependencies, cancellationToken)));
-        }
-
+        var manifests = exported ?? await ExportAsync(preview, null, cancellationToken);
         var manifest = new PackManifest
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -163,12 +165,14 @@ public sealed partial class PackCompositionService(
                 {
                     Name = binding.Name,
                     TargetKind = binding.TargetKind,
-                    DisplayName = binding.DisplayName,
-                    Description = $"Workspace {BindingLabel(binding.TargetKind)} used by {string.Join(", ", binding.UsedBy.Select(value => $"{value.Kind}/{value.Name}"))}.",
+                    DisplayName = command.PortableProfile ? null : binding.DisplayName,
+                    Description = command.PortableProfile ? null : $"Workspace {BindingLabel(binding.TargetKind)} used by {string.Join(", ", binding.UsedBy.Select(value => $"{value.Kind}/{value.Name}"))}.",
                     Required = binding.Required
                 }).ToArray()
             }
         };
+        if (command.PortableProfile)
+            (manifest, manifests) = PortablePackProfile.Index(manifest, manifests);
         var archive = BuildArchive(manifest, manifests);
         var fileName = $"{command.Publisher}-{command.Name}-{command.Version}.pack.zip";
         await using (var validationStream = new MemoryStream(archive, writable: false))
@@ -195,7 +199,7 @@ public sealed partial class PackCompositionService(
                 Description = manifest.Metadata.Description,
                 Categories = manifest.Metadata.Categories,
                 Tags = manifest.Metadata.Tags,
-                SourceKind = PackProjectSourceKind.WorkspaceSnapshot,
+                SourceKind = command.PortableProfile ? PackProjectSourceKind.PortableProfile : PackProjectSourceKind.WorkspaceSnapshot,
                 SourceResources = preview.Resources.Select(resource => new PackProjectSourceResource(
                     resource.Resource.Kind,
                     resource.Resource.Name,
@@ -209,9 +213,37 @@ public sealed partial class PackCompositionService(
         }, null, true, cancellationToken);
     }
 
+    private async Task<List<(string Path, JsonElement Manifest)>> ExportAsync(PackCompositionPreview preview,
+        ICollection<PackCompositionIssue>? portableIssues, CancellationToken cancellationToken)
+    {
+        var manifests = new List<(string Path, JsonElement Manifest)>();
+        foreach (var resource in preview.Resources)
+        {
+            var bindings = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
+                .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
+            try
+            {
+                var exportKey = portableIssues is null ? resource.Resource : resource.Resource with { BindingScope = catalog.WorkspaceScope };
+                var native = await catalog.ExportAsync(exportKey, bindings, resource.Dependencies, cancellationToken);
+                manifests.Add((resource.Path, portableIssues is null ? native : PortablePackProfile.Definition(native, resource.Resource)));
+            }
+            catch (PackValidationException exception) when (portableIssues is not null)
+            {
+                portableIssues.Add(new(exception.Code, exception.Message, PackCompositionIssueSeverity.Error, resource.Resource));
+            }
+            catch (Exception exception) when (portableIssues is not null && exception is (KeyNotFoundException or InvalidOperationException))
+            {
+                portableIssues.Add(new("pack_portable_definition_unavailable", $"'{resource.Resource.Kind}/{resource.Resource.Name}' could not be exported: {exception.Message}",
+                    PackCompositionIssueSeverity.Error, resource.Resource));
+            }
+        }
+        return manifests;
+    }
+
     private async Task IncludeAsync(
         PackCompositionResourceKey resource,
         bool explicitlySelected,
+        bool portableProfile,
         IReadOnlySet<ResourceAddress> explicitlySelectedResources,
         IDictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)> included,
         IDictionary<PackCompositionResourceKey, BindingUsage> bindings,
@@ -264,13 +296,26 @@ public sealed partial class PackCompositionService(
             visiting.Remove(resource.Address);
             return;
         }
+        if (portableProfile && (catalog.WorkspaceScope is not { Kind: ResourceScopeKind.Workspace } owner || snapshot.Resource.Owner != owner))
+        {
+            issues.Add(new("pack_portable_definition_outside_workspace", $"'{resource.Kind}/{resource.Name}' belongs to another scope. Use it as a binding from a selected Workspace definition.",
+                PackCompositionIssueSeverity.Error, resource));
+            visiting.Remove(resource.Address);
+            return;
+        }
 
         included[resource.Address] = (snapshot, explicitlySelected);
         foreach (var dependency in snapshot.Dependencies)
         {
             if (dependency.Mode == PackCompositionDependencyMode.Include)
             {
-                await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                if (portableProfile && !explicitlySelectedResources.Contains(dependency.Target.Address))
+                {
+                    issues.Add(new("pack_portable_dependency_not_selected", $"Select '{dependency.Target.Kind}/{dependency.Target.Name}' to export '{resource.Kind}/{resource.Name}'.",
+                        PackCompositionIssueSeverity.Error, dependency.Target));
+                    continue;
+                }
+                await IncludeAsync(dependency.Target, false, portableProfile, explicitlySelectedResources, included, bindings, visiting, issues,
                     exactSelections, requiredSelections, snapshots, cancellationToken);
                 continue;
             }
@@ -278,10 +323,17 @@ public sealed partial class PackCompositionService(
             {
                 if (targetKind is not (PackBindingTargetKind.Parameter or PackBindingTargetKind.Storage or PackBindingTargetKind.StoreProfile
                     or PackBindingTargetKind.DataSource or PackBindingTargetKind.KnowledgeBinding)
+                    && (!portableProfile || dependency.Target.BindingScope is null || dependency.Target.BindingScope == catalog.WorkspaceScope)
                     && explicitlySelectedResources.Contains(dependency.Target.Address))
                 {
-                    await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                    await IncludeAsync(dependency.Target, false, portableProfile, explicitlySelectedResources, included, bindings, visiting, issues,
                     exactSelections, requiredSelections, snapshots, cancellationToken);
+                    continue;
+                }
+                if (portableProfile && !PortablePackProfile.SupportsBinding(targetKind))
+                {
+                    issues.Add(new("pack_portable_binding_unsupported", $"'{resource.Kind}/{resource.Name}' requires a {BindingLabel(targetKind)} binding that has no portable Bootstrap representation.",
+                        PackCompositionIssueSeverity.Error, resource));
                     continue;
                 }
                 var target = await ReadSnapshotAsync(dependency.Target);
@@ -298,6 +350,7 @@ public sealed partial class PackCompositionService(
                 // A scoped dependency can also be explicitly included. Export indexes the consumer
                 // by its catalog identity, while the binding retains the target's exact scope.
                 usage.UsedBy.Add(snapshot.Resource.Resource);
+                usage.Roles.Add($"{resource.Namespace}-{resource.Kind}-{resource.Name}-{dependency.Relationship}");
                 usage.Required |= dependency.Required;
                 continue;
             }
@@ -316,11 +369,13 @@ public sealed partial class PackCompositionService(
     private static bool IsExact(PackCompositionResourceKey resource) =>
         resource.PublishedFlowVersion is not null || resource.AgentRevision is not null;
 
-    private static IReadOnlyDictionary<PackCompositionResourceKey, string> CreateBindingNames(IReadOnlyDictionary<PackCompositionResourceKey, BindingUsage> bindings)
+    private static IReadOnlyDictionary<PackCompositionResourceKey, string> CreateBindingNames(
+        IReadOnlyDictionary<PackCompositionResourceKey, BindingUsage> bindings, bool portableProfile)
     {
         var result = new Dictionary<PackCompositionResourceKey, string>();
         var used = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pair in bindings.OrderBy(value => value.Key.Kind, StringComparer.Ordinal)
+        foreach (var pair in bindings.OrderBy(value => portableProfile ? value.Value.Roles.Min(StringComparer.Ordinal) : string.Empty, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.Kind, StringComparer.Ordinal)
                      .ThenBy(value => value.Key.Name, StringComparer.Ordinal)
                      .ThenBy(value => value.Key.Namespace, StringComparer.Ordinal)
                      .ThenBy(value => value.Key.BindingScope?.Value, StringComparer.Ordinal))
@@ -338,7 +393,8 @@ public sealed partial class PackCompositionService(
                 PackBindingTargetKind.KnowledgeBinding => "knowledge-binding",
                 _ => "model"
             };
-            var baseName = Slug($"{prefix}-{pair.Value.Resource.Name}");
+            var role = portableProfile ? pair.Value.Roles.Min(StringComparer.Ordinal) : pair.Value.Resource.Name;
+            var baseName = Slug($"{prefix}-{role}");
             var name = baseName;
             var suffix = 1;
             while (!used.Add(name)) name = $"{baseName}-{++suffix}";
@@ -421,6 +477,7 @@ public sealed partial class PackCompositionService(
         public string DisplayName { get; } = displayName;
         public bool Required { get; set; } = required;
         public HashSet<PackCompositionResourceKey> UsedBy { get; } = [];
+        public HashSet<string> Roles { get; } = [];
     }
 
     [GeneratedRegex("[^a-z0-9-]+", RegexOptions.CultureInvariant)]

@@ -6,6 +6,7 @@ using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Parameters;
+using Agentstration.ResourceGraph.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets;
@@ -26,10 +27,11 @@ public sealed class BootstrapResourcePreparation(
     StorageManagementService storages,
     StorageTypeManagementService storageTypes,
     SecretManagementService secrets,
-    IParameterResolver parameters)
+    IParameterResolver parameters,
+    BootstrapConnectedServiceTypeReferences? typeReferences = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
+    internal const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
     private const string SecretsRoot = "Agentstration:Bootstrap:Secrets:";
 
     public async Task<(BootstrapResourceDocument Document, bool Deferred)> PrepareAsync(
@@ -37,8 +39,14 @@ public sealed class BootstrapResourcePreparation(
         BootstrapPlanningContext planning, bool applying, List<BootstrapConfigurationInput> inputs,
         List<string> fingerprints, CancellationToken cancellationToken)
     {
-        var root = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        if (typeReferences is not null && resource.Kind is (ConnectedServiceResourceKinds.ConnectedServiceType or ConnectedServiceResourceKinds.ConnectedServiceOperationType))
+        {
+            var bound = await typeReferences.BindAsync(resource.Kind, resource.Definition, scope, cancellationToken);
+            if (!bound.Equals(resource.Definition)) fingerprints.Add(bound.GetRawText());
+            resource = resource with { Definition = bound };
+        }
+        var root = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
         if (resource.Kind is "Secret" or "Vault" && resource.Metadata.Namespace != ResourceNamespace.Default)
             throw new InvalidOperationException("bootstrap_secret_namespace_unsupported");
         var deferred = false;
@@ -62,8 +70,13 @@ public sealed class BootstrapResourcePreparation(
         if (resource.Kind is "ConnectedService" or "Storage")
         {
             var kind = resource.Kind == "Storage" ? "StorageType" : "ConnectedServiceType";
-            if (Selector(root["type"]) is { } selector)
+            if (Selector(root["type"], allowTypeDigests: true) is { } selector)
             {
+                var authored = ResourceGraphNativeReference.Field(resource.Definition, "type");
+                var portablePin = ResourceGraphNativeReference.HasPortableTypePin(authored)
+                    ? ResourceGraphNativeReference.ReadPortableType(authored, kind)?.TypePin
+                        ?? throw new InvalidOperationException("bootstrap_reference_invalid")
+                    : null;
                 var address = Address(selector, kind);
                 if (kind == "StorageType")
                 {
@@ -71,6 +84,8 @@ public sealed class BootstrapResourcePreparation(
                         ?? throw Missing(kind, address.Name);
                     var version = type.Definition.Versions.SingleOrDefault(item => item.Version == Text(selector, "version"))
                         ?? throw Missing(kind, address.Name);
+                    if (portablePin is not null && StorageTypeResourceGraphFamily.PortablePin(version) != portablePin)
+                        throw new InvalidOperationException("bootstrap_dependency_revision_changed");
                     root["type"] = Node(new StorageTypeReference
                     {
                         Type = new(type.Name, type.ScopeRef, type.Namespace),
@@ -86,6 +101,8 @@ public sealed class BootstrapResourcePreparation(
                         ?? throw Missing(kind, address.Name);
                     var version = type.Definition.Versions.SingleOrDefault(item => item.Version == Text(selector, "version"))
                         ?? throw Missing(kind, address.Name);
+                    if (portablePin is not null && ConnectedServiceTypeResourceGraphFamily.PortablePin(version) != portablePin)
+                        throw new InvalidOperationException("bootstrap_dependency_revision_changed");
                     root["type"] = Node(new ConnectedServiceTypeReference
                     {
                         Type = new(type.Name, type.ScopeRef, type.Namespace),
@@ -325,14 +342,8 @@ public sealed class BootstrapResourcePreparation(
             else if (!configured)
             {
                 var text = configuration[key];
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    configured = true;
-                    if (!secured)
-                        try { value = valueType == "string" ? JsonValue.Create(text) : JsonNode.Parse(text); }
-                        catch (JsonException) { throw new InvalidOperationException("bootstrap_configuration_type_invalid"); }
-                }
-                else if (!secured && from["default"] is { } fallback) value = fallback.DeepClone();
+                configured = !string.IsNullOrWhiteSpace(text);
+                if (!secured) value = ReadOrdinaryConfiguration(text, from, valueType);
             }
             if (!secured && value is not null)
             {
@@ -389,31 +400,46 @@ public sealed class BootstrapResourcePreparation(
             Add("Storage", root["dataset"]?["storage"]);
             Add("ConnectedServiceOperationDiscovery", root["dataset"]?["acquisition"]?["operation"]);
         }
-        else if (document.Kind == "Storage") Add("ConnectedService", root["connectedService"]);
+        else if (document.Kind == "Storage")
+        {
+            Add("StorageType", root["type"], allowTypeDigests: true);
+            Add("ConnectedService", root["connectedService"]);
+        }
         else if (document.Kind == "Projection") Add("Storage", root["output"]?["storage"]);
         else if (document.Kind == "ConnectedService")
+        {
+            Add("ConnectedServiceType", root["type"], allowTypeDigests: true);
             foreach (var binding in (root["bindings"] as JsonArray ?? []).OfType<JsonObject>()) Add("Secret", binding["secret"]);
+        }
         return result;
 
-        void Add(string kind, JsonNode? value)
+        void Add(string kind, JsonNode? value, bool allowTypeDigests = false)
         {
-            if (Selector(value) is not { } selector) return;
+            if (Selector(value, allowTypeDigests) is not { } selector) return;
             result.Add(new(kind, Text(selector, "name") + (selector["output"] is JsonValue output ? "/" + output.GetValue<string>() : string.Empty),
                 BootstrapResourceDisposition.Create, kind == "ConnectedServiceOperationDiscovery" ? "bootstrap_discovery_contract_pending" : "bootstrap_resource_dependency_pending"));
         }
     }
 
-    internal static JsonObject? Selector(JsonNode? value)
+    internal static JsonObject? Selector(JsonNode? value, bool allowTypeDigests = false)
     {
         if (value is not JsonObject obj || !obj.ContainsKey("resourceRef")) return null;
         if (obj.Count != 1 || obj["resourceRef"] is not JsonObject selector) throw new InvalidOperationException("bootstrap_reference_invalid");
-        if (selector.Any(item => item.Key is not ("name" or "namespace" or "scopeRef" or "kind" or "version" or "output")))
+        if (selector.Any(item => item.Key is not ("name" or "namespace" or "scopeRef" or "kind" or "version" or "output")
+            && !(allowTypeDigests && item.Key is ("schemaDigest" or "contractDigest"))))
             throw new InvalidOperationException("bootstrap_reference_invalid");
         _ = Text(selector, "name");
         return selector;
     }
 
-    private static void ValidateValue(JsonNode value, string type)
+    internal static JsonNode? ReadOrdinaryConfiguration(string? text, JsonObject initializer, string type)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return initializer["default"]?.DeepClone();
+        try { return type == "string" ? JsonValue.Create(text) : JsonNode.Parse(text); }
+        catch (JsonException) { throw new InvalidOperationException("bootstrap_configuration_type_invalid"); }
+    }
+
+    internal static void ValidateValue(JsonNode value, string type)
     {
         var element = JsonSerializer.SerializeToElement(value);
         var valid = type switch

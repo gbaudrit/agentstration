@@ -4,12 +4,14 @@ using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.SystemOperations.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using CatalogueOperation = Agentstration.ResourceManagement.Contracts.ResourceLifecycleOperation;
 
 namespace Agentstration.Management.Tests;
 
@@ -40,6 +42,7 @@ public sealed class AgentDeploymentAssignmentApiTests : ModelManagementApiTestBa
         using var client = factory.CreateClient(); SelectConsoleContext(client, owner);
         var catalog = await client.GetFromJsonAsync<AgentDefinitionCatalog>("/api/agent-definition-catalog?uid=" + seed.Agent.Uid);
         Assert.AreEqual(second.Uid, catalog!.Revisions[0].Identity.ResourceUid); Assert.HasCount(2, catalog.Revisions);
+        Assert.HasCount(2, catalog.SelectableRevisions!);
         var deploymentNamespace = new ResourceNamespace("deployment-assignments");
         var request = new AgentDeploymentAssignmentRequest("production-agent", seed.Revision.Uid, "production",
             new("pool-a", "Pool A"), owner, deploymentNamespace);
@@ -54,11 +57,26 @@ public sealed class AgentDeploymentAssignmentApiTests : ModelManagementApiTestBa
         var latest = (await response.Content.ReadFromJsonAsync<AgentDeploymentView>())!;
         Assert.AreEqual(first.Uid, latest.Uid); Assert.HasCount(2, latest.Configurations);
         Assert.AreEqual(first.Configurations[0], latest.Configurations[0]); Assert.AreEqual(second.Uid, latest.Configurations[1].RevisionUid);
+        var target = new ResourceLifecycleTarget(second.Uid, new(owner, ns, AgentResourceKinds.AgentRevision, second.Name));
+        using var unlisted = await client.PutAsJsonAsync($"/api/management/resource-lifecycle/{second.Uid:D}",
+            new ResourceLifecycleChange(target, CatalogueOperation.Unlist));
+        Assert.AreEqual(HttpStatusCode.OK, unlisted.StatusCode);
+        var fromRevision = (await client.GetFromJsonAsync<AgentDefinitionCatalog>($"/api/agent-definition-catalog?uid={second.Uid:D}"))!;
+        CollectionAssert.AreEqual(new[] { second.Uid, seed.Revision.Uid }, fromRevision.Revisions.Select(node => node.Identity.ResourceUid).ToArray());
+        Assert.AreEqual(seed.Revision.Uid, fromRevision.SelectableRevisions!.Single().Identity.ResourceUid);
         using var stale = new HttpRequestMessage(HttpMethod.Put, "/api/agent-deployment-assignments/production-agent") { Content = JsonContent.Create(changed) };
         stale.Headers.IfMatch.ParseAdd(first.ETag);
         using var rejected = await client.SendAsync(stale); Assert.AreEqual(HttpStatusCode.PreconditionFailed, rejected.StatusCode);
         var listed = await client.GetFromJsonAsync<AgentDeploymentView[]>("/api/agent-deployment-assignments?namespace=" + ns.Value + "&agentUid=" + seed.Agent.Uid);
         Assert.HasCount(2, listed!.Single().Configurations);
+        Assert.AreEqual(latest.Configurations[1], listed!.Single().Configurations[1]);
+        var agentTarget = new ResourceLifecycleTarget(seed.Agent.Uid, new(owner, ns, AgentResourceKinds.Agent, seed.Agent.Name));
+        using var unlistedAgent = await client.PutAsJsonAsync($"/api/management/resource-lifecycle/{seed.Agent.Uid:D}",
+            new ResourceLifecycleChange(agentTarget, CatalogueOperation.Unlist));
+        Assert.AreEqual(HttpStatusCode.OK, unlistedAgent.StatusCode);
+        var hiddenAgent = (await client.GetFromJsonAsync<AgentDefinitionCatalog>($"/api/agent-definition-catalog?uid={seed.Revision.Uid:D}"))!;
+        Assert.HasCount(2, hiddenAgent.Revisions);
+        Assert.IsEmpty(hiddenAgent.SelectableRevisions!);
         Assert.IsEmpty((await client.GetFromJsonAsync<AgentDeploymentView[]>("/api/agent-deployment-assignments?namespace=" + ns.Value))!);
         SelectConsoleContext(client, ResourceScopeRef.Instance);
         var instanceList = await client.GetFromJsonAsync<AgentDeploymentView[]>("/api/agent-deployment-assignments?namespace=" + ns.Value + "&agentUid=" + seed.Agent.Uid);

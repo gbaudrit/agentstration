@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Resources" xml:space="preserve"><value>Available resources</value></data>
+  <data name="FilterResources" xml:space="preserve"><value>Filter by resource, origin, or version</value></data>
+  <data name="ResolvingDependencies" xml:space="preserve"><value>Checking required resources…</value></data>
+  <data name="Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="ClosureUnavailable" xml:space="preserve"><value>Dependency preview is unavailable. Try again before reviewing the plan.</value></data>
+  <data name="ClosureDenied" xml:space="preserve"><value>You cannot preview this selection in the chosen workspace. Check the target and your access.</value></data>
+  <data name="ClosureRefused" xml:space="preserve"><value>The server refused this selection. Check that the selected versions, origins, and bindings are compatible with the target.</value></data>
+  <data name="ClosureReady" xml:space="preserve"><value>The required resources have been resolved.</value></data>
+  <data name="ClosureNeedsAttention" xml:space="preserve"><value>This selection has requirements that need attention.</value></data>
+  <data name="ClosureIssues" xml:space="preserve"><value>Dependency and plan issues</value></data>
+  <data name="RequirementForKind" xml:space="preserve"><value>Requirement {0} ({1})</value></data>
+  <data name="Available" xml:space="preserve"><value>Available</value></data>
+  <data name="Explicit" xml:space="preserve"><value>Selected</value></data>
+  <data name="Required" xml:space="preserve"><value>Required</value></data>
+  <data name="Installed" xml:space="preserve"><value>Already installed</value></data>
+  <data name="RequiredBy" xml:space="preserve"><value>Required by {0} ({1})</value></data>
+  <data name="SelectedByProfile" xml:space="preserve"><value>Included in profile {0}</value></data>
+  <data name="ManifestVersion" xml:space="preserve"><value>Version {0} · {1}</value></data>
+  <data name="LocalOrigin" xml:space="preserve"><value>Local catalog {0}</value></data>
+  <data name="SourceOrigin" xml:space="preserve"><value>Source {0} · catalog {1} · {2} · Snapshot {3}</value></data>
+  <data name="ExtensionOrigin" xml:space="preserve"><value>Extension {0} · catalog {1} {2}</value></data>
+  <data name="StagedExtensionOrigin" xml:space="preserve"><value>Staged extension {0} · catalog {1} {2}</value></data>
+  <data name="NoResources" xml:space="preserve"><value>No resources are available in these catalogs.</value></data>
+  <data name="NoMatchingResources" xml:space="preserve"><value>No resources match this filter.</value></data>
+  <data name="ReviewPlan" xml:space="preserve"><value>Review plan</value></data>
+  <data name="IssueConflict" xml:space="preserve"><value>Several publications could satisfy this requirement. Select one compatible exact version and origin.</value></data>
+  <data name="IssueIncompatible" xml:space="preserve"><value>Select a publication compatible with the requirement and target.</value></data>
+  <data name="IssueBinding" xml:space="preserve"><value>Review the binding required by this resource.</value></data>
+  <data name="IssueCycle" xml:space="preserve"><value>A dependency cycle prevents execution. Change the selected roots or bindings.</value></data>
+  <data name="IssueBudget" xml:space="preserve"><value>This selection exceeds the effect limit. Reduce the selection.</value></data>
+  <data name="IssueInput" xml:space="preserve"><value>Provide the required input in the plan preview before approval.</value></data>
+  <data name="IssueUnresolved" xml:space="preserve"><value>A requirement is unavailable or unverified. Check the compatible catalogues and the target.</value></data>
+</root>

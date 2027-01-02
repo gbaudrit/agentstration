@@ -1,0 +1,67 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Pack",
+  "metadata": {
+    "name": "nantes",
+    "publisher": "agentstration",
+    "version": "2.0.1",
+    "audience": "universal",
+    "purpose": "sample",
+    "displayName": "Nantes",
+    "description": "Nantes alerts, RSS, classified corpus and memory for a Workspace.",
+    "categories": [],
+    "tags": []
+  },
+  "definition": {
+    "targetScope": "workspace",
+    "resources": [],
+    "profiles": [
+      {
+        "name": "nantes",
+        "namespace": "agentstration.nantes",
+        "version": "2.0.1",
+        "locale": "neutral",
+        "path": "profiles/nantes/profile.json",
+        "resources": [
+          "profiles/nantes/common/01-rss-2-0-xml.json",
+          "profiles/nantes/common/02-rss-2-0-json.json",
+          "profiles/nantes/common/03-rss-2-0-mapping.json",
+          "profiles/nantes/common/04-nantes-metropole-alertes-response.json",
+          "profiles/nantes/common/05-rss-2-0-postgresql.json",
+          "profiles/nantes/common/06-rss-items-mapping.json",
+          "profiles/nantes/common/07-rss-2-0-articles.json",
+          "profiles/nantes/common/08-rss-2-0-google-news.json",
+          "profiles/nantes/common/09-rss-2-0-google-news-operations.json",
+          "profiles/nantes/common/10-rss-2-0-actualites.json",
+          "profiles/nantes/common/11-nantes-metropole-openapi.json",
+          "profiles/nantes/common/12-nantes-metropole-operations.json",
+          "profiles/nantes/common/13-nantes-metropole-alertes-mapping.json",
+          "profiles/nantes/common/14-nantes-metropole-alertes.json",
+          "profiles/nantes/common/15-nantes-metropole-alertes.json",
+          "profiles/nantes/common/16-rss-2-0-actualites.json",
+          "profiles/nantes/common/17-nantes-metropole-alertes.json",
+          "profiles/nantes/common/18-nantes-alerts-producer.json",
+          "profiles/nantes/common/19-rss-articles-producer.json",
+          "profiles/nantes/common/20-nantes-classified-records.json",
+          "profiles/nantes/common/21-nantes-classified-records-mapping.json",
+          "profiles/nantes/common/22-nantes-classified-records.json",
+          "profiles/nantes/common/23-nantes-metropole-knowledge.json",
+          "profiles/nantes/common/24-nantes-metropole-knowledge-local.json",
+          "profiles/nantes/common/25-nantes-veille-memoire.json",
+          "profiles/nantes/common/26-nantes-item-classifier.json",
+          "profiles/nantes/common/27-nantes-classification.json",
+          "profiles/nantes/common/28-nantes-classification-projection.json",
+          "profiles/nantes/common/29-nantes-classified-records.json",
+          "profiles/nantes/common/30-nantes-classified-records-producer.json",
+          "profiles/nantes/common/31-nantes-corpus-classe.json",
+          "profiles/nantes/ollama/nantes-tool-chat.json",
+          "profiles/nantes/ollama/nantes-json-classifier.json",
+          "profiles/nantes/foundry/nantes-tool-chat.json",
+          "profiles/nantes/foundry/nantes-json-classifier.json"
+        ]
+      }
+    ],
+    "requirements": [],
+    "bindings": []
+  }
+}

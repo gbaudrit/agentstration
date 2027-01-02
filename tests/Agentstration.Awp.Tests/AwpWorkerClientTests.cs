@@ -189,6 +189,22 @@ public sealed partial class AwpWorkerClientTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow("The source resolved only to denied network addresses.", false)]
+    [DataRow("{\"code\":\"http_endpoint_denied\"}", true)]
+    public void AssignmentFailureDetailsRequireJson(string details, bool isJson)
+    {
+        var failure = new AwpExecutionNotSupportedException("http_acquisition_failed", "Acquisition failed") { Details = details };
+
+        var diagnostic = AwpAssignmentRunner.FailureDetails(failure);
+
+        if (isJson)
+            Assert.AreEqual("http_endpoint_denied", diagnostic!.Value.GetProperty("code").GetString());
+        else
+            Assert.IsNull(diagnostic);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task ModelStreamPreservesOrderedTypedEvents()
     {
         using var credential = Credential();

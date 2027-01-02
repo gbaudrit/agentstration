@@ -1,0 +1,11 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "DataSourceQueryExposure",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "rss-2-0-actualites",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {}
+}

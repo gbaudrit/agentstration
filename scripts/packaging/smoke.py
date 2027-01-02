@@ -16,6 +16,9 @@ import uuid
 from images import delivery_entry, smoke_environment
 
 
+DECLARATIVE_CATALOGUE_PATH = "/aep/declarative-catalogue"
+
+
 def check_manifest(manifest, delivery):
     entry = delivery_entry(delivery)
     if manifest.get("protocolVersion") != entry["aepVersion"]:
@@ -27,7 +30,25 @@ def check_manifest(manifest, delivery):
     for kind, identities in expected.items():
         actual = {contribution["id"] for contribution in manifest.get("contributions", {}).get(kind, [])}
         if not set(identities).issubset(actual):
-            raise ValueError("Expected extension contribution is missing.")
+            raise ValueError(f"Expected extension contribution is missing from {kind}.")
+    if "declarativeCatalogue" in entry:
+        if manifest.get("contributions", {}).get("dataSourceProfileBundles"):
+            raise ValueError("An extension with a native Data Source catalogue still advertises a legacy bundle.")
+        capabilities = manifest.get("capabilities", {})
+        catalogue = capabilities.get("aep.declarative-catalogue", {})
+        profiles = capabilities.get("aep.declarative-catalogue.data-source-profiles", {})
+        if catalogue.get("version") != "1.0" or catalogue.get("endpoint") != DECLARATIVE_CATALOGUE_PATH \
+                or profiles.get("version") != "1.0":
+            raise ValueError("Expected native Data Source catalogue capabilities are missing.")
+
+
+def check_declarative_catalogue(inventory, entry):
+    if inventory.get("extensionId") != entry["extensionId"] or inventory.get("extensionVersion") != entry["version"]:
+        raise ValueError("The declarative catalogue identity/version does not match the image.")
+    expected = entry["declarativeCatalogue"]
+    actual = {release["version"] for release in inventory.get("catalogues", []) if release["namespace"] == expected["namespace"]}
+    if not set(expected["releases"]).issubset(actual):
+        raise ValueError("Expected declarative catalogue releases are missing.")
 
 
 def wait_for_health(base, timeout_seconds=60):
@@ -60,6 +81,7 @@ def main():
     parser.add_argument("--image", required=True, help="Image staged in the disposable local registry")
     args = parser.parse_args()
     delivery = json.loads(args.delivery.read_text(encoding="utf-8"))
+    entry = delivery_entry(delivery)
     if not args.image.endswith("@" + delivery["digest"]):
         raise ValueError("Smoke must consume the exact OCI delivery digest.")
     subprocess.run(["docker", "pull", args.image], check=True)
@@ -70,7 +92,7 @@ def main():
         with open(key_path, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
             output.write(key)
         environment = Path(temporary) / "extension.env"
-        write_smoke_environment(environment, delivery_entry(delivery))
+        write_smoke_environment(environment, entry)
         try:
             subprocess.run(["docker", "run", "--detach", "--name", name,
                             "--user", f"{os.getuid()}:{os.getgid()}", "--publish", "127.0.0.1::8080",
@@ -94,9 +116,13 @@ def main():
                 request = urllib.request.Request(base + "/.well-known/aep", headers={"Authorization": "Bearer " + key})
                 with urllib.request.urlopen(request, timeout=5) as response:
                     check_manifest(json.load(response), delivery)
+                if "declarativeCatalogue" in entry:
+                    request = urllib.request.Request(base + DECLARATIVE_CATALOGUE_PATH, headers={"Authorization": "Bearer " + key})
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        check_declarative_catalogue(json.load(response), entry)
                 image = json.loads(subprocess.check_output(["docker", "image", "inspect", args.image], text=True))[0]
                 labels = image["Config"]["Labels"]
-                if labels.get("org.opencontainers.image.version") != delivery_entry(delivery)["version"] \
+                if labels.get("org.opencontainers.image.version") != entry["version"] \
                         or labels.get("org.opencontainers.image.revision") != delivery["sourceSha"]:
                     raise ValueError("Image version/source labels do not match the delivery.")
                 if iteration == 0:

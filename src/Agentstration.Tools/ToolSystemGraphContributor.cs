@@ -9,10 +9,13 @@ public sealed class ToolSystemGraphContributor(IResourceStore resources, IResour
     IResourceReferenceResolver references) : ISystemGraphContributor
 {
     public string Family => "tools";
-    public SystemGraphContributorCoverage Coverage => new(Family, ["tool-provider-metadata", "relay-tool-provider-generations", "toolset-member-generations", "parameter-secret-identity-references", "tool-publication-materialization"], ["flow-backed-and-acquisition-targets-without-recorded-uids"]);
+    public SystemGraphContributorCoverage Coverage => new(Family, ["tool-provider-metadata", "relay-tool-provider-generations", "toolset-member-generations", "parameter-secret-identity-references", "tool-publication-materialization", "tool-category-identity"], ["flow-backed-and-acquisition-targets-without-recorded-uids"]);
 
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
+        if (scope.Kind == ResourceScopeKind.Workspace)
+            await foreach (var stored in ResourceSystemGraph.ReadAsync<ToolCategoryResource>(resources, scope, ToolResourceKinds.ToolCategory, ct))
+                yield return new([ResourceSystemGraph.Node(stored.Value) with { DisplayName = stored.Value.Definition.DisplayName }], []);
         await foreach (var stored in ResourceSystemGraph.ReadAsync<ToolProviderResource>(resources, scope, ToolResourceKinds.ToolProvider, ct))
             yield return new([ResourceSystemGraph.Node(stored.Value) with
             {

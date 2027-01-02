@@ -17,6 +17,8 @@ public sealed class SchemaSystemGraphContributor(IResourceStore resources) : ISy
         {
             var value = stored.Value;
             var node = ResourceSystemGraph.Publication(value, value.SchemaUid, SchemaResourceKinds.Schema, value.SchemaName, value.Version, value.DefinitionHash, generation: value.SchemaGeneration, publishedAt: value.PublishedAt);
+            if (value.Name == SchemaManagementService.VersionResourceName(value.SchemaName, value.Version))
+                node = node with { Evidence = node.Evidence! with { ETag = stored.ETag } };
             yield return new([node], [new(SystemGraphIds.Definition(value.SchemaUid), node.Id, "publication")]);
         }
     }

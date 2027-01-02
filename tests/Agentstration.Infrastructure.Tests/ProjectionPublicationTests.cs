@@ -470,9 +470,10 @@ public sealed partial class KnowledgeMetadataTests
 
     [TestMethod]
     [TestCategory("Component")]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ProducerRecoveryUsesExactReceiptsAndOldestInputAfterSuccess(bool multiple)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task ProducerRecoveryUsesExactReceiptsAndOldestInputAfterSuccess(bool multiple, bool packManaged)
     {
         var fixture = new Fixture(structured: true);
         using var requestScope = fixture.Push();
@@ -490,7 +491,13 @@ public sealed partial class KnowledgeMetadataTests
         var current = (await fixture.Store.GetExactAsync<StoreResource>(plan.Destination.Address, default))!.Value;
         var producer = new StoreProducerBinding(Guid.NewGuid(), new(plan.ProducerRevision!, new(plan.EntitySetUid),
             new(TimeSpan.FromMinutes(15), true)));
-        fixture.Store.Add(current with { Status = new() { ProvisioningState = ProvisioningState.Succeeded }, Producers = [producer] });
+        var management = packManaged ? ResourceGovernance.Pack("fixture/deployment/profile", "fixture/pack", "1.0.0") : current.Governance;
+        fixture.Store.Add(current with
+        {
+            Status = new() { ProvisioningState = ProvisioningState.Succeeded },
+            Producers = [producer],
+            Governance = management
+        });
         var first = fixture.Snapshot.Artifacts.Single();
         var reference = first.Content!;
         var second = first with
@@ -528,8 +535,12 @@ public sealed partial class KnowledgeMetadataTests
         var scopes = new Mock<IResourceScopeOperations>();
         scopes.Setup(api => api.DefaultScopeRef(StoreResourceKinds.Store)).Returns(scope);
         var stores = new StoreService(fixture.Store, scopes.Object, null!, null!, access.Object, null!, [], clock);
+        var governance = new Mock<IResourceGovernanceContext>(MockBehavior.Strict);
+        var authorityScope = new Mock<IDisposable>();
+        if (packManaged)
+            governance.Setup(context => context.PushExact(management, plan.Destination.Address)).Returns(authorityScope.Object);
         var ingestion = new StructuredContentIngestion(stores, null!, null!, null!, null!, null!, null!, scopes.Object,
-            fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store);
+            fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store, governance.Object);
         var projections = new KnowledgeProjectionService(fixture.Store, scopes.Object, fixture.Context, fixture.Context,
             fixture.Authorization, fixture.Sources, null!, Mock.Of<IKnowledgeProjectionInputResolver>(),
             null!, null!, fixture.Resolver, new Audit(), clock, null!, ingestion: ingestion);
@@ -552,6 +563,14 @@ public sealed partial class KnowledgeMetadataTests
         Assert.AreEqual(StoreProducerFreshness.Stale, StoreProducerPolicy.Observe(binding, clock.Now).State);
         Assert.IsFalse((await projections.GetAsync(projection.Name, projection.Namespace, default)).Value.ProducerPublicationPending);
         Assert.AreEqual(multiple, published.References("physical-second", "second-digest"));
+        Assert.AreEqual(current.Definition, store.Definition);
+        Assert.AreEqual(management, store.Governance);
+        if (packManaged)
+        {
+            governance.Verify(context => context.PushExact(management, plan.Destination.Address), Times.Once);
+            authorityScope.Verify(lease => lease.Dispose(), Times.Once);
+        }
+        governance.VerifyNoOtherCalls();
         if (multiple)
         {
             var revision = new StoreModelRevision(plan.Destination.ModelRevisionUid, null!, plan.LogicalSource,

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,12 +21,12 @@ internal static class BootstrapApplicationTestFixture
         return directory?.FullName ?? throw new InvalidOperationException("The Agentstration repository root could not be located.");
     }
 
-    internal static WebApplicationFactory<Program> LoadTestFactory(LoadTestGate? gate = null) =>
+    internal static WebApplicationFactory<Program> LoadTestFactory(LoadTestGate? gate = null, string? catalogPath = null) =>
         new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Agentstration:Authentication:Mode", "Development");
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
-            builder.UseSetting("Agentstration:Bootstrap:Path", Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles"));
+            builder.UseSetting("Agentstration:Bootstrap:Path", catalogPath ?? Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles"));
             builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
             builder.ConfigureServices(services =>
             {
@@ -33,7 +34,7 @@ internal static class BootstrapApplicationTestFixture
                 {
                     foreach (var descriptor in services.Where(value => value.ServiceType == typeof(IBootstrapResourceHandler)
                                  && value.ImplementationType == typeof(ParameterBootstrapResourceHandler)).ToArray()) services.Remove(descriptor);
-                    services.AddScoped<IBootstrapResourceHandler>(provider => new GatedParameterHandler(
+                    services.AddScoped<IBootstrapResourceHandler>(provider => new GatedBootstrapResourceHandler(
                         ActivatorUtilities.CreateInstance<ParameterBootstrapResourceHandler>(provider), gate));
                 }
             });
@@ -53,6 +54,10 @@ internal static class BootstrapApplicationTestFixture
         }
     }
 
+    internal static async Task<ScopedBootstrapApplication[]> HistoryAsync(HttpClient client, string profileId, string version, ResourceScopeRef scope) =>
+        (await client.GetFromJsonAsync<ScopedBootstrapApplication[]>(
+            $"/api/bootstrap/applied-profiles/{profileId}/versions/{version}/applications?scope={Uri.EscapeDataString(scope.Value)}"))!;
+
     internal sealed class LoadTestGate
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -62,10 +67,12 @@ internal static class BootstrapApplicationTestFixture
         public bool FailPlanning { get; init; }
     }
 
-    internal sealed class GatedParameterHandler(ParameterBootstrapResourceHandler inner, LoadTestGate gate) : IBootstrapResourceHandler
+    internal sealed class GatedBootstrapResourceHandler(IBootstrapResourceHandler inner, LoadTestGate gate) : IBootstrapResourceHandler
     {
+        public IReadOnlyList<string> ExtensionReferencePaths => inner.ExtensionReferencePaths;
         public string Kind => inner.Kind;
         public BootstrapProfileScope Scope => inner.Scope;
+        public bool SupportsProfileScope(BootstrapProfileScope profileScope) => inner.SupportsProfileScope(profileScope);
         public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
             BootstrapPlanningContext planning, CancellationToken cancellationToken)
         {
@@ -116,11 +123,11 @@ internal static class BootstrapApplicationTestFixture
     {
         public JsonElement? Reference { get; set; }
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentstration-plan-" + Guid.NewGuid().ToString("N"));
-        public async Task ProfileAsync(string name, string scope, string content, string bindings = "")
+        public async Task ProfileAsync(string name, string scope, string content, string bindings = "", string version = "1.0.0")
         {
             var directory = System.IO.Path.Combine(Path, name);
             Directory.CreateDirectory(directory);
-            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: 1.0.0\n  targetScope: {scope}\n{bindings}");
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: {version}\n  targetScope: {scope}\n{bindings}");
             await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "10.yaml"), content);
         }
         public async Task WriteAsync()

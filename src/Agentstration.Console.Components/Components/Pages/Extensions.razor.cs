@@ -95,7 +95,7 @@ public partial class Extensions
         {
             if (disposed) return;
             var retainRegistration = catalogContextKey == CurrentCatalogContext && catalogContext?.HasPermission(AuthorizationPermissions.ResourcesRead) == true;
-            ++registrationRevision; saving = false;
+            ++registrationRevision; saving = pairingBusy = false;
             inventory = null; registrations = null; enrollments = null; sourceProviders = []; enrollmentSettings = null;
             if (!retainRegistration) ResetRegistrationEditor();
             pendingDelete = null; migrationPreview = null; pendingUnenrollment = null;
@@ -266,25 +266,7 @@ public partial class Extensions
         try
         {
             if (!await AssignIfRequiredAsync(enrollment)) return;
-            var result = await Client.RotateEnrollmentCodeAsync(enrollment.Definition.InstanceId, cancellation.Token);
-            var pairingUri = enrollment.Definition.PairingUri
-                ?? throw new InvalidOperationException("A PairingCode enrollment has no pairing URI.");
-            activePairingCode = result.Code;
-            activePairingExpiry = result.ExpiresAt;
-            activePairingUri = pairingUri;
-            activeEnrollmentId = enrollment.Definition.InstanceId;
-            var opened = await JavaScript.InvokeAsync<bool>(
-                "agentstrationEnrollment.postAndOpen",
-                cancellation.Token,
-                result.Code,
-                pairingUri.AbsoluteUri);
-            clipboardFallback = !opened;
-            if (opened)
-            {
-                activePairingCode = null;
-                activePairingExpiry = null;
-                activePairingUri = null;
-            }
+            await IssuePairingCodeAsync(enrollment);
             await LoadAsync();
         }
         catch (JSException) { clipboardFallback = true; }
@@ -302,10 +284,10 @@ public partial class Extensions
 
     private async Task<bool> AssignIfRequiredAsync(AepEnrollmentRequestResource enrollment)
     {
-        if (enrollment.Definition.TargetScopeRef is not null && enrollment.Definition.State != AepEnrollmentState.Unpaired) return true;
+        if (enrollment.Definition is { TargetScopeRef: not null, ProvisionalStageId: not null }) return true;
         var scope = EnrollmentScope(enrollment);
         if (scope is null) return false;
-        await Client.AssignEnrollmentAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
+        await Client.AssignEnrollmentOnlyAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
         return true;
     }
 
@@ -317,7 +299,7 @@ public partial class Extensions
         {
             var scope = EnrollmentScope(enrollment);
             if (scope is null) return;
-            await Client.AssignEnrollmentAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
+            await Client.AssignEnrollmentOnlyAsync(enrollment.Definition.InstanceId, scope.Value, cancellation.Token);
             await LoadAsync();
         }
         catch (AgentstrationApiException exception) { error = exception; }
@@ -583,10 +565,10 @@ public partial class Extensions
     private static string? MigrationTarget(ExtensionResponse extension, ExtensionOptionUsageResponse usage)
     {
         var optionSet = extension.OptionSets.SingleOrDefault(value => string.Equals(value.Id, usage.OptionSet, StringComparison.Ordinal));
-        if (optionSet is null || string.Equals(optionSet.PreferredVersion, usage.Version, StringComparison.Ordinal)) return null;
-        return HasMigrationPath(optionSet, usage.Version, optionSet.PreferredVersion) ? optionSet.PreferredVersion : null;
+        if (optionSet?.PreferredListedVersion() is not { Version: var target } || target == usage.Version) return null;
+        return HasMigrationPath(optionSet, usage.Version, target) ? target : null;
     }
-    private static bool HasMigrationPath(ExtensionOptionSetResponse optionSet, string source, string target)
+    internal static bool HasMigrationPath(ExtensionOptionSetResponse optionSet, string source, string target)
     {
         var pending = new Queue<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal) { source };

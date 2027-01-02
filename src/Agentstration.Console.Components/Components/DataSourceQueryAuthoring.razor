@@ -152,6 +152,7 @@ else
     private DataSourceResource? source;
     private IReadOnlyList<DataSourceAcquisitionResource> acquisitions = [];
     private IReadOnlyList<DataSourceQueryVersionResource> versions = [];
+    private IReadOnlyList<DataSourceQueryVersionResource> selectableVersions = [];
     private DataSourceQueryShape? shape;
     private DataSourceDocumentQueryResult? result;
     private JsonElement? effective;
@@ -263,7 +264,7 @@ else
         disabled="@(!ReadyToSave || draft?.Enabled != true || busy || string.IsNullOrWhiteSpace(publishVersion))"
         @onclick="PublishAsync" data-testid="query-publish">@L(dirty ? "Queries.Publish" : "Queries.PublishSaved")</button>;
 
-    private DataSourceQueryVersionResource? PreviewVersion => versions.FirstOrDefault(version => version.Version == runVersion);
+    private DataSourceQueryVersionResource? PreviewVersion => selectableVersions.FirstOrDefault(version => version.Version == runVersion);
     private DataSourceDocumentSelection? PreviewSelection => PreviewVersion?.Definition.Selection ?? draft?.Selection;
     private DataSourceSnapshotPolicy? Policy => PreviewVersion is { } selected ? selected.Definition.Snapshot : draft?.Snapshot;
     private DataSourceSnapshotEvidence? evidence;
@@ -299,13 +300,13 @@ else
                             </ClearableSelect>
                         </FormField>
                     }
-                    @if (versions.Count > 0)
+                    @if (selectableVersions.Count > 0)
                     {
                         <FormField Label="@L("Queries.QueryVersion")">
                             <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ResetTarget"
                                 disabled="@busy" data-testid="query-preview-version">
                                 <option value="">@L(CanEdit ? "Queries.Draft" : "Queries.CurrentDefinition")</option>
-                                @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
+                                @foreach (var version in selectableVersions) { <option value="@version.Version">@version.Version</option> }
                             </ClearableSelect>
                         </FormField>
                     }
@@ -683,6 +684,7 @@ else
     private async Task LoadVersionsAsync(bool resetPublishVersion = true)
     {
         versions = await Client.GetQueryVersionsAsync(Scope, saved!.Value.Namespace, saved.Value.Name, cancellation.Token);
+        selectableVersions = await Client.GetSelectableQueryVersionsAsync(Scope, saved.Value.Namespace, saved.Value.Name, cancellation.Token);
         if (resetPublishVersion) publishVersion = NextVersion();
     }
     private string NextVersion()

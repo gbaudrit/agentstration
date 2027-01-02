@@ -15,7 +15,11 @@ public sealed record ExtensionOptionSetVersion(
     string Version,
     string SchemaDigest,
     JsonElement Schema,
-    bool Deprecated);
+    bool Deprecated)
+{
+    public bool IsListed { get; init; } = true;
+    public Guid? LifecycleUid { get; init; }
+}
 
 public sealed record ExtensionOptionSet(
     string Id,

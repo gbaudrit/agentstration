@@ -1,0 +1,97 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StorageType",
+  "metadata": {
+    "name": "opendal.fs",
+    "namespace": "agentstration.extensions.opendal"
+  },
+  "definition": {
+    "displayName": "OpenDAL filesystem",
+    "description": "Native filesystem objects through Apache OpenDAL. No historical versions or Snapshot retention.",
+    "preferredVersion": "1.0.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
+        "configurationSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "envelopeSchemaDigest": "sha256:534a6b671789af7f1cb5eac1833ae986e0ec48e606fae2451e397fdb7667f514",
+        "envelopeSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "list": {
+              "type": "boolean"
+            },
+            "stat": {
+              "type": "boolean"
+            },
+            "read": {
+              "type": "boolean"
+            },
+            "write": {
+              "type": "boolean"
+            },
+            "maximumReadBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            "maximumWriteBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            "maximumPageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "keyFrom": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "keyBefore": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "requiresConnectedService": false,
+        "requirements": [],
+        "capabilities": {
+          "list": true,
+          "stat": true,
+          "read": true,
+          "write": true,
+          "delete": false,
+          "stableVersions": false,
+          "durableRetention": false
+        },
+        "limits": {
+          "maximumPageSize": 100,
+          "maximumReadBytes": 65536,
+          "maximumWriteBytes": 65536
+        },
+        "asc": {
+          "profile": "asc.content/1",
+          "mcpServer": "content",
+          "toolPrefix": "asc",
+          "providerId": "opendal.fs",
+          "providerVersion": "1.0.0",
+          "bindingPath": "/aep/storage/bindings",
+          "contract": "agentstration.storage.contracts.mcp.v1",
+          "revision": "1.0",
+          "mcpProtocolVersion": "2026-07-28"
+        }
+      }
+    ]
+  }
+}

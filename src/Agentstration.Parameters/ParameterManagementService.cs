@@ -10,7 +10,8 @@ public sealed class ParameterManagementService(
     IResourceStore store,
     IResourceScopeOperations scopeOperations,
     DescendantResourceUseAuthorizer useAuthorizer,
-    IEnumerable<IParameterUsageProvider> usageProviders) : IParameterResolver
+    IEnumerable<IParameterUsageProvider> usageProviders,
+    IResourceCatalogMaterializationStore? materializations = null) : IParameterResolver
 {
     public const int MaximumValueBytes = 65_536;
     public const int MaximumDisplayNameLength = 200;
@@ -32,16 +33,27 @@ public sealed class ParameterManagementService(
         await ValidateAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
     }
 
-    public async Task<StoredResource<ParameterResource>> CreateAsync(ParameterResource resource,
-        CancellationToken cancellationToken)
+    public Task<StoredResource<ParameterResource>> CreateAsync(ParameterResource resource, CancellationToken cancellationToken) =>
+        CreateAsync(resource, (scope, value, token) => store.PutExactAsync(scope, value, null, true, token), cancellationToken);
+
+    internal Task<ResourceCatalogMaterializationReceipt> CreateWithCatalogMaterializationAsync(
+        ParameterResource resource, ResourceCatalogMaterializationProof proof, CancellationToken cancellationToken)
+    {
+        _ = RequireScope(resource);
+        var receipts = materializations ?? throw new InvalidOperationException("The Parameter store does not support materialization receipts.");
+        return CreateAsync(resource, (scope, value, token) =>
+            receipts.CreateWithCatalogMaterializationAsync(scope, value, proof, token), cancellationToken);
+    }
+
+    private Task<TResult> CreateAsync<TResult>(ParameterResource resource,
+        Func<ResourceScopeRef, ParameterResource, CancellationToken, Task<TResult>> write, CancellationToken cancellationToken)
     {
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ParameterResourceKinds.Parameter);
         var scoped = resource with { ScopeRef = scopeRef };
-        return await scopeOperations.WriteAsync(scoped, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        return scopeOperations.WriteAsync(scoped, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             await ValidateForCreateAsync(scoped, token);
-            return await store.PutExactAsync(scopeRef,
-                scoped with { Generation = 1, Status = Succeeded() }, null, true, token);
+            return await write(scopeRef, scoped with { Generation = 1, Status = Succeeded() }, token);
         }, cancellationToken);
     }
 
@@ -88,6 +100,22 @@ public sealed class ParameterManagementService(
     public async Task<ResolvedParameter?> ResolveAsync(ParameterReference parameter, ParameterResolutionContext context,
         CancellationToken cancellationToken = default)
     {
+        var stored = await AuthorizeUseAsync(parameter, context, cancellationToken);
+        return stored is null ? null : new(parameter.Address, stored.Value.Definition.Value.Clone());
+    }
+
+    internal async Task<ResourceIdentitySnapshot?> ResolveUseIdentityAsync(ParameterReference parameter,
+        ParameterResolutionContext context, CancellationToken cancellationToken)
+    {
+        var stored = await AuthorizeUseAsync(parameter, context, cancellationToken);
+        return stored is { Value: { ScopeRef: { } scope } resource }
+            ? new(resource.Uid, scope, resource.Namespace, resource.Kind, resource.Name, resource.Generation, null, stored.ETag)
+            : null;
+    }
+
+    private async Task<StoredResource<ParameterResource>?> AuthorizeUseAsync(ParameterReference parameter,
+        ParameterResolutionContext context, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(parameter);
         ArgumentNullException.ThrowIfNull(context);
         if (parameter.Address.Kind != ParameterResourceKinds.Parameter)
@@ -100,7 +128,7 @@ public sealed class ParameterManagementService(
         if (!await useAuthorizer.CanUseAsync(parameter.ScopeRef, context.ConsumerScopeRef,
                 stored.Value.Definition.UsePolicy, cancellationToken))
             throw new ParameterAccessDeniedException(parameter.Address);
-        return new(parameter.Address, stored.Value.Definition.Value.Clone());
+        return stored;
     }
 
     private async Task<StoredResource<ParameterResource>> PutAsync(StoredResource<ParameterResource> existing,
@@ -138,13 +166,23 @@ public sealed class ParameterManagementService(
         if (resource.Kind != ParameterResourceKinds.Parameter || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ParameterManagementException("Invalid Parameter resource envelope.");
         ValidateName(resource.Metadata.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ParameterManagementException($"Parameter display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ParameterManagementException($"Parameter descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        ValidateValue(resource.Definition.ValueType, resource.Definition.Value);
+        ValidateDefinition(resource.Definition);
         await useAuthorizer.ValidateAsync(RequireScope(resource), resource.Definition.UsePolicy, cancellationToken);
+    }
+
+    internal static void ValidateDefinition(ParameterProperties definition)
+    {
+        ValidateDefinitionMetadata(definition);
+        ValidateValue(definition.ValueType, definition.Value);
+    }
+
+    internal static void ValidateDefinitionMetadata(ParameterProperties definition)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName)
+            || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ParameterManagementException($"Parameter display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ParameterManagementException($"Parameter descriptions cannot exceed {MaximumDescriptionLength} characters.");
     }
 
     private static void ValidateName(string name)

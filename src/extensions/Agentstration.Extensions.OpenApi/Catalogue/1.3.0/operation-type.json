@@ -1,0 +1,96 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ConnectedServiceOperationType",
+  "metadata": {
+    "name": "openapi-operation",
+    "namespace": "agentstration.extensions.openapi"
+  },
+  "definition": {
+    "displayName": "OpenAPI operation",
+    "preferredVersion": "1.0.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:891efe2ac6d84627e1d2a56d985072d65e6a5a9c382eec912a590246289343cb",
+        "definitionSchema": {
+          "type": "object",
+          "properties": {
+            "contractUri": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "contractDigest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "server": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "operationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "readOnly": {
+              "type": "boolean"
+            },
+            "requestShape": {
+              "type": "object"
+            },
+            "responseShape": {
+              "type": "object"
+            },
+            "inputSchema": {
+              "type": "object"
+            },
+            "outputSchema": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "contractUri",
+            "contractDigest",
+            "server",
+            "operationId",
+            "method",
+            "path",
+            "readOnly"
+          ],
+          "additionalProperties": false
+        },
+        "interaction": "request-response",
+        "invocation": {
+          "providerOperationId": "openapi.operation.invoke",
+          "contractVersion": "1.0"
+        },
+        "deprecated": false,
+        "acquisition": {
+          "flow": {
+            "flow": {
+              "name": "openapi-operation-acquisition",
+              "namespace": "agentstration.extensions.openapi"
+            },
+            "version": "1.0.0",
+            "definitionHash": "1467c927e023032f04b6459be500b8eeeea6145c40e28d20e954cfe5af3b96d9",
+            "contract": "connected-service-operation-acquisition/v1"
+          },
+          "inputSchemaProperty": "inputSchema",
+          "outputSchemaProperty": "outputSchema",
+          "readOnlyProperty": "readOnly"
+        }
+      }
+    ]
+  }
+}

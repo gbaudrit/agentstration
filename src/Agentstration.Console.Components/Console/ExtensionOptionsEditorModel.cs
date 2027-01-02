@@ -71,13 +71,16 @@ public sealed class ExtensionOptionsEditorModel
             return Unavailable(providerType, contract, preferred, root, "The persisted provider options are not a versioned option envelope. Migrate or edit the raw JSON explicitly.");
 
         var existing = existingNode as JsonObject;
+        var selected = existing is null ? contract.PreferredListedVersion() : preferred;
+        if (selected is null)
+            return Unavailable(providerType, contract, preferred, root, "No option version is listed for new configurations.");
         var enabled = existing is not null;
         string? versionName;
         string? optionSet;
         string? schemaDigest;
         try
         {
-            versionName = existing?["version"]?.GetValue<string>() ?? contract.PreferredVersion;
+            versionName = existing?["version"]?.GetValue<string>() ?? selected.Version;
             optionSet = existing?["optionSet"]?.GetValue<string>();
             schemaDigest = existing?["schemaDigest"]?.GetValue<string>();
         }
@@ -93,7 +96,7 @@ public sealed class ExtensionOptionsEditorModel
         {
             return Unavailable(providerType, contract, version ?? preferred, root, "The persisted options do not match a currently published contract and schema digest. Migrate or edit the raw JSON explicitly.");
         }
-        version ??= preferred;
+        version ??= selected;
         var values = existing?["values"] as JsonObject;
         if (existing is not null && values is null)
             return Unavailable(providerType, contract, version, root, "The persisted provider option values are not a JSON object. Migrate or edit the raw JSON explicitly.");

@@ -1,0 +1,42 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "DataMaterialization",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "rss-items-mapping",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "RSS items mapping",
+    "version": "1.0.0",
+    "draft": {
+      "source": {
+        "reference": {
+          "name": "rss-2-0-json",
+          "version": "1.0.0",
+          "namespace": "agentstration.nantes"
+        }
+      },
+      "entityType": "RssItem",
+      "entitySet": "RssItems",
+      "selection": {
+        "sourcePointer": "/items",
+        "properties": [
+          {
+            "sourceName": "title"
+          },
+          {
+            "sourceName": "description"
+          },
+          {
+            "sourceName": "link"
+          },
+          {
+            "sourceName": "publishedAt"
+          }
+        ]
+      }
+    }
+  }
+}

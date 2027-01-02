@@ -1,13 +1,16 @@
 using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
+using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -15,6 +18,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Sources.Contracts;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Web.Console;
@@ -32,6 +36,11 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class StandaloneRegistrationContractTests
 {
+    private static readonly string[] ManifestKinds =
+        ["Parameter", "Flow", "ConnectedService", "ConnectedServiceType", "ConnectedServiceOperationType", "DataSourceProfile", "StorageType", "Storage", "StoreProfileDefinition", "ToolSet"];
+    private static readonly Type[] IdentityContributors =
+        [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
+
     [TestMethod]
     [DataRow("Sqlite", "Deterministic", false)]
     [DataRow("Sqlite", "Deterministic", true)]
@@ -86,12 +95,18 @@ public sealed class StandaloneRegistrationContractTests
             AssertSingleDescriptor<IWorkItemRepository>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IFlowRepository>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IRuntimeRunStore>(services, ServiceLifetime.Singleton);
+            AssertSingleDescriptor<IResourceManifestCatalog>(services, ServiceLifetime.Singleton);
 
             await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
             {
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            CollectionAssert.AreEquivalent(ManifestKinds,
+                provider.GetServices<IResourceManifestDefinitionValidator>().Select(validator => validator.Kind).ToArray());
+            CollectionAssert.AreEquivalent(IdentityContributors,
+                provider.GetServices<IResourceIdentityContributor>().Select(contributor => contributor.GetType()).ToArray());
+            Assert.AreSame<object>(provider.GetRequiredService<IAepOptionSetVersionRegistry>(), provider.GetRequiredService<IAepOptionSetLifecycle>());
             const string snapshotRelay = "datasource.queries.execute-snapshot";
             var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
                 .Single(item => item.Definition.Name == snapshotRelay).Definition;
@@ -153,12 +168,14 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = 1,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
-            [typeof(IBootstrapResourceHandler)] = 40,
+            [typeof(IBootstrapResourceHandler)] = 39,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
             [typeof(IPackResourceHandler)] = 14,
-            [typeof(IAepEnrollmentResourceProvisioner)] = 5,
+            [typeof(ISourceCatalogHandler)] = 2,
+            [typeof(IResourceManifestDefinitionValidator)] = ManifestKinds.Length,
+            [typeof(IResourceIdentityContributor)] = IdentityContributors.Length,
             [typeof(IToolExecutionEventSink)] = 3,
             [typeof(IInternalMcpToolDefinitionProvider)] = 63,
             [typeof(IInternalMcpToolHandler)] = 63,

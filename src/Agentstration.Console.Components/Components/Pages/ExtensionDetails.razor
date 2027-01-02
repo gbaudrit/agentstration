@@ -1,6 +1,7 @@
 @page "/extensions/{RegistrationName}"
 @page "/extensions/enrollment/{EnrollmentInstanceId:guid}"
 @implements IDisposable
+@using Agentstration.Web.Components.Bootstrap
 @inject IExtensionsClient Client
 @inject IModelProfilesClient ProfilesClient
 @inject NotificationState Notifications
@@ -9,6 +10,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExtensionStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceIdentityFieldsStrings> IdentityLocalizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> LifecycleLabels
 
 <PageTitle>@SavedDisplayName · Agentstration</PageTitle>
 @{
@@ -92,6 +94,11 @@ else
     private RenderFragment DefinitionSection(string path) => path == "definition/identity" ? IdentityFields : ConfigurationFields;
     private RenderFragment FamilySection(string path) => @<div class="resource-editor-view">@if (item is not null)
     {
+    @if (path == "provisioning" && CanProvisionExtension && registration is { Value.ScopeRef: { } provisioningOwner } saved)
+    {
+        <BootstrapAepSelectionPanel ExtensionId="@item.ExtensionId" Owner="@provisioningOwner" InstanceId="@item.EnrollmentInstanceId"
+            RegistrationUid="@saved.Value.Uid" ContextKey="@($"{RouteKey}|{saved.ETag}")" />
+    }
     @if (path == "installation")
     {
         @if (registration?.Value.ScopeRef == ResourceScopeRef.Instance && ResourceOwnershipContext.TryGetCurrent(Services) == ResourceScopeRef.Instance)
@@ -153,6 +160,8 @@ else
                 <dl class="resource-details">
                     <dt>@T("EnrollmentInstance")</dt><dd><code>@enrollment.Definition.InstanceId</code></dd>
                     <dt>@T("EnrollmentState")</dt><dd><StatusBadge Text="@EnrollmentStatusLabel(enrollment.Definition.State)" Status="@EnrollmentStatus(enrollment.Definition.State)" /></dd>
+                    @if (enrollment.Definition.ProvisioningState is { } provisioning)
+                    { <dt>@T("Provisioning.State")</dt><dd>@T($"Provisioning.State.{provisioning}")</dd> }
                     <dt>@T("AepEndpoint")</dt><dd><a href="@enrollment.Definition.Endpoint.AbsoluteUri" target="_blank" rel="noopener noreferrer">@enrollment.Definition.Endpoint</a></dd>
                     @if (enrollment.Definition.PairingUri is { } pairingUri) { <dt>@T("PairingForm")</dt><dd><a href="@pairingUri.AbsoluteUri" target="_blank" rel="noopener noreferrer">@pairingUri</a></dd> }
                     <dt>@T("AnnouncedAt")</dt><dd>@FormatDate(enrollment.Definition.AnnouncedAt)</dd>
@@ -312,6 +321,10 @@ else
     {
         <section class="panel resource-section">
             <div class="panel-header"><div><p class="eyebrow">@T("OptionContracts")</p><h2>@T("OptionContracts")</h2><p>@T("OptionContracts.Description")</p></div><span>@T("SetCount", item.Extension?.OptionSets.Count ?? 0)</span></div>
+            @if (CanObserveOptionVersions)
+            {
+                <button class="button-secondary" type="button" @onclick="ObserveOptionVersionsAsync" disabled="@Busy">@T("ObserveOptionVersions")</button>
+            }
             @if (item.Extension?.OptionSets.Count > 0)
             {
                 <CollectionView TItem="ExtensionOptionSetResponse" Items="item.Extension.OptionSets" InformationLabels="@(new string[] { T("Target"), T("Preferred"), T("SupportedVersions") })" IdentityLabel="@T("OptionSet")">
@@ -319,8 +332,25 @@ else
 <code>@optionSet.Id</code></Identity>
         <Information Context="optionSet">
             <CollectionValue Label="@T("Target")">@optionSet.ContributionKind · <code>@optionSet.ContributionId</code> · @optionSet.Scope</CollectionValue>
-            <CollectionValue Label="@T("Preferred")">@optionSet.PreferredVersion</CollectionValue>
-            <CollectionValue Label="@T("SupportedVersions")">@foreach (var version in optionSet.Versions) { <div><strong>@version.Version</strong>@(version.Deprecated ? T("DeprecatedSuffix") : null)<br /><code>@version.SchemaDigest</code><details><summary>@T("JsonSchema")</summary><pre class="runner-json">@JsonSerializer.Serialize(version.Schema, IndentedJsonOptions)</pre></details></div> }</CollectionValue>
+            <CollectionValue Label="@T("Preferred")">@(optionSet.PreferredListedVersion()?.Version ?? "—")</CollectionValue>
+            <CollectionValue Label="@T("SupportedVersions")">
+                @foreach (var version in optionSet.Versions)
+                {
+                    <div>
+                        <strong>@version.Version</strong>@(version.Deprecated ? T("DeprecatedSuffix") : null)
+                        @if (!version.IsListed)
+                        {
+                            <StatusBadge Text="@(version.LifecycleUid is not null ? LifecycleLabels["Unlisted"] : T("OptionVersionUnverified"))" Status="UiStatus.Neutral" />
+                        }
+                        <br /><code>@version.SchemaDigest</code>
+                        @if (CanObserveOptionVersions && version.LifecycleUid is { } uid)
+                        {
+                            <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, uid, version.Version)">@LifecycleLabels["Title"]</a>
+                        }
+                        <details><summary>@T("JsonSchema")</summary><pre class="runner-json">@JsonSerializer.Serialize(version.Schema, IndentedJsonOptions)</pre></details>
+                    </div>
+                }
+            </CollectionValue>
         </Information>
     </CollectionView>
             }

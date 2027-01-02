@@ -90,7 +90,8 @@ public sealed class DataSourceDatasetCompositionService(
         bindings.Add("acquisition", [new() { Flow = new(flow.Name, FlowCallVersionStrategy.Exact, flow.Version, flow.Namespace, flow.ScopeRef)
             { DefinitionHash = flow.DefinitionHash, OutputSchema = rawOutput.Clone(), OutputSchemaSnapshot = definition.Acquisition.OutputSchemaSnapshot }, PassInputDirectly = true }]);
         var root = definition.Orchestration ?? new FlowCallReference("data-source-orchestration-builtin",
-            FlowCallVersionStrategy.Exact, definition.Retained ? "2.0.0" : "1.0.0", ScopeRef: ResourceScopeRef.Instance);
+            FlowCallVersionStrategy.Exact, definition.Retained ? "2.0.0" : "1.0.0",
+            Namespace: ResourceNamespace.Default, ScopeRef: ResourceScopeRef.Instance);
         if (!definition.Retained && root.ResourceId == "data-source-orchestration-builtin" && root.VersionStrategy == FlowCallVersionStrategy.Active)
             root = root with { VersionStrategy = FlowCallVersionStrategy.Exact, Version = "1.0.0" };
         if (!definition.Retained && root.ResourceId == "data-source-orchestration-builtin" && root.Version == "2.0.0")
@@ -154,6 +155,9 @@ public sealed class DataSourceDatasetCompositionService(
             }
         };
     }
+
+    internal Task<SchemaBindingSnapshot?> ResolveOutputSchemaAsync(DataSourceResource resource, SchemaBinding binding, CancellationToken token) =>
+        ResolveBindingAsync(binding, "$.dataset.outputSchema", resource, null, null, token);
 
     private async Task<SchemaBindingSnapshot?> ResolveBindingAsync(SchemaBinding? binding, string path,
         DataSourceResource source, SchemaBinding? previousBinding, SchemaBindingSnapshot? previousSnapshot, CancellationToken token)

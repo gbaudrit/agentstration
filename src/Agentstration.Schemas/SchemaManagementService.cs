@@ -87,20 +87,39 @@ public sealed class SchemaManagementService(
         return stored;
     }
 
-    public async Task<StoredResource<SchemaVersionResource>> PublishAsync(ResourceScopeRef scopeRef,
+    public Task<StoredResource<SchemaVersionResource>> PublishAsync(ResourceScopeRef scopeRef,
         ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken,
-        Guid? expectedSchemaUid = null, long? expectedGeneration = null)
+        Guid? expectedSchemaUid = null, long? expectedGeneration = null) =>
+        PublishCoreAsync(scopeRef, @namespace, name, version, expectedSchemaUid, expectedGeneration, null, cancellationToken);
+
+    public Task<StoredResource<SchemaVersionResource>> PublishApprovedAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace ns, string name, string version, Guid expectedSchemaUid, long expectedGeneration,
+        string expectedETag, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        return PublishCoreAsync(scopeRef, ns, name, version, expectedSchemaUid, expectedGeneration, expectedETag, ct);
+    }
+
+    private async Task<StoredResource<SchemaVersionResource>> PublishCoreAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, string version, Guid? expectedSchemaUid, long? expectedGeneration,
+        string? approvedETag, CancellationToken cancellationToken)
     {
         ValidateVersion(version);
         var source = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
             ?? throw new SchemaNotFoundException(@namespace, name);
         if (expectedSchemaUid is { } uid && source.Value.Uid != uid
-            || expectedGeneration is { } generation && source.Value.Generation != generation)
+            || expectedGeneration is { } generation && source.Value.Generation != generation
+            || approvedETag is not null && !string.Equals(source.ETag, approvedETag, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("Refresh the Schema draft before publishing.");
+        var versionName = VersionResourceName(name, version);
         var hash = DefinitionHash(source.Value);
-        if (await GetVersionAsync(scopeRef, @namespace, name, version, cancellationToken) is { } existing)
+        var existing = approvedETag is null
+            ? await GetVersionAsync(scopeRef, @namespace, name, version, cancellationToken)
+            : await store.GetExactAsync<SchemaVersionResource>(
+                Scoped(scopeRef, @namespace, SchemaResourceKinds.SchemaVersion, versionName), cancellationToken);
+        if (existing is not null)
         {
-            if (existing.Value.DefinitionHash == hash) return existing;
+            if (approvedETag is null && existing.Value.DefinitionHash == hash) return existing;
             throw new SchemaValidationException("schema_version_immutable",
                 $"Published Schema version '{version}' is immutable.");
         }
@@ -111,7 +130,7 @@ public sealed class SchemaManagementService(
             Kind = SchemaResourceKinds.SchemaVersion,
             Metadata = new()
             {
-                Name = VersionResourceName(name, version),
+                Name = versionName,
                 Namespace = @namespace,
                 Tags = source.Value.Metadata.Tags,
                 Annotations = source.Value.Metadata.Annotations
@@ -133,10 +152,27 @@ public sealed class SchemaManagementService(
         };
         var stored = await scopeOperations.WriteAsync(source.Value, scopeRef,
             AuthorizationPermissions.ResourcesWrite,
-            token => store.CreateImmutableAsync(published, token), cancellationToken);
+            token => store is ISchemaPublicationStore publications
+                ? publications.CreateSchemaVersionAsync(source, published, token) : store.CreateImmutableAsync(published, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.SchemaVersionPublished, scopeRef, cancellationToken);
         return stored;
     }
+
+    public async Task<bool> HasPublicationsAsync(ResourceIdentitySnapshot draft, CancellationToken cancellationToken)
+    {
+        const int pageSize = 100;
+        for (var offset = 0; ; offset += pageSize)
+        {
+            var page = await store.ListExactAsync<SchemaVersionResource>(draft.ScopeRef, SchemaResourceKinds.SchemaVersion,
+                offset, pageSize, cancellationToken);
+            if (page.Any(resource => BelongsToDraft(resource.Value, draft))) return true;
+            if (page.Count < pageSize) return false;
+        }
+    }
+
+    public static bool BelongsToDraft(SchemaVersionResource publication, ResourceIdentitySnapshot draft) =>
+        publication.ScopeRef == draft.ScopeRef
+        && (publication.SchemaUid == draft.Uid || publication.SchemaName == draft.Name && publication.SchemaNamespace == draft.Namespace);
 
     public Task ValidateForCreateAsync(SchemaResource resource, CancellationToken cancellationToken) =>
         ValidateAsync(resource, cancellationToken);
@@ -180,7 +216,7 @@ public sealed class SchemaManagementService(
         await useAuthorizer.ValidateAsync(RequireScope(resource), resource.Definition.UsePolicy, cancellationToken);
     }
 
-    private static string DefinitionHash(SchemaResource source)
+    public static string DefinitionHash(SchemaResource source)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -236,7 +272,7 @@ public sealed class SchemaManagementService(
                 "Schema versions must contain only letters, digits, '.' or '-' and be at most 64 characters.");
     }
 
-    private static string VersionResourceName(string name, string version)
+    public static string VersionResourceName(string name, string version)
     {
         var suffix = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(version)))[..16];
         return $"{name}--{suffix}";

@@ -15,6 +15,7 @@ namespace Agentstration.Infrastructure.Storage;
 internal sealed class StoreProfileImplementationResolver(IResourceStore resources, IRequestContextScopeFactory scopes,
     ISecretResolver secrets, AepMcpTransport transport) : IStoreProfileImplementationResolver
 {
+    private readonly RegistrationCredentialResolver registrationCredentials = new(secrets, scopes);
     private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
     private static readonly StoreOperationRequirement[] LocalOperations =
     [
@@ -169,13 +170,25 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         if (registration is null || registration.Uid != evidence.ProviderUid || registration.Generation != evidence.ProviderGeneration
             || !registration.Definition.Enabled || registration.Definition.ExpectedExtensionId != storageType.Governance.Origin.Reference)
             throw new StoreException("store_profile_provider_stale", "The exact Store extension registration is unavailable.", 409);
-        var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, secrets));
+        var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, registrationCredentials));
         var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct);
         var declared = manifest.Contributions.StorageTypes?.SingleOrDefault(type => type.Id == evidence.ContributionId)?
             .Versions.SingleOrDefault(version => version.Version == evidence.Version);
         if (declared is null || AepStorageProtocol.Digest(declared) != evidence.Digest)
             throw new StoreException("store_profile_storage_stale", "The authenticated Storage type does not match the selected version.", 409);
         return (storageType, backend, manifest);
+    }
+
+    private sealed class RegistrationCredentialResolver(ISecretResolver secrets, IRequestContextScopeFactory scopes) : ISecretResolver
+    {
+        public async Task<ResolvedSecret?> ResolveAsync(SecretReference reference, SecretResolutionContext registration,
+            CancellationToken cancellationToken = default)
+        {
+            // The registration is verified before this lookup. Its private credential still
+            // uses the native resolver's authorization for the exact registration consumer.
+            using var system = scopes.PushSystem();
+            return await secrets.ResolveAsync(reference, registration, cancellationToken);
+        }
     }
 
     private static void ValidateOptions(JsonElement schema, JsonElement options)

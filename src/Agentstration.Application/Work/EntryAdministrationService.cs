@@ -53,8 +53,11 @@ public sealed class EntryAdministrationService(
         var current = await repository.GetEntryDraftAsync(draft.WorkspaceId, draft.Id, cancellationToken);
         if (enforceRevision && current?.Revision != expectedRevision)
             throw new WorkValidationException("entry_revision_conflict", "The Entry changed since the proposal was verified.");
+        var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(draft.WorkspaceId.Value), draft.Id.Namespace,
+            EntryResourceKinds.Entry, draft.Name);
+        var authority = governance?.CurrentFor(address);
         var appliedBy = current is null
-            ? governance?.GetBootstrapApplication(EntryResourceKinds.Entry, draft.Id.Namespace, draft.Name)
+            ? governance?.GetBootstrapApplication(address)
             : current.AppliedBy;
         var saved = draft with
         {
@@ -62,8 +65,8 @@ public sealed class EntryAdministrationService(
             UpdatedAt = timeProvider.GetUtcNow(),
             PublishedBinding = current?.PublishedBinding,
             AppliedBy = appliedBy,
-            Origin = governance?.Current?.ManagedBy?.Kind == ResourceManagementAuthorityKind.PackInstallation
-                ? governance.Current.Origin : current?.Origin
+            Origin = authority?.ManagedBy?.Kind == ResourceManagementAuthorityKind.PackInstallation
+                ? authority.Origin : current?.Origin
         };
         if (enforceRevision || (current is null && appliedBy is not null))
             await repository.UpsertEntryDraftAsync(saved, expectedRevision, cancellationToken);

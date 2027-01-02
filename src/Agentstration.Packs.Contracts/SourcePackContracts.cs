@@ -41,6 +41,10 @@ public sealed record SourcePackSelection(
     string CatalogName,
     string EntryName);
 
+/// <summary>Exact Source provenance for a Pack profile selection, separate from the ZIP and profile pins.</summary>
+public sealed record PackProfileSourcePin(SourcePackSelection Selection, Guid SourceUid, string SourceVersion,
+    string ManifestDigest, string ProviderRevision, string SnapshotDigest, string CatalogPath, string EntryPath);
+
 public sealed record SourcePackPreviewRequest(
     bool ReplaceExisting = false,
     IReadOnlyList<PackBindingSelection>? Bindings = null);

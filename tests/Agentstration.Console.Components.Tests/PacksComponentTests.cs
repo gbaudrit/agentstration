@@ -305,9 +305,30 @@ public sealed class PacksComponentTests
         rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Find("[data-testid=pack-project-create]").HasAttribute("disabled")));
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Select the required definition main before creating the project.")]
+    [DataRow("fr-FR", "Sélectionnez la définition requise main avant de créer le projet.")]
+    public async Task PortableComposerShowsRequiredSelectionInTheExistingSteps(string culture, string issue)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = CreateContext();
+        var client = new FakePacksClient { RequireExplicitFlow = true };
+        context.Services.AddSingleton<IPacksClient>(client);
+        var page = context.Render<PackComposer>();
+        page.WaitForElement("[data-wizard-step=resources]").Click();
+        page.WaitForElement(".composer-add").Click();
+        page.WaitForAssertion(() => Assert.AreEqual(issue, page.Find(".composer-issues p").TextContent));
+        Assert.IsTrue(client.LastCompositionPreview?.PortableProfile == true);
+        Assert.IsTrue(page.Find("[data-wizard-step=review]").HasAttribute("disabled")
+            || page.FindAll("[data-testid=pack-project-create]").All(button => button.HasAttribute("disabled")));
+        Assert.IsTrue(new PackComposerModel().Command([]).PortableProfile);
+    }
+
     private sealed class FakePacksClient : IPacksClient
     {
         public PackInstallationPreview? PreviewResult { get; init; }
+        public bool RequireExplicitFlow { get; init; }
+        public PreviewPackCompositionCommand? LastCompositionPreview { get; private set; }
         public bool? LastReplaceExisting { get; private set; }
         public IReadOnlyList<PackBindingSelection> LastBindings { get; private set; } = [];
         public Func<Task>? WaitForInstall { get; set; }
@@ -364,6 +385,10 @@ public sealed class PacksComponentTests
         ]);
         public Task<PackCompositionPreview> PreviewCompositionAsync(PreviewPackCompositionCommand command, CancellationToken cancellationToken)
         {
+            LastCompositionPreview = command;
+            if (RequireExplicitFlow)
+                return Task.FromResult(new PackCompositionPreview([], [],
+                    [new("pack_portable_dependency_not_selected", "missing flow", PackCompositionIssueSeverity.Error, new(FlowResourceKinds.Flow, "main"))]));
             var entrySelected = command.Resources.Any(resource => resource.Kind == EntryResourceKinds.Entry && resource.Name == "daily-assistant");
             var agentSelected = command.Resources.Any(resource => resource.Kind == AgentResourceKinds.Agent && resource.Name == "concierge");
             var included = new List<PackCompositionPreviewResource>();

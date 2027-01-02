@@ -32,6 +32,11 @@ public interface IFlowRepository
     Task<StoredFlow> UpdateMetadataAsync(FlowResource resource, string expectedMetadataETag, CancellationToken cancellationToken);
     Task DeleteExactAsync(ResourceScopeRef scopeRef, FlowId id, string? expectedETag, CancellationToken cancellationToken);
     Task<StoredFlowVersion> CreateVersionAsync(FlowVersion version, CancellationToken cancellationToken);
+    Task<FlowCatalogPublicationReceipt?> FindCatalogPublicationAsync(ResourceScopeRef owner, FlowId flow, string version,
+        CancellationToken cancellationToken) => throw new NotSupportedException("The store does not support Flow catalog publications.");
+    Task<FlowCatalogPublicationReceipt> CreateCatalogPublicationAsync(FlowResource definition, FlowVersion publication,
+        FlowLocalCatalogEvidence evidence, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The store does not support Flow catalog publications.");
     bool SupportsAgentAdoption => false;
     Task<bool> HasAgentAdoptionDraftAsync(ResourceScopeRef owner, FlowId flow, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The Flow store does not support conditional Agent adoption.");

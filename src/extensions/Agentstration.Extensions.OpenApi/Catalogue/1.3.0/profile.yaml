@@ -1,0 +1,33 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: openapi-connected-service-types }
+definition:
+  version: "1.0.0"
+  displayName: OpenAPI Connected Service types
+  description: Publishes the OpenAPI service and operation types with their exact discovery and acquisition Flows.
+  targetScope: instance
+  unitRoots:
+    - pin:
+        reference:
+          catalog: { provider: aep.Agentstration.Extensions.OpenApi, name: openapi }
+          manifest:
+            kind: ConnectedServiceOperationType
+            namespace: agentstration.extensions.openapi
+            name: openapi-operation
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:945e6ecb10437ea252dfe5cb4df8a3821b9836d5fac636f06ba4a6bd3c90ddbd
+        contentDigest: sha256:2bbbaf20ee40a4427b1eb458ca45fdc79b67cc4d5709bb67d0508b33e95aea4b
+        canonicalDigest: sha256:a5eec60654cf6285983defbf1fdaf1cdf5a92337e9ff272c508567014bb4e1bc
+    - pin:
+        reference:
+          catalog: { provider: aep.Agentstration.Extensions.OpenApi, name: openapi }
+          manifest:
+            kind: ConnectedServiceType
+            namespace: agentstration.extensions.openapi
+            name: openapi
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:945e6ecb10437ea252dfe5cb4df8a3821b9836d5fac636f06ba4a6bd3c90ddbd
+        contentDigest: sha256:3f5d9d1dff99aa4090bfa864477ce513290d9dd61dc010366f49605cf8be944d
+        canonicalDigest: sha256:930250ed1be466704d485296ffffb41a642f702b590784a5e815e362eabbe7c2

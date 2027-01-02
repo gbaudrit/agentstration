@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Api.Contracts;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Models;
@@ -41,6 +42,31 @@ public sealed partial class ApiClientTests
         await new ExtensionsApiClient(httpClient).AssignEnrollmentAsync(Guid.NewGuid(), target, default);
 
         Assert.AreEqual(target.Value, context);
+    }
+
+    [TestMethod]
+    public async Task OptionVersionObservationUsesTheExactRegistrationAndOwnerContext()
+    {
+        const string extensionId = "fixture.model-provider";
+        var instanceId = Guid.NewGuid();
+        var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var registration = new ScopedResourceAddress(owner, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, "fixture");
+        var publication = new AepObservedOptionSetVersion(Guid.NewGuid(), new(owner, ResourceNamespace.Default,
+            "AepOptionSetVersion", "contract"), new(Guid.NewGuid(), Guid.NewGuid(), instanceId, extensionId, "2.0",
+            "model-provider", "fixture", "model-profile", "options", "1", "sha256:fixture"), false, false, false, "\"lifecycle\"");
+        using var httpClient = new HttpClient(new StubHandler(request =>
+        {
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual($"/api/aep/enrollments/{instanceId:D}/option-versions?extensionId={extensionId}"
+                + $"&scopeRef={Uri.EscapeDataString(owner.Value)}&resourceNamespace=default&registrationName=fixture", request.RequestUri?.PathAndQuery);
+            Assert.AreEqual(owner.Value, request.Headers.GetValues(ConsoleContextHeaders.Name).Single());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { publication }) };
+        }))
+        { BaseAddress = new Uri("http://localhost/") };
+
+        var result = await new ExtensionsApiClient(httpClient).ObserveOptionVersionsAsync(registration, extensionId, instanceId, default);
+
+        Assert.AreEqual(publication, result.Single());
     }
 
     [TestMethod]

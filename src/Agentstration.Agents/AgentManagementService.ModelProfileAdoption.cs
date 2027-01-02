@@ -38,7 +38,7 @@ public sealed partial class AgentManagementService
         Guid actionId, AgentModelProfileAdoptionEvidence evidence, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(evidence);
-        if (actionId == Guid.Empty || evidence.Agent.Kind != AgentResourceKinds.Agent)
+        if (actionId == Guid.Empty || evidence.Agent.Kind != AgentResourceKinds.Agent || evidence.PackSwitch is not null)
             return new(AgentModelProfileAdoptionStatus.Unsupported, "action-evidence-invalid");
         if (store is not IAgentModelProfileAdoptionStore adoptionStore)
             return new(AgentModelProfileAdoptionStatus.Unsupported, "atomic-adoption-unavailable");

@@ -18,7 +18,8 @@ public sealed class SourceRegistryDiscoveryService(
     SourceManagementService sources,
     ICurrentRequestContext requestContext,
     ISecurityAuditWriter audit,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public async Task<SourceRegistryDiscoveryPage> SearchAsync(
         SourceRegistryDiscoveryQuery query,
@@ -242,7 +243,7 @@ public sealed class SourceRegistryDiscoveryService(
             ?? throw Failure("source_registry_selection_missing", "The selected Source version is not present in the retained shard.");
         var publisher = parsed.Manifest.Definition.Publishers.Single(value =>
             string.Equals(value.Name, source.Publisher, StringComparison.Ordinal));
-        var current = await LoadCurrentAsync(cancellationToken);
+        var current = await LoadCurrentAsync(cancellationToken, listedOnly: false);
         var conflicted = current.Where(value => value.Source.Publisher == selection.Publisher
                                                && value.Source.Name == selection.SourceName
                                                && value.Version.Version == selection.Version)
@@ -267,10 +268,11 @@ public sealed class SourceRegistryDiscoveryService(
             .FirstOrDefault(value => value?.Id == observationId);
     }
 
-    private async Task<IReadOnlyList<Candidate>> LoadCurrentAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<Candidate>> LoadCurrentAsync(CancellationToken cancellationToken, bool listedOnly = true)
     {
         var registrations = await store.ListExactAsync<SourceRegistryRegistrationResource>(
             ResourceScopeRef.Instance, SourceRegistryKinds.SourceRegistryRegistration, 0, 1000, cancellationToken);
+        if (listedOnly) registrations = await lifecycle.FilterListedAsync(registrations, cancellationToken);
         var states = await store.ListExactAsync<SourceRegistryObservedStateResource>(
             ResourceScopeRef.Instance, SourceRegistryKinds.SourceRegistryObservedState, 0, 1000, cancellationToken);
         var result = new List<Candidate>();

@@ -1,0 +1,17 @@
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-tool-chat }
+definition:
+  displayName: Nantes tool chat
+  provider: { name: foundry, scopeRef: /instance }
+  model:
+    name: { valueFrom: { configuration: Agentstration:Bootstrap:Parameters:NantesFoundryChatModel, type: string } }
+---
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-json-classifier }
+definition:
+  displayName: Nantes JSON classification
+  provider: { name: foundry, scopeRef: /instance }
+  model:
+    name: { valueFrom: { configuration: Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel, type: string } }

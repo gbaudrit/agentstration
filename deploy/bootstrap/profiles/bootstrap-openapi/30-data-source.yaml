@@ -5,12 +5,7 @@ metadata:
 definition:
   displayName: Bootstrap OpenAPI example source
   description: Explicit example origin; Bootstrap creates the configuration without executing discovery or acquisition.
-  profile:
-    extensionContribution:
-      extensionId: Agentstration.Extensions.OpenApi
-      kind: DataSourceProfile
-      contributionId: openapi-governed
-      version: 1.0.0
+  profile: { name: openapi-governed, namespace: default, scopeRef: /instance }
   configuration:
     origin: https://example.invalid
     candidatePaths: [/openapi.json]

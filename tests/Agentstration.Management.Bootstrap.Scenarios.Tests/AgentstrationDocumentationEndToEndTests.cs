@@ -1,5 +1,4 @@
 extern alias awpworker;
-extern alias crawl4ai;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Agents;
@@ -29,7 +28,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
-using Crawl4AiDataSourceProfileBundle = crawl4ai::Agentstration.Extensions.Crawl4AI.Crawl4AiDataSourceProfileBundle;
 
 namespace Agentstration.Management.Tests;
 
@@ -82,8 +80,8 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
             ["crawl4ai.content.read"] = ToolReference(FixtureReadTool.Name, workspace.Id),
             ["crawl4ai.content.delete"] = ToolReference(FixtureDeleteTool.Name, workspace.Id)
         };
-        _ = await services.GetRequiredService<AepDataSourceProfileBundleInstaller>().InstallAsync(
-            Crawl4AiDataSourceProfileBundle.Create(), target, toolBindings, default);
+        _ = await ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(services).InstallAsync(
+            HistoricalCrawl4AiBundle.Create(), target, toolBindings, default);
 
         await ApplyAsync(management, new(["agentstration-documentation"], target), principal.Id);
 

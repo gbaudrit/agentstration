@@ -1,18 +1,25 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Extensions.Aep;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Agentstration.Secrets;
 using Agentstration.Security.Contracts;
+using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.Extensions.Logging;
 
@@ -37,7 +44,27 @@ public sealed partial class BootstrapProfileManagementService(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
     BootstrapApplicationLock applicationLock,
-    ILogger<BootstrapProfileManagementService>? logger = null) : IBootstrapProfileApiService
+    ILogger<BootstrapProfileManagementService>? logger = null,
+    IBootstrapWorkspaceDestinationService? workspaceDestinations = null,
+    Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver? planDependencyReader = null,
+    Agentstration.Flows.Application.FlowService? planFlows = null,
+    Agentstration.Identity.IdentityAdministrationService? approvedWorkspaceAdministration = null,
+    IBootstrapExtensionReferenceResolver? planExtensionReferences = null,
+    BootstrapPackApplication? packApplication = null,
+    AepEnrollmentService? provisionalEnrollments = null,
+    AepDeclarativeCatalogueReader? aepCatalogues = null,
+    ExtensionEnrollmentPolicyService? aepPolicies = null,
+    AepAutomaticEnrollmentService? automaticEnrollment = null,
+    ResourceLifecycleService? resourceLifecycle = null,
+    IResourceLifecycleStore? lifecycleState = null,
+    IResourceIdentityCatalog? lifecycleIdentities = null,
+    Agentstration.SystemGraph.Contracts.ISystemGraphImpactService? lifecycleImpact = null,
+    StoreProfileManagementService? planStoreProfiles = null, IResourceGovernanceContext? planGovernance = null,
+    BootstrapAepManagedTypes? managedTypes = null, BootstrapAepToolMaterialization? aepTools = null,
+    SchemaManagementService? planSchemas = null, DataSourceManagementService? planDataSources = null,
+    ToolCategoryService? planToolCategories = null, IResourceScopeOperations? packDeleteScopes = null,
+    Agentstration.Agents.AgentManagementService? variantAgents = null, ModelProfileManagementService? variantModels = null,
+    Agentstration.Knowledge.ProjectionManagementService? variantProjections = null) : IBootstrapProfileApiService
 {
     public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request,
         Guid actorPrincipalId, CancellationToken cancellationToken)
@@ -59,12 +86,14 @@ public sealed partial class BootstrapProfileManagementService(
         var tenants = await identities.ListTenantsAsync(cancellationToken);
         var workspaces = new List<BootstrapTargetWorkspace>();
         foreach (var tenant in tenants.Where(tenant => tenant.Status == TenantStatus.Active
-                     && !OperationalTopologyIdentities.IsSystemTenant(tenant)))
+                     && !OperationalTopologyIdentities.IsSystemTenant(tenant)
+                     && !OperationalTopologyIdentities.IsReservedTenantName(tenant.Name)))
         {
             var tenantWorkspaces = await identities.ListWorkspacesAsync(tenant.Id, cancellationToken);
             workspaces.AddRange(tenantWorkspaces
                 .Where(workspace => workspace.Status == WorkspaceStatus.Active
-                    && !OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
+                    && !OperationalTopologyIdentities.IsOperationalWorkspace(workspace)
+                    && !OperationalTopologyIdentities.IsReservedWorkspaceName(workspace.Name))
                 .Select(workspace => new BootstrapTargetWorkspace(
                     tenant.Id,
                     tenant.Name,
@@ -77,7 +106,8 @@ public sealed partial class BootstrapProfileManagementService(
         return new(
             await catalog.GetSnapshotAsync(cancellationToken),
             tenants.Where(tenant => tenant.Status == TenantStatus.Active
-                    && !OperationalTopologyIdentities.IsSystemTenant(tenant))
+                    && !OperationalTopologyIdentities.IsSystemTenant(tenant)
+                    && !OperationalTopologyIdentities.IsReservedTenantName(tenant.Name))
                 .Select(tenant => new BootstrapTargetTenant(tenant.Id, tenant.Name, tenant.DisplayName))
                 .ToArray(),
             workspaces,
@@ -90,10 +120,39 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (selection.Applications is { Count: > 0 }) return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
+        if (selection.DeclarativePlanOptions is { } planOptions)
+        {
+            if (planOptions.Delete is not null)
+                return await PreviewDeleteAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            if (planOptions.MaterializeAepTool is not null)
+                return await PreviewAepToolMaterializationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            if (planOptions.ActivateStoreTool is not null)
+                return await PreviewStoreToolActivationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            if (planOptions.PublishStoreProfile is not null)
+                return await PreviewStoreProfilePublicationAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            if (planOptions.Replace is not null)
+                return await PreviewReplacementAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+            return planOptions.Unlist is not null
+                ? await PreviewUnlistAsync(selection, planOptions, actorPrincipalId, cancellationToken)
+                : await PreviewDeclarativePlanAsync(selection, planOptions, actorPrincipalId, cancellationToken);
+        }
+        if (selection.Composition is null && selection.Applications is { Count: > 0 })
+            return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
-        return await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId);
+        var pinned = await PinDeclarativeSelectionAsync(selection, cancellationToken);
+        return pinned is null
+            ? await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId)
+            : await PreviewDeclarativePlanAsync(pinned, pinned.DeclarativePlanOptions!, actorPrincipalId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(
+        BootstrapProfileSelection selection, Guid actorPrincipalId, CancellationToken cancellationToken)
+    {
+        await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        var target = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
+        using var operationScope = PushTargetScope(target);
+        return await bootstrap.RegisterCompositionAsync(selection, cancellationToken);
     }
 
     public async Task<BootstrapProfileSummary> GetSourceProfileAsync(
@@ -106,57 +165,81 @@ public sealed partial class BootstrapProfileManagementService(
         return loaded.Profiles.Single().Summary;
     }
 
+    public async Task<BootstrapProfileSummary> GetPackProfileAsync(BootstrapPinnedProfile selection, Guid actorPrincipalId,
+        CancellationToken cancellationToken)
+    {
+        await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        return await bootstrap.ReadPackProfileAsync(selection, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(
         BootstrapApplicationTarget? target,
         BootstrapBindingTargetKind targetKind,
         IReadOnlyList<string> profiles,
         Guid actorPrincipalId,
         CancellationToken cancellationToken,
-        BootstrapSourceProfileSelection? source = null)
+        BootstrapSourceProfileSelection? source = null,
+        string? variant = null)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (targetKind != BootstrapBindingTargetKind.ConnectedService
+        var instanceValue = target is null && targetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
+        if (!instanceValue && targetKind != BootstrapBindingTargetKind.ConnectedService
             && (target?.TenantId is null || target.WorkspaceId is null))
             throw new DeclarativeBootstrapException("Bootstrap binding targets require a Tenant and Workspace target.");
         var targetContext = await ResolveTargetContextAsync(target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
         var consumerScope = target?.WorkspaceId is { } workspaceId ? ResourceScopeRef.Workspace(workspaceId)
             : target?.TenantId is { } tenantId ? ResourceScopeRef.Tenant(tenantId) : ResourceScopeRef.Instance;
+        await using var loadedSelection = source is null
+            ? new LoadedBootstrapSelection(profiles.Count == 0 ? [] : await catalog.LoadAsync(profiles, cancellationToken))
+            : await sourceProfiles.LoadAsync(source, cancellationToken);
+        var activeProfiles = BootstrapVariantSelection.Select(loadedSelection.Profiles, variant, out _);
+        if (instanceValue && (activeProfiles.Count == 0 || activeProfiles.Any(profile => profile.Summary.Scope != BootstrapProfileScope.Instance)))
+            throw new DeclarativeBootstrapException("Instance binding targets require an Instance profile selection.");
         var existing = targetKind switch
         {
             BootstrapBindingTargetKind.ModelProfile => Options(
-                await store.ListAsync<ModelProfileResource>(ModelResourceKinds.ModelProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ModelProfileResource>(ModelResourceKinds.ModelProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ModelProvider => Options(
-                await store.ListAsync<ModelProviderResource>(ModelResourceKinds.ModelProvider, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ModelProviderResource>(ModelResourceKinds.ModelProvider),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.RuntimeProfile => Options(
-                await store.ListAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<RuntimeProfileResource>(RuntimeProfileResourceKinds.RuntimeProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ExtensionRegistration => Options(
-                await store.ListAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ExtensionRegistrationResource>(ExtensionKinds.ExtensionRegistration),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Tool => Options(
-                await store.ListAsync<ToolResource>(ToolResourceKinds.Tool, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ToolResource>(ToolResourceKinds.Tool),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ConnectedService => Options(
-                (await store.ListVisibleAsync<ConnectedServiceResource>(consumerScope, ConnectedServiceResourceKinds.ConnectedService, 0, 1000, cancellationToken))
-                    .Where(resource => resource.Value.Definition.Enabled && resource.Value.ObservedState?.Availability == ConnectedServiceAvailability.Ready).ToArray(),
+                await lifecycleState.ListPageAsync<ConnectedServiceResource>((offset, limit, token) =>
+                    store.ListVisibleAsync<ConnectedServiceResource>(consumerScope, ConnectedServiceResourceKinds.ConnectedService, offset, limit, token),
+                    0, 1000, (candidates, _) => Task.FromResult<IReadOnlyList<StoredResource<ConnectedServiceResource>>>(candidates
+                        .Where(resource => resource.Value.Definition.Enabled && resource.Value.ObservedState?.Availability == ConnectedServiceAvailability.Ready)
+                        .ToArray()), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ConnectedServiceType => Options(
-                await store.ListAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, 0, 1000, cancellationToken),
+                await lifecycleState.ListPageAsync<ConnectedServiceTypeResource>((offset, limit, token) =>
+                    store.ListAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, offset, limit, token),
+                    0, 1000, lifecycleState is null ? null : (candidates, token) =>
+                        ConnectedServiceTypeManagementService.ProjectListedVersionsAsync(lifecycleState, candidates, token), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.StorageType => Options(
-                await store.ListAsync<StorageTypeResource>(StorageResourceKinds.StorageType, 0, 1000, cancellationToken),
+                await lifecycleState.ListPageAsync<StorageTypeResource>((offset, limit, token) =>
+                    store.ListAsync<StorageTypeResource>(StorageResourceKinds.StorageType, offset, limit, token),
+                    0, 1000, lifecycleState is null ? null : (candidates, token) =>
+                        StorageTypeManagementService.ProjectListedVersionsAsync(lifecycleState, candidates, token), cancellationToken),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.DataSourceProfile => Options(
-                await store.ListAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Parameter => Options(
-                await store.ListAsync<ParameterResource>(ParameterResourceKinds.Parameter, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<ParameterResource>(ParameterResourceKinds.Parameter, exact: instanceValue),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Secret => Options(
-                await store.ListAsync<SecretResource>(SecretResourceKinds.Secret, 0, 1000, cancellationToken),
+                await ListBindingCandidatesAsync<SecretResource>(SecretResourceKinds.Secret, exact: instanceValue),
                 resource => resource.Definition.DisplayName),
             _ => throw new DeclarativeBootstrapException($"Unsupported bootstrap binding target kind '{targetKind}'.")
         };
@@ -175,10 +258,7 @@ public sealed partial class BootstrapProfileManagementService(
             BootstrapBindingTargetKind.Secret => SecretResourceKinds.Secret,
             _ => throw new DeclarativeBootstrapException($"Unsupported bootstrap binding target kind '{targetKind}'.")
         };
-        await using var loadedSelection = source is null
-            ? new LoadedBootstrapSelection(await catalog.LoadAsync(profiles, cancellationToken))
-            : await sourceProfiles.LoadAsync(source, cancellationToken);
-        var planned = loadedSelection.Profiles
+        var planned = activeProfiles
             .SelectMany(profile => profile.Resources)
             .Where(source => string.Equals(source.Resource.Kind, resourceKind, StringComparison.Ordinal))
             .Select(source => new BootstrapBindingTargetOption(
@@ -186,7 +266,7 @@ public sealed partial class BootstrapProfileManagementService(
                 source.Resource.Metadata.Namespace.Value,
                 source.Resource.Metadata.Name,
                 Planned: true,
-                ScopeRef: targetKind == BootstrapBindingTargetKind.Parameter
+                ScopeRef: instanceValue ? consumerScope : targetKind == BootstrapBindingTargetKind.Parameter
                     ? ResourceScopeRef.Tenant(target!.TenantId!.Value)
                     : targetKind == BootstrapBindingTargetKind.ConnectedService ? consumerScope : null));
         return existing.Concat(planned)
@@ -196,6 +276,11 @@ public sealed partial class BootstrapProfileManagementService(
             .ThenBy(option => option.Namespace, StringComparer.Ordinal)
             .ThenBy(option => option.Name, StringComparer.Ordinal)
             .ToArray();
+
+        Task<IReadOnlyList<StoredResource<T>>> ListBindingCandidatesAsync<T>(string kind, bool exact = false) where T : Resource =>
+            lifecycleState.ListPageAsync<T>((offset, limit, token) => exact
+                ? store.ListExactAsync<T>(consumerScope, kind, offset, limit, token)
+                : store.ListAsync<T>(kind, offset, limit, token), 0, 1000, cancellationToken);
     }
 
     public async Task<BootstrapApplicationResource?> GetApplicationAsync(
@@ -219,6 +304,8 @@ public sealed partial class BootstrapProfileManagementService(
         {
             using var systemScope = scopes.PushSystem();
             var application = (await store.GetAsync<BootstrapApplicationResource>(new(BootstrapKinds.BootstrapApplication, applicationId), cancellationToken))?.Value;
+            if (application?.Definition.DeclarativeExecution is not null)
+                return await CancelDeclarativeAsync(application, actorPrincipalId, cancellationToken);
             if (application?.Definition.Status != BootstrapApplicationStatus.Running || application.Definition.CancellationRequested) return application;
             return await SaveApplicationAsync(application with
             {
@@ -235,9 +322,25 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (request.Composition is not null || request.DeclarativePlanOptions is not null)
+            return await StartDeclarativeAsync(request, actorPrincipalId, cancellationToken);
         if (string.IsNullOrWhiteSpace(request.ExpectedDigest) || request.RequestId == Guid.Empty)
             throw new DeclarativeBootstrapException("bootstrap_request_identity_required");
-        var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs);
+        var selection = new BootstrapProfileSelection(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
+        { Variant = request.Variant, ExpectedProfiles = request.ExpectedProfiles };
+        if (selection.Applications is not { Count: > 0 })
+        {
+            if (request.RequestId is { } requestId && selection.Target?.WorkspaceId is { } workspace)
+            {
+                var owner = ResourceScopeRef.Workspace(workspace);
+                var name = DeclarativeApplicationId(owner, requestId).ToString("N");
+                if (await FindDeclarativeApplicationAsync(owner, name, request.ExpectedDigest, actorPrincipalId, request.SupersedesApplicationId, cancellationToken) is { } prior)
+                    return prior;
+            }
+            using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
+            if (await PinDeclarativeSelectionAsync(selection, cancellationToken) is { } pinned)
+                return await StartDeclarativeAsync(ApprovePinnedSelection(request, pinned), actorPrincipalId, cancellationToken);
+        }
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         // Validate authored input declarations before persisting any application-local selections.
         if (selection.Inputs is { Count: > 0 })
@@ -339,6 +442,10 @@ public sealed partial class BootstrapProfileManagementService(
         CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
+        if (selection.DeclarativePlanOptions is { Unlist: not null } or { Replace: not null } or { PublishStoreProfile: not null } or { ActivateStoreTool: not null })
+            throw new DeclarativeBootstrapException("bootstrap_declarative_approval_required");
+        if (selection.Composition is not null)
+            throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are available for preview and version registration.");
         if (string.IsNullOrWhiteSpace(expectedDigest))
             throw new DeclarativeBootstrapException("The digest returned by preview is required.");
         await applicationLock.Execution.WaitAsync(cancellationToken);
@@ -349,11 +456,41 @@ public sealed partial class BootstrapProfileManagementService(
                 throw new DeclarativeBootstrapException("The bootstrap catalog or target changed after preview. Preview the application again.");
             if (!preview.CanApply)
                 throw new DeclarativeBootstrapException("The bootstrap preview contains invalid resources and cannot be applied.");
+            if (preview.DeclarativePlan is not null)
+            {
+                using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
+                var pinned = await PinDeclarativeSelectionAsync(selection, cancellationToken)
+                    ?? throw new DeclarativeBootstrapException("bootstrap_declarative_plan_required");
+                var request = new ApplyBootstrapProfilesRequest([], expectedDigest, selection.Target, selection.Bindings,
+                    RequestId: Guid.NewGuid(), Inputs: selection.Inputs)
+                { Variant = selection.Variant };
+                var approved = await StartDeclarativeAsync(ApprovePinnedSelection(request, pinned), actorPrincipalId, cancellationToken);
+                while (approved.Definition.Status == BootstrapApplicationStatus.Running && CanProcessDeclarativeApplication(approved)
+                    && await ProcessDeclarativeActionAsync(approved, cancellationToken))
+                    approved = await ReloadDeclarativeApplicationAsync(approved, cancellationToken);
+                return approved;
+            }
             var application = await CreateApplicationAsync(preview, actorPrincipalId, cancellationToken, selection);
             return await ExecuteApplicationAsync(application, selection, cancellationToken);
         }
         finally { applicationLock.Execution.Release(); }
     }
+
+    private async Task<BootstrapProfileSelection?> PinDeclarativeSelectionAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)
+    {
+        var composition = await bootstrap.PinDeclarativeSelectionAsync(selection, cancellationToken);
+        return composition is null ? null : selection with
+        {
+            Profiles = [],
+            Source = null,
+            ExpectedProfiles = null,
+            Composition = composition,
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, BootstrapDeclarativePlanBuilder.MaximumPermittedEffects)
+        };
+    }
+
+    private static ApplyBootstrapProfilesRequest ApprovePinnedSelection(ApplyBootstrapProfilesRequest request, BootstrapProfileSelection pinned) =>
+        request with { Profiles = [], Source = null, ExpectedProfiles = null, Composition = pinned.Composition, DeclarativePlanOptions = pinned.DeclarativePlanOptions };
 
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {
@@ -362,8 +499,13 @@ public sealed partial class BootstrapProfileManagementService(
         {
             var applications = await ListApplicationsWithRecoveryAsync(cancellationToken);
             var application = applications.LastOrDefault(value => value.Definition.Status == BootstrapApplicationStatus.Running
-                && value.Definition.Selection is not null);
+                && value.Definition.Selection is not null && CanProcessDeclarativeApplication(value));
             if (application is null) return false;
+            if (application.Definition.DeclarativeExecution is not null)
+            {
+                try { return await ProcessDeclarativeActionAsync(application, cancellationToken); }
+                catch (ResourceConcurrencyException) { return false; }
+            }
             _ = await ExecuteApplicationAsync(application, application.Definition.Selection!, cancellationToken, background: true);
             return true;
         }
@@ -609,7 +751,7 @@ public sealed partial class BootstrapProfileManagementService(
 
     private async Task<BootstrapApplicationResource?> RecoverAsync(BootstrapApplicationResource? application, CancellationToken cancellationToken)
     {
-        if (application?.Definition.Status != BootstrapApplicationStatus.Running
+        if (application?.Definition.Status != BootstrapApplicationStatus.Running || application.Definition.DeclarativeExecution is not null
             || application.Definition.ExecutionOwner == applicationLock.Owner) return application;
         await applicationLock.State.WaitAsync(cancellationToken);
         try
@@ -633,7 +775,8 @@ public sealed partial class BootstrapProfileManagementService(
             {
                 var tenant = await identities.GetTenantAsync(tenantId, cancellationToken);
                 if (tenant is null || tenant.Status != TenantStatus.Active
-                    || OperationalTopologyIdentities.IsSystemTenant(tenant))
+                    || OperationalTopologyIdentities.IsSystemTenant(tenant)
+                    || OperationalTopologyIdentities.IsReservedTenantName(tenant.Name))
                     throw new DeclarativeBootstrapException($"Bootstrap target Tenant '{tenantId}' is missing or inactive.");
             }
             return null;
@@ -642,10 +785,13 @@ public sealed partial class BootstrapProfileManagementService(
             throw new DeclarativeBootstrapException("A Workspace bootstrap target requires its Tenant identifier.");
         var workspace = await identities.GetWorkspaceAsync(targetTenantId, target.WorkspaceId.Value, cancellationToken);
         if (workspace is null || workspace.Status != WorkspaceStatus.Active
-            || OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
+            || OperationalTopologyIdentities.IsOperationalWorkspace(workspace)
+            || OperationalTopologyIdentities.IsReservedWorkspaceName(workspace.Name))
             throw new DeclarativeBootstrapException($"Bootstrap target Workspace '{target.WorkspaceId}' is missing, inactive, or outside Tenant '{targetTenantId}'.");
         var tenantForWorkspace = await identities.GetTenantAsync(targetTenantId, cancellationToken);
-        if (tenantForWorkspace is null || tenantForWorkspace.Status != TenantStatus.Active)
+        if (tenantForWorkspace is null || tenantForWorkspace.Status != TenantStatus.Active
+            || OperationalTopologyIdentities.IsSystemTenant(tenantForWorkspace)
+            || OperationalTopologyIdentities.IsReservedTenantName(tenantForWorkspace.Name))
             throw new DeclarativeBootstrapException($"Bootstrap target Tenant '{targetTenantId}' is missing or inactive.");
         return new RequestContext(actorPrincipalId, targetTenantId, workspace.Id);
     }

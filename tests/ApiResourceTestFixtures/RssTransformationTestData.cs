@@ -1,7 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Functions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +25,32 @@ internal static class RssTransformationTestData
         <item><link>https://example.test/news/{index}</link><guid isPermaLink="false">opaque:{index}:not-a-uuid</guid><title>Item {index}</title><description><![CDATA[<p>HTML stays data</p>]]></description><pubDate>Tue, 17 Nov 2026 11:30:00 +0100</pubDate><source url="https://example.test/source">Source</source><dc:creator>Author {index}</dc:creator></item>
         """)) + "</channel></rss>";
 
+    public static JsonElement NantesAlerts(int count, string titlePrefix = "") =>
+        JsonSerializer.SerializeToElement(new
+        {
+            total_count = count,
+            results = Enumerable.Range(0, count).Select(index => new
+            {
+                id = $"alerte-{index}",
+                titre = $"{titlePrefix}Alerte {index}",
+                detail = "<p>Message d'alerte</p>",
+                importance = "information",
+                debut = "2026-11-17T10:00:00Z",
+                fin = "2026-11-17T12:00:00Z",
+                status = "active",
+                lieu_nom_complet = (string?)null,
+                lieu_adresse = (string?)null,
+                lieu_ville = "Nantes",
+                lieu_codepostal = (int?)44000,
+                lieu_quartier = (string?)null,
+                lieu_theme = (string?)null,
+                lieu_categorie = (string?)null,
+                lieu_type = (string?)null,
+                lieu_site_web = (string?)null,
+                geolocalisation = new { lon = -1.55, lat = 47.21 }
+            }).ToArray()
+        });
+
     public static async Task<TransformationFunctionResource> CreateAsync(IServiceProvider services, ResourceScopeRef owner)
     {
         var operation = Operation(owner);
@@ -43,10 +71,14 @@ internal static class RssTransformationTestData
     {
         get
         {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Agentstration.slnx"))) directory = directory.Parent;
-            var root = directory?.FullName ?? throw new InvalidOperationException("Repository root not found.");
-            return Path.Combine(root, "deploy/bootstrap/profiles");
+            foreach (var start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+                for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+                {
+                    var profiles = Path.Combine(directory.FullName, "deploy", "bootstrap", "profiles");
+                    if (File.Exists(Path.Combine(directory.FullName, "Agentstration.slnx")) && Directory.Exists(profiles))
+                        return profiles;
+                }
+            throw new InvalidOperationException("Repository Bootstrap profiles not found.");
         }
     }
 
@@ -55,5 +87,31 @@ internal static class RssTransformationTestData
         return Directory.GetFiles(Path.Combine(ProfilesPath, profile), "*.yaml")
             .Where(path => Path.GetFileName(path) != "profile.yaml").Order(StringComparer.Ordinal)
             .SelectMany(path => ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path))).ToArray();
+    }
+
+    public static IReadOnlyList<BootstrapResourceDocument> ReadNantesForInstanceFixture()
+    {
+        return Directory.GetFiles(Path.Combine(ProfilesPath, "rss-2-0-complete"), "*.yaml")
+            .Where(path => Path.GetFileName(path) != "profile.yaml" && !Path.GetFileName(path).StartsWith("foundry-", StringComparison.Ordinal))
+            .OrderBy(path => !Path.GetFileName(path).StartsWith("ollama-", StringComparison.Ordinal))
+            .ThenBy(path => path, StringComparer.Ordinal)
+            .Select(path =>
+            {
+                using var stream = File.OpenRead(path);
+                var document = JsonNode.Parse(stream)!;
+                UseDefaultNamespace(document);
+                return ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(document.ToJsonString());
+            }).ToArray();
+
+        static void UseDefaultNamespace(JsonNode node)
+        {
+            if (node is JsonArray array)
+                foreach (var item in array.OfType<JsonNode>()) UseDefaultNamespace(item);
+            if (node is not JsonObject fields) return;
+            if (fields["namespace"] is JsonValue ns && ns.TryGetValue<string>(out var name) && name == "agentstration.nantes")
+                fields["namespace"] = ResourceNamespace.Default.Value;
+            foreach (var (_, value) in fields)
+                if (value is not null) UseDefaultNamespace(value);
+        }
     }
 }

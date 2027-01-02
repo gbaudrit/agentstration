@@ -77,7 +77,7 @@ else
                 var optionSets = OptionSets(selected, ConnectionContribution);
                 <h3>@T("OptionContracts")</h3>
                 @if (optionSets.Count == 0) { <p>@T("NoOptionContracts")</p> }
-                else { <ul class="resource-links">@foreach (var optionSet in optionSets) { <li><strong class="configuration-key">@optionSet.Id</strong><code>@optionSet.PreferredVersion · @optionSet.Scope</code></li> }</ul> }
+                else { <ul class="resource-links">@foreach (var optionSet in optionSets) { <li><strong class="configuration-key">@optionSet.Id</strong><code>@(optionSet.PreferredListedVersion()?.Version ?? "—") · @optionSet.Scope</code></li> }</ul> }
             }
             @if (status is not null) { <p class="@(status.Status == "available" ? "inline-info" : "inline-warning")">@T("LastChecked", status.CheckedAt.ToLocalTime().ToString("g")) — @StatusLabel(status.Status)@if (!string.IsNullOrWhiteSpace(status.Details)) { <span> · @status.Details</span> }</p> }
         </ChildContent></FormSection>

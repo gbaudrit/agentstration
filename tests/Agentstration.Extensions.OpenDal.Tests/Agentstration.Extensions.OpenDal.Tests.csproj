@@ -2,6 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenDal/Agentstration.Extensions.OpenDal.csproj" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Storage/Agentstration.Storage.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 </Project>

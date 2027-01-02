@@ -62,9 +62,12 @@ else
         DisplayNameTestId="connected-service-display-name" TechnicalNameTestId="connected-service-name" TestId="connected-service-identity-editor">
         <ScopeValidation><ValidationMessage For="() => model.ScopeRef" /></ScopeValidation>
         <AdditionalPanels><FormSection Title="@T("ServiceType")"><FormGrid>
-            @if (Variants.Count == 0) { <div class="form-alert form-alert-warning" role="status">@T("NoTypes")</div> }
+            @if (Variants.Count == 0 && SelectedVariant is null) { <div class="form-alert form-alert-warning" role="status">@T("NoTypes")</div> }
             <FormField Label="@T("ServiceType")" Required="true" Class="form-span-2"><ChildContent><ClearableSelect TValue="string" Value="@selectedVariantKey" ValueChanged="VariantSelected" ValueExpression="() => model.TypeKey" AllowClear="false" disabled="@(!IsNew || !CanMutate)" data-testid="connected-service-type">
-                @if (SelectedVariant is null && !IsNew && savedSnapshot is { } saved) { <option value="@selectedVariantKey">@saved.Value.Definition.Type.Type.Name · @saved.Value.Definition.Type.Version</option> }
+                @if (!IsNew && savedSnapshot is { } saved && !Variants.Any(variant => variant.Key == selectedVariantKey))
+                {
+                    <option value="@selectedVariantKey">@(SelectedVariant?.Label ?? $"{saved.Value.Definition.Type.Type.Name} · {saved.Value.Definition.Type.Version}")</option>
+                }
                 @foreach (var variant in Variants) { <option value="@variant.Key">@VariantLabel(variant)</option> }
             </ClearableSelect>@if (SelectedVariant is { } selected) { <small class="resource-hint">@selected.Type.ScopeRef/@selected.Type.Namespace/@selected.Type.Name</small> }</ChildContent><Validation><ValidationMessage For="() => model.TypeKey" /></Validation></FormField>
         </FormGrid></FormSection></AdditionalPanels>
@@ -175,6 +178,8 @@ else
     private IReadOnlyList<ParameterResource> parameters = [];
     private IReadOnlyList<SecretResponse> secrets = [];
     private IReadOnlyList<ConnectedServiceTypeResource> catalog = [];
+    private TypeVariant? pinnedVariant;
+    private ConnectedServiceTypeReference? pinnedVariantLookup;
     private ResourceScopeRef? selectedScope { get => model.ScopeRef; set => model.ScopeRef = value; }
     private string selectedVariantKey { get => model.TypeKey; set => model.TypeKey = value; }
     private string? loadedKey, redirectedKey;
@@ -188,7 +193,8 @@ else
     private IReadOnlyList<TypeVariant> Variants => catalog.Where(type => type.Definition.Enabled).SelectMany(type => type.Definition.Versions.Select(version => new TypeVariant(type, version))).OrderBy(value => value.Label, StringComparer.OrdinalIgnoreCase).ToArray();
     private string VariantLabel(TypeVariant variant) => Variants.Count(value => value.Label == variant.Label) > 1
         ? $"{variant.Label} · {variant.Type.ScopeRef}/{variant.Type.Namespace}/{variant.Type.Name}" : variant.Label;
-    private TypeVariant? SelectedVariant => Variants.FirstOrDefault(value => value.Key == selectedVariantKey);
+    private TypeVariant? SelectedVariant => Variants.FirstOrDefault(value => value.Key == selectedVariantKey)
+        ?? (pinnedVariant is { } pinned && pinned.Key == selectedVariantKey && savedSnapshot is { } saved && Matches(saved.Value, pinned) ? pinned : null);
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     protected override async Task OnParametersSetAsync()
     {
@@ -210,10 +216,16 @@ else
         if (string.Equals(loadedKey, key, StringComparison.Ordinal))
         {
             if (InitialSnapshot is { } incoming && incoming.ETag != etag) ApplySnapshot(incoming);
+            if (!loading && await LoadPinnedVariantAsync(loadVersion))
+            {
+                var hadDraft = IsDirty;
+                PrepareBindings();
+                if (!hadDraft) baseline = Fingerprint;
+            }
             return;
         }
         loadedKey = key; var request = ++loadVersion;
-        loading = true; loadState = new(ResourceLoadStatus.Loading); error = null; baseline = null; invalidInput = touched = loadFailed = false; savedSnapshot = null; creators.Clear(); model = new(); catalog = []; parameters = []; secrets = []; scopeTargets = [];
+        loading = true; loadState = new(ResourceLoadStatus.Loading); error = null; baseline = null; invalidInput = touched = loadFailed = false; savedSnapshot = null; creators.Clear(); model = new(); catalog = []; pinnedVariant = null; pinnedVariantLookup = null; parameters = []; secrets = []; scopeTargets = [];
         try
         {
             var catalogTask = Client.GetTypesAsync(lifetimeToken); var scopesTask = Client.GetScopeTargetsAsync(lifetimeToken); var parametersTask = ParametersClient.GetParametersAsync(lifetimeToken); var secretsTask = SecretsClient.GetSecretsAsync(lifetimeToken);
@@ -235,7 +247,9 @@ else
                 if (request != loadVersion || disposed) return;
                 if (snapshot.Value.Name != Name || snapshot.Value.ScopeRef != scope || snapshot.Value.Namespace != ResourceNamespaceValue) throw new InvalidOperationException(T("IdentityMismatch"));
                 savedSnapshot = snapshot; model = ConnectedServiceEditorModel.From(snapshot.Value); selectedScope = scope; etag = snapshot.ETag;
-                selectedVariantKey = Variants.FirstOrDefault(value => Matches(snapshot.Value, value))?.Key ?? $"{snapshot.Value.Definition.Type.Type.ScopeRef}|{snapshot.Value.Definition.Type.Type.Namespace ?? snapshot.Value.Namespace}|{snapshot.Value.Definition.Type.Type.Name}|{snapshot.Value.Definition.Type.TypeUid:D}|{snapshot.Value.Definition.Type.Version}|{snapshot.Value.Definition.Type.SchemaDigest}";
+                selectedVariantKey = TypeKey(snapshot.Value);
+                await LoadPinnedVariantAsync(request);
+                if (request != loadVersion || disposed) return;
                 PrepareBindings();
             }
         }
@@ -243,6 +257,35 @@ else
         catch (Exception exception) { if (request == loadVersion) { error = exception; loadFailed = true; loadState = FailureState(exception); loadedKey = null; } }
         finally { if (request == loadVersion && !disposed) { editContext = NewContext(); baseline = Fingerprint; loading = false; if (!loadFailed) loadState = new(ResourceLoadStatus.Ready) { HasContent = true }; } }
     }
+    private async Task<bool> LoadPinnedVariantAsync(long request)
+    {
+        if (savedSnapshot is not { Value: var saved } || SelectedVariant is not null
+            || saved.Definition.Type == pinnedVariantLookup) return false;
+        var reference = saved.Definition.Type;
+        pinnedVariant = null;
+        pinnedVariantLookup = reference;
+        var existing = await ReadPinnedVariantAsync(saved);
+        if (request != loadVersion || disposed || savedSnapshot?.Value.Definition.Type != reference) return false;
+        pinnedVariant = existing;
+        return existing is not null;
+    }
+
+    private async Task<TypeVariant?> ReadPinnedVariantAsync(ConnectedServiceResource resource)
+    {
+        var reference = resource.Definition.Type;
+        if (reference.Type.ScopeRef is not { } scope) return null;
+        var address = new ScopedResourceAddress(scope, reference.Type.Namespace ?? resource.Namespace,
+            ConnectedServiceResourceKinds.ConnectedServiceType, reference.Type.Name);
+        try
+        {
+            var type = await Client.GetTypeAsync(address, lifetimeToken);
+            if (type is not { Definition.Enabled: true }) return null;
+            return type.Definition.Versions.Select(version => new TypeVariant(type, version)).SingleOrDefault(variant => Matches(resource, variant));
+        }
+        catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { return null; }
+        catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException) { return null; }
+    }
+
     private void VariantSelected(string value) => VariantChanged(new ChangeEventArgs { Value = value });
     private void VariantChanged(ChangeEventArgs args) { if (!IsNew || !CanMutate || IsBusy) return; selectedVariantKey = args.Value?.ToString() ?? string.Empty; model.Options = JsonSerializer.SerializeToElement(new { }); model.Bindings.Clear(); PrepareBindings(); }
     private void PrepareBindings() { if (SelectedVariant is not { } variant) return; foreach (var input in variant.Version.Inputs) if (model.Bindings.All(value => value.InputId != input.Id)) model.Bindings.Add(new() { InputId = input.Id, Kind = input.Protection == ConnectedServiceValueProtection.Standard ? ConnectedServiceBindingKind.Literal : ConnectedServiceBindingKind.Secret }); }

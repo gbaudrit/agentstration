@@ -15,6 +15,12 @@ public static class AepEnrollmentProtocol
     public const string PreviousCredentialRevocationPath = "/aep/enrollment/credentials/revoke-previous";
     public const string CredentialRevocationPath = "/aep/enrollment/credentials/revoke";
     public const string UnenrollmentPath = "/aep/enrollment/unenroll";
+    public const string CatalogueClaimPath = "/api/aep/enrollments/catalogue/claim";
+    public const string CatalogueReadyPath = "/api/aep/enrollments/catalogue/ready";
+    public const string CatalogueLeasePath = "/api/aep/enrollments/catalogue/lease";
+    public const string CatalogueActivationPath = "/aep/enrollment/catalogue/activate";
+    public const string CatalogueClaimRequiredCode = "provisional_catalogue_claim_required";
+    public static TimeSpan MaximumCatalogueLease { get; } = TimeSpan.FromMinutes(10);
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<AepEnrollmentMethod>))]
@@ -25,7 +31,11 @@ public sealed record AepEnrollmentAnnouncement(
     AepExtensionIdentity Extension,
     Uri Endpoint,
     Uri? PairingUri,
-    AepEnrollmentMethod Method = AepEnrollmentMethod.PairingCode);
+    AepEnrollmentMethod Method = AepEnrollmentMethod.PairingCode)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsProvisionalCatalogue { get; init; }
+}
 public sealed record AepEnrollmentProof(long Timestamp, string Signature);
 
 public static class AepEnrollmentProofs
@@ -72,3 +82,21 @@ public sealed record AepEnrollmentReadyResponse(string State);
 public sealed record AepEnrollmentError(string Code, string Message);
 public sealed record AepCredentialRotation(Guid InstanceId, string ClientId, string AccessToken);
 public sealed record AepCredentialLifecycleResponse(string State);
+
+public sealed record AepProvisionalCatalogueGrant(Guid StageId, string ClientId, string ReadToken,
+    string LeaseProof, string ActivationProof, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => "***";
+}
+
+public sealed record AepProvisionalCatalogueLease(Guid StageId, Guid InstanceId, string LeaseProof)
+{
+    public override string ToString() => "***";
+}
+
+public sealed record AepProvisionalCatalogueLeaseStatus(bool Active, bool Approved);
+
+public sealed record AepProvisionalCatalogueActivation(Guid StageId, Guid InstanceId, string ClientId, string ActivationProof, string AccessToken)
+{
+    public override string ToString() => "***";
+}

@@ -15,16 +15,25 @@ public sealed class StorageTypeManagementService(
     IStorageTypeAvailabilityProvider availability,
     IRequestContextScopeFactory requestScopes,
     IResourceAccessPolicyService accessPolicies,
-    ICurrentRequestContext requestContext)
+    ICurrentRequestContext requestContext,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public async Task<IReadOnlyList<StoredResource<StorageTypeResource>>> ListAsync(
         ResourceScopeRef scopeRef, int skip, int take, CancellationToken token)
     {
-        var resources = await store.ListVisibleAsync<StorageTypeResource>(scopeRef, StorageResourceKinds.StorageType, skip, take, token);
+        var resources = await lifecycle.ListPageAsync<StorageTypeResource>((offset, limit, ct) =>
+            store.ListVisibleAsync<StorageTypeResource>(scopeRef, StorageResourceKinds.StorageType, offset, limit, ct), skip, take,
+            lifecycle is null ? null : (candidates, ct) => ProjectListedVersionsAsync(lifecycle, candidates, ct), token);
         var result = new List<StoredResource<StorageTypeResource>>();
         foreach (var resource in resources) result.Add(await ObserveAsync(resource, token));
         return result;
     }
+
+    public static Task<IReadOnlyList<StoredResource<StorageTypeResource>>> ProjectListedVersionsAsync(
+        IResourceLifecycleStore? lifecycle, IReadOnlyList<StoredResource<StorageTypeResource>> candidates, CancellationToken token) =>
+        lifecycle.ProjectListedVersionsAsync<StorageTypeResource, StorageTypeVersionDescriptor>(candidates, ResourceLifecycleKinds.StorageTypeVersion,
+            type => (type.Definition.PreferredVersion, type.Definition.Versions), version => (version.Version, version.Deprecated),
+            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, token);
 
     public async Task<StoredResource<StorageTypeResource>?> GetExactAsync(
         ResourceScopeRef scopeRef, ResourceNamespace ns, string name, CancellationToken token)
@@ -190,44 +199,14 @@ public sealed class StorageTypeManagementService(
         if (resource.Kind != StorageResourceKinds.StorageType || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new StorageException("storage_type_invalid", "Invalid StorageType resource envelope.");
         StorageValidation.Name(resource.Name);
-        var definition = resource.Definition ?? throw new StorageException("storage_type_invalid", "Type properties are required.");
-        StorageValidation.Display(definition.DisplayName, definition.Description);
+        var definition = ValidateDefinitionMetadata(resource.Definition);
         var scope = resource.ScopeRef!.Value;
         ResourceScopePolicy.EnsureAllowed(resource, scope);
         await useAuthorizer.ValidateAsync(scope, definition.UsePolicy, token);
-        if (definition.Versions is not { Count: >= 1 and <= 32 }
-            || definition.Versions.Any(v => v is null)
-            || definition.Versions.Select(v => v.Version).Distinct(StringComparer.Ordinal).Count() != definition.Versions.Count
-            || !definition.Versions.Any(v => v.Version == definition.PreferredVersion))
-            throw new StorageException("storage_type_versions_invalid", "Types require 1 to 32 unique versions and a published preferred version.");
+        ValidateVersionSet(definition);
         foreach (var version in definition.Versions)
         {
-            if (version.Version is not { Length: >= 1 and <= 64 }
-                || version.Version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-'))
-                throw new StorageException("storage_type_version_invalid", "Invalid type version.");
-            await StorageValidation.SchemaAsync(version.ConfigurationSchema, token);
-            await StorageValidation.SchemaAsync(version.EnvelopeSchema, token);
-            if (StorageDigests.Schema(version.ConfigurationSchema) != version.SchemaDigest
-                || StorageDigests.Schema(version.EnvelopeSchema) != version.EnvelopeSchemaDigest)
-                throw new StorageException("storage_type_digest_invalid", "Schema digests must match the published schemas.");
-            if (version.Requirements is null || version.Requirements.Count > 64
-                || version.Requirements.Any(r => r is null)
-                || version.Requirements.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count() != version.Requirements.Count
-                || (!version.RequiresConnectedService && version.Requirements.Count != 0))
-                throw new StorageException("storage_requirements_invalid", "Requirements must be unique, bounded and require a Connected Service.");
-            foreach (var requirement in version.Requirements)
-            {
-                StorageValidation.MemberId(requirement.Id);
-                if (!Enum.IsDefined(requirement.Type) || !Enum.IsDefined(requirement.Protection)
-                    || requirement.Format?.Length > 128)
-                    throw new StorageException("storage_requirement_invalid", "Invalid requirement type, protection or format.");
-            }
-            if (version.Capabilities is null || version.Limits is null
-                || version.Limits.MaximumPageSize < 1
-                || version.Limits.MaximumReadBytes < 1
-                || version.Limits.MaximumWriteBytes < 1
-                || (version.Capabilities.DurableRetention && !version.Capabilities.StableVersions))
-                throw new StorageException("storage_capabilities_invalid", "Invalid capabilities or bounded limits.");
+            ValidateVersionShape(version, token);
             var authority = governance.Current?.ManagedBy ?? resource.Governance.ManagedBy;
             if (version.Contribution is { } proof)
             {
@@ -243,6 +222,51 @@ public sealed class StorageTypeManagementService(
             else if (authority?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation)
                 throw new StorageException("storage_contribution_required", "Extension types require exact contribution evidence.");
         }
+    }
+
+    internal static StorageTypeProperties ValidateDefinitionMetadata(StorageTypeProperties? definition)
+    {
+        if (definition is null) throw new StorageException("storage_type_invalid", "Type properties are required.");
+        StorageValidation.Display(definition.DisplayName, definition.Description);
+        return definition;
+    }
+
+    internal static void ValidateVersionSet(StorageTypeProperties definition)
+    {
+        if (definition.Versions is not { Count: >= 1 and <= 32 }
+            || definition.Versions.Any(v => v is null)
+            || definition.Versions.Select(v => v.Version).Distinct(StringComparer.Ordinal).Count() != definition.Versions.Count
+            || !definition.Versions.Any(v => v.Version == definition.PreferredVersion))
+            throw new StorageException("storage_type_versions_invalid", "Types require 1 to 32 unique versions and a published preferred version.");
+    }
+
+    internal static void ValidateVersionShape(StorageTypeVersionDescriptor version, CancellationToken token)
+    {
+        if (version.Version is not { Length: >= 1 and <= 64 }
+            || version.Version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-'))
+            throw new StorageException("storage_type_version_invalid", "Invalid type version.");
+        StorageValidation.Schema(version.ConfigurationSchema, token);
+        StorageValidation.Schema(version.EnvelopeSchema, token);
+        if (StorageDigests.Schema(version.ConfigurationSchema) != version.SchemaDigest
+            || StorageDigests.Schema(version.EnvelopeSchema) != version.EnvelopeSchemaDigest)
+            throw new StorageException("storage_type_digest_invalid", "Schema digests must match the published schemas.");
+        if (version.Requirements is null || version.Requirements.Count > 64
+            || version.Requirements.Any(r => r is null)
+            || version.Requirements.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count() != version.Requirements.Count
+            || (!version.RequiresConnectedService && version.Requirements.Count != 0))
+            throw new StorageException("storage_requirements_invalid", "Requirements must be unique, bounded and require a Connected Service.");
+        foreach (var requirement in version.Requirements)
+        {
+            StorageValidation.MemberId(requirement.Id);
+            if (!Enum.IsDefined(requirement.Type) || !Enum.IsDefined(requirement.Protection) || requirement.Format?.Length > 128)
+                throw new StorageException("storage_requirement_invalid", "Invalid requirement type, protection or format.");
+        }
+        if (version.Capabilities is null || version.Limits is null
+            || version.Limits.MaximumPageSize < 1
+            || version.Limits.MaximumReadBytes < 1
+            || version.Limits.MaximumWriteBytes < 1
+            || (version.Capabilities.DurableRetention && !version.Capabilities.StableVersions))
+            throw new StorageException("storage_capabilities_invalid", "Invalid capabilities or bounded limits.");
     }
 
     private static StorageTypeProperties Merge(StorageTypeProperties existing, StorageTypeProperties desired)

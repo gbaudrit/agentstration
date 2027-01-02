@@ -3,10 +3,10 @@ kind: BootstrapProfile
 metadata:
   name: foundry
 definition:
-  version: 1.0.0
+  version: 2.0.0
   displayName: Microsoft Foundry model provider
-  description: Binds the optional Foundry extension for one workspace. Select a discovered deployment in a Model Profile afterward.
-  targetScope: workspace
+  description: Configures the optional Instance-owned Foundry Model Provider. Authorized workspaces can use it in their own Model Profiles.
+  targetScope: instance
   bindings:
     - name: project-endpoint
       targetKind: parameter

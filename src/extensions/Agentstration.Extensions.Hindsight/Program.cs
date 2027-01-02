@@ -47,8 +47,9 @@ public static class HindsightProgram
                 "Paired Hindsight clients require AEP PairingCode enrollment.")
             .ValidateOnStart();
         builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 100_000);
-        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true),
-            builder.Configuration.GetValue("Hindsight:RetainEnabled", false));
+        var reflectEnabled = builder.Configuration.GetValue("Hindsight:ReflectEnabled", true);
+        var retainEnabled = builder.Configuration.GetValue("Hindsight:RetainEnabled", false);
+        var manifest = HindsightContracts.CreateManifest(reflectEnabled, retainEnabled);
         builder.Services.AddSingleton(manifest);
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddHttpContextAccessor();
@@ -60,12 +61,20 @@ public static class HindsightProgram
         {
             options.Extension = HindsightContracts.Identity;
             foreach (var capability in HindsightContracts.Capabilities) options.Capabilities[capability.Key] = capability.Value;
+            options.Capabilities[AepDeclarativeCatalogueProtocol.StorageTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
+            options.Capabilities[AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
             options.ConnectedServiceTypes.Add(HindsightContracts.Service);
             options.StorageTypes.Add(HindsightContracts.Storage);
             foreach (var store in manifest.Contributions.StoreTypes!) options.StoreTypes.Add(store);
             foreach (var tool in manifest.Contributions.Tools!) options.Tools.Add(tool);
             options.McpServers.Add(new(HindsightContracts.Server, HindsightContracts.ServerPath));
         });
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Types());
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.ScopedTypes());
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Connection());
+        if (retainEnabled) builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Memory());
+        builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Recall());
+        if (reflectEnabled) builder.Services.AddDeclarativeCatalogue(HindsightCatalogue.Reflect());
         builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
         builder.Services.AddSingleton(sp =>
         {

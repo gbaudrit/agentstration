@@ -12,10 +12,14 @@ using Agentstration.Schemas;
 namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeDefinitionService(IResourceStore resources, IResourceScopeOperations scopes,
-    IResourceAccessPolicyService access, TimeProvider clock)
+    IResourceAccessPolicyService access, TimeProvider clock, IResourceLifecycleStore? lifecycle = null)
 {
-    public Task<IReadOnlyList<StoredResource<KnowledgeResource>>> ListAsync(int skip, int take, CancellationToken ct) =>
-        resources.ListVisibleAsync<KnowledgeResource>(scopes.DefaultScopeRef(KnowledgeKinds.Knowledge), KnowledgeKinds.Knowledge, skip, take, ct);
+    public Task<IReadOnlyList<StoredResource<KnowledgeResource>>> ListAsync(int skip, int take, CancellationToken ct)
+    {
+        var target = scopes.DefaultScopeRef(KnowledgeKinds.Knowledge);
+        return lifecycle.ListPageAsync<KnowledgeResource>((offset, limit, token) =>
+            resources.ListVisibleAsync<KnowledgeResource>(target, KnowledgeKinds.Knowledge, offset, limit, token), skip, take, ct);
+    }
 
     public async Task<StoredResource<KnowledgeResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         await resources.GetExactAsync<KnowledgeResource>(address, ct)

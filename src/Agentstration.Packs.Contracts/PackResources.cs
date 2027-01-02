@@ -60,8 +60,70 @@ public sealed record PackDefinition
 {
     public ResourceScopeKind TargetScope { get; init; } = ResourceScopeKind.Workspace;
     public IReadOnlyList<string> Resources { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackProfileEntry>? Profiles { get; init; }
     public IReadOnlyList<PackRequirement> Requirements { get; init; } = [];
     public IReadOnlyList<PackBindingRequirement> Bindings { get; init; } = [];
+}
+
+public sealed record PackProfileEntry
+{
+    public required string Name { get; init; }
+    public required string Namespace { get; init; }
+    public required string Version { get; init; }
+    public string Locale { get; init; } = "neutral";
+    public required string Path { get; init; }
+    public required IReadOnlyList<string> Resources { get; init; }
+}
+
+public sealed record PackProfileIdentity(ResourceNamespace Namespace, string Name, string Version, string Locale = "neutral");
+
+public sealed record PackProfileFilePin(string Path, string ContentDigest);
+
+public sealed record PackProfileResourcePin(ResourceAddress Identity, PackProfileFilePin File);
+
+public sealed record PackProfilePin(PackProfileIdentity Identity, PackProfileFilePin Descriptor,
+    IReadOnlyList<PackProfileResourcePin> Resources);
+
+public sealed record PackProfileContent(PackProfilePin Pin, JsonElement? Descriptor,
+    IReadOnlyList<PackResourceDocument> Resources)
+{
+    public long ByteCount { get; init; }
+}
+
+public sealed record PackArchivePin(PackIdentity Identity, string Version, string ArchiveDigest);
+
+public sealed record PackProfileSelection(PackArchivePin Archive, PackProfileIdentity Identity, string Path,
+    PackProfileSourcePin? Source = null);
+
+public sealed record PackProfileCatalogView(PackProfileIndex Index, PackProfileSourcePin? Source = null);
+
+/// <summary>Verified distribution content. Native management authority is established during Core admission.</summary>
+public sealed record ResolvedPackProfile(PackProfileSelection Selection, PackProfileContent Content,
+    PackDefinition? LegacyDefinition = null);
+
+public enum PackProfileVersionConflict { None, PackArchive, ProfileContent }
+
+public sealed record PackProfileIndex(PackIdentity Identity, string Version, string ArchiveDigest,
+    IReadOnlyList<PackProfilePin> Profiles)
+{
+    /// <summary>Compares a candidate against one verified index retained by the publication caller.</summary>
+    public PackProfileVersionConflict FindVersionConflict(PackProfileIndex previous)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        if (Identity != previous.Identity) return PackProfileVersionConflict.None;
+        if (Version == previous.Version && ArchiveDigest != previous.ArchiveDigest)
+            return PackProfileVersionConflict.PackArchive;
+
+        var priorProfiles = previous.Profiles.ToDictionary(profile => profile.Identity);
+        foreach (var profile in Profiles)
+        {
+            if (priorProfiles.TryGetValue(profile.Identity, out var prior)
+                && (profile.Descriptor != prior.Descriptor || !profile.Resources.SequenceEqual(prior.Resources)))
+                return PackProfileVersionConflict.ProfileContent;
+        }
+        return PackProfileVersionConflict.None;
+    }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackBindingTargetKind>))]
@@ -232,7 +294,14 @@ public sealed record PackArchive(
     PackManifest Manifest,
     IReadOnlyList<PackResourceDocument> Resources,
     string Source,
-    ReadOnlyMemory<byte> Content = default);
+    ReadOnlyMemory<byte> Content = default)
+{
+    public PackProfileIndex? ProfileIndex { get; init; }
+    public IReadOnlyList<PackProfileContent> ProfileContents { get; init; } = [];
+    public PackProfileFilePin? ManifestPin { get; init; }
+    public IReadOnlyList<PackProfileFilePin> LegacyResourceFiles { get; init; } = [];
+    public long LegacyProfileByteCount { get; init; }
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackResourceChange>))]
 public enum PackResourceChange

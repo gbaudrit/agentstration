@@ -17,6 +17,21 @@ namespace Agentstration.Packs;
 
 public sealed partial class PackManagementService
 {
+    public async Task<IReadOnlyList<PackResourceDocument>> BindLegacyProfileAsync(PackArchive archive,
+        IReadOnlyList<PackBindingSelection> requestedBindings, CancellationToken cancellationToken)
+    {
+        if (archive.ProfileIndex is not null)
+            throw new PackValidationException("pack_profile_binding_invalid", "Choose exact profile bindings for an indexed archive.");
+        var metadata = archive.Manifest.Metadata;
+        var bindings = await PrepareBindingsAsync(archive, new(metadata.Publisher, metadata.Name), requestedBindings, cancellationToken);
+        if (bindings.Any(binding => (binding.Required || requestedBindings.Any(selection => selection.Name == binding.Name))
+            && !binding.TargetAvailable))
+            throw new PackValidationException("pack_binding_unresolved", "A legacy Pack binding is missing or unavailable.");
+        var targets = bindings.ToDictionary(binding => binding.Name,
+            binding => binding.TargetAvailable ? binding.Target : null, StringComparer.Ordinal);
+        return archive.Resources.Select(resource => ResolveBindings(resource, targets)).ToArray();
+    }
+
     private async Task<IReadOnlyList<PackBindingPreview>> PrepareBindingsAsync(
         PackArchive archive,
         PackIdentity identity,

@@ -58,7 +58,7 @@ public sealed partial class DataSourceDatasetTests
         if (postgres) StructuredStorageFixture.RequirePostgreSql();
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
-        const string profileName = "rss-2-0-complete";
+        const string profileName = "nantes-classification-fixture";
         using var catalog = new NantesBootstrapCatalog(profileName);
         var model = new NantesClassifierFixture(withTool);
         var tool = new ClassificationTool();
@@ -88,34 +88,11 @@ public sealed partial class DataSourceDatasetTests
         var pause = !publishCorpus && !withTool ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         await using var worker = await AwpTestWorker.StartAsync(factory, pause is null ? null : inner => new HoldCollectionPage(inner, pause),
             clock: publishCorpus ? clock : null);
-        var profile = RssTransformationTestData.Read(profileName)
+        var profile = RssTransformationTestData.ReadNantesForInstanceFixture()
             .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;
         const int alertCount = 7;
-        var alerts = JsonSerializer.SerializeToElement(new
-        {
-            total_count = alertCount,
-            results = Enumerable.Range(0, alertCount).Select(index => new
-            {
-                id = $"alerte-{index}",
-                titre = $"Alerte {index}",
-                detail = "<p>Message d'alerte</p>",
-                importance = "information",
-                debut = "2026-11-17T10:00:00Z",
-                fin = "2026-11-17T12:00:00Z",
-                status = "active",
-                lieu_nom_complet = (string?)null,
-                lieu_adresse = (string?)null,
-                lieu_ville = "Nantes",
-                lieu_codepostal = (int?)44000,
-                lieu_quartier = (string?)null,
-                lieu_theme = (string?)null,
-                lieu_categorie = (string?)null,
-                lieu_type = (string?)null,
-                lieu_site_web = (string?)null,
-                geolocalisation = new { lon = -1.55, lat = 47.21 }
-            }).ToArray()
-        });
+        var alerts = RssTransformationTestData.NantesAlerts(alertCount);
         var rss = await PrepareAsync(services, declareAcquisitionOutput: false, resourceSuffix: "news",
             operationResult: JsonSerializer.SerializeToElement(new { mediaType = "application/rss+xml", content = RssTransformationTestData.Feed(newsCount) }),
             operationOutputSchema: RssTransformationTestData.Json("""
@@ -136,10 +113,10 @@ public sealed partial class DataSourceDatasetTests
             clock: publishCorpus ? clock : null);
         var declarations = profile.Where(resource => resource.Kind
             is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
-            || resource.Metadata.Name is "nantes-item-classifier" or "nantes-ollama-classifier"
+            || resource.Metadata.Name is "nantes-item-classifier" or "nantes-json-classifier"
                 or "rss-articles-producer" or "nantes-alerts-producer"
             || publishCorpus && (resource.Kind is "Projection" or "StoreProducerBinding"
-                || resource.Metadata.Name is "nantes-corpus-classe" or "nantes-ollama-chat")).Select(SubstituteFixture).ToArray();
+                || resource.Metadata.Name is "nantes-corpus-classe" or "nantes-tool-chat")).Select(SubstituteFixture).ToArray();
         await catalog.WriteAsync(declarations, ct);
         using var missing = await client.GetAsync("/api/flows/nantes-classification?scopeRef=%2Finstance", ct);
         Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
@@ -147,7 +124,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsTrue(applied.Definition.Resources.Any(resource => resource is
         { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
 
-        var classifierModel = (await client.GetFromJsonAsync<ModelProfileResource>("/api/modelprofiles/nantes-ollama-classifier?scopeRef=%2Finstance", ct))!;
+        var classifierModel = (await client.GetFromJsonAsync<ModelProfileResource>("/api/modelprofiles/nantes-json-classifier?scopeRef=%2Finstance", ct))!;
         Assert.AreEqual(ReasoningMode.Disabled, classifierModel.Definition.Reasoning.Mode);
 
         const string flow = "nantes-classification";
@@ -333,7 +310,7 @@ public sealed partial class DataSourceDatasetTests
             var source = diagram.Nodes.Single(node => node.Name == $"read-{unit}").CollectionSource;
             Assert.IsNotNull(source);
             Assert.AreEqual("nantes-metropole-knowledge-local", source.Resource.Name);
-            Assert.AreEqual(Owner, source.Resource.ScopeRef);
+            Assert.AreEqual(Owner, source.Resource.ScopeRef ?? opened.Resource.ScopeRef);
             Assert.AreEqual(unit, source.Output);
             Assert.AreEqual("query", source.Operation);
             Assert.AreEqual(FlowCollectionReadMode.Paged, source.Mode);
@@ -342,7 +319,7 @@ public sealed partial class DataSourceDatasetTests
             var step = graph.Steps.OfType<AgentFlowStepDefinition>().Single(step => step.Name == classifier);
             Assert.AreEqual("nantes-item-classifier", step.Agent.ResourceId);
             Assert.AreEqual(1L, step.Agent.Version);
-            Assert.AreEqual(Owner, step.Agent.ScopeRef);
+            Assert.AreEqual(Owner, step.Agent.ScopeRef ?? opened.Resource.ScopeRef);
             var rule = step.Constraints!.Single();
             if (withTool)
             {
@@ -373,7 +350,12 @@ public sealed partial class DataSourceDatasetTests
         public async Task WriteAsync(BootstrapResourceDocument[] declarations, CancellationToken ct)
         {
             var directory = Directory.CreateDirectory(Path.Combine(Root, profile)).FullName;
-            File.Copy(Path.Combine(RssTransformationTestData.ProfilesPath, profile, "profile.yaml"), Path.Combine(directory, "profile.yaml"));
+            await File.WriteAllTextAsync(Path.Combine(directory, "profile.yaml"), $$"""
+                apiVersion: agentstration.io/v1
+                kind: BootstrapProfile
+                metadata: { name: {{profile}} }
+                definition: { version: 1.0.0, targetScope: instance }
+                """, ct);
             for (var index = 0; index < declarations.Length; index++)
                 await File.WriteAllTextAsync(Path.Combine(directory, FormattableString.Invariant($"{index:D2}.yaml")),
                     ResourceManifestSerializer.ToYaml(declarations[index]), ct);

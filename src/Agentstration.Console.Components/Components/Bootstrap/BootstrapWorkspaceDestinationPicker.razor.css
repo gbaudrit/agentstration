@@ -1,0 +1,22 @@
+.workspace-destination,
+.workspace-destination-summary,
+.workspace-destination-fields {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.workspace-destination-fields {
+    justify-items: stretch;
+}
+
+.workspace-destination-summary p,
+.workspace-destination-summary ul {
+    margin: 0;
+}
+
+.workspace-destination-summary li small {
+    display: block;
+}

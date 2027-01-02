@@ -178,7 +178,7 @@ else
         @if (model is { } draft)
         {
             <AgentBoundTools @key="(draft, selectedScope)" Model="draft" Scope="@(selectedScope ?? ResourceScopeRef.Instance)"
-                Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" Versions="VisibleToolSetVersions"
+                Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" Versions="VisibleToolSetVersions" RetainedVersions="retainedToolSetVersions"
                 ReadOnly="@(!CanManage)" IsNew="IsNew" SectionUrl="@Navigation.Uri.Split('#')[0]"
                 ToolsChanged="UpdateSelectedTools" ToolSetsChanged="UpdateSelectedToolSets" />
             @if (ToolPolicyIds is { Count: > 0 } ids)
@@ -329,6 +329,7 @@ else
     private IReadOnlyList<ToolProviderResource> catalogProviders = [];
     private IReadOnlyList<ToolCategoryResource> catalogCategories = [];
     private IReadOnlyList<ToolSetVersionResource> catalogToolSetVersions = [];
+    private IReadOnlyList<ToolSetVersionResource> retainedToolSetVersions = [];
     private IReadOnlyList<RuntimeProfileSummaryResponse> runtimeProfiles = [];
     private string? etag;
     private string? errorMessage;
@@ -476,6 +477,9 @@ else
                 savedResource = snapshot.Value;
                 model = AgentEditorModel.FromResource(snapshot.Value);
                 selectedScope = snapshot.Value.ScopeRef;
+                var retained = await ReadPinnedToolSetsAsync(snapshot.Value.Definition.ToolSets);
+                if (version != loadVersion) return;
+                retainedToolSetVersions = retained;
                 etag = snapshot.ETag;
                 generation = snapshot.Value.Generation;
                 governance = snapshot.Value.Governance;
@@ -624,7 +628,7 @@ else
         rawInitialized = rawUsesSavedDefinition = invalidInput = false;
         rawYaml = rawBaseline = rawModelFingerprint = savedFingerprint = string.Empty;
         rawError = errorMessage = errorId = successMessage = modelResolutionWarning = null;
-        catalogTools = []; catalogProviders = []; catalogCategories = []; catalogToolSetVersions = []; runtimeProfiles = [];
+        catalogTools = []; catalogProviders = []; catalogCategories = []; catalogToolSetVersions = []; retainedToolSetVersions = []; runtimeProfiles = [];
     }
 
     protected override void OnAfterRender(bool firstRender)
@@ -792,7 +796,8 @@ else
     }
 
     private IReadOnlyList<string> ToolPolicyIds => model is { } draft
-        ? AgentToolAccess.Create(VisibleTools, draft.Tools, VisibleToolSetVersions, draft.ToolSets, draft.Namespace).Keys
+        ? AgentToolAccess.Create(VisibleTools, draft.Tools,
+            AgentToolAccess.IncludeRetained(VisibleToolSetVersions, retainedToolSetVersions, draft.ToolSets, draft.Namespace), draft.ToolSets, draft.Namespace).Keys
             .Select(tool => ToolResourceIdentity.CatalogId(tool.Namespace ?? CurrentAgentNamespace, tool.Name))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         : [];
@@ -872,6 +877,28 @@ else
         return versions.SelectMany(batch => batch)
             .Where(version => visibleToolSetUids.Contains(version.ToolSetUid))
             .ToArray();
+    }
+
+    private async Task<IReadOnlyList<ToolSetVersionResource>> ReadPinnedToolSetsAsync(IReadOnlyList<AgentToolSetSelection> selections)
+    {
+        var retained = new List<ToolSetVersionResource>();
+        foreach (var selection in selections)
+        {
+            var reference = selection.ToolSet;
+            var ns = reference.Namespace ?? AgentResourceNamespace;
+            if (catalogToolSetVersions.Any(value => value.ToolSetName == reference.Name && value.Namespace == ns
+                && value.ScopeRef == reference.ScopeRef && value.Version == selection.Version)) continue;
+            try
+            {
+                var exact = reference.ScopeRef is { } owner
+                    ? await ToolSetsClient.GetVersionAsync(owner, ns, reference.Name, selection.Version, cancellation.Token)
+                    : await ToolSetsClient.GetVersionAsync(ns, reference.Name, selection.Version, cancellation.Token);
+                if (exact.ToolSetName == reference.Name && exact.Namespace == ns && exact.Version == selection.Version
+                    && (reference.ScopeRef is null || exact.ScopeRef == reference.ScopeRef)) retained.Add(exact);
+            }
+            catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden) { }
+        }
+        return retained;
     }
     private void DiscardAsync()
     {

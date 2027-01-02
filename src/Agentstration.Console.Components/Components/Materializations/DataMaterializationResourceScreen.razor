@@ -52,6 +52,7 @@ else
                     @if (saved.Versions.FirstOrDefault(entry => entry.Version == selectedVersion) is { } inspected)
                     {
                         <MaterializationMapping Source="inspected.Source" Target="inspected.Target" Mapping="inspected.Mapping" />
+                        <ResourceLifecycleLink Uid="saved.Uid" Version="@inspected.Version" />
                     }
                 </FormSection>
                 @if (CanWrite && !saved.Governance.IsManaged && ResourceOwnershipContext.CanManage(saved.ScopeRef, Services))

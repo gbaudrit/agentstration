@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Identity.Contracts;
@@ -10,9 +9,11 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace Agentstration.Web.Hosting;
 
-public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContextScopeFactory scopes,
+public sealed partial class BootstrapVersionHistory(IResourceStore store, IRequestContextScopeFactory scopes,
     BootstrapProfileCatalog catalog, IDataProtectionProvider protection, TimeProvider time, BootstrapApplicationLock execution,
-    IResourceScopeResolver scopeResolver, IResourceIdentityCatalog identities, IWorkplaceRepository workplace) : IBootstrapVersionHistory
+    IResourceScopeResolver scopeResolver, IResourceIdentityCatalog identities, IWorkplaceRepository workplace,
+    IResourceScopeOperations? historyScopes = null, ICurrentRequestContext? historyContext = null,
+    IPlatformAuthorizationService? historyAuthorization = null) : IBootstrapVersionHistory
 {
     private const string ProfileKind = "BootstrapProfile";
     private const string VersionKind = "BootstrapProfileVersion";
@@ -24,10 +25,11 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         using var system = scopes.PushSystem();
         foreach (var profile in profiles)
         {
+            var origin = profile.CompositionRevision?.Source ?? source;
             var existing = await store.GetExactAsync<VersionMetadata>(
-                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile.Summary, source), profile.Summary.Version)), token);
+                Address(ResourceScopeRef.Instance, VersionKind, Id(ProfileId(profile, origin), profile.Summary.Version)), token);
             if (existing is not null)
-                RequireSameContent(existing.Value.Definition, profile.Summary);
+                RequireSameContent(existing.Value.Definition, profile);
         }
     }
 
@@ -39,20 +41,23 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         foreach (var profile in profiles)
         {
             var summary = profile.Summary;
-            var profileId = ProfileId(summary, source);
+            var origin = profile.CompositionRevision?.Source ?? source;
+            var profileId = ProfileId(profile, origin);
             var versionId = Id(profileId, summary.Version);
             var address = Address(ResourceScopeRef.Instance, VersionKind, versionId);
             var existing = await store.GetExactAsync<VersionRecord>(address, cancellationToken);
             if (existing is null)
             {
-                var archive = source is null ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
+                var archive = origin is null && profile.CompositionRevision?.Pack is null
+                    ? snapshotProtector.Protect(await catalog.ArchiveAsync(profile, cancellationToken)) : null;
                 var value = new VersionRecord
                 {
                     ApiVersion = ResourceApiVersions.CoreV1,
                     Kind = VersionKind,
                     Metadata = new() { Name = versionId },
                     ScopeRef = ResourceScopeRef.Instance,
-                    Definition = new(profileId, summary.Version, summary.Scope, summary.Digest, time.GetUtcNow(), source),
+                    Definition = new(profileId, summary.Version, summary.Scope, summary.Digest, time.GetUtcNow(), origin)
+                    { Composition = profile.CompositionRevision },
                     ProtectedArchive = archive
                 };
                 try { existing = await store.CreateImmutableAsync(value, cancellationToken); }
@@ -62,7 +67,7 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
                     if (existing is null) throw;
                 }
             }
-            RequireSameContent(existing.Value.Definition, summary);
+            RequireSameContent(existing.Value.Definition, profile);
 
             var profileAddress = Address(ResourceScopeRef.Instance, ProfileKind, profileId);
             if (await store.GetExactAsync<ProfileRecord>(profileAddress, cancellationToken) is null)
@@ -83,44 +88,9 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
                     if (await store.GetExactAsync<ProfileRecord>(profileAddress, cancellationToken) is null) throw;
                 }
             }
-            versions.Add(existing.Value.Definition with { Source = source });
+            versions.Add(existing.Value.Definition with { Source = origin });
         }
         return versions;
-    }
-
-    internal async Task<LoadedBootstrapSelection?> StageLocalPacksAsync(IReadOnlyList<LoadedBootstrapProfile> profiles,
-        IReadOnlyList<AppliedBootstrapVersion> versions, CancellationToken cancellationToken)
-    {
-        if (!profiles.Any(profile => profile.Resources.Any(resource => resource.Resource.Kind == PackBootstrapKinds.PackInstallation)))
-            return null;
-        using var system = scopes.PushSystem();
-        var root = Directory.CreateTempSubdirectory("agentstration-bootstrap-version-");
-        try
-        {
-            var staged = profiles.ToArray();
-            for (var index = 0; index < staged.Length; index++)
-            {
-                var profile = staged[index];
-                if (!profile.Resources.Any(resource => resource.Resource.Kind == PackBootstrapKinds.PackInstallation)) continue;
-                var version = versions[index];
-                var record = await store.GetExactAsync<VersionRecord>(
-                    Address(ResourceScopeRef.Instance, VersionKind, Id(version.ProfileId, version.Version)), cancellationToken);
-                var bytes = record?.Value.ProtectedArchive
-                    ?? throw new DeclarativeBootstrapException("The registered local Bootstrap archive is missing.");
-                using var stream = new MemoryStream(snapshotProtector.Unprotect(bytes), writable: false);
-                using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
-                var directory = Path.Combine(root.FullName, profile.Summary.Name);
-                cancellationToken.ThrowIfCancellationRequested();
-                archive.ExtractToDirectory(directory);
-                staged[index] = profile with { DirectoryPath = directory };
-            }
-            return new(staged, temporaryRoot: root.FullName);
-        }
-        catch
-        {
-            await new LoadedBootstrapSelection([], temporaryRoot: root.FullName).DisposeAsync();
-            throw;
-        }
     }
 
     internal async Task BeginAsync(Guid id, Guid correlation, ResourceScopeRef scope, BootstrapApplicationSource source,
@@ -187,6 +157,18 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
     public async Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(ResourceScopeRef scope, string profileId,
         string version, CancellationToken cancellationToken)
     {
+        var existing = await ListProfileApplicationsAsync(scope, profileId, version, cancellationToken);
+        var declarations = await MatchDeclarationsAsync(scope, execution => DeclarationRevisions(execution).Any(profile =>
+            profile.Version == version && DeclarativeProfileId(profile) == profileId), cancellationToken);
+        return existing.Concat(declarations.Select(value => value with
+        {
+            Resources = value.Resources.Where(row => row.ProfileId == profileId && row.Version == version).ToArray()
+        })).OrderByDescending(item => item.StartedAt).ThenBy(item => item.Id).ToArray();
+    }
+
+    private async Task<IReadOnlyList<ScopedBootstrapApplication>> ListProfileApplicationsAsync(ResourceScopeRef scope, string profileId,
+        string version, CancellationToken cancellationToken)
+    {
         using var system = scopes.PushSystem();
         if (await scopeResolver.ResolveAsync(scope, cancellationToken) is null) return [];
         var history = new List<ScopedBootstrapApplication>();
@@ -208,10 +190,13 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
 
     public async Task<ScopedBootstrapApplication?> GetAsync(ResourceScopeRef scope, Guid id, CancellationToken cancellationToken)
     {
-        using var system = scopes.PushSystem();
-        if (await scopeResolver.ResolveAsync(scope, cancellationToken) is null) return null;
-        return (await ReadAsync(scope, id, cancellationToken)) is { } saved
-            ? await WithAvailableResourcesAsync(Observe(saved.Value), [], cancellationToken) : null;
+        using (scopes.PushSystem())
+        {
+            if (await scopeResolver.ResolveAsync(scope, cancellationToken) is null) return null;
+            if (await ReadAsync(scope, id, cancellationToken) is { } saved)
+                return await WithAvailableResourcesAsync(Observe(saved.Value), [], cancellationToken);
+        }
+        return await GetDeclarationAsync(scope, id, cancellationToken);
     }
 
     private async Task<ScopedBootstrapApplication> WithAvailableResourcesAsync(ScopedBootstrapApplication application,
@@ -221,7 +206,7 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
         foreach (var row in application.Resources)
         {
             var available = false;
-            if (row.ResourceUid is Guid uid && row.OwnerScope is { } owner)
+            if (row.Disposition != BootstrapResourceDisposition.Delete && row.ResourceUid is Guid uid && row.OwnerScope is { } owner)
             {
                 if (!inventory.TryGetValue(owner, out var entries))
                 {
@@ -255,15 +240,53 @@ public sealed class BootstrapVersionHistory(IResourceStore store, IRequestContex
     private static ScopedResourceAddress Address(ResourceScopeRef scope, string kind, string name) =>
         ScopedResourceAddress.Create(scope, ResourceNamespace.Default, kind, name);
 
-    private static void RequireSameContent(AppliedBootstrapVersion version, BootstrapProfileSummary profile)
+    private static void RequireSameContent(AppliedBootstrapVersion version, LoadedBootstrapProfile profile)
     {
-        if (!string.Equals(version.Digest, profile.Digest, StringComparison.Ordinal))
-            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile.Name}' version '{profile.Version}' already has different content.");
+        if (!string.Equals(version.Digest, profile.Summary.Digest, StringComparison.Ordinal)
+            || profile.CompositionRevision is { } revision
+            && (version.Composition is { } prior ? prior.CompositionDigest != revision.CompositionDigest
+                : revision.Pack is not null || revision.Aep is not null || version.Source != revision.Source))
+            throw new DeclarativeBootstrapException(
+                $"Bootstrap profile '{profile.Summary.Name}' version '{profile.Summary.Version}' already has different content or pinned origin.");
     }
 
-    private static string ProfileId(BootstrapProfileSummary profile, BootstrapSourceProvenance? source) => source is null
-        ? Id("local", profile.Name)
-        : Id("source", source.ScopeRef.Value, source.SourceUid.ToString("N"), source.CatalogName, source.EntryName, source.Locale);
+    private static string ProfileId(LoadedBootstrapProfile profile, BootstrapSourceProvenance? source) =>
+        ProfileId(profile.Summary.Name, profile.CompositionRevision, source);
+
+    private static string ProfileId(string profile, BootstrapProfileRevisionEvidence? revision, BootstrapSourceProvenance? source)
+    {
+        if (revision?.ProvisionalAep?.Pin is { } staged)
+        {
+            var installation = staged.Catalogue.Installation;
+            return Id("aep-provisional", installation.ExtensionId, installation.StageId.ToString("N"),
+                staged.Catalogue.Namespace, staged.Name, staged.Locale);
+        }
+        if (revision?.Aep?.Pin is { } aep)
+        {
+            var installation = aep.Catalogue.Installation;
+            return Id("aep", installation.ExtensionId, installation.InstanceId.ToString("N"),
+                installation.Registration.Uid.ToString("N"), aep.Catalogue.Namespace, aep.Name, aep.Locale);
+        }
+        if (revision?.Pack is { } pack)
+        {
+            var identity = pack.Selection.Identity;
+            var archive = pack.Selection.Archive.Identity;
+            var variant = Id(archive.Publisher, archive.Name, identity.Namespace.Value, identity.Name, identity.Locale);
+            if (pack.Build is { } build)
+                return Id("pack-build", build.Owner.Value, build.ProjectUid.ToString("N"), build.BuildUid.ToString("N"), variant);
+            if (pack.Bundle is { } bundle)
+                return Id("pack-bundle", bundle.Profile, bundle.Version, bundle.Digest, bundle.Declaration,
+                    bundle.SourceUid?.ToString("N") ?? string.Empty, bundle.SnapshotDigest ?? string.Empty, variant);
+            if (pack.Imported is { } retained)
+                return Id("pack-import", retained.CatalogueUid.ToString("N"), pack.Selection.Archive.ArchiveDigest, variant);
+            var distribution = pack.Selection.Source!;
+            return Id("pack-source", distribution.Selection.ScopeRef.Value, distribution.SourceUid.ToString("N"),
+                distribution.Selection.SnapshotUid.ToString("N"), distribution.Selection.CatalogName, distribution.Selection.EntryName, variant);
+        }
+        return source is null
+            ? Id("local", profile)
+            : Id("source", source.ScopeRef.Value, source.SourceUid.ToString("N"), source.CatalogName, source.EntryName, source.Locale);
+    }
 
     private static string Id(params string[] parts) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts))).ToLowerInvariant();
 

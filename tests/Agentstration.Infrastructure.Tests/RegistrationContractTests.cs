@@ -11,17 +11,21 @@ using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.DataSources;
 using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Infrastructure.Provisioning;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
+using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Sources.Contracts;
 using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
@@ -60,6 +64,11 @@ public sealed class RegistrationContractTests
         CollectionAssert.AreEquivalent(graphContributors, services
             .Where(descriptor => descriptor.ServiceType == typeof(ISystemGraphContributor))
             .Select(descriptor => descriptor.ImplementationType).ToArray());
+        Type[] identityContributors =
+            [typeof(FlowResourceIdentityContributor), typeof(PackImportService.ArchiveIdentityContributor), typeof(AepOptionSetVersionRegistry.IdentityContributor)];
+        CollectionAssert.AreEquivalent(identityContributors, services
+            .Where(descriptor => descriptor.ServiceType == typeof(IResourceIdentityContributor))
+            .Select(descriptor => descriptor.ImplementationType).ToArray());
         var contributions = new Dictionary<Type, (int Count, ServiceLifetime Lifetime)>
         {
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsService)] = (1, ServiceLifetime.Singleton),
@@ -73,12 +82,14 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (39, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (38, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (14, ServiceLifetime.Singleton),
-            [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
+            [typeof(ISourceCatalogHandler)] = (2, ServiceLifetime.Singleton),
+            [typeof(IResourceManifestDefinitionValidator)] = (10, ServiceLifetime.Singleton),
+            [typeof(IResourceIdentityContributor)] = (identityContributors.Length, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
             [typeof(IInternalMcpToolDefinitionProvider)] = (63, ServiceLifetime.Singleton),
@@ -132,6 +143,21 @@ public sealed class RegistrationContractTests
         AssertSingleton<ISystemGraphImpactService>(services);
         AssertSingleton<ISystemGraphAuthorization>(services);
         AssertSingleton<ISystemGraphReadScope>(services);
+        AssertSingleton<IResourceManifestCatalog>(services);
+        CollectionAssert.AreEquivalent(new Type?[]
+        {
+            typeof(Agentstration.Parameters.ParameterManifestDefinitionValidator),
+            typeof(FlowCatalogManifestDefinitionValidator),
+            typeof(Agentstration.ConnectedServices.ConnectedServiceManifestDefinitionValidator),
+            typeof(Agentstration.ConnectedServices.ConnectedServiceTypeManifestDefinitionValidator),
+            typeof(Agentstration.ConnectedServices.ConnectedServiceOperationTypeManifestDefinitionValidator),
+            typeof(Agentstration.DataSources.DataSourceProfileManifestDefinitionValidator),
+            typeof(Agentstration.Storage.StorageTypeManifestDefinitionValidator),
+            typeof(Agentstration.Storage.StorageManifestDefinitionValidator),
+            typeof(Agentstration.Infrastructure.Storage.StoreProfileManifestDefinitionValidator),
+            typeof(ToolSetManifestDefinitionValidator)
+        }, services.Where(descriptor => descriptor.ServiceType == typeof(IResourceManifestDefinitionValidator))
+            .Select(descriptor => descriptor.ImplementationType).ToArray());
         var frameworkHost = services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService));
         Assert.AreEqual("Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService", frameworkHost.ImplementationType?.FullName);
         Assert.AreEqual(ServiceLifetime.Singleton, frameworkHost.Lifetime);

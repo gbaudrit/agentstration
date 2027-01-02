@@ -1,0 +1,24 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ResourceManifestCatalog",
+  "metadata": {
+    "name": "crawl4ai"
+  },
+  "definition": {
+    "entries": [
+      {
+        "identity": {
+          "kind": "DataSourceProfile",
+          "namespace": "default",
+          "name": "crawl4ai-web",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/crawl4ai-web.json",
+        "contentDigest": "sha256:2f3776991b1f02d122fc550d9522af0f5f7025a7c9b046a27c31c17c850c4f05",
+        "canonicalDigest": "sha256:300683f0baeeec66239ae257a01cc6472e72b34d3aae2e77201972225af949cb",
+        "managementIntent": "editable"
+      }
+    ]
+  }
+}

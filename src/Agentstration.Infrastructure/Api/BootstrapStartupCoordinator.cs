@@ -29,7 +29,8 @@ public sealed class BootstrapStartupCoordinator(
     BootstrapStartupState startup,
     ILogger<BootstrapStartupCoordinator> logger,
     AdditionalSettingsSnapshot? additionalSettings = null,
-    BootstrapVersionHistory? versionHistory = null)
+    BootstrapVersionHistory? versionHistory = null,
+    BootstrapProfileManagementService? applicationsService = null)
 {
     private sealed record InitialApplication(
         IReadOnlyList<string> Profiles, string TargetLevel, IReadOnlyList<LoadedBootstrapProfile> Snapshot,
@@ -69,7 +70,7 @@ public sealed class BootstrapStartupCoordinator(
             if (block.ExtensionDependencyTimeout < TimeSpan.FromSeconds(1)
                 || block.ExtensionDependencyTimeout > TimeSpan.FromMinutes(30))
                 throw new DeclarativeBootstrapException("Bootstrap ExtensionDependencyTimeout must be between one second and thirty minutes.");
-            if (block.InitialApplications.Count + block.ProfileReferences.Count > 16)
+            if (block.InitialApplications.Count + block.ProfileReferences.Count + block.AepDependencyPlans.Count > 16)
                 throw new DeclarativeBootstrapException("Bootstrap supports at most sixteen additional initial applications per source.");
             if (block.InitialProfiles.Count > 0)
                 await PreparePendingAsync(applications, Paths(block, block.InitialProfiles), "/instance", [], cancellationToken);
@@ -105,12 +106,16 @@ public sealed class BootstrapStartupCoordinator(
             foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
                 await ApplyPhaseAsync(application, new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Policies, correlation, cancellationToken);
             await automaticEnrollment.ActivateAsync(cancellationToken);
-            if (applications.Count == 0)
+            if (applications.Count == 0 && blocks.All(block => block.AepDependencyPlans.Count == 0))
             {
                 startup.MoveTo("finalization");
                 return;
             }
             startup.EnableAdministration();
+            foreach (var block in blocks)
+                foreach (var policyPlan in block.AepDependencyPlans)
+                    await (applicationsService ?? throw new DeclarativeBootstrapException("bootstrap_policy_service_unavailable"))
+                        .RunAutomaticAepPlanAsync(policyPlan, block.ExtensionDependencyTimeout, cancellationToken);
 
             var targets = new List<(BootstrapProfileSelection Selection, ScopedResourceAddress Completion)>();
             foreach (var application in applications)
@@ -118,6 +123,7 @@ public sealed class BootstrapStartupCoordinator(
                 var target = await policies.ResolveLevelAsync(application.TargetLevel, "initial-application", cancellationToken);
                 targets.Add((Select(application, target), CompletionAddress(application.Digest, target)));
             }
+            await ApplyCataloguePrerequisitesAsync(applications, targets, options.ExtensionDependencyTimeout, cancellationToken);
             var requirements = new List<BootstrapExtensionRequirement>();
             for (var index = 0; index < applications.Count; index++)
                 requirements.AddRange(await bootstrap.GetExtensionRequirementsAsync(targets[index].Selection, cancellationToken, applications[index].Paths));
@@ -202,7 +208,7 @@ public sealed class BootstrapStartupCoordinator(
             return;
         }
 
-        var loaded = BootstrapProfileCatalog.ReadProfiles(files, cancellationToken);
+        var loaded = BootstrapVariantSelection.Select(BootstrapProfileCatalog.ReadProfiles(files, cancellationToken), null, out _);
         await bootstrap.ValidateVersionsAsync(loaded, cancellationToken);
         bootstrap.ValidateStartupProfiles(loaded);
         if (configuredBindings.Any(binding =>
@@ -292,6 +298,60 @@ public sealed class BootstrapStartupCoordinator(
             applicationId: application.ApplicationId, correlationId: correlationId);
         if (result.Error is not null) throw new DeclarativeBootstrapException(result.Error);
         application.HasConflicts |= result.Resources.Any(resource => resource.Disposition == BootstrapResourceDisposition.Conflict);
+    }
+
+    private async Task ApplyCataloguePrerequisitesAsync(IReadOnlyList<InitialApplication> applications,
+        IReadOnlyList<(BootstrapProfileSelection Selection, ScopedResourceAddress Completion)> targets, TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var pending = applications.SelectMany((application, index) => application.Snapshot
+            .SelectMany(profile => profile.StartupAep.Select(prerequisite => (Application: application, Profile: profile,
+                targets[index].Selection.Target, Prerequisite: prerequisite)))).ToArray();
+        if (pending.Length == 0) return;
+        if (applicationsService is null || pending.Length > 16)
+            throw new DeclarativeBootstrapException("bootstrap_startup_aep_selection_invalid");
+        var requests = new List<BootstrapExtensionRequirement>();
+        foreach (var item in pending)
+        {
+            var step = item.Prerequisite;
+            if (step is null || string.IsNullOrWhiteSpace(step.ExtensionId) || step.ExtensionId.Length > 128
+                || string.IsNullOrWhiteSpace(step.Catalogue) || step.Catalogue.Length > 128 || step.InstanceId == Guid.Empty
+                || step.Tools is null || step.Tools.Count > 16 || step.Tools.Any(tool => string.IsNullOrWhiteSpace(tool) || tool.Length > 128)
+                || step.InactiveTools is { Count: > 16 } || step.InactiveTools?.Any(tool => string.IsNullOrWhiteSpace(tool) || tool.Length > 128
+                    || step.Tools.Contains(tool, StringComparer.Ordinal)) == true
+                || step.Publications is null || step.Publications.Count > 16
+                || step.Publications.Count + step.Tools.Count + (step.InactiveTools?.Count ?? 0) == 0 || step.Publications.Any(value =>
+                    value is null || !BootstrapAepCompositionReader.IsDigest(value.Digest) || string.IsNullOrWhiteSpace(value.Kind)
+                    || string.IsNullOrWhiteSpace(value.Name) || string.IsNullOrWhiteSpace(value.Release) || string.IsNullOrWhiteSpace(value.Version)
+                    || value.Bindings is { Count: > 16 } || value.Bindings?.Any(binding => binding is null
+                        || string.IsNullOrWhiteSpace(binding.Name) || binding.Tool is { } tool && !step.Tools.Contains(tool, StringComparer.Ordinal)) == true))
+                throw new DeclarativeBootstrapException("bootstrap_startup_aep_selection_invalid");
+            var owner = item.Target?.WorkspaceId is { } workspace ? ResourceScopeRef.Workspace(workspace)
+                : item.Target?.TenantId is { } tenant ? ResourceScopeRef.Tenant(tenant) : ResourceScopeRef.Instance;
+            requests.Add(new(item.Profile.Summary.Name, "profile.yaml", "BootstrapProfile", item.Profile.Summary.Name, owner,
+                new() { ExtensionId = step.ExtensionId, InstanceId = step.InstanceId, Kind = ExtensionKinds.ExtensionRegistration, ContributionId = "" }));
+        }
+        await WaitForContributionsAsync(requests, timeout, cancellationToken);
+        foreach (var application in pending.Select(item => item.Application).Distinct())
+        {
+            var current = await catalog.InspectDirectoriesAsync(application.Paths, cancellationToken, includeManifests: false);
+            if (!current.Select(value => value.Digest).SequenceEqual(application.Snapshot.Select(value => value.Summary.Digest), StringComparer.Ordinal))
+                throw new DeclarativeBootstrapException("The Bootstrap catalog changed while waiting for extension registrations.");
+        }
+        var actor = (await identities.ListPlatformAdministratorsAsync(cancellationToken)).OrderBy(value => value.PrincipalId).FirstOrDefault()?.PrincipalId
+            ?? throw new DeclarativeBootstrapException("bootstrap_policy_actor_unavailable");
+        using var deadline = new CancellationTokenSource(timeout, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            for (var index = 0; index < pending.Length; index++)
+                await applicationsService.ApplyStartupAepAsync(pending[index].Prerequisite!, requests[index].ConsumerScope,
+                    pending[index].Target, actor, linked.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new DeclarativeBootstrapException("bootstrap_startup_aep_timeout");
+        }
     }
 
     private async Task WaitForContributionsAsync(

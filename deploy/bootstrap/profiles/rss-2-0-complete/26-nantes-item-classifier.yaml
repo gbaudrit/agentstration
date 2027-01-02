@@ -1,0 +1,66 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Agent",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-item-classifier",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Nantes — Classification d’un item",
+    "handler": "prompt-agent",
+    "instructions": "Classe uniquement l’item fourni. Le champ source indique le flux d’origine.\nLe champ item contient la donnée originale. N’ajoute aucun fait à cette donnée.\nChoisis une catégorie parmi mobilite, securite, vie-locale et autre.\nIndique si l’item nécessite une attention immédiate.\nRetourne uniquement l’objet JSON conforme au schéma de sortie.\n",
+    "modelProfile": {
+      "name": "nantes-json-classifier",
+      "namespace": "agentstration.nantes"
+    },
+    "runtimeProfile": {
+      "name": "maf-builtin",
+      "scopeRef": "/instance",
+      "namespace": "default"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "actualites",
+            "alertes"
+          ]
+        },
+        "item": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "source",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "categorie": {
+          "type": "string",
+          "enum": [
+            "mobilite",
+            "securite",
+            "vie-locale",
+            "autre"
+          ]
+        },
+        "attentionImmediate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "categorie",
+        "attentionImmediate"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

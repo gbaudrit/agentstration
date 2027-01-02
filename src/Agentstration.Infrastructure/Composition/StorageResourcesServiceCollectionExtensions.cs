@@ -1,6 +1,6 @@
 using Agentstration.ConnectedServices.Contracts;
-using Agentstration.Extensions.Aep;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
@@ -14,6 +14,8 @@ internal static class StorageResourcesServiceCollectionExtensions
     internal static IServiceCollection AddStorageResources(this IServiceCollection services)
     {
         services.AddDataProtection();
+        services.AddSingleton<IResourceManifestDefinitionValidator, StorageManifestDefinitionValidator>();
+        services.AddSingleton<IResourceManifestDefinitionValidator, StorageTypeManifestDefinitionValidator>();
         services.AddSingleton<StorageTypeManagementService>();
         services.AddSingleton<StorageManagementService>();
         services.AddSingleton<IStorageResolver>(provider => provider.GetRequiredService<StorageManagementService>());
@@ -28,6 +30,7 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<StorageAscRemoteAdapter>();
         services.AddSingleton<StoreService>();
         services.AddSingleton<StoreProfileManagementService>();
+        services.AddSingleton<IResourceManifestDefinitionValidator, StoreProfileManifestDefinitionValidator>();
         services.AddSingleton<StoreBindingService>();
         services.AddSingleton<StoreRetirementService>();
         services.AddSingleton<IStoreExecutionLeaseReader, StoreExecutionLeaseReader>();
@@ -41,6 +44,7 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<StoreReadToolExecution>();
         services.AddSingleton(provider => new Lazy<StoreReadToolExecution>(provider.GetRequiredService<StoreReadToolExecution>));
         services.AddSingleton<StoreBoundToolInvoker>();
+        services.AddSingleton<IStoreToolActivationContractReader>(provider => provider.GetRequiredService<StoreBoundToolInvoker>());
         services.AddSingleton<IRuntimeBoundToolInvoker>(provider => provider.GetRequiredService<StoreBoundToolInvoker>());
         services.AddSingleton<DataMaterializationService>();
         services.AddSingleton<DataMaterializationBindingService>();
@@ -59,7 +63,6 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStorageContentGateway, StorageContentGateway>();
         services.AddSingleton<LocalStoragePublicationGateway>();
         services.AddSingleton<IStoragePublicationGateway, StoragePublicationGateway>();
-        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
         return services;
     }
 }

@@ -1,3 +1,4 @@
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.ResourceManagement;
@@ -32,6 +33,9 @@ public sealed class ResourceScopeAccessDeniedException(ResourceScopeRef scopeRef
 
 public interface IResourceScopeOperations
 {
+    ResourceScopeRef? CurrentScopeRef => null;
+    bool IsSystemContext => false;
+    Task<bool> CanWriteAsync(ResourceScopeRef scopeRef, string permission, CancellationToken cancellationToken) => Task.FromResult(false);
     ResourceScopeRef DefaultScopeRef(string kind);
     ResourceScopeRef TargetScopeRef(ResourceScopeKind kind);
     Task<IReadOnlyList<ResourceScopeTarget>> ListTargetsAsync(string kind, string permission, CancellationToken cancellationToken);
@@ -54,7 +58,8 @@ public static class ResourceScopePolicy
 
     public static IReadOnlySet<ResourceScopeKind> AllowedScopes(string kind) => kind switch
     {
-        "Model" or "ModelProvider" or "ModelProviderDiscovery" or "RuntimeProfile" or "ExtensionEnrollmentPolicy" or "ExtensionConfiguration" => InstanceOnly,
+        "Model" or "ModelProvider" or "ModelProviderDiscovery" or "RuntimeProfile" or "ExtensionEnrollmentPolicy" or "ExtensionConfiguration"
+            or ResourceLifecycleKinds.PackArchiveVersion => InstanceOnly,
         "ModelProfile" => InstanceTenantWorkspace,
         "SourceProvider" => InstanceTenantWorkspace,
         "SourceRegistryRegistration" or "SourceRegistryObservedState" or "SourceRegistryRefreshRecord" => InstanceOnly,
@@ -62,6 +67,8 @@ public static class ResourceScopePolicy
             or "SourceChannelSnapshot" or "SourceChannelObservedState" or "SourceChannelRefreshRecord" => InstanceTenantWorkspace,
         "Vault" or "Secret" or "Parameter" or "ConnectedServiceType" or "ConnectedService"
             or "ConnectedServiceOperationType" or "ConnectedServiceOperation"
+            or ResourceLifecycleKinds.StorageTypeVersion or ResourceLifecycleKinds.ConnectedServiceTypeVersion
+            or ResourceLifecycleKinds.ConnectedServiceOperationTypeVersion
             or "FunctionKind" or "TransformationFunction" or "StorageType" or "Storage" or "Store" or "StoreProfileDefinition"
             or "StoreProfileVersion" or "DataMaterialization" or "Projection" or "Knowledge" or "KnowledgeVersion" or "KnowledgeBinding" or "KnowledgeInstance"
             or "Schema" or "SchemaVersion" or "DataSource"
@@ -71,7 +78,7 @@ public static class ResourceScopePolicy
             or "DataSourceDiscovery" or "DataSourceAcquisitionTarget" => WorkspaceOnly,
         "Flow" or "FlowVersion" or "Agent" or "AgentRevision" or "System" => InstanceTenantWorkspace,
         "AgentDeployment" or "Trigger" => WorkspaceOnly,
-        "InstalledPack" or "ExtensionRegistration" => InstanceTenantWorkspace,
+        "InstalledPack" or "ExtensionRegistration" or "BootstrapApplication" or ResourceLifecycleKinds.AepOptionSetVersion => InstanceTenantWorkspace,
         "PackProject" or "PackProjectBuild" => WorkspaceOnly,
         _ => WorkspaceOnly
     };

@@ -201,23 +201,19 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private static BootstrapResourceDocument NantesManifest(string name, int index = 0)
-    {
-        var path = Path.Combine(RssTransformationTestData.ProfilesPath, "rss-2-0-complete", name);
-        return ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path))[index];
-    }
-
     private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context)> PublishNantesNewsAsync(
         IServiceProvider services, Guid actor, StructuredStorageFixture storage, CancellationToken ct)
     {
-        Assert.AreEqual("1.1.0", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
+        var documents = RssTransformationTestData.ReadNantesForInstanceFixture();
+        BootstrapResourceDocument NantesManifest(string kind, string name) =>
+            documents.Single(document => document.Kind == kind && document.Metadata.Name == name);
         var handlers = services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
         var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = actor };
-        await ApplyAsync(NantesManifest("01-rss-2-0-xml.yaml"));
-        await ApplyAsync(NantesManifest("02-rss-2-0-json.yaml"));
-        await ApplyAsync(NantesManifest("03-rss-2-0-mapping.yaml"));
-        await ApplyAsync(NantesManifest("50-materialization.yaml"));
-        var store = NantesManifest("60-store.yaml");
+        await ApplyAsync(NantesManifest("Schema", "rss-2-0-xml"));
+        await ApplyAsync(NantesManifest("Schema", "rss-2-0-json"));
+        await ApplyAsync(NantesManifest("Schema", "rss-2-0-mapping"));
+        await ApplyAsync(NantesManifest("DataMaterialization", "rss-items-mapping"));
+        var store = NantesManifest("Store", "rss-2-0-articles");
         var configuration = JsonNode.Parse(store.Definition.GetRawText())!;
         configuration["storage"]!["name"] = storage.Storage.Name;
         await ApplyAsync(store with { Definition = JsonSerializer.SerializeToElement(configuration) });
@@ -225,19 +221,27 @@ public sealed partial class DataSourceDatasetTests
         // Run the same acquisition child and XML adaptation as the profile. Only the HTTP response is frozen.
         var preparation = services.GetRequiredService<BootstrapResourcePreparation>();
         var planning = new BootstrapPlanningContext();
-        foreach (var file in new[] { "70-rss-service.yaml", "80-rss-discovery.yaml", "90-data-source.yaml" })
+        foreach (var document in new[]
         {
-            var (resource, _) = await preparation.PrepareAsync(NantesManifest(file), operation, planning, true, [], [], ct);
+            NantesManifest("ConnectedService", "rss-2-0-google-news"),
+            NantesManifest("ConnectedServiceOperationDiscovery", "rss-2-0-google-news-operations"),
+            NantesManifest("DataSource", "rss-2-0-actualites")
+        })
+        {
+            var (resource, _) = await preparation.PrepareAsync(document, operation, planning, true, [], [], ct);
             planning.Register(resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value, resource);
             await ApplyAsync(resource);
         }
-        await ApplyAsync(NantesManifest("96-query-exposures.yaml"));
-        await ApplyAsync(NantesManifest("97-rss-producer.yaml"));
+        await ApplyAsync(NantesManifest("DataSourceQueryExposure", "rss-2-0-actualites"));
+        await ApplyAsync(NantesManifest("StoreProducerBinding", "rss-articles-producer"));
 
         // Install the RSS unit only. The alerts feed and the private Hindsight Store would change the experiment.
-        for (var index = 0; index < 2; index++)
+        foreach (var declaration in new[]
         {
-            var declaration = NantesManifest("98-knowledge.yaml", index);
+            NantesManifest("Knowledge", "nantes-metropole-knowledge"),
+            NantesManifest("KnowledgeBinding", "nantes-metropole-knowledge-local")
+        })
+        {
             var definition = JsonNode.Parse(declaration.Definition.GetRawText())!;
             var units = (definition["content"] ?? definition)["units"]!.AsArray();
             var news = units.Single(unit => (unit!["key"] ?? unit["unit"])!.GetValue<string>() == "actualites");

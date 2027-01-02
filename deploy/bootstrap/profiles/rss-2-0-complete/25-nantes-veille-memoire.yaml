@@ -1,0 +1,70 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Agent",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-veille-memoire",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Nantes - Assistant de veille avec mémoire",
+    "handler": "prompt-agent",
+    "instructions": "Réponds en français sur les alertes et les actualités de Nantes.\nPour les alertes officielles, consulte nantes_alertes_query.\nPour les actualités, consulte nantes_actualites_query et cite les liens disponibles.\nDistingue clairement les notifications officielles des articles de presse et date les informations.\nSi la question dépend d'une préférence ou d'un élément de contexte déjà connu, consulte nantes_memoire_recall.\nSi l’utilisateur demande de mémoriser une préférence ou un fait durable, enregistre uniquement ce fait avec nantes_memoire_retain.\nConfirme un enregistrement terminé si le résultat est stored. Si le résultat est queued, indique que la demande est en cours de traitement.\nSi une source est indisponible ou que la mémoire ne renvoie rien, indique ce que tu as pu vérifier.\n",
+    "modelProfile": {
+      "name": "nantes-tool-chat",
+      "namespace": "agentstration.nantes"
+    },
+    "runtimeProfile": {
+      "name": "maf-builtin",
+      "scopeRef": "/instance",
+      "namespace": "default"
+    },
+    "knowledgeRequirements": [
+      {
+        "key": "nantes",
+        "required": true,
+        "binding": {
+          "name": "nantes-metropole-knowledge-local",
+          "namespace": "agentstration.nantes"
+        },
+        "version": "1.0.0",
+        "operations": [
+          {
+            "unit": "alertes",
+            "name": "query"
+          },
+          {
+            "unit": "actualites",
+            "name": "query"
+          }
+        ]
+      }
+    ],
+    "privateStoreRequirements": [
+      {
+        "key": "memoire",
+        "knowledgeKey": "nantes",
+        "profile": {
+          "name": "hindsight-memory",
+          "scopeRef": "/instance",
+          "namespace": "default"
+        },
+        "version": "1.0.0",
+        "policy": {
+          "visibility": "private",
+          "lifetime": "durable",
+          "isolation": "perInitiatorIdentity"
+        },
+        "operations": [
+          {
+            "operation": "recall"
+          },
+          {
+            "operation": "retain"
+          }
+        ]
+      }
+    ]
+  }
+}

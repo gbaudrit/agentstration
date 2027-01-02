@@ -27,20 +27,29 @@ public sealed class DataSourceProfileService(
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IResourceGovernanceContext? governanceContext = null)
+    IResourceGovernanceContext? governanceContext = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumConfigurationSchemaBytes = 64 * 1024;
 
     public async Task<IReadOnlyList<StoredResource<DataSourceProfileResource>>> ListAsync(CancellationToken cancellationToken)
     {
-        var resources = await store.ListAllAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, cancellationToken);
+        var resources = await lifecycle.FilterListedAsync(
+            await store.ListAllAsync<DataSourceProfileResource>(DataSourceResourceKinds.DataSourceProfile, cancellationToken), cancellationToken);
         var latest = new Dictionary<Guid, string>();
-        foreach (var batch in resources.Where(value => value.Value.ActiveVersion is null).Select(value => value.Value.Uid).Distinct().Chunk(200))
-            foreach (var publication in await store.FindLatestDataSourceProfileVersionsAsync(batch, cancellationToken))
-                latest.Add(publication.Key, publication.Value);
-        return resources.Select(stored => stored with
+        foreach (var batch in resources.Where(value => lifecycle is not null || value.Value.ActiveVersion is null)
+                     .Select(value => value.Value.Uid).Distinct().Chunk(200))
         {
-            Value = stored.Value with { PublishedVersion = stored.Value.ActiveVersion ?? latest.GetValueOrDefault(stored.Value.Uid) }
+            var publications = lifecycle is null ? await store.FindLatestDataSourceProfileVersionsAsync(batch, cancellationToken)
+                : await store.FindPreferredDataSourceProfileVersionsAsync(batch, cancellationToken);
+            foreach (var publication in publications)
+                latest.Add(publication.Key, publication.Value);
+        }
+        return resources.Select(stored =>
+        {
+            var preferred = latest.GetValueOrDefault(stored.Value.Uid);
+            var active = lifecycle is null || stored.Value.ActiveVersion == preferred ? stored.Value.ActiveVersion : null;
+            return stored with { Value = stored.Value with { ActiveVersion = active, PublishedVersion = active ?? preferred } };
         }).ToArray();
     }
 
@@ -101,15 +110,21 @@ public sealed class DataSourceProfileService(
         ResourceNamespace @namespace,
         string name,
         ResourceScopeRef? scopeRef,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool selectable = false)
     {
         var profile = await GetAsync(@namespace, name, scopeRef, cancellationToken) ?? throw NotFound(name, @namespace);
+        if (selectable && lifecycle is not null
+            && (await lifecycle.FindUnlistedAsync([profile.Value.Uid], cancellationToken)).Contains(profile.Value.Uid))
+            return [];
+
         var exact = RequireScope(profile.Value);
-        return (await store.ListExactAsync<DataSourceProfileRevisionResource>(exact,
+        var revisions = (await store.ListExactAsync<DataSourceProfileRevisionResource>(exact,
                 DataSourceResourceKinds.DataSourceProfileRevision, 0, 1000, cancellationToken))
             .Where(value => value.Value.ProfileUid == profile.Value.Uid)
             .OrderByDescending(value => value.Value.PublishedAt)
             .ToArray();
+        return selectable ? await lifecycle.FilterListedAsync(revisions, cancellationToken) : revisions;
     }
 
     public async Task<StoredResource<DataSourceProfileRevisionResource>?> GetRevisionAsync(
@@ -122,6 +137,13 @@ public sealed class DataSourceProfileService(
         var profile = await GetAsync(@namespace, name, scopeRef, cancellationToken);
         if (profile is null) return null;
         return await GetRevisionCoreAsync(profile.Value, version, cancellationToken);
+    }
+
+    internal async Task<bool> MatchesPublishedDependenciesAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        DataSourceProfileProperties definition, DataSourceProfileRevisionResource published, CancellationToken cancellationToken)
+    {
+        var dependencies = await compositions.ResolveDependenciesAsync(owner, ns, definition, cancellationToken);
+        return string.Equals(published.DependencyHash, Hash(dependencies), StringComparison.Ordinal);
     }
 
     public async Task<StoredResource<DataSourceProfileRevisionResource>> PublishAsync(
@@ -471,7 +493,7 @@ public sealed class DataSourceProfileService(
                 throw Error("data_source_acquisition_contract_invalid",
                     $"The {DataSourceFlowContracts.Acquisition} {direction} schema must require property '{name}'.");
     }
-    private static string RevisionName(string name, string version) =>
+    internal static string RevisionName(string name, string version) =>
         $"data-source-profile-revision-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{name}\0{version}")))[..32]}";
     private static ResourceScopeRef RequireScope(Resource resource) => resource.ScopeRef
         ?? throw Error("data_source_scope_required", $"Resource '{resource.Address}' requires an ownership scope.");
@@ -487,7 +509,7 @@ public sealed class DataSourceProfileService(
     };
 }
 
-public sealed class DataSourceManagementService(
+public sealed partial class DataSourceManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IResourceAccessPolicyService accessPolicies,
@@ -497,12 +519,13 @@ public sealed class DataSourceManagementService(
     ICurrentRequestContext requestContext,
     ISecurityAuditWriter audit,
     DataSourceDatasetCompositionService? datasets = null,
-    IAuthorizationService? authorization = null)
+    IAuthorizationService? authorization = null,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumConfigurationBytes = 64 * 1024;
 
-    public Task<IReadOnlyList<StoredResource<DataSourceResource>>> ListAsync(CancellationToken cancellationToken) =>
-        store.ListAllAsync<DataSourceResource>(DataSourceResourceKinds.DataSource, cancellationToken);
+    public async Task<IReadOnlyList<StoredResource<DataSourceResource>>> ListAsync(CancellationToken cancellationToken) =>
+        await lifecycle.FilterListedAsync(await store.ListAllAsync<DataSourceResource>(DataSourceResourceKinds.DataSource, cancellationToken), cancellationToken);
 
     public Task<StoredResource<DataSourceResource>?> GetAsync(ResourceNamespace ns, string name,
         ResourceScopeRef? scopeRef, CancellationToken cancellationToken) => scopeRef is { } exact
@@ -526,7 +549,8 @@ public sealed class DataSourceManagementService(
     public async Task ValidateForCreateAsync(DataSourceResource resource, CancellationToken cancellationToken)
     {
         var scope = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(DataSourceResourceKinds.DataSource);
-        var desired = resource with { ScopeRef = scope };
+        // Dataset partition validation requires a server identity even before creation.
+        var desired = resource with { ScopeRef = scope, Uid = resource.Uid == Guid.Empty ? Guid.NewGuid() : resource.Uid };
         if (datasets is not null) desired = await datasets.AdoptSchemasAsync(desired, cancellationToken);
         _ = await ValidateAndResolveAsync(desired, false, cancellationToken);
     }

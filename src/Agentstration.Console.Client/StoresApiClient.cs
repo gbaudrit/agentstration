@@ -10,6 +10,7 @@ namespace Agentstration.Web.Console;
 public interface IStoresClient
 {
     Task<PagedResponse<StoreResource>> ListAsync(int skip, int take, CancellationToken ct);
+    Task<PagedResponse<StoreResource>> ListSelectableModelsAsync(int skip, int take, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct);
     Task<IReadOnlyList<StoreProfileTypeOption>> ListCompatibleTypesAsync(StorageRevisionReference storage, ResourceScopeRef scope, CancellationToken ct);
@@ -31,6 +32,9 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
 {
     public Task<PagedResponse<StoreResource>> ListAsync(int skip, int take, CancellationToken ct) =>
         ApiResponse.ReadAsync<PagedResponse<StoreResource>>(httpClient, $"api/stores?skip={skip}&take={take}", ct);
+
+    public Task<PagedResponse<StoreResource>> ListSelectableModelsAsync(int skip, int take, CancellationToken ct) =>
+        ApiResponse.ReadAsync<PagedResponse<StoreResource>>(httpClient, $"api/stores?skip={skip}&take={take}&selectable=true", ct);
 
     public Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, Path(address), null, null, ct);

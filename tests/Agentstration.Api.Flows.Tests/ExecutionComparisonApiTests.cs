@@ -7,24 +7,34 @@ using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Runtime;
+using Agentstration.Management.Tests;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Tools;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using static Agentstration.Application.Tests.FlowTests;
 
 namespace Agentstration.Application.Tests;
 
-public sealed partial class FlowTests
+[TestClass]
+public sealed class ExecutionComparisonApiTests
 {
     private const string ComparisonPath = "/api/execution-comparisons/query";
     private const string LinksPath = "/api/execution-comparisons/links/query";
 
+    private static BootstrapApiOnlyWebApplicationFactory factory = null!;
+
+    [ClassInitialize]
+    public static void InitializeHost(TestContext _) => factory = new();
+
+    [ClassCleanup]
+    public static async Task DisposeHostAsync() => await factory.DisposeAsync();
+
     [TestMethod]
     public async Task ExecutionComparisonPreservesOrderAndReusesCanonicalMetricsAcrossFamilies()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -152,7 +162,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ComparisonReturnsExactToolDeltasOnlyForReconciledRuns()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -220,16 +229,9 @@ public sealed partial class FlowTests
         Assert.IsNull(partial.Deltas.DirectToolAttempts.Absolute);
     }
 
-    private sealed class ComparisonInvoker : IToolInvoker
-    {
-        public ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken) =>
-            context.InvocationId == "failed" ? throw new InvalidOperationException() : ValueTask.FromResult<JsonElement?>(null);
-    }
-
     [TestMethod]
     public async Task ExecutionComparisonShowsToolAttemptsAndOnlyLinksTheFirstModelWithRecordedResults()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -366,7 +368,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonBoundsCallEvidenceAndDistinguishesZeroUnknownAndDifferentModelBases()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -408,7 +409,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonAcceptsEightAgentsAndExcludesUnverifiedDescendants()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -452,7 +452,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonOrdersParallelCallsByCompletionAndKeepsMissingTotalsUnknown()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -507,7 +506,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonValidatesTheSelectionAndHidesForeignRunExistence()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -574,7 +572,8 @@ public sealed partial class FlowTests
     [DataRow(false)]
     public async Task ExecutionComparisonChecksLogicalAdministrativeScopeAndRejectsDuplicateAliases(bool instance)
     {
-        await using var factory = new FlowApiTestFactory();
+        // This scenario changes the Platform administrator list for the default caller.
+        await using var factory = new BootstrapApiOnlyWebApplicationFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         await factory.Services.GetRequiredService<IIdentityStore>().AddPlatformAdministratorAsync(new(caller.PrincipalId, Now), default);
@@ -617,14 +616,15 @@ public sealed partial class FlowTests
     [DataRow(65, 0, 0)]
     public async Task ExecutionComparisonReportsSharedAndPerRunDependencyLimits(int firstCount, int secondCount, int boundedIndex)
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
         var flows = factory.Services.GetRequiredService<IFlowRepository>();
         var selection = new List<ExecutionComparisonReference>();
-        foreach (var (name, count) in new[] { ("first", firstCount), ("second", secondCount) })
+        var caseId = Guid.NewGuid().ToString("N");
+        foreach (var (label, count) in new[] { ("first", firstCount), ("second", secondCount) })
         {
+            var name = $"{label}-{caseId}";
             var children = Enumerable.Range(0, count).Select(index => $"{name}-{index}").ToArray();
             var root = ComparisonFlow(caller, name,
                 [new() { StepName = "attached", StepType = "flowCall", Status = FlowStepRunStatus.Succeeded, ChildFlowRunIds = children }]);
@@ -659,7 +659,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonPagesAndFiltersAllVerifiedLinksWithoutChangingSummaryLimits()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
@@ -724,7 +723,6 @@ public sealed partial class FlowTests
     [TestMethod]
     public async Task ExecutionComparisonIsDocumentedInVersionedOpenApi()
     {
-        await using var factory = new FlowApiTestFactory();
         using var client = factory.CreateClient();
         using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var operation = document.RootElement.GetProperty("paths").GetProperty(ComparisonPath).GetProperty("post");
@@ -738,24 +736,6 @@ public sealed partial class FlowTests
         foreach (var status in new[] { "200", "400", "401", "403", "404", "409", "413", "415" })
             Assert.IsTrue(codes.TryGetProperty(status, out _), status);
     }
-
-    private static RuntimeRun ComparisonAgent(RequestContext caller, string id, RuntimeRunState state) => new()
-    {
-        Id = id,
-        Name = id,
-        WorkspaceId = new(caller.WorkspaceId),
-        Scope = RuntimeRunScope.Workspace(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId),
-        Properties = new() { Agent = new("qualified-agent", 17), Input = new() { Messages = [] }, Execution = new() },
-        Status = new() { State = state, CreatedAt = Now, StartedAt = Now, CompletedAt = state.IsTerminal() ? Now.AddSeconds(1) : null }
-    };
-
-    private static FlowRun ComparisonFlow(RequestContext caller, string id, IReadOnlyList<FlowStepRun> steps) => UsageRun(id, steps) with
-    {
-        WorkspaceId = new(caller.WorkspaceId),
-        Scope = FlowRunScope.Workspace(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId),
-        StartedAt = Now,
-        CompletedAt = Now.AddMilliseconds(200)
-    };
 
     private static async Task<FlowRun> CreateMeasuredFlowAsync(IFlowRepository flows, RequestContext caller, string id,
         FlowStepRunUsage usage, string model = "comparison-model", int calls = 1, ToolInvocationOwner? owner = null)

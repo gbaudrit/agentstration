@@ -28,15 +28,12 @@ public interface IAepEnrollmentAnnouncementProvisioner
     Task<string> ProvisionAsync(AepEnrollmentAnnouncement announcement, ResourceScopeRef targetScopeRef, bool automatic, CancellationToken cancellationToken);
 }
 
-public interface IAepEnrollmentResourceProvisioner
+public interface IAepProvisionalCatalogueCredentialProvider
 {
-    Task ProvisionAsync(
-        ExtensionRegistrationResource registration,
-        AepManifest? authenticatedManifest,
-        CancellationToken cancellationToken);
+    Task<SecretValue> ReadCatalogueCredentialAsync(AepEnrollmentAnnouncement announcement, CancellationToken cancellationToken);
 }
 
-public sealed class AepEnrollmentService(
+public sealed partial class AepEnrollmentService(
     IResourceStore store,
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
@@ -48,8 +45,7 @@ public sealed class AepEnrollmentService(
     ISecurityAuditWriter audit,
     AepEnrollmentSettingsService enrollmentSettings,
     IEnumerable<IAepEnrollmentAnnouncementProvisioner> announcementProvisioners,
-    IEnumerable<IAepEnrollmentResourceProvisioner> resourceProvisioners,
-    TimeProvider timeProvider, ISecretResolver? secretResolver = null, AepDescriptorDiscovery? descriptorDiscovery = null)
+    TimeProvider timeProvider, AepDescriptorDiscovery? descriptorDiscovery = null)
 {
     public const int MaximumAttempts = 5;
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
@@ -79,6 +75,12 @@ public sealed class AepEnrollmentService(
                 || definition.PairingUri != NormalizeOptional(announcement.PairingUri)
                 || definition.EnrollmentMode != EnrollmentMode(announcement.Method))
                 throw new AepEnrollmentException("instance_mismatch", "The extension instance is already bound to another enrollment request.", 409);
+            if (definition.State == AepEnrollmentState.Pending && definition.TargetScopeRef is null
+                && definition.SupportsProvisionalCatalogue != announcement.SupportsProvisionalCatalogue)
+            {
+                try { _ = await UpdateAsync(existing, definition with { SupportsProvisionalCatalogue = announcement.SupportsProvisionalCatalogue }, cancellationToken); }
+                catch (ResourceConcurrencyException) { return await AnnounceAsync(announcement, proof, cancellationToken); }
+            }
             return new(announcement.InstanceId, State(definition.State));
         }
 
@@ -101,6 +103,7 @@ public sealed class AepEnrollmentService(
                 Endpoint = Normalize(announcement.Endpoint),
                 PairingUri = NormalizeOptional(announcement.PairingUri),
                 EnrollmentMode = EnrollmentMode(announcement.Method),
+                SupportsProvisionalCatalogue = announcement.SupportsProvisionalCatalogue,
                 State = initialState,
                 AnnouncedAt = now,
                 Outcome = null
@@ -141,6 +144,12 @@ public sealed class AepEnrollmentService(
             .ToArray();
     }
 
+    public Task AssignEnrollmentOnlyAsync(
+        RequestContext context,
+        Guid requestId,
+        ResourceScopeRef targetScopeRef,
+        CancellationToken cancellationToken) => AssignAsync(context, requestId, targetScopeRef, cancellationToken);
+
     public async Task AssignAsync(
         RequestContext context,
         Guid requestId,
@@ -157,7 +166,14 @@ public sealed class AepEnrollmentService(
         {
             if (existing != targetScopeRef && stored.Value.Definition.State != AepEnrollmentState.Unpaired)
                 throw new AepEnrollmentException("scope_already_assigned", "The enrollment request is already assigned to another scope.", 409);
-            if (stored.Value.Definition.State != AepEnrollmentState.Unpaired) return;
+            if (stored.Value.Definition.State != AepEnrollmentState.Unpaired)
+            {
+                if (stored.Value.Definition.ProvisioningState is not (null or AepEnrollmentProvisioningState.NotRequested))
+                    throw new AepEnrollmentException("enrollment_intent_conflict", "The enrollment request already has a different provisioning intent.", 409);
+                if (stored.Value.Definition.State != AepEnrollmentState.Verifying
+                    || stored.Value.Definition.ManualAssignmentLeaseExpiresAt is not { } lease || lease > timeProvider.GetUtcNow())
+                    return;
+            }
         }
         await AssignCoreAsync(stored, targetScopeRef,
             targetScopeRef.Kind == ResourceScopeKind.Instance ? null : context.TenantId, false, cancellationToken);
@@ -198,8 +214,7 @@ public sealed class AepEnrollmentService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // AssignCoreAsync records contribution failures itself. Other failures may
-            // happen before registration creation and must remain safely retryable too.
+            // Only the owner of the current assignment lease can record a retryable failure.
             var failureCode = exception is AepEnrollmentException enrollmentException
                 ? enrollmentException.Code : "automatic_assignment_failed";
             var current = await GetAsync(requestId, cancellationToken);
@@ -224,39 +239,41 @@ public sealed class AepEnrollmentService(
         bool automatic,
         CancellationToken cancellationToken)
     {
+        var original = stored.Value.Definition;
         var registrationName = await scopeOperations.WriteAsync(ExtensionKinds.ExtensionRegistration, targetScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
-            if (stored.Value.Definition.EnrollmentMode != AepEnrollmentMode.SharedKeyFile) return null;
-            return await ProvisionAnnouncementAsync(Announcement(stored.Value.Definition), targetScopeRef, automatic, token);
-        }, cancellationToken);
-        if (registrationName is not null)
-        {
-            try
+            if (original.EnrollmentMode != AepEnrollmentMode.SharedKeyFile) return null;
+            if (!automatic)
             {
-                await ProvisionResourcesAsync(targetScopeRef, registrationName, null, cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                using var failureScope = RequestScopes().PushSystem();
-                _ = await UpdateAsync(stored, stored.Value.Definition with
+                stored = await UpdateAsync(stored, original with
                 {
                     TargetScopeRef = targetScopeRef,
                     TargetTenantId = targetTenantId,
-                    RegistrationName = registrationName,
-                    State = AepEnrollmentState.VerificationFailed,
-                    AutomaticEnrollmentLeaseExpiresAt = null,
-                    Outcome = "resource_provisioning_failed"
-                }, cancellationToken);
-                throw new AepEnrollmentException("resource_provisioning_failed", "The extension resources could not be provisioned.", 502);
+                    ProvisioningState = AepEnrollmentProvisioningState.NotRequested,
+                    State = AepEnrollmentState.Verifying,
+                    ManualAssignmentLeaseExpiresAt = timeProvider.GetUtcNow().AddMinutes(5)
+                }, token);
             }
-        }
+            try { return await ProvisionAnnouncementAsync(Announcement(original), targetScopeRef, automatic, token); }
+            catch
+            {
+                if (!automatic)
+                {
+                    try { _ = await UpdateAsync(stored, original, CancellationToken.None); }
+                    catch (ResourceConcurrencyException) { }
+                }
+                throw;
+            }
+        }, cancellationToken);
         var definition = stored.Value.Definition with
         {
             TargetScopeRef = targetScopeRef,
             TargetTenantId = targetTenantId,
             RegistrationName = registrationName,
             State = registrationName is null ? stored.Value.Definition.State : AepEnrollmentState.Available,
+            ProvisioningState = AepEnrollmentProvisioningState.NotRequested,
             AutomaticEnrollmentLeaseExpiresAt = null,
+            ManualAssignmentLeaseExpiresAt = null,
             Outcome = registrationName is null ? stored.Value.Definition.Outcome : "available"
         };
         using var systemScope = RequestScopes().PushSystem();
@@ -269,7 +286,10 @@ public sealed class AepEnrollmentService(
         using var scopeContext = PushFallbackContext(context);
         await AuthorizeAsync(context, cancellationToken);
         var stored = await GetAssignedAsync(context, requestId, cancellationToken);
-        if (stored.Value.Definition.State is AepEnrollmentState.Available or AepEnrollmentState.CredentialIssued or AepEnrollmentState.Verifying)
+        if (stored.Value.Definition.ProvisionalStageId is { } stageId)
+            _ = GetProvisionalSession(stageId, context.PrincipalId, requestId);
+        if (stored.Value.Definition.State is AepEnrollmentState.Available or AepEnrollmentState.CredentialIssued
+            or AepEnrollmentState.Verifying or AepEnrollmentState.ProvisionalCatalogue)
             throw new AepEnrollmentException("already_consumed", "The enrollment request has already consumed a code.", 409);
         if (stored.Value.Definition.State is AepEnrollmentState.Rejected or AepEnrollmentState.Cancelled)
             throw new AepEnrollmentException("request_closed", "The enrollment request is closed.", 409);
@@ -306,8 +326,14 @@ public sealed class AepEnrollmentService(
             State = state,
             CodeSalt = null,
             CodeDigest = null,
+            ProvisionalStageId = null,
+            ProvisionalActorId = null,
+            ProvisioningState = stored.Value.Definition.ProvisionalStageId is null
+                ? stored.Value.Definition.ProvisioningState : AepEnrollmentProvisioningState.NotRequested,
             Outcome = State(state)
         }, cancellationToken);
+        if (stored.Value.Definition.ProvisionalStageId is { } stageId)
+            RemoveProvisionalSession(stageId);
         await AuditAsync(
             state == AepEnrollmentState.Rejected ? SecurityAuditActions.AepEnrollmentRejected : SecurityAuditActions.AepEnrollmentCancelled,
             stored.Value,
@@ -319,39 +345,11 @@ public sealed class AepEnrollmentService(
     {
         await EnsurePairingCodeEnabledAsync(cancellationToken);
         using var scopeContext = RequestScopes().PushSystem();
-        if (claim.RequestId == Guid.Empty || claim.InstanceId != claim.RequestId
-            || string.IsNullOrWhiteSpace(claim.Code) || claim.Code.Length > 64)
-            throw new AepEnrollmentException("invalid_claim", "The enrollment claim is invalid.");
-        var stored = await GetAsync(claim.RequestId, cancellationToken);
+        var stored = await GetPairingClaimAsync(claim, cancellationToken);
         var definition = stored.Value.Definition;
-        _ = TargetScope(definition);
-        if (definition.InstanceId != claim.InstanceId)
-            throw new AepEnrollmentException("request_mismatch", "The code is not bound to this extension instance.", 409);
-        if (definition.State != AepEnrollmentState.CodeIssued || definition.CodeExpiresAt is null
-            || string.IsNullOrWhiteSpace(definition.CodeSalt) || string.IsNullOrWhiteSpace(definition.CodeDigest))
-            throw new AepEnrollmentException(ClosedCode(definition.State), "The pairing code is not active.", 409);
-        if (timeProvider.GetUtcNow() >= definition.CodeExpiresAt)
-        {
-            _ = await UpdateAsync(stored, definition with { State = AepEnrollmentState.Expired, CodeSalt = null, CodeDigest = null, Outcome = "expired" }, cancellationToken);
-            throw new AepEnrollmentException("code_expired", "The pairing code has expired.", 410);
-        }
-        var salt = Convert.FromBase64String(definition.CodeSalt);
-        var matches = FixedEquals(definition.CodeDigest, Digest(claim.Code, salt));
-        CryptographicOperations.ZeroMemory(salt);
-        if (!matches)
-        {
-            var attempts = checked(definition.AttemptCount + 1);
-            var exhausted = attempts >= MaximumAttempts;
-            _ = await UpdateAsync(stored, definition with
-            {
-                AttemptCount = attempts,
-                State = exhausted ? AepEnrollmentState.AttemptsExceeded : definition.State,
-                CodeSalt = exhausted ? null : definition.CodeSalt,
-                CodeDigest = exhausted ? null : definition.CodeDigest,
-                Outcome = exhausted ? "attempts_exceeded" : null
-            }, cancellationToken);
-            throw new AepEnrollmentException(exhausted ? "attempts_exceeded" : "code_invalid", "The pairing code is invalid.", exhausted ? 429 : 422);
-        }
+        if (definition.ProvisionalStageId is not null)
+            throw new AepEnrollmentException(AepEnrollmentProtocol.CatalogueClaimRequiredCode, "This pairing code authorizes provisional catalogue access.", 409);
+        await ValidatePairingCodeAsync(stored, claim.Code, cancellationToken);
 
         var clientId = $"agentstration:{TargetScope(definition).Value}:{claim.InstanceId:D}";
         var accessToken = GenerateToken();
@@ -382,6 +380,48 @@ public sealed class AepEnrollmentService(
         }
     }
 
+    private async Task<StoredResource<AepEnrollmentRequestResource>> GetPairingClaimAsync(AepEnrollmentClaim claim, CancellationToken cancellationToken)
+    {
+        if (claim.RequestId == Guid.Empty || claim.InstanceId != claim.RequestId
+            || string.IsNullOrWhiteSpace(claim.Code) || claim.Code.Length > 64)
+            throw new AepEnrollmentException("invalid_claim", "The enrollment claim is invalid.");
+        var stored = await GetAsync(claim.RequestId, cancellationToken);
+        var definition = stored.Value.Definition;
+        _ = TargetScope(definition);
+        if (definition.InstanceId != claim.InstanceId || definition.EnrollmentMode != AepEnrollmentMode.PairingCode)
+            throw new AepEnrollmentException("request_mismatch", "The code is not bound to this extension instance.", 409);
+        return stored;
+    }
+
+    private async Task ValidatePairingCodeAsync(StoredResource<AepEnrollmentRequestResource> stored, string code, CancellationToken cancellationToken)
+    {
+        var definition = stored.Value.Definition;
+        if (definition.State != AepEnrollmentState.CodeIssued || definition.CodeExpiresAt is null
+            || string.IsNullOrWhiteSpace(definition.CodeSalt) || string.IsNullOrWhiteSpace(definition.CodeDigest))
+            throw new AepEnrollmentException(ClosedCode(definition.State), "The pairing code is not active.", 409);
+        if (timeProvider.GetUtcNow() >= definition.CodeExpiresAt)
+        {
+            _ = await UpdateAsync(stored, definition with { State = AepEnrollmentState.Expired, CodeSalt = null, CodeDigest = null, Outcome = "expired" }, cancellationToken);
+            throw new AepEnrollmentException("code_expired", "The pairing code has expired.", 410);
+        }
+        var salt = Convert.FromBase64String(definition.CodeSalt);
+        var matches = FixedEquals(definition.CodeDigest, Digest(code, salt));
+        CryptographicOperations.ZeroMemory(salt);
+        if (matches) return;
+
+        var attempts = checked(definition.AttemptCount + 1);
+        var exhausted = attempts >= MaximumAttempts;
+        _ = await UpdateAsync(stored, definition with
+        {
+            AttemptCount = attempts,
+            State = exhausted ? AepEnrollmentState.AttemptsExceeded : definition.State,
+            CodeSalt = exhausted ? null : definition.CodeSalt,
+            CodeDigest = exhausted ? null : definition.CodeDigest,
+            Outcome = exhausted ? "attempts_exceeded" : null
+        }, cancellationToken);
+        throw new AepEnrollmentException(exhausted ? "attempts_exceeded" : "code_invalid", "The pairing code is invalid.", exhausted ? 429 : 422);
+    }
+
     public async Task<AepEnrollmentReadyResponse> ReadyAsync(AepEnrollmentReady ready, CancellationToken cancellationToken)
     {
         await EnsurePairingCodeEnabledAsync(cancellationToken);
@@ -397,20 +437,13 @@ public sealed class AepEnrollmentService(
             var token = await ReadTokenAsync(stored.Value, cancellationToken);
             using var http = httpClients.CreateClient("agentstration-aep");
             http.BaseAddress = definition.Endpoint;
-            var manifest = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, definition.ExtensionId, descriptorDiscovery)
+            _ = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, definition.ExtensionId, descriptorDiscovery)
                 .GetManifestAsync(cancellationToken);
-            try
-            {
-                await ProvisionResourcesAsync(stored.Value, manifest, cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                throw new AepEnrollmentException("resource_provisioning_failed", "The extension resources could not be provisioned.", 502);
-            }
             _ = await UpdateAsync(stored, definition with
             {
                 State = AepEnrollmentState.Available,
                 CompletionDigest = null,
+                ProvisioningState = definition.ProvisioningState ?? AepEnrollmentProvisioningState.NotRequested,
                 Outcome = "available"
             }, cancellationToken);
             await AuditAsync(SecurityAuditActions.AepEnrollmentAvailable, stored.Value, null, cancellationToken);
@@ -518,6 +551,7 @@ public sealed class AepEnrollmentService(
             CodeSalt = null,
             CodeDigest = null,
             CompletionDigest = null,
+            ProvisioningState = null,
             Outcome = "unenrolled"
         }, cancellationToken);
         await AuditAsync(SecurityAuditActions.AepEnrollmentUnenrolled, stored.Value, null, cancellationToken);
@@ -678,52 +712,6 @@ public sealed class AepEnrollmentService(
         {
             throw new AepEnrollmentException("verification_failed", "The rotated credential could not verify the extension identity.", 502);
         }
-    }
-
-    private Task ProvisionResourcesAsync(
-        AepEnrollmentRequestResource request,
-        AepManifest authenticatedManifest,
-        CancellationToken cancellationToken) =>
-        ProvisionResourcesAsync(
-            TargetScope(request.Definition),
-            request.Definition.RegistrationName
-                ?? throw new InvalidOperationException("The enrollment registration reference is unavailable."),
-            authenticatedManifest,
-            cancellationToken);
-
-    private async Task ProvisionResourcesAsync(
-        ResourceScopeRef scopeRef,
-        string registrationName,
-        AepManifest? authenticatedManifest,
-        CancellationToken cancellationToken)
-    {
-        var address = ScopedResourceAddress.Create(
-            scopeRef,
-            ResourceNamespace.Default,
-            ExtensionKinds.ExtensionRegistration,
-            registrationName);
-        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(address, cancellationToken)
-            ?? throw new InvalidOperationException("The enrollment registration is unavailable.");
-        if (authenticatedManifest is null && registration.Value.Definition.EnrollmentMode == AepEnrollmentMode.SharedKeyFile
-            && resourceProvisioners.Any())
-        {
-            // Assignment has already authorized the target scope. Resolve the existing registration credential
-            // through the Secret boundary, exactly as paired enrollment verifies its authenticated manifest.
-            var credential = registration.Value.Definition.Credential
-                ?? throw new InvalidOperationException("The enrollment credential reference is unavailable.");
-            using var system = RequestScopes().PushSystem();
-            using var resolved = await (secretResolver ?? throw new InvalidOperationException("Secret resolution is unavailable."))
-                .ResolveAsync(new(credential.Resolve(registration.Value.Namespace, SecretResourceKinds.Secret), credential.ScopeRef ?? scopeRef),
-                    new(scopeRef, registration.Value.Address), cancellationToken)
-                ?? throw new InvalidOperationException("The enrollment credential is unavailable.");
-            var bearer = new UTF8Encoding(false, true).GetString(resolved.Value.AccessValue().Span);
-            using var http = httpClients.CreateClient("agentstration-aep");
-            http.BaseAddress = registration.Value.Definition.Endpoint;
-            authenticatedManifest = await new AepClient(http, new StaticAepAccessTokenProvider(bearer), transportOptions,
-                registration.Value.Definition.ExpectedExtensionId, descriptorDiscovery).GetManifestAsync(cancellationToken);
-        }
-        foreach (var provisioner in resourceProvisioners)
-            await provisioner.ProvisionAsync(registration.Value, authenticatedManifest, cancellationToken);
     }
 
     private async Task SendLifecycleAsync(

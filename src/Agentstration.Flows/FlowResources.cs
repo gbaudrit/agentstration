@@ -51,4 +51,8 @@ public sealed record FlowVersion(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ResourceUid { get; init; }
     public ResourceGovernance Governance { get; init; } = ResourceGovernance.User;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FlowPackVariantPublication? PackVariantPublication { get; init; }
 }
+
+public sealed record FlowPackVariantPublication(Guid ApplicationId, string ActionKey, string SourceVersion, string SourceETag);

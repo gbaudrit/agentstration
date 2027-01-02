@@ -16,5 +16,14 @@
     <PackageReference Include="Microsoft.OpenApi" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
     <PackageReference Include="YamlDotNet" />
+    <Content Remove="Catalogue/**/*.json" />
+    <EmbeddedResource Include="Catalogue/1.1.0/*.json"
+                      LogicalName="Agentstration.Extensions.OpenApi.Catalogue.1.1.0.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Catalogue/1.2.0/*.json"
+                      LogicalName="Agentstration.Extensions.OpenApi.Catalogue.1.2.0.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Catalogue/1.3.0/*"
+                      LogicalName="Agentstration.Extensions.OpenApi.Catalogue.1.3.0.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Catalogue/1.4.0/*.json"
+                      LogicalName="Agentstration.Extensions.OpenApi.Catalogue.1.4.0.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

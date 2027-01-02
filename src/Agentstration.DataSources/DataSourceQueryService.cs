@@ -15,7 +15,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     IResourceAccessPolicyService policies, DataSourceDocumentAccessService documents,
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
     IDataSourceDocumentCursorProtector protector, TimeProvider clock, ISecurityAuditWriter audit, IDataSourceQueryProfile profile,
-    DataSourceContentOptions? contentOptions = null, IDataSourceSnapshotGateway? snapshots = null)
+    DataSourceContentOptions? contentOptions = null, IDataSourceSnapshotGateway? snapshots = null, IResourceLifecycleStore? lifecycle = null)
 {
     private readonly DataSourceContentOptions limits = contentOptions ?? new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> publicationGates = new();
@@ -107,10 +107,20 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     }
 
     public async Task<IReadOnlyList<DataSourceQueryVersionResource>> VersionsAsync(ResourceScopeRef scope,
-        ResourceNamespace ns, string name, CancellationToken ct)
+        ResourceNamespace ns, string name, CancellationToken ct, bool selectable = false)
     {
         var owner = await GetAsync(scope, ns, name, ct);
-        return await VersionsAsync(owner.Value, ct);
+        return selectable ? await ListedVersionsAsync(owner.Value, ct) : await VersionsAsync(owner.Value, ct);
+    }
+
+    private async Task<IReadOnlyList<DataSourceQueryVersionResource>> ListedVersionsAsync(DataSourceQueryResource owner, CancellationToken ct)
+    {
+        if (lifecycle is null) return await VersionsAsync(owner, ct);
+        if ((await lifecycle.FindUnlistedAsync([owner.Uid], ct)).Contains(owner.Uid)) return [];
+
+        var versions = await VersionsAsync(owner, ct);
+        var unlisted = await lifecycle.FindUnlistedAsync(versions.Select(version => version.Uid).ToArray(), ct);
+        return versions.Where(version => !unlisted.Contains(version.Uid)).ToArray();
     }
 
     private async Task<IReadOnlyList<DataSourceQueryVersionResource>> VersionsAsync(DataSourceQueryResource owner, CancellationToken ct)
@@ -217,7 +227,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             version = (await resources.GetExactAsync<DataSourceQueryVersionResource>(new(scope, ns,
                 DataSourceResourceKinds.DataSourceQueryVersion, VersionName(owner.Name, selected)), ct))?.Value;
         }
-        else version = (await VersionsAsync(owner, ct)).FirstOrDefault(item => compatibleContract is null || item.ContractDigest == compatibleContract);
+        else version = (await ListedVersionsAsync(owner, ct)).FirstOrDefault(item => compatibleContract is null || item.ContractDigest == compatibleContract);
         if (version is null || version.QueryUid != owner.Uid || version.QueryName != owner.Name || version.Namespace != ns
             || version.DefinitionDigest != Digest(version.Definition) || version.ContractDigest != Contract(version.Definition))
             throw Error("data_source_query_version_unavailable");

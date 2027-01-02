@@ -1551,6 +1551,7 @@ public sealed class DependencyTests
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
+                        or "Agentstration.ConnectedServices.Integration.Tests"
                         or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
                         or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
@@ -1569,23 +1570,31 @@ public sealed class DependencyTests
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
-                // independently bounded Bootstrap test processes.
+                // independently bounded API and Bootstrap test processes.
                 if (include.Replace('\\', '/') == "../BootstrapApiOnlyWebApplicationFactory.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Api.Flows.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
-                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Progress.Tests"
+                        or "Agentstration.Management.Bootstrap.History.Integration.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
-                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Progress.Tests"
+                        or "Agentstration.Management.Bootstrap.History.Integration.Tests") continue;
 
                 // Binding plans and GUID startup share test-root setup, but execute
                 // in separate bounded processes; neither module owns this fixture.
@@ -1603,6 +1612,7 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/ResourceManagementApiTestBase.cs"
                         or "../ApiResourceTestFixtures/ResourceServiceFixture.cs"
                         or "../ApiResourceTestFixtures/AwpTestWorker.cs"
+                        or "../ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs"
                         or "../ApiResourceTestFixtures/RssTransformationTestData.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Resources.Tests"
                         or "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.Artifacts.Tests"
@@ -1614,6 +1624,7 @@ public sealed class DependencyTests
                         or "../ManagementApiTestFixtures/AwpTestWorker.cs"
                         or "../ManagementApiTestFixtures/AwpTestHostConfiguration.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
+                        or "Agentstration.ConnectedServices.Integration.Tests"
                         or "Agentstration.Management.Models.Api.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
                         or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
@@ -1642,13 +1653,22 @@ public sealed class DependencyTests
         return Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') switch
         {
             "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
+                project is "Agentstration.Api.Flows.Tests" or "Agentstration.Management.Sources.Tests",
+            "tests/ApiResourceTestFixtures/AwpTestWorker.WebApplicationFactory.cs" =>
                 project is "Agentstration.Api.Flows.Tests",
+            "tests/ApiResourceTestFixtures/RssTransformationTestData.cs" =>
+                project is "Agentstration.Management.Sources.Tests",
+            "tests/ApiResourceTestFixtures/MemoryPostgreSqlDocumentProvider.cs" =>
+                project is "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.DataSources.Rss.Tests"
+                    or "Agentstration.Management.Sources.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>
                 project is "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
             "tests/SourceManifestFixtures/SourceManifestFixtures.cs" =>
                 project is "Agentstration.Sources.Tests" or "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
+            "tests/SourceManifestFixtures/PinnedParameterSourceFixture.cs" =>
+                project is "Agentstration.Infrastructure.Tests" or "Agentstration.Management.Sources.Tests",
             "tests/SourceRegistryBehaviorFixtures/SourceRegistryBehaviorFixtures.cs" =>
                 project is "Agentstration.Sources.Tests" or "Agentstration.Api.Resources.Tests",
             "tests/RuntimeTestFixtures/AgentFrameworkRuntimeFactoryTests.Fixture.cs" or
@@ -1664,6 +1684,8 @@ public sealed class DependencyTests
                 project is "Agentstration.Extensions.OpenApi.Tests" or "Agentstration.Extensions.OpenApi.Integration.Tests",
             "tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs" =>
                 project is "Agentstration.Extensions.PostgreSql.Tests" or "Agentstration.Extensions.PostgreSql.Integration.Tests",
+            "tests/LegacyAepFixtures/HistoricalCrawl4AiBundle.cs" or "tests/LegacyAepFixtures/HistoricalDataSourceProfileBundle.cs" =>
+                project is "Agentstration.Extensions.Crawl4AI.Integration.Tests",
             _ => false
         };
     }

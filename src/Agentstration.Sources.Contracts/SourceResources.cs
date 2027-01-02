@@ -398,6 +398,8 @@ public sealed record SourceChannelSnapshotProperties
     public required SourceProviderSnapshotIdentity Provider { get; init; }
     public required SourceSnapshotArtifactReference Artifact { get; init; }
     public required DateTimeOffset MaterializedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ResourceManifestCatalogIndex>? ResourceManifestCatalogs { get; init; }
 }
 
 public sealed record SourceChannelSnapshotResource : Resource
@@ -518,6 +520,7 @@ public interface ISourceSnapshotArtifactStore
 public static class SourceCatalogKinds
 {
     public const string Bootstrap = "BootstrapCatalog";
+    public const string ResourceManifest = ResourceManifestCatalogContract.Kind;
 }
 
 public static class SourceCatalogLimits
@@ -563,7 +566,7 @@ public sealed record SourceBootstrapProfileContract(
 
 public interface ISourceCatalogManifestReader
 {
-    SourceCatalogDocument ReadCatalog(string content, string declaredKind);
+    SourceCatalogDocument ReadCatalog(string content, string declaredKind, string catalogPath = "catalog.yaml");
     BootstrapCatalogManifest ReadBootstrapCatalog(SourceCatalogDocument catalog);
     SourceBootstrapProfileContract ReadBootstrapProfile(string content);
 }
@@ -578,6 +581,10 @@ public interface ISourceSnapshotContent : IAsyncDisposable
 public interface ISourceSnapshotContentReader
 {
     Task<ISourceSnapshotContent> OpenAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken);
+    Task<ISourceSnapshotContent> OpenVerifiedAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken) =>
+        throw new SourceValidationException("source_snapshot_verification_unavailable", "The Source content reader cannot verify the stored snapshot bytes.");
+    Task<ISourceSnapshotContent> OpenUnpublishedAsync(
+        MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken);
 }
 
 public sealed record SourceCatalogContentSelection(
@@ -588,7 +595,10 @@ public sealed record SourceCatalogContentSelection(
     string Channel,
     Guid SnapshotUid,
     string CatalogKind,
-    string CatalogName);
+    string CatalogName)
+{
+    public bool VerifySnapshotArtifact { get; init; }
+}
 
 public interface IResolvedSourceCatalogContent : IAsyncDisposable
 {
@@ -617,7 +627,10 @@ public sealed record SourceCatalogProvenance(
     string SnapshotDigest,
     string CatalogKind,
     string CatalogName,
-    string CatalogPath);
+    string CatalogPath)
+{
+    [JsonIgnore] public string? LogicalManifestProvider { get; init; }
+}
 
 public sealed record SourceBootstrapVariantView(string Locale, string Path);
 public sealed record SourceBootstrapEntryView(
@@ -633,7 +646,14 @@ public sealed record SourceCatalogView(
     string DisplayName,
     string? Description,
     IReadOnlyList<SourceBootstrapEntryView> BootstrapEntries,
-    IReadOnlyList<SourceCatalogEntryView> PackEntries);
+    IReadOnlyList<SourceCatalogEntryView> PackEntries)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceManifestCatalogIndex? ManifestIndex { get; init; }
+}
+
+public sealed record SourceCatalogResourceManifest(
+    SourceCatalogProvenance Provenance, CatalogResourceManifest Resource);
 
 public interface ISourceCatalogHandler
 {

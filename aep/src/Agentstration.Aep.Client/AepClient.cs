@@ -47,7 +47,7 @@ public sealed partial class AepClient(
         if (descriptorDiscovery is not null)
             return await descriptorDiscovery.DiscoverAsync(httpClient.BaseAddress, accessTokenProvider, transportOptions,
                 expectedExtensionId, cancellationToken);
-        using var response = await SendAsync(HttpMethod.Get, AepProtocol.DiscoveryPath, null, cancellationToken);
+        using var response = await SendAsync(HttpMethod.Get, AepProtocol.DiscoveryPath, null, cancellationToken, transportOptions.MaximumResponseBytes);
         var descriptor = await ReadAsync<AepManifest>(response, cancellationToken);
         if (!string.Equals(descriptor.ProtocolVersion, AepProtocol.Version, StringComparison.Ordinal))
             throw new AepProtocolException("protocol_incompatible", $"The extension uses AEP {descriptor.ProtocolVersion}; this client supports AEP {AepProtocol.Version}.", response.StatusCode);
@@ -259,7 +259,11 @@ public sealed partial class AepClient(
         await ApplyAccessTokenAsync(request, cancellationToken);
         HttpResponseMessage response;
         try { response = await httpClient.SendAsync(request, maximumResponseBytes.HasValue ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken); }
-        catch (HttpRequestException exception) { throw new AepProtocolException("extension_unreachable", "The AEP extension is unreachable.", innerException: exception); }
+        catch (HttpRequestException exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new AepProtocolException("extension_unreachable", "The AEP extension is unreachable.", innerException: exception);
+        }
         try
         {
             if (maximumResponseBytes is { } limit)
@@ -269,6 +273,7 @@ public sealed partial class AepClient(
         catch (HttpRequestException exception) when (maximumResponseBytes.HasValue)
         {
             response.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
             throw new AepProtocolException("response_too_large", "The AEP response exceeded its configured size limit.", innerException: exception);
         }
         catch
@@ -305,6 +310,7 @@ public sealed partial class AepClient(
         }
         catch (HttpRequestException exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             throw new AepProtocolException("response_too_large", "The AEP response exceeded its configured size limit.", response.StatusCode, exception);
         }
     }

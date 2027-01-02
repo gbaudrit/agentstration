@@ -1,5 +1,3 @@
-extern alias crawl4ai;
-extern alias openapi;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -29,7 +27,6 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Crawl4AiDataSourceProfileBundle = crawl4ai::Agentstration.Extensions.Crawl4AI.Crawl4AiDataSourceProfileBundle;
 
 namespace Agentstration.Management.Tests;
 
@@ -37,7 +34,7 @@ public sealed partial class AepEnrollmentTests
 {
 
     [TestMethod]
-    public async Task EnrollmentMaterializesConnectedServiceTypesAsExtensionOwnedResources()
+    public async Task HistoricalConnectedServiceTypesRetainTheirExtensionOwnership()
     {
         await using var factory = EnrollmentFactory();
         var context = await GetBootstrapContextAsync(factory);
@@ -90,11 +87,9 @@ public sealed partial class AepEnrollmentTests
             null);
 
         using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-        var operationTypeProvisioner = factory.Services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .OfType<AepEnrollmentConnectedServiceOperationTypeProvisioner>().Single();
+        var operationTypeProvisioner = ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceOperationTypeProvisioner>(factory.Services);
         await operationTypeProvisioner.ProvisionAsync(registration, manifest, default);
-        var provisioner = factory.Services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .OfType<AepEnrollmentConnectedServiceTypeProvisioner>().Single();
+        var provisioner = ActivatorUtilities.CreateInstance<AepEnrollmentConnectedServiceTypeProvisioner>(factory.Services);
         await provisioner.ProvisionAsync(registration, manifest, default);
 
         var types = factory.Services.GetRequiredService<ConnectedServiceTypeManagementService>();
@@ -368,16 +363,16 @@ public sealed partial class AepEnrollmentTests
     }
 
     [TestMethod]
-    public async Task PairingReadyFailsEnrollmentWhenResourceProvisioningFails()
+    public async Task PairingReadyFailsWhenTheAuthenticatedManifestIsUnavailable()
     {
-        var recorder = new RecordingResourceProvisioner { Failure = new InvalidOperationException("collision") };
-        var handler = new EnrollmentLifecycleHandler("extension.tools-failure", advertiseTool: true);
+        var handler = new EnrollmentLifecycleHandler("extension.tools-failure", advertiseTool: true)
+        {
+            ExpectedDiscoveryBearer = "different-disposable-credential"
+        };
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHttpClientFactory>();
             services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
-            services.RemoveAll<IAepEnrollmentResourceProvisioner>();
-            services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
         }));
         var context = await GetBootstrapContextAsync(factory);
         var service = factory.Services.GetRequiredService<AepEnrollmentService>();
@@ -395,17 +390,17 @@ public sealed partial class AepEnrollmentTests
         var exception = await Assert.ThrowsAsync<AepEnrollmentException>(() =>
             service.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default));
 
-        Assert.AreEqual("resource_provisioning_failed", exception.Code);
+        Assert.AreEqual("verification_failed", exception.Code);
         var enrollment = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == instanceId);
         Assert.AreEqual(AepEnrollmentState.VerificationFailed, enrollment.Definition.State);
-        Assert.AreEqual("resource_provisioning_failed", enrollment.Definition.Outcome);
+        Assert.AreEqual("verification_failed", enrollment.Definition.Outcome);
     }
 
     [TestMethod]
     [DataRow(ResourceScopeKind.Instance)]
     [DataRow(ResourceScopeKind.Tenant)]
     [DataRow(ResourceScopeKind.Workspace)]
-    public async Task PairingMaterializesToolsAndPreservesAuthorizedActivationOnRetry(ResourceScopeKind scopeKind)
+    public async Task HistoricalToolsPreserveAuthorizedActivationOnReconciliation(ResourceScopeKind scopeKind)
     {
         var handler = new EnrollmentLifecycleHandler("extension.materialization-test", advertiseTool: true);
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -437,6 +432,14 @@ public sealed partial class AepEnrollmentTests
         var credential = await enrollment.ClaimAsync(new(instanceId, instanceId, code.Code), default);
 
         _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
+
+        Assert.IsNull(await tools.GetProviderExactAsync(target, registrationName, ResourceNamespace.Default, default));
+        var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
+            .GetExactAsync(target, ResourceNamespace.Default, registrationName, default);
+        Assert.IsNotNull(registration);
+        var manifest = handler.Manifest();
+        var toolSeed = ActivatorUtilities.CreateInstance<AepEnrollmentToolProvisioner>(factory.Services);
+        await toolSeed.ProvisionAsync(registration.Value, manifest, default);
 
         var firstProvider = await tools.GetProviderExactAsync(target, registrationName, ResourceNamespace.Default, default);
         var firstTool = (await tools.ListToolsAsync(default)).Single(value => value.Value.ScopeRef == target
@@ -473,11 +476,7 @@ public sealed partial class AepEnrollmentTests
         await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() =>
             tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace, false, firstTool.ETag, default, target));
 
-        var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
-            .GetExactAsync(target, ResourceNamespace.Default, registrationName, default);
-        var manifest = handler.Manifest();
-        await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentToolProvisioner>().Single()
-            .ProvisionAsync(registration!.Value, manifest, default);
+        await toolSeed.ProvisionAsync(registration.Value, manifest, default);
         var secondProvider = await tools.GetProviderExactAsync(target, registrationName, ResourceNamespace.Default, default);
         var secondTool = (await tools.ListToolsAsync(default)).Single(value => value.Value.ScopeRef == target
             && value.Value.Definition.Provider?.Name == registrationName);
@@ -506,10 +505,11 @@ public sealed partial class AepEnrollmentTests
     [DataRow(ResourceScopeKind.Workspace, false, false, "manifest")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "flow")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "unrecorded")]
-    public async Task PairingInstallsAdvertisedBundleAndPersistsGovernedInventory(
+    public async Task HistoricalCrawl4AiBundleKeepsItsGovernedInventory(
         ResourceScopeKind scopeKind, bool conflictOnFirstApply, bool interruptPublication, string drift)
     {
-        var handler = new EnrollmentLifecycleHandler("Agentstration.Extensions.Crawl4AI", advertiseBundle: true);
+        var bundle = HistoricalCrawl4AiBundle.Create();
+        var handler = new EnrollmentLifecycleHandler("Agentstration.Extensions.Crawl4AI", advertiseCrawlTools: true);
         var conflict = new BundleApplyConflict { Pending = conflictOnFirstApply, InterruptPublication = interruptPublication };
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -546,48 +546,43 @@ public sealed partial class AepEnrollmentTests
         var code = await enrollment.RotateAsync(context, instanceId, default);
         var credential = await enrollment.ClaimAsync(new(instanceId, instanceId, code.Code), default);
 
+        _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
+        using var readScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        Assert.IsEmpty(await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
+            ExtensionKinds.ExtensionBundleInstallation, 0, 10, default));
+        var registrationName = $"paired-{instanceId:N}";
+        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(new(target,
+            ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, registrationName), default);
+        Assert.IsNotNull(registration);
+        var manifest = handler.Manifest();
+        var toolSeed = ActivatorUtilities.CreateInstance<AepEnrollmentToolProvisioner>(factory.Services);
+        var bundleSeed = ActivatorUtilities.CreateInstance<AepEnrollmentBundleProvisioner>(factory.Services);
+        await toolSeed.ProvisionAsync(registration.Value, manifest, default, bundle.RequiredTools);
+
         StoredResource<ExtensionBundleInstallationResource>? failedInstallation = null;
         StoredResource<ToolSetResource>? partialToolSet = null;
         if (conflictOnFirstApply)
         {
-            var failure = await Assert.ThrowsExactlyAsync<AepEnrollmentException>(() =>
-                enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default));
-            Assert.AreEqual("resource_provisioning_failed", failure.Code);
-            Assert.AreEqual(AepEnrollmentState.VerificationFailed,
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                bundleSeed.ProvisionAsync(registration.Value, manifest, bundle, default));
+            Assert.AreEqual(AepEnrollmentState.Available,
                 (await enrollment.ListAsync(context, default)).Single().Definition.State);
-            using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            failedInstallation = (await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
+                ExtensionKinds.ExtensionBundleInstallation, 0, 10, default)).Single();
+            Assert.AreEqual(ExtensionBundleInstallationState.Failed, failedInstallation.Value.Definition.State);
+            StringAssert.Contains(failedInstallation.Value.Definition.Diagnostic!, "Conflict");
+            Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == ToolResourceKinds.ToolSet));
+            Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Published));
+            if (interruptPublication)
             {
-                failedInstallation = (await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
-                    ExtensionKinds.ExtensionBundleInstallation, 0, 10, default)).Single();
-                Assert.AreEqual(ExtensionBundleInstallationState.Failed, failedInstallation.Value.Definition.State);
-                StringAssert.Contains(failedInstallation.Value.Definition.Diagnostic!, "Conflict");
-                Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == ToolResourceKinds.ToolSet));
-                Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Published));
-                if (interruptPublication)
-                {
-                    Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == FlowResourceKinds.Flow));
-                    Assert.IsFalse(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == "FlowVersion"));
-                }
-                partialToolSet = (await store.ListExactAsync<ToolSetResource>(target,
-                    ToolResourceKinds.ToolSet, 0, 10, default)).Single();
+                Assert.IsTrue(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == FlowResourceKinds.Flow));
+                Assert.IsFalse(failedInstallation.Value.Definition.ManagedResources.Any(resource => resource.Kind == "FlowVersion"));
             }
-            code = await enrollment.RotateAsync(context, instanceId, default);
-            credential = await enrollment.ClaimAsync(new(instanceId, instanceId, code.Code), default);
+            partialToolSet = (await store.ListExactAsync<ToolSetResource>(target,
+                ToolResourceKinds.ToolSet, 0, 10, default)).Single();
         }
 
-        try
-        {
-            _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
-        }
-        catch (AepEnrollmentException)
-        {
-            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            var failed = await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
-                ExtensionKinds.ExtensionBundleInstallation, 0, 10, default);
-            Assert.Fail(failed.SingleOrDefault()?.Value.Definition.Diagnostic ?? "Bundle installation did not create a diagnostic record.");
-        }
-
-        using var readScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        await bundleSeed.ProvisionAsync(registration.Value, manifest, bundle, default);
         var installations = await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
             ExtensionKinds.ExtensionBundleInstallation, 0, 10, default);
         var installation = installations.Single().Value;
@@ -601,7 +596,6 @@ public sealed partial class AepEnrollmentTests
             value.Kind == DataSourceResourceKinds.DataSourceProfile && value.Name == "crawl4ai-web"));
         Assert.IsTrue(installation.Definition.ManagedResources.All(value => value.ScopeRef == target));
         Assert.IsTrue(installation.Definition.ManagedResources.All(value => value.DefinitionHash is not null));
-        var registrationName = $"paired-{instanceId:N}";
         var extensionView = (await factory.Services.GetRequiredService<ExtensionManagementService>()
             .ListAsync(default)).Single(value => value.RegistrationName == registrationName);
         Assert.HasCount(1, extensionView.BundleInstallations);
@@ -626,9 +620,6 @@ public sealed partial class AepEnrollmentTests
             Assert.AreEqual(partialToolSet!.Value.Uid, toolSet.Value.Uid);
             Assert.AreEqual(partialToolSet.Value.Generation, toolSet.Value.Generation);
         }
-        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(ScopedResourceAddress.Create(
-            target, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, registrationName), default);
-        Assert.IsNotNull(registration);
         if (scopeKind == ResourceScopeKind.Instance && drift == "none")
         {
             var tools = factory.Services.GetRequiredService<ToolManagementService>();
@@ -638,16 +629,13 @@ public sealed partial class AepEnrollmentTests
             Assert.IsTrue(requiredTool.Value.Definition.Enabled);
             var disabled = await tools.SetToolEnabledAsync(requiredTool.Value.Name, requiredTool.Value.Namespace,
                 false, requiredTool.ETag, default, target);
-            await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentToolProvisioner>()
-                .Single().ProvisionAsync(registration.Value, handler.Manifest(), default);
+            await toolSeed.ProvisionAsync(registration.Value, manifest, default);
             var reconciled = await tools.GetToolExactAsync(target, disabled.Value.Name, disabled.Value.Namespace, default);
             Assert.IsNotNull(reconciled);
             Assert.IsFalse(reconciled.Value.Definition.Enabled);
             Assert.AreEqual(disabled.ETag, reconciled.ETag);
         }
-        await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .OfType<AepEnrollmentBundleProvisioner>().Single()
-            .ProvisionAsync(registration.Value, handler.Manifest(), default);
+        await bundleSeed.ProvisionAsync(registration.Value, manifest, bundle, default);
         var repeated = (await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
             ExtensionKinds.ExtensionBundleInstallation, 0, 10, default)).Single();
         Assert.AreEqual(installations.Single().ETag, repeated.ETag);
@@ -672,7 +660,7 @@ public sealed partial class AepEnrollmentTests
         Assert.AreEqual("resource_managed", protectedFlow.Code);
 
         if (drift != "none")
-            await AssertBundleDriftRejectedAsync(factory, target, registration.Value, handler.Manifest(),
+            await AssertBundleDriftRejectedAsync(factory, target, registration.Value, manifest, bundle,
                 installation, toolSet, drift);
         else if (scopeKind == ResourceScopeKind.Workspace && !conflictOnFirstApply)
         {
@@ -832,10 +820,10 @@ public sealed partial class AepEnrollmentTests
     [DataRow(ResourceScopeKind.Instance)]
     [DataRow(ResourceScopeKind.Tenant)]
     [DataRow(ResourceScopeKind.Workspace)]
-    public async Task PairingInstallsOpenApiBundleAtExactScopeAndProtectsPublishedResources(ResourceScopeKind scopeKind)
+    public async Task HistoricalOpenApiBundleRetainsItsScopeAndPublishedResources(ResourceScopeKind scopeKind)
     {
-        var bundle = openapi::Agentstration.Extensions.OpenApi.OpenApiDataSourceProfileBundle.Create();
-        var handler = new EnrollmentLifecycleHandler("Agentstration.Extensions.OpenApi", bundleOverride: bundle);
+        var bundle = HistoricalOpenApiBundle.Create();
+        var handler = new EnrollmentLifecycleHandler("Agentstration.Extensions.OpenApi", toolIds: bundle.RequiredTools);
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHttpClientFactory>();
@@ -860,19 +848,17 @@ public sealed partial class AepEnrollmentTests
         await enrollment.AssignAsync(context, instanceId, target, default);
         var code = await enrollment.RotateAsync(context, instanceId, default);
         var credential = await enrollment.ClaimAsync(new(instanceId, instanceId, code.Code), default);
-        try
-        {
-            _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
-        }
-        catch (AepEnrollmentException exception)
-        {
-            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            var failed = await factory.Services.GetRequiredService<IResourceStore>()
-                .ListExactAsync<ExtensionBundleInstallationResource>(target, ExtensionKinds.ExtensionBundleInstallation, 0, 10, default);
-            Assert.Fail(failed.SingleOrDefault()?.Value.Definition.Diagnostic ?? exception.ToString());
-        }
+        _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
         using var readScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
         var store = factory.Services.GetRequiredService<IResourceStore>();
+        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(new(target, ResourceNamespace.Default,
+            ExtensionKinds.ExtensionRegistration, $"paired-{instanceId:N}"), default);
+        Assert.IsNotNull(registration);
+        var manifest = handler.Manifest();
+        await ActivatorUtilities.CreateInstance<AepEnrollmentToolProvisioner>(factory.Services)
+            .ProvisionAsync(registration.Value, manifest, default, bundle.RequiredTools);
+        var bundleSeed = ActivatorUtilities.CreateInstance<AepEnrollmentBundleProvisioner>(factory.Services);
+        await bundleSeed.ProvisionAsync(registration.Value, manifest, bundle, default);
         var installed = (await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
             ExtensionKinds.ExtensionBundleInstallation, 0, 10, default)).Single();
         Assert.AreEqual(ExtensionBundleInstallationState.Installed, installed.Value.Definition.State);
@@ -893,10 +879,7 @@ public sealed partial class AepEnrollmentTests
                 flows.PublishVersionExactAsync(target, new(name), flow.Value.Version, true, default));
             Assert.AreEqual("resource_managed", failure.Code);
         }
-        var registration = (await store.GetExactAsync<ExtensionRegistrationResource>(ScopedResourceAddress.Create(
-            target, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, $"paired-{instanceId:N}"), default))!;
-        await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentBundleProvisioner>()
-            .Single().ProvisionAsync(registration.Value, handler.Manifest(), default);
+        await bundleSeed.ProvisionAsync(registration.Value, manifest, bundle, default);
         var repeated = (await store.ListExactAsync<ExtensionBundleInstallationResource>(target,
             ExtensionKinds.ExtensionBundleInstallation, 0, 10, default)).Single();
         Assert.AreEqual(installed.ETag, repeated.ETag);

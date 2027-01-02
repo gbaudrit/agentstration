@@ -54,7 +54,8 @@ public sealed class ConnectedServiceOperationDiscoveryService(
     ConnectedServiceManagementService services,
     ConnectedServiceOperationTypeManagementService operationTypes,
     IConnectedServiceOperationDiscoveryFlowGateway flowRuns,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumOperations = 1_000;
     public const int MaximumManifestBytes = 2 * 1024 * 1024;
@@ -167,7 +168,7 @@ public sealed class ConnectedServiceOperationDiscoveryService(
 
         var id = string.IsNullOrWhiteSpace(idempotencyKey)
             ? $"discovery-{Guid.NewGuid():N}"
-            : $"discovery-{HashText($"{context.WorkspaceId:D}:{service.Value.Uid:D}:{idempotencyKey}")[..32]}";
+            : AttemptName(context.WorkspaceId, service.Value.Uid, idempotencyKey);
         var effectiveCorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId.Trim();
         var serviceReference = new ConnectedServiceRevisionReference
         {
@@ -263,6 +264,24 @@ public sealed class ConnectedServiceOperationDiscoveryService(
         return result;
     }
 
+    public async Task<StoredResource<ConnectedServiceOperationDiscoveryResource>?> ReadAttemptAsync(
+        ResourceScopeRef serviceScope, ResourceNamespace serviceNamespace, string serviceName, string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var context = RequireContext();
+        var service = await services.GetExactAsync(serviceScope, serviceNamespace, serviceName, cancellationToken);
+        if (service is null) return null;
+        var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(context.WorkspaceId), serviceNamespace,
+            ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, AttemptName(context.WorkspaceId, service.Value.Uid, idempotencyKey));
+        var stored = await InWorkspaceAsync(context, () => store.GetExactAsync<ConnectedServiceOperationDiscoveryResource>(address, cancellationToken));
+        return stored is not null && stored.Value.IdempotencyKey == idempotencyKey && stored.Value.Service.ServiceUid == service.Value.Uid
+            && stored.Value.Service.Generation == service.Value.Generation
+            ? await SynchronizeAsync(stored, context, cancellationToken) : null;
+    }
+
+    private static string AttemptName(Guid workspace, Guid service, string key) =>
+        $"discovery-{HashText($"{workspace:D}:{service:D}:{key}")[..32]}";
+
     public async Task<StoredResource<ConnectedServiceOperationDiscoveryResource>> GetAsync(
         ResourceNamespace @namespace, string id, CancellationToken cancellationToken)
     {
@@ -337,16 +356,26 @@ public sealed class ConnectedServiceOperationDiscoveryService(
         ResourceScopeRef serviceScope, string serviceName, CancellationToken cancellationToken) =>
         ListOperationsAsync(serviceScope, ResourceNamespace.Default, serviceName, cancellationToken);
 
-    public async Task<IReadOnlyList<ConnectedServiceOperationResource>> ListOperationsAsync(
-        ResourceScopeRef serviceScope, ResourceNamespace @namespace, string serviceName, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ConnectedServiceOperationResource>> ListOperationsAsync(
+        ResourceScopeRef serviceScope, ResourceNamespace @namespace, string serviceName, CancellationToken cancellationToken) =>
+        ListOperationsAsync(serviceScope, @namespace, serviceName, listedOnly: false, cancellationToken);
+
+    public Task<IReadOnlyList<ConnectedServiceOperationResource>> ListCataloguedOperationsAsync(
+        ResourceScopeRef serviceScope, ResourceNamespace @namespace, string serviceName, CancellationToken cancellationToken) =>
+        ListOperationsAsync(serviceScope, @namespace, serviceName, listedOnly: true, cancellationToken);
+
+    private async Task<IReadOnlyList<ConnectedServiceOperationResource>> ListOperationsAsync(
+        ResourceScopeRef serviceScope, ResourceNamespace @namespace, string serviceName, bool listedOnly, CancellationToken cancellationToken)
     {
         var service = await services.GetExactAsync(serviceScope, @namespace, serviceName, cancellationToken)
             ?? throw new ConnectedServiceNotFoundException(serviceName);
-        return (await store.ListAllAsync<ConnectedServiceOperationResource>(
+        var candidates = (await store.ListAllAsync<ConnectedServiceOperationResource>(
                 ConnectedServiceResourceKinds.ConnectedServiceOperation, cancellationToken))
             .Where(item => item.Value.Definition.Service.ServiceUid == service.Value.Uid
                 && item.Value.Definition.Service.Service.ScopeRef == serviceScope)
-            .Select(item => item.Value)
+            .ToArray();
+        var operations = listedOnly ? await lifecycle.FilterListedAsync(candidates, cancellationToken) : candidates;
+        return operations.Select(item => item.Value)
             .OrderBy(item => item.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }

@@ -1,0 +1,45 @@
+@page "/resource-lifecycle"
+@implements IDisposable
+@inject IServiceProvider Services
+@inject IResourceLifecycleClient Client
+@inject ConsoleContextState Context
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> Labels
+
+<PageTitle>@Labels["Title"] · Agentstration</PageTitle>
+@if (Uid is { } uid && uid != Guid.Empty)
+{
+    <PageHeader Title="@Labels["Title"]">
+        <Actions><a class="button-secondary" href="@ResourceLifecycleLocations.Inventory(Services)">@Labels["Inventory"]</a></Actions>
+    </PageHeader>
+    @if (Context.HasPermission(AuthorizationPermissions.ResourcesRead))
+    {
+        <ResourceLifecyclePanel @key="(Context.Current?.UserId, Context.Current?.SelectedScopeRef)" Uid="uid" Version="@Version" PermitChanges="CanWrite" PermitBootstrapReview="@PackImport.CanReview(Context)" />
+    }
+    else
+    {
+        <p role="status">@Labels["Unavailable"]</p>
+    }
+}
+else
+{
+    <ResourceCollectionTemplate TItem="ResourceLifecycleSnapshot" Title="@Labels["Inventory"]" Description="@Labels["InventoryDescription"]"
+        TestId="resource-lifecycle-inventory" IdentityColumn="IdentityColumn" Columns="Columns" Items="page.Items"
+        ContextKey="@scope?.Value" Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState"
+        EmptyTitle="@Labels["InventoryEmpty"]" EmptyMessage="@Labels["InventoryEmptyMessage"]" OnRefresh="LoadAsync" OnRetry="RetryAsync" />
+}
+
+@code {
+    private CollectionColumn<ResourceLifecycleSnapshot> IdentityColumn => new("identity", Labels["Resource"], item => @<div>
+        <a href="@ResourceLifecycleLocations.Resource(Services, item.State.Target.Uid, item.State.Target.Version)"><ResourceLifecycleIdentity Target="item.State.Target" /></a>
+    </div>);
+
+    private IReadOnlyList<CollectionColumn<ResourceLifecycleSnapshot>> Columns =>
+    [
+        new("listing", Labels["Listing"], item => @<span>@Labels[item.State.IsListed ? "Listed" : "Unlisted"]</span>),
+        new("deprecation", Labels["Deprecation"], item => @<span>@Labels[item.State.IsDeprecated ? "Deprecated" : "Current"]</span>),
+        new("replacement", Labels["Replacement"], item => @<text>
+            @if (item.State.Replacement is { } replacement) { <ResourceLifecycleIdentity Target="replacement" /> }
+            else { @Labels["NoReplacement"] }
+        </text>)
+    ];
+}

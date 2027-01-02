@@ -8,6 +8,7 @@ using Agentstration.Extensions.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Models.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.AspNetCore.Hosting;
@@ -182,6 +183,36 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
         Assert.IsNotNull(extension.Extension);
         Assert.IsGreaterThanOrEqualTo(1, extension.Connections.Count);
         StringAssert.Contains(extension.Key, "ollama-extension");
+    }
+
+    [TestMethod]
+    public async Task UnlistedRegistrationIsHiddenFromDiscoveryAndKeepsExactConfiguration()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string name = "ollama-extension";
+        const string registrationUrl = "/api/extensionregistrations/" + name;
+        var resource = await client.GetFromJsonAsync<ExtensionRegistrationResource>(registrationUrl);
+        Assert.IsNotNull(resource);
+        var owner = resource.ScopeRef!.Value;
+        var target = new ScopedResourceAddress(owner, resource.Namespace, resource.Kind, resource.Name);
+        var lifecycle = factory.Services.GetRequiredService<IResourceLifecycleStore>();
+        await lifecycle.PutAsync(new(new(resource.Uid, target), IsListed: false), null, default);
+
+        var registrations = await client.GetFromJsonAsync<ValueResponse<ExtensionRegistrationResource>>("/api/extensionregistrations");
+        Assert.IsFalse(registrations!.Value.Any(value => value.Uid == resource.Uid));
+        var extensions = await client.GetFromJsonAsync<ValueResponse<ExtensionResponse>>("/api/extensions");
+        Assert.IsFalse(extensions!.Value.Any(value => value.RegistrationName == name));
+        var inventory = await client.GetFromJsonAsync<ValueResponse<ExtensionInventoryItemResponse>>("/api/extensions/inventory");
+        Assert.IsFalse(inventory!.Value.Any(value => value.RegistrationName == name));
+        var exact = await client.GetFromJsonAsync<ExtensionInventoryItemResponse>(
+            $"/api/extensions/inventory/registrations/{name}?scopeRef={Uri.EscapeDataString(owner.Value)}");
+        Assert.AreEqual(name, exact?.RegistrationName);
+        Assert.AreEqual(owner, exact?.RegistrationScopeRef);
+        Assert.AreEqual(resource.Uid, (await client.GetFromJsonAsync<ExtensionRegistrationResource>(registrationUrl))!.Uid);
+        using var configuration = await client.GetAsync(registrationUrl + "/configuration");
+        Assert.AreEqual(HttpStatusCode.OK, configuration.StatusCode);
     }
 
     [TestMethod]

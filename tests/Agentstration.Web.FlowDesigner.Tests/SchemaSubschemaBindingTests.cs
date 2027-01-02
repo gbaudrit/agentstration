@@ -11,6 +11,33 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    public void RetainedSchemaVersionIsReadExactlyAndCanOnlyRemainOnItsExistingBinding()
+    {
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var content = JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}""");
+        var listed = new FlowDesignerSchemaVersion("response", "Response", ResourceNamespace.Default,
+            TestScope, "2", "json-schema", null, content);
+        var pinned = new SchemaVersionReference { Name = listed.Name, Version = "1", ScopeRef = TestScope };
+        SchemaVersionReference? requested = null;
+        var component = context.Render<SchemaBindingEditor>(parameters => parameters
+            .Add(c => c.Title, "Contract").Add(c => c.TestId, "selection")
+            .Add(c => c.SchemaVersions, new[] { listed })
+            .Add(c => c.Binding, new SchemaBinding { Reference = pinned })
+            .Add(c => c.ResolveExactVersion, (reference, _) =>
+            {
+                requested = reference;
+                return Task.FromResult<FlowDesignerSchemaVersion?>(listed with { Version = "1" });
+            }));
+
+        Assert.AreEqual(pinned, requested);
+        Assert.AreEqual("1", ((AngleSharp.Html.Dom.IHtmlSelectElement)component.Find("[data-testid=selection-version]")).Value);
+        component.Find("[data-testid=selection-version]").Change("2");
+        Assert.IsFalse(component.FindAll("[data-testid=selection-version] option").Any(option => option.GetAttribute("value") == "1"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Sub-schema path")]
     [DataRow("fr-FR", "Chemin du sous-schéma")]
     public void SharedSchemaSelectionPinsTheParentVersionAndRejectsMissingPaths(string culture, string label)

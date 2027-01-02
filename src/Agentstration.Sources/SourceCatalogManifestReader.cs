@@ -17,9 +17,11 @@ public sealed class SourceCatalogManifestReader : ISourceCatalogManifestReader
         "apiVersion", "kind", "metadata", "definition"
     };
 
-    public SourceCatalogDocument ReadCatalog(string content, string declaredKind)
+    public SourceCatalogDocument ReadCatalog(string content, string declaredKind, string catalogPath = "catalog.yaml")
     {
-        var document = ReadDocument(content, "Source catalog");
+        var document = declaredKind == SourceCatalogKinds.ResourceManifest
+            ? ReadResourceCatalogDocument(content, catalogPath)
+            : ReadDocument(content, "Source catalog");
         ValidateEnvelope(document, declaredKind, "Source catalog");
         if (!document.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object
             || !metadata.TryGetProperty("name", out var nameProperty) || nameProperty.ValueKind != JsonValueKind.String)
@@ -27,6 +29,18 @@ public sealed class SourceCatalogManifestReader : ISourceCatalogManifestReader
         var name = nameProperty.GetString()!;
         ValidateName(name, "Catalog metadata.name");
         return new(document.Clone(), declaredKind, name);
+    }
+
+    private static JsonElement ReadResourceCatalogDocument(string content, string catalogPath)
+    {
+        try
+        {
+            return ResourceManifestCatalogReader.ReadIndexDocument(Encoding.UTF8.GetBytes(content), catalogPath);
+        }
+        catch (ResourceValidationException exception)
+        {
+            throw Invalid("source_catalog_invalid", exception.Message);
+        }
     }
 
     public BootstrapCatalogManifest ReadBootstrapCatalog(SourceCatalogDocument catalog)

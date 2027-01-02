@@ -1,0 +1,45 @@
+# ADR-0370 — Bootstrap executes approved revisions with native receipts
+
+Status accepted by the decisions recorded in [#2029](https://github.com/gbaudrit/agentstration/issues/2029). Implementation under [#1622](https://github.com/gbaudrit/agentstration/issues/1622).
+
+Bootstrap persists the approved plan, its fingerprint and the original actor in the existing application resource. The application identity incorporates the request ID and its exact owning scope. An existing target owns its application record. For a future Workspace, the Tenant owns the record and keeps its identity after the Workspace is created. The planned name and Tenant remain symbolic through approval. A native Workspace UID is reserved when the worker begins the approved creation action.
+
+Each action receives a stable key derived from the application, approved plan and action identity. Workers checkpoint a single action at a time through the management store's exact-scope ETag. While the native command runs, the worker renews its lease every 30 seconds. Another worker can claim an expired lease using a higher fence. A stale worker cannot checkpoint that action. Bootstrap uses the native handler and verifies its scope, authorization, exact publications and current dependencies before a write.
+
+On restart, Bootstrap looks for the native receipt before attempting any work left running. For resource creation, it checks the exact address and original AppliedBy application identity. For Workspace creation, it checks the reserved UID and approved normalized name and display name. A confirmed receipt completes the journal step. An unconfirmed effect is recorded as uncertain and requires reconciliation. An existing Workspace still initializing can continue through the same reserved identity. Provider failures before the effect are eligible for bounded retry. Material changes require a new approved application.
+
+The application status endpoint returns the approved revision and journal outcomes. `POST /api/bootstrap/applications/{applicationId}/resume` accepts the expected fingerprint and resumes safe unfinished work for the approving actor. Cancellation stops pending work and retains receipts for completed work. If a running action might already have committed, reconciliation can still capture its receipt. A cancellation result can therefore contain committed and uncertain steps.
+
+The application state is stored as an additive property of the existing Bootstrap application document on SQLite and PostgreSQL. Existing records keep their previous processing path. Plans and receipts carry references, revisions and reason codes. Credentials remain with their native owners. This design provides recoverable per-action effects across native stores and providers. The approved provider and family operations keep their own transaction boundaries.
+
+An approved profile can add one producer binding to the exact Store declared by the same profile and created by the same application. Bootstrap checks the approved prerequisites and writes through the Store registry with its current ETag. The Store receipt records a canonical state digest that excludes storage version fields. The binding receipt identifies the deterministic binding UID and final Store revision. During recovery, Bootstrap compares the observed Store with its original digest after excluding the expected binding. An existing exact Store and binding can be retained together. When applying the profile from a Pack, Bootstrap also verifies the Pack claim and records the final Store revision against the original Store publication fingerprint in the Pack inventory.
+
+## Publish extension-managed native types
+
+A Bootstrap plan can create a native `ConnectedServiceType` or `StorageType` from a verified AEP unit whose namespace belongs to the issuing extension. The owning scope must match the installed registration. The plan pins the index, unit, catalogue release, registration and enrollment revisions. A staged plan can first establish the installation and must reproduce the approved effects before it starts a native write.
+
+For `StorageType`, Bootstrap compares each declared version with the authenticated runtime descriptor and attaches the native provider evidence. The create runs under authority scoped to the exact resource and records the application provenance used during recovery. Retaining an installed type requires the same owner and the declared version contracts. Later managed changes require their own approved lifecycle operation.
+
+## Explicit removal from discovery
+
+An explicit Bootstrap approval can unlist one user-governed native definition in its existing owner scope when the authorized System Graph resolves that definition. The approval records its UID, native revision, lifecycle ETag and authorized impact analysis. The analysis reports its visibility and traversal limits. Bootstrap checks both the exact target and the impact again before using the resource lifecycle writer. The lifecycle ETag guards the lifecycle write. Bootstrap reads the native revision immediately before and after that write. The effect changes discovery while preserving native resources and existing references.
+
+An explicit Flow publication withdrawal selects the parent Flow UID and one exact published version. Its impact root is that publication in the System Graph and must agree with the publication's native ETag. The Flow definition and the other published versions keep their own lifecycle state.
+
+The journal distinguishes a confirmed write from observed convergence after interruption. Recovery compares the unchanged native revision and the full expected lifecycle state, then records the observed lifecycle ETag without repeating the command. An unexpected revision or lifecycle state requires a new decision.
+
+A bounded replacement approves the creation of one distinct Schema from a pinned local profile and then the withdrawal of the existing user-governed Schema in the same scope. The profile declares one Schema definition without publication and the retirement step depends on the durable creation receipt. Bootstrap checks the old Schema before creating its successor and reads the confirmed successor's exact revision and lifecycle under the approving actor before withdrawal or reconciliation. Existing references stay pinned. Replacement metadata and successor publication require their own explicit decisions.
+
+A Pack archive upgrade can advance one Workspace deployment when the candidate retains every managed Schema with the same profile supplier and exact materialization fingerprint and native revision. The approval binds the prior active archive and deployment ETag, the complete active profile set, and the variant. A split profile set, changed inventory, borrowed reference or unresolved effect blocks approval. The previous archive stays active until the attempt has confirmed the full retained inventory and committed activation under the deployment ETag.
+
+At activation, Bootstrap matches every managed inventory entry to its approval and journal receipt, then rereads the exact native Schema in the Workspace before advancing the deployment. If a checked revision has changed, the application records the failed activation and keeps its retained receipts. A new approval is required.
+
+Pack preview records the active application and compares its recorded variant with the requested variant for that Workspace deployment. An ordinary application can establish the first active variant or retain the existing selection, including an unrecorded variant. Changing the selection requires a governed reconfiguration. A previously admitted attempt with a different variant can finish as failed while the active deployment stays in place.
+
+The legacy Pack uninstall selects an InstalledPack and carries the caller's ETag into native admission. Pack profile deployments have separate identities and ownership. Their destructive removal needs a complete, exact reverse-impact proof. The current authorized System Graph observation reports partial coverage, including when its visible paths are empty.
+
+## Scoped history
+
+The existing scoped application endpoint projects a declarative application's immutable approval and per-action outcomes. Its profile list can be empty, contain one exact profile or contain several. Retained actions expose the observed revision and leave native creation provenance untouched. Resource and extension registration backlinks use exact UIDs under the authorized application scope. A Workspace created by the application can reopen the same record retained by its Tenant. The historical view reads the pins and receipts in the application and works when newer catalogue versions are available or the original resource has disappeared.
+
+Resume uses the original fingerprint. A new approved application can cite its prior application in the same target's history. The approval service validates the relationship before admitting the new application. Existing version and application records retain their original routes and shape. The new history fields are additive.

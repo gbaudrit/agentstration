@@ -27,6 +27,7 @@ public sealed record FlowDesignerOutput(string Name, string? DisplayName, FlowOu
 public sealed record FlowDesignerFlowVersion(string Version, JsonElement? InputSchema, JsonElement? OutputSchema, IReadOnlyList<FlowDesignerOutput>? Outputs = null, SchemaVersionReference? InputSchemaReference = null)
 {
     public IReadOnlyList<FlowDesignerOutput> NamedOutputs { get; init; } = Outputs ?? [];
+    public bool Selectable { get; init; } = true;
 }
 public sealed record FlowDesignerTool(
     string Name,
@@ -69,10 +70,16 @@ public interface IFlowDesignerResourceProvider
         Task.FromResult<IReadOnlyList<FlowDesignerFlow>>([]);
     Task<IReadOnlyList<FlowDesignerFlowVersion>> GetFlowVersionsAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<FlowDesignerFlowVersion>>([]);
+    Task<IReadOnlyList<FlowDesignerFlowVersion>> GetFlowVersionHistoryAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
+        GetFlowVersionsAsync(scopeRef, @namespace, name, cancellationToken);
+    Task<FlowDesignerFlowVersion?> GetExactFlowVersionAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken) =>
+        Task.FromResult<FlowDesignerFlowVersion?>(null);
     Task<IReadOnlyList<FlowDesignerTool>> GetToolsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<FlowDesignerTool>>([]);
     Task<IReadOnlyList<FlowDesignerSchemaVersion>> GetSchemaVersionsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<FlowDesignerSchemaVersion>>([]);
+    Task<FlowDesignerSchemaVersion?> GetExactSchemaVersionAsync(SchemaVersionReference reference, CancellationToken cancellationToken) =>
+        Task.FromResult<FlowDesignerSchemaVersion?>(null);
     Task<SchemaFormatValidationResult> ValidateSchemaDefinitionAsync(
         ValidateSchemaDefinitionRequest request,
         CancellationToken cancellationToken) => Task.FromResult(SchemaFormatValidationResult.Valid);

@@ -68,6 +68,9 @@ public static class BootstrapProfileEndpoints
         group.MapGet("/applied-profiles/{profileId}/versions/{version}/applications", ListScopedHistoryAsync)
             .Produces<IReadOnlyList<ScopedBootstrapApplication>>().ProducesProblem(400)
             .WithSummary("List the applications of an exact Bootstrap version at one scope");
+        group.MapGet("/scoped-applications", FindDeclarativeHistoryAsync)
+            .Produces<IReadOnlyList<ScopedBootstrapApplication>>().ProducesProblem(400)
+            .WithSummary("Find scoped Bootstrap applications that reference an exact resource or extension registration");
         group.MapGet("/scoped-applications/{id:guid}", GetScopedApplicationAsync)
             .Produces<ScopedBootstrapApplication>().Produces(404).ProducesProblem(400)
             .WithSummary("Get a Bootstrap application by its exact scope and identifier");
@@ -80,11 +83,37 @@ public static class BootstrapProfileEndpoints
             })).Produces<BootstrapProfileFiles>().ProducesProblem(400).ProducesProblem(403)
             .WithSummary("Inspect original Bootstrap profile manifests without resolving configuration inputs");
         group.MapPost("/source-profile", GetSourceProfileAsync);
+        group.MapPost("/pack-profile", GetPackProfileAsync).Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Read an exact verified Pack Bootstrap profile");
+        group.MapPost("/aep-catalogue", async (BootstrapAepCatalogueBrowseRequest request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, HttpContext http, CancellationToken token) =>
+            await ExecuteAsync(async () =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(await service.BrowseAepCatalogueAsync(request, context.Current.PrincipalId, token));
+            })).Produces<BootstrapAepSelectionCatalogue>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Browse resource units and profile versions for one authorized staged or enrolled AEP installation");
+        group.MapPost("/aep-catalogue/cancel", async (BootstrapAepCatalogueCancellation request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, CancellationToken token) =>
+            await ExecuteAsync(async () => Results.Ok(await service.CancelAepCatalogueAsync(request, context.Current.PrincipalId, token))))
+            .Produces<bool>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Discard one exact unapproved AEP catalogue stage");
+        group.MapPost("/aep-profile", async (BootstrapAepProfilePreviewRequest request, IBootstrapProfileApiService service,
+            ICurrentRequestContext context, CancellationToken token) =>
+            await ExecuteAsync(async () => Results.Ok(await service.GetAepProfileAsync(request, context.Current.PrincipalId, token))))
+            .Produces<BootstrapProfileSummary>().ProducesProblem(400).ProducesProblem(403)
+            .WithSummary("Read the Bootstrap profile for an exact staged or enrolled AEP selection");
         group.MapPost("/binding-targets", GetBindingTargetsAsync);
         group.MapPost("/profiles/preview", PreviewAsync);
+        group.MapPost("/workspace-destination/preview", PreviewWorkspaceDestinationAsync)
+            .Produces<BootstrapWorkspaceDestination>().ProducesProblem(400).ProducesProblem(403).ProducesProblem(409)
+            .WithSummary("Preview a symbolic Workspace destination without creating or reserving it");
         group.MapPost("/applications", ApplyAsync);
         group.MapGet("/applications/{applicationId}", GetApplicationAsync);
         group.MapPost("/applications/{applicationId}/cancel", CancelAsync);
+        group.MapPost("/applications/{applicationId}/resume", ResumeDeclarativeAsync)
+            .Produces<BootstrapApplicationResource>(StatusCodes.Status202Accepted).ProducesProblem(400).Produces(404)
+            .WithSummary("Resume safe actions from the same approved declarative application");
         return endpoints;
     }
 
@@ -94,6 +123,15 @@ public static class BootstrapProfileEndpoints
         if (!ResourceScopeRef.TryParse(scope, out var exactScope))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "bootstrap_scope_invalid");
         return Results.Ok(await history.ListHistoryAsync(exactScope, profileId, version, token));
+    }
+
+    private static async Task<IResult> FindDeclarativeHistoryAsync(string scope, Guid? resourceUid, Guid? extensionRegistrationUid,
+        IBootstrapVersionHistory history, CancellationToken cancellationToken)
+    {
+        if (!ResourceScopeRef.TryParse(scope, out var exactScope))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "bootstrap_scope_invalid");
+        return await ExecuteAsync(async () => Results.Ok(await history.FindDeclarationsAsync(exactScope,
+            new(resourceUid, extensionRegistrationUid), cancellationToken)));
     }
 
     private static async Task<IResult> GetScopedApplicationAsync(Guid id, string scope,
@@ -112,6 +150,10 @@ public static class BootstrapProfileEndpoints
         CancellationToken cancellationToken) =>
         await ExecuteAsync(async () => Results.Ok(await service.GetSourceProfileAsync(request, requestContext.Current.PrincipalId, cancellationToken)));
 
+    private static async Task<IResult> GetPackProfileAsync(BootstrapPinnedProfile selection, IBootstrapProfileApiService service,
+        ICurrentRequestContext requestContext, CancellationToken cancellationToken) => await ExecuteAsync(async () => Results.Ok(
+        await service.GetPackProfileAsync(selection, requestContext.Current.PrincipalId, cancellationToken)));
+
     private static async Task<IResult> GetBindingTargetsAsync(
         BootstrapBindingTargetsRequest request,
         IBootstrapProfileApiService service,
@@ -125,7 +167,8 @@ public static class BootstrapProfileEndpoints
             request.Profiles ?? [],
             requestContext.Current.PrincipalId,
             cancellationToken,
-            request.Source)));
+            request.Source,
+            request.Variant)));
 
     private static async Task<IResult> GetAsync(
         IBootstrapProfileApiService service,
@@ -139,9 +182,36 @@ public static class BootstrapProfileEndpoints
         ICurrentRequestContext requestContext,
         CancellationToken cancellationToken) =>
         await ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(
-            new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs),
+            new(request.Profiles ?? [], request.Target, request.Bindings, request.Source, request.Applications, request.Inputs)
+            { Composition = request.Composition, Variant = request.Variant, DeclarativePlanOptions = request.DeclarativePlanOptions, ExpectedProfiles = request.ExpectedProfiles },
             requestContext.Current.PrincipalId,
             cancellationToken)));
+
+    private static async Task<IResult> PreviewWorkspaceDestinationAsync(
+        BootstrapWorkspaceDestinationRequest request,
+        IBootstrapWorkspaceDestinationService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return await ExecuteAsync(async () =>
+        {
+            try { return Results.Ok(await service.PreviewAsync(request, cancellationToken)); }
+            catch (BootstrapWorkspaceDestinationException exception)
+            {
+                var (status, code) = exception.Error switch
+                {
+                    BootstrapWorkspaceDestinationError.InvalidTenant => (400, "bootstrap_workspace_tenant_invalid"),
+                    BootstrapWorkspaceDestinationError.InvalidName => (400, "bootstrap_workspace_name_invalid"),
+                    BootstrapWorkspaceDestinationError.InvalidDisplayName => (400, "bootstrap_workspace_display_name_invalid"),
+                    BootstrapWorkspaceDestinationError.NameConflict => (409, "bootstrap_workspace_name_conflict"),
+                    _ => throw new InvalidOperationException("Unknown Workspace destination error.")
+                };
+                return Results.Problem(statusCode: status, title: code,
+                    extensions: new Dictionary<string, object?> { ["code"] = code });
+            }
+        });
+    }
 
     private static async Task<IResult> GetApplicationAsync(
         string applicationId,
@@ -161,6 +231,15 @@ public static class BootstrapProfileEndpoints
         await ExecuteAsync(async () =>
         {
             var application = await service.CancelAsync(applicationId, requestContext.Current.PrincipalId, cancellationToken);
+            return application is null ? Results.NotFound() : Results.Accepted($"/api/bootstrap/applications/{applicationId}", application);
+        });
+
+    private static async Task<IResult> ResumeDeclarativeAsync(string applicationId, BootstrapDeclarativeResumeRequest request,
+        IBootstrapProfileApiService service, ICurrentRequestContext requestContext, CancellationToken cancellationToken) =>
+        await ExecuteAsync(async () =>
+        {
+            var application = await service.ResumeDeclarativeAsync(applicationId, request,
+                requestContext.Current.PrincipalId, cancellationToken);
             return application is null ? Results.NotFound() : Results.Accepted($"/api/bootstrap/applications/{applicationId}", application);
         });
 

@@ -15,9 +15,9 @@ below.
 
 Agentstration treats `Agentstration:Bootstrap:Path` as the root of a profile catalog. Each immediate child directory is one independently selectable profile. Startup applies the ordered `Agentstration:Bootstrap:InitialProfiles` list only when `Agentstration:Bootstrap:InitialBootstrapEnabled` is `true`. Initial bootstrap is disabled by default.
 
-Profiles use configuration order; files inside each profile use ordinal lexical filename order. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
+Profiles use configuration order; files inside each profile use ordinal lexical order of their slash-separated relative paths. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
 
-Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents (including Pack archives), configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
+Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents, configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
 
 A changed composition or a new target runs through the usual create-only handlers. Changing the content of a registered profile requires a new profile version. Failed, interrupted, and conflicting applications remain eligible for retry. An existing database without a completion record runs the composition once to establish one. Referenced deployment values and credentials are resolved when the composition runs. Operators can use **System > Bootstrap profiles** to explicitly restore resources removed after a successful startup.
 
@@ -35,6 +35,382 @@ deploy/bootstrap/profiles/
 ```
 
 Profile names identify one immediate child directory. Absolute paths, separators, `.` and `..` are rejected. A selected profile must exist and may appear only once. The root and selected profiles fail clearly when an enabled startup is misconfigured; an existing selected profile without YAML files is a valid no-op.
+
+## Versioned profiles and manifest locations
+
+Keep `profile.yaml` at the profile root and set `definition.version` to an explicit
+`X.Y.Z`. Existing descriptors without a version resolve to `1.0.0`. Adding a
+version changes the descriptor bytes, so choose a new version if the previous
+content has already been applied.
+
+Set `definition.requiresDeclarativePlan: true` for a profile that must use an
+approved declarative plan. Bootstrap pins the local profile revision and records
+the native effects in its application journal. The profile is applied through
+manual approval.
+
+A selected profile includes top-level YAML resources and YAML below `flows/`,
+`harness/` and `connections/`. Those three directories can also sit under a
+`bootstrap/` directory inside the profile. For example, a profile named
+`bootstrap` can contain `flows/example/10.yaml`. Its first document appears as
+`bootstrap/flows/example/10.yaml document 1` in preview, scoped history and
+resource attribution. A directory name does not override the resource kind,
+scope or authorization rules. Use a new version when adopting this layout on
+a target that previously completed startup with nested files. A matching
+startup completion still skips the composition.
+
+A workflow can borrow an existing Flow publication by specifying the exact
+`scopeRef`, `versionStrategy: exact` and `version` on its Flow step reference.
+Supply `namespace` when the dependency is in a different namespace. The plan
+checks that the Flow and its publication are listed, and that the consumer can
+use them. A retained Flow dependency records the native parent UID and the
+publication ETag. Bootstrap checks those values again before applying the
+dependent effect.
+
+Keep work documents in a sibling `data/` tree outside the selected profile.
+All files inside the profile contribute to its immutable digest, including Pack
+archives and other files that are never executed as YAML. Editing a plan or
+regrouping an epic outside that tree leaves the selected profile unchanged.
+
+| Identifier | What it records |
+| --- | --- |
+| `apiVersion` | Schema of the YAML document. |
+| Profile version and digest | Declared release and exact file paths and bytes. Reusing the release with different content fails before application. |
+| Resource version | The release published by its own family, such as a Flow version referenced by Work. |
+| Source version and provider revision | The selected Source definition and upstream revision, such as a Git commit. |
+| Channel Snapshot UID and artifact SHA-256 | The immutable snapshot and byte integrity of the distributed archive. |
+
+A new Source revision can change the archive without changing the selected profile.
+Review the exact Source pin again before an explicit application. Refreshing a
+Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**,
+select the version and exact target to read the recorded outcomes, including
+partial attempts. After a resource is deleted the row remains, with no live link.
+
+## Review and apply a plan in the Console
+
+In **System > Bootstrap profiles**, use **Select individual resources** to review
+the exact selected units and their dependencies. Deploying a Pack profile or
+selecting resources from an AEP registration, including a staged enrollment,
+opens the same review.
+
+Open **Review withdrawal or replacement** from a listed resource's lifecycle
+details. For a supported Schema replacement, choose the successor profile and
+the version that eligible consumers will use. For an active Pack deployment,
+open **Review Pack upgrade** from the newer archive in **Available versions**.
+For a saved, user-owned Workspace Tool Category, a platform administrator can
+open **Preview deletion in Bootstrap** from its editor. The plan includes the
+exact category UID and the impact on its relationships.
+
+Review the exact targets, actions and blocking references before applying. If the
+plan becomes stale, request a fresh preview and confirm it again. When a request
+has been accepted, follow its recorded progress or reopen it from Bootstrap
+application history to inspect the outcome and available recovery actions.
+
+## Switch the variant of a Pack deployment
+
+Preview the requested variant for the same archive and existing Workspace.
+Bootstrap shows both model bindings, their capabilities and the planned
+successor publications. Open **Preview variant reconfiguration** to request a
+plan for approval.
+
+An API caller sends the exact pins for all active profiles and the requested
+variant to `POST /api/bootstrap/profiles/preview`. Set
+`declarativePlanOptions.packVariantSwitch` with the `deploymentUid`,
+`activeApplicationUid` and current `archive` pin from the comparison. Approve
+the new fingerprint with the same selection.
+
+The application creates separate Model Profiles for the new variant so existing
+publications keep their exact bindings. It publishes the new Agent revisions,
+qualifies all affected Workflow publications and then updates the approved
+references. The deployment records the selected variant after those effects
+have exact receipts. Bootstrap history retains the outcome of each action.
+
+## Upgrade a Pack deployment
+
+Submit a Workspace composition containing the exact profile pins from the newer
+archive. Include every active profile in that deployment. Set
+`declarativePlanOptions.packUpgrade` to the deployment `deploymentUid` and its
+current `previousArchive` pin, including the archive identity, version and
+digest. Reuse the active variant. Send the selection to
+`POST /api/bootstrap/profiles/preview`.
+
+The preview accounts for every existing managed definition and borrowed
+reference with the same native identity and revision. Retained managed resources
+must keep their profile supplier and materialization fingerprint. The plan can
+create additional definitions with exact native receipts and use additional
+approved references. Resolve the new configuration requirements in the preview
+and set an effect budget that covers the proposed creations. The preview blocks
+changes to retained definitions or bindings and effects with incomplete evidence.
+It records both archive pins and the retained profile deployment UIDs.
+
+For an unchanged discovery declaration, Data Source query exposure, or Store
+producer binding, the preview pins the exact native results from the active
+application. Discovery history remains associated with the same profile.
+Retaining these declarations rechecks their results without rerunning the
+commands. A new derived command can run when its native root is created by the
+same approval. For a newly bound Store, the producer binding receipt identifies
+the Store revision that must be present at activation.
+
+Approve the fingerprint with the same selection and a request ID via
+`POST /api/bootstrap/applications`. The previous archive stays active until
+Bootstrap has confirmed the approved retained and created resources and
+rechecked the current use authorization and revisions of external dependencies.
+A failed or interrupted attempt remains visible with its partial effects. A new
+approval for the same archive can retain an earlier creation when the failed
+attempt recorded its exact revision, fingerprint and Pack ownership.
+
+## Replace a Schema with a published successor
+
+Use `declarativePlanOptions.replace.predecessor` to identify the exact Schema
+being withdrawn. Select a pinned local profile that contains one new
+user-owned Schema in the same scope. Set
+`declarativePlanOptions.replace.successorPublicationVersion` to the version the
+approved application should publish. The profile supplies the Schema draft and
+the application supplies the publication version.
+
+The plan budgets three effects. It creates the draft, publishes its exact
+revision, then unlists the predecessor after verifying the publication receipt.
+The receipt identifies the publication by UID, version and ETag. If the
+publication was committed before the receipt could be recorded, recovery
+recognizes the publication attributed to this application. A separately
+published version at the same address cannot satisfy that receipt.
+
+Existing references and admitted runs retain their exact targets. The
+predecessor remains available by exact identity.
+
+To assess one dataset's output Schema reference, include `schemaMigration`
+in the replacement preview. Provide `previousPublication` as the exact
+SchemaVersion UID, address and version of the predecessor. Provide `consumer`
+as the exact DataSource UID and address in the same scope. The requested
+successor publication version is required. The preview checks the persisted
+root reference and its authorized System Graph evidence. It reports
+`compatible` when the canonical JSON Schema hashes agree, `incompatible`
+when they differ, and `unverified` when it cannot establish the exact binding.
+It also reports visible immutable publications pinned directly to the old
+version. The assessment is preview-only by default.
+
+To request the update, set
+`declarativePlanOptions.replace.schemaMigration.applyRebind` to `true` and
+allow four effects in `declarativePlanOptions.maximumEffects`. The DataSource
+must be listed, enabled, user-owned, and use the exact root JSON Schema in the
+same scope. The plan must confirm compatibility, the current DataSource
+revision, and the expected change to the authorized System Graph. An
+incompatible or unverified selection blocks approval before any effects.
+
+Approve the same selection and fingerprint with a request ID via
+`POST /api/bootstrap/applications`. The worker creates the draft, publishes the
+successor, and updates the DataSource binding and snapshot using the approved
+ETag. SQLite and PostgreSQL record the native receipt in the same write as the
+update. The worker confirms the receipt and the expected impact before unlisting
+the predecessor. After interruption it can recover the committed receipt.
+If the DataSource, successor, or observed impact changes, the worker stops before
+unlisting and records its progress. Pinned publications and already admitted
+acquisitions retain their exact Schema snapshots.
+
+To withdraw one published Schema version, use
+`declarativePlanOptions.unlist.target` with the publication UID, the
+`SchemaVersion` address, and the version. Approval pins the publication's
+native ETag and validates its owning Schema. The parent and other versions
+keep their existing catalogue state.
+
+## Replace an extension-managed type
+
+Select two distinct units of the same kind (`ConnectedServiceType` or
+`StorageType`) from the same AEP catalogue, registration and enrollment. Each
+unit can come from its own verified catalogue release. Use their exact catalogue
+pins from AEP browsing. Set
+`declarativePlanOptions.replace.predecessor` to the stored predecessor's UID and
+scoped address. Supply its catalogue pin as
+`declarativePlanOptions.replace.aepPredecessor`.
+
+Use the existing target scope in the composition, with an empty `profiles` array
+and the successor pin as its only `unitRoots` entry. Choose `explicit` mode and
+allow two effects. Preview the selection at `POST /api/bootstrap/profiles/preview`.
+The plan verifies the predecessor's recorded creation and live native revision.
+It also checks the issuing installation and the visible impact of withdrawal.
+
+Submit the same selection and fingerprint with a request ID to
+`POST /api/bootstrap/applications`. The worker creates the successor under the
+installation's authority, confirms its native receipt, then unlists the
+predecessor under the same exact authority. Connected Services and Storage
+resources keep their pinned type versions. For `StorageType`, keep the
+predecessor's runtime contribution available while Storage consumers are still
+pinned to it. A changed installation, native revision or impact stops the
+operation at the last confirmed step.
+
+## Approve deletion of a Tool Category
+
+Select an existing Workspace and an empty `profiles` array. Use `explicit` mode
+with an effect budget of one and supply the exact user-owned `ToolCategory` UID
+and scoped address in `declarativePlanOptions.delete.target`. Submit this
+standalone selection to `POST /api/bootstrap/profiles/preview` and approve its
+fingerprint separately at `POST /api/bootstrap/applications`.
+
+The `delete` action records the native revision and the authorized graph
+observation. Its `tool-category-presentation-only` impact basis applies to the
+category's catalogue grouping. The category contains references to its member
+Tools, whose resources and executions are preserved. Logical System memberships
+and catalogue links retain their exact historical identities. See
+[ADR-0353](../decisions/0353-authored-systems-and-replaceable-explorer-rendering.md).
+
+The worker checks the same UID, ETag, authority and impact before invoking native
+deletion. An incomplete required observation or changed impact stops the write.
+If the worker cannot confirm the effect after interruption, the action needs
+reconciliation. An absent address alone cannot confirm that this application
+deleted the category.
+
+## Remove a Pack-managed definition
+
+Use the standalone Workspace preview with the exact native definition in
+`declarativePlanOptions.delete.target`. Add `delete.packDeployment` with
+`identity` (publisher and name), `deploymentUid` and `profileDeploymentUid`.
+The preview checks Workspace delete permission, the active profile's exact
+managed receipt and the definition's current native generation and ETag. The
+plan pins the deployment ETag, active application and authorized graph
+observation. Active or recorded Pack borrowers in the Workspace block removal.
+
+Tool Categories group member
+Tools for presentation. Runtime, publications and admitted runs do not select
+them. Schema drafts qualify when they have no immutable publication. Schema
+consumers bind to an immutable version, so any retained publication blocks
+removal of its draft. The authorized graph must resolve the exact target and
+have no consumer paths, cycles or truncation. It reports its own coverage
+independently of these native checks.
+
+A Store profile with no publication can be removed with its Pack-managed local
+Storage when the Storage is at its initial revision, has no content operations
+enabled and has no retained uses. Supply the other exact definition targets and
+their `profileDeploymentUid` values in `delete.additionalPackTargets`. All
+targets belong to the same deployment. The preview places the Store profile
+before the Storage regardless of selection order. Each subsequent removal
+requires the exact deployment revision produced by the preceding receipt.
+New consumers, retained publications and unproven impact block deletion.
+
+Approve the preview fingerprint separately at `POST /api/bootstrap/applications`.
+SQLite and PostgreSQL delete the definition, update the exact managed inventory
+and save the application receipt in one transaction. Schema publication and
+new borrowed receipts for these definitions synchronize with the same native
+definition. Store profile creation and publication synchronize with the same
+native Storage and draft revisions. Recovery confirms the attributed receipt if the Bootstrap checkpoint
+was interrupted. The operation retains member Tools, published versions,
+deployment archives and other Workspaces.
+
+## Publish a retained Store profile
+
+Create or retain the `StoreProfileDefinition` draft with its exact Storage dependency first. An Instance administrator can then preview a separate declarative operation using `declarativePlanOptions.publishStoreProfile`. Supply the exact Instance definition address, its UID and the requested version. Submit a selection with no other Bootstrap operations to `POST /api/bootstrap/profiles/preview`.
+
+The preview pins the draft UID, generation, ETag and the digest of the proposed publication. Submit the same selection and preview fingerprint with a request ID to `POST /api/bootstrap/applications`. The worker writes the immutable `StoreProfileVersion` and reports its native receipt. An existing version or a changed draft blocks a new publication. After an interruption the journal confirms the exact version and application provenance before accepting the receipt.
+
+When a Workspace composition uses a Store profile published in an ancestor scope,
+the operator grants discovery on the exact `StoreProfileVersion` publication and
+discovery and use on its `StoreProfileDefinition` for the intended consumers. The grants for the
+profile, Storage and its dependencies remain independently enforced. For the
+Nantes Pack this includes the Instance publication of `hindsight-memory@1.0.0`.
+Grant access before previewing each Workspace application.
+
+## Approve an AEP catalogue before enrollment
+
+The `POST /api/aep/enrollments/{requestId}/assign-enrollment-only` endpoint
+establishes the authenticated installation without applying catalogue resources.
+An operator can later select exact profiles or units from the installed catalogue.
+
+Use `POST /api/aep/enrollments/{requestId}/stage-catalogue` when the operator
+wants to approve resource effects before enrollment. Its response identifies a
+short-lived stage. Read the verified releases through
+`GET /api/aep/enrollments/catalogue/stages/{stageId}`. The opening actor and
+target scope remain part of the approval. Shared-key and pairing-code stages
+permit catalogue reads for at most ten minutes, within credential validity.
+An expired, cancelled or restarted stage must be opened again.
+
+In a versioned composition, use `provisionalAep` for selected profiles or units
+from that stage. Submit the selection to
+`POST /api/bootstrap/profiles/preview` with declaration plan options.
+The preview includes an enrollment action and the exact resource effects that
+depend on it. Submit the unchanged selection, plan fingerprint and request ID
+to `POST /api/bootstrap/applications` to approve those effects.
+
+Bootstrap records enrollment separately from resource outcomes. Before applying
+resources it checks that the installed catalogue, target and native effects
+match the approved preview. If the effects change, approve a fresh preview.
+An installation that completed remains enrolled. If enrollment cannot be
+confirmed after an interruption, inspect its exact outcome before resuming.
+Resume the same approval through `POST /api/bootstrap/applications/{applicationId}/resume`.
+
+To populate an installed or staged selection panel, call
+`POST /api/bootstrap/aep-catalogue` with the exact extension ID, target, and
+one installation ID or stage ID. The response exposes authorized manifest
+index pins and exact profile versions. Read the selected profile summary through
+`POST /api/bootstrap/aep-profile` before adding its content digest to the plan.
+Both requests leave the installation and resources unchanged. A staged draft can
+be discarded through `POST /api/bootstrap/aep-catalogue/cancel` with its exact
+stage pin. See the [delivery candidate and migration inventory](../qualification/declarative-provisioning-candidate.md).
+
+## Materialize one AEP Tool
+
+After enrollment, use `declarativePlanOptions.materializeAepTool` with the exact
+`installation` pin and its `contributionId`. For a Tenant installation, set the
+selection's `target.tenantId`. For a Workspace installation, also set
+`target.workspaceId`. An Instance installation needs no target. Both the
+ToolProvider and selected Tool are owned by the installation scope. The preview
+contains the ToolProvider first. Allow two effects if both records are new,
+or one if the approved provider already exists. The catalogue's Tool
+contribution ID selects the technical mapping. Hindsight uses `recall` and
+`retain` when those contributions are advertised.
+
+Approve the fingerprint with the same selection and a request ID. Bootstrap
+checks the authenticated descriptor and one MCP server, then records the native
+creation receipts. A new Tool starts disabled by default. Set
+`enableOnCreate: true` to approve creating an eligible Tool already enabled in
+the same plan. This flag retains an already enabled exact match. An existing
+disabled Tool still requires a separate activation. A Tool also advertised as
+a Store operation uses its separate approved Store activation after a compatible
+`StoreProfileVersion` is published.
+
+## Select individual resources and review their dependencies
+
+On **System > Bootstrap profiles**, choose **Select individual resources** and
+select an existing Workspace. The **Content** tab of a Source opens the same
+selector for an exact Channel Snapshot catalogue. That view combines the pinned
+Source entries with the local catalogue. Fixed local Workspace profiles without
+provider or binding choices can join the same selection.
+
+Checked resources are explicit roots. The read-only Bootstrap preview returns the
+required closure, including choices inherited from profiles and already installed
+compatible resources. Required rows stay checked while a root still needs them.
+Removing a root only changes the draft and removes no installed resources. If a
+requirement has several possible publications, use the displayed version and
+origin to choose an exact resource. Unavailable requirements and conflicts block
+approval. **Review plan** opens the normal approval preview with its exact
+fingerprint.
+
+Clients use `unitRoots` for explicit pins and `dependencyCandidates` for other
+authorized publications in `POST /api/bootstrap/profiles/preview`. The response
+provides dependency evidence and the declarative plan described in
+[ADR-0367](../decisions/0367-resolve-native-dependencies-from-pinned-candidates.md)
+and [ADR-0369](../decisions/0369-bootstrap-declarative-preview-pins-approved-effects.md).
+The Platform Admin GET `/api/resource-manifest-catalog` also returns
+`X-Agentstration-Installation-Uid`, which identifies the concrete local
+installation for an exact unit pin. The JSON catalog shape remains compatible.
+This Console capability requires a server that provides the installation header
+and the declarative preview. It requires no database migration or external service.
+
+### Extension resources and profiles
+
+An available enrolled extension offers **Resource provisioning** on its details
+page. Pick an authorized target, select individual catalogue entries and add any
+applicable Bootstrap profiles. The same preview resolves the combined closure.
+Another enrolled extension or an exact retained Source Snapshot can supply
+dependencies. A Source contributes candidates after its published version,
+Channel, Snapshot and catalogue have been selected. Compatible installed resources
+appear as satisfied. Application
+history links refer to the exact extension registration and target.
+
+For eligible enrollment requests, **Enroll only** performs enrollment. **Prepare
+enrollment with resources** instead prepares the exact provisional catalogue.
+PairingCode requires completing the existing pairing form before the provisional
+catalogue becomes available. The selector sends the pinned selection to the common
+Bootstrap preview, where enrollment and resource effects are listed together.
+The preview handoff lives in the current Console session. Reloading the page
+requires opening the selection again.
 
 ## Initial topology
 
@@ -102,7 +478,11 @@ A Platform administrator has instance-wide access to every active Tenant and Wor
 
 After initialization, a Platform administrator can open **System → Bootstrap profiles** to compose profiles in lexical dependency order, choose an explicit Tenant or Workspace target, resolve profile bindings, preview the complete application, and apply it. Preview is side-effect free and its digest covers the ordered profile contents, scope, target, and binding selections. The retained application history records the actor, target, selections, outcomes, and partial failures.
 
-Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
+The Workspace selector starts without a target and lists only active ordinary Workspaces in active ordinary Tenants. **Prepare a new Workspace** checks a Tenant, technical name and display name through the read-only `POST /api/bootstrap/workspace-destination/preview` operation. The operation requires a Platform administrator with Workspace creation and resource read access for the selected Tenant. A name already used in that Tenant returns HTTP 409, including names of inactive Workspaces. The response carries a symbolic Tenant and Workspace name without allocating a Workspace identifier or reserving the name.
+
+The destination review shows up to 20 visible candidates per kind for model providers, runtime profiles and connected services. Their owner remains Instance or the selected Tenant. The final Workspace access and binding checks require the created Workspace identity. The destination draft can be cleared or replaced and is separate from application preview. An existing Workspace or a Workspace declared by an earlier profile can still be selected for application.
+
+Workspace profiles can declare ordinary interactive bindings. Instance profiles can select exact Instance `parameter` and `secret` references, as in the Foundry provider profile. The `connectedService` binding is supported in Instance and Tenant profiles. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml
 apiVersion: agentstration.io/v1
@@ -131,6 +511,14 @@ definition:
 ```
 
 The resolver replaces only an object containing the single `binding` property with the selected `ResourceReference`; it does not perform string interpolation. A selection cannot cross Workspace boundaries. It may reference existing state or a compatible resource planned earlier in the same composed application. Required unresolved bindings, unknown names, malformed placeholders, and unavailable or type-incompatible targets invalidate preview. Secret bindings carry only a resource reference, never the secret value.
+
+### Infrastructure choices
+
+An optional `definition.infrastructure` declares the variants available to a profile. Each variant specifies its `resourceFiles`, optional pinned `unitRoots`, and stable `modelRoles`. Files named by a variant are conditional. Other profile files and the descriptor's direct `unitRoots` supply the fixed roots. Roles `toolChat` and `jsonClassification` reference Model Profiles in the application target, and every variant supplies the same set of roles.
+
+Set `variant` in the preview request to choose one active variant. Without an explicit request choice, `composition.profiles[].variant` supplies a profile override and `definition.infrastructure.defaultVariant` supplies the default. Conflicting choices at the applicable precedence fail before dependency expansion. `activeVariant` in the preview reports the resolved identity and is covered by the preview digest. Fixed profiles continue to work without a selector.
+
+The [Nantes Workspace profile](../qualification/nantes-workspace-pack.md) provides both roles using either Ollama or Foundry. Borrowing an Instance Model Provider requires authorization from the application Workspace. The selected Model Profiles are checked for their role capabilities after their model inputs have been resolved.
 
 ### Connected Service consumers
 
@@ -251,6 +639,12 @@ can be accepted while dependent resources are prepared. No activation option is 
 of one scope and an explicit target resolved after topology creation. Scoped
 applications use an existing global Platform administrator; the initial topology
 may create it first. `InitialApplications` use the same startup sequence as instance profiles.
+Profiles that declare `PackInstallation` require a reviewed Pack plan. If startup
+encounters such a profile without a completion record, it refuses it with
+`bootstrap_pack_declarative_plan_required`. Remove that profile from the startup
+configuration, then preview and approve it through **System > Bootstrap profiles**
+for the intended Workspace. A historical completion record continues to skip its
+exact matching composition.
 
 The sequence is storage, structural preparation, topology, enrollment policies,
 required contributions, resolved references, dependent resources, then readiness.
@@ -266,11 +660,9 @@ extension may therefore arrive after its destination Workspace is created.
 The dependency timeout is bounded between one second and thirty minutes and
 defaults to ten minutes, allowing recovery of an interrupted automatic assignment
 lease. Missing contributions report the profile/file, consumer and public identity;
-disabled contributions and ambiguous selectors fail explicitly. Newly discovered
-ordinary Tools keep their existing disabled default. An extension-declared bundle
-may enable its own required Tools through the existing trusted bundle lifecycle.
-Bootstrap never overrides an operator's disabled-resource decision just to satisfy
-a reference.
+disabled contributions and ambiguous selectors fail explicitly. Bootstrap can
+enable a new Tool when an administrator's selected startup profile explicitly
+requires it. Existing Tools keep the operator's enablement decision.
 
 Changing the catalog while startup waits fails the application. Completed topology,
 assignments and resources survive retries; the handlers preserve existing state.
@@ -347,6 +739,27 @@ Preview is read-only. Missing, disabled, wrong-version or ambiguous contribution
 invalidate it with a diagnostic. Resolved identities participate in its digest;
 application rejects changed authoritative selections.
 
+### Native catalogue prerequisites at startup
+
+A local profile selected through `InitialProfiles` or `InitialApplications`
+can declare `definition.startupAep`. Each entry names an extension and its
+catalogue namespace. Specify `instanceId` when several installations could
+match in the profile's target scope. Startup waits for the selected enrollment, then uses
+the normal approved Bootstrap journal to apply the declared steps in order.
+
+`tools` lists exact contribution IDs that may be enabled when created.
+`inactiveTools` creates Tools disabled, for example when a published Store
+profile is required for separate activation. `publications` selects either a
+Bootstrap `profile` or a native manifest kind by name, release, version and
+SHA-256 digest. The digest is the profile's advertised digest or the unit's
+content digest. Unit bindings may select a declared Tool or the registration's
+ToolProvider. The published `bootstrap-openapi` and
+`agentstration-documentation` startup profiles provide complete examples.
+
+Startup limits the plan to the selected publications and their verified prerequisites. Manual
+enrollment and catalogue use remain separate operations. Existing application
+receipts let startup retain successful effects when it resumes.
+
 ### Automatic SharedKeyFile enrollment
 
 Set `Agentstration:Aep:Enrollment:AutoEnrollmentLevel` to `/instance`,
@@ -390,7 +803,11 @@ installation fails instead of replacing its connection.
 
 Each supported kind is implemented by an `IBootstrapResourceHandler`, which owns its business identity and calls the existing resource boundary. This avoids assuming that all resources use `kind + metadata.name` as their existence key.
 
-Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. They also support `PackInstallation` with a bounded local ZIP source beneath the profile directory; those contained resources retain normal Pack ownership and immutability.
+Instance profiles declare `ModelProvider` and `RuntimeProfile` resources. `ModelProfile` and `Agent` may be declared at Instance, Tenant or Workspace scope. Workspace profiles support direct editable `ModelProfile`, `Agent`, `Flow`, and `Entry` manifests, with explicit access grants for ancestor dependencies. A Workspace profile can declare `PackInstallation` with a bounded local ZIP source beneath its directory. The interactive preview expands the verified archive into resource roots and pins the selection, destination, and effects in a plan fingerprint. Approve that fingerprint to install the profile through the durable Bootstrap journal under Pack ownership.
+
+An approved Workspace application of verified versioned Pack profiles records the archive release and digest, selected variant, enabled profiles, and latest deployment revision in its plan. Preview only reads those records. Execution starts a native deployment attempt under the approved application lease and assigns management authority to the selected Pack profile for its exact supplied resources. Borrowed dependencies keep their native ownership. Existing managed resources can be retained when their native revision and the recorded profile materialization match.
+
+Connected Service discovery records the native discovery attempt, its Flow run, and the declared operation revisions. Data Source query exposure records the default query, its immutable publication, and the Tool and published ToolSet revisions. These effects use the native resource families. After the last receipt has been checkpointed, the deployment can become active. A failed or cancelled attempt preserves the prior activation and its inventory. A `PackInstallation` declaration requires an approved Bootstrap plan, including when its ZIP is bundled in a local or Source profile.
 
 ### Agent generation preparation
 
@@ -428,8 +845,9 @@ The empty Flow template already supplies both terminal outputs. In the visual De
 ## Complete local Bootstrap with an external extension
 
 The versioned `bootstrap-openapi` example enrolls an externally started OpenAPI
-extension, waits for its bundle and enabled discovery Tool, then creates a
-published ToolSet and a DataSource using the contributed DataSourceProfile. The
+extension, then applies its exact Tool, ToolSet, Flow and Data Source Profile
+selections through Bootstrap. It creates a published ToolSet and a Data Source
+using that profile. The
 `bootstrap-workspace-example` profile creates a published, active echo Flow and
 Entry in the explicit `dev/default` Workspace. Creating these resources does not
 contact `example.invalid` or execute upstream discovery.
@@ -839,8 +1257,8 @@ never manifest bodies or resolved Secret/Parameter values.
 
 The Console can inspect each original profile YAML file from preparation, preview,
 the application's preparation step, or a startup resource's operation details.
-The read-only viewer includes `profile.yaml` and all top-level `.yaml`/`.yml`
-resource files, including every document in a multi-document file. It preserves
+The read-only viewer includes `profile.yaml` and every selected `.yaml`/`.yml`
+resource file, including nested paths and every document in a multi-document file. It preserves
 authored `valueFrom.configuration` and reference markers: no configuration value
 is substituted. It reads the current catalogue, not an archived application
 snapshot. An existing preview digest is checked before displaying its source;
@@ -851,7 +1269,7 @@ pinned `source` selection and optional `expectedDigest`. Without `file`, it retu
 the permitted filenames and profile digest; with `file`, it also returns the
 original YAML. The endpoint is Platform-administrator-only, including while
 startup waits, sends `Cache-Control: no-store`, retains catalogue size/link checks,
-and rejects paths outside that profile's top-level manifest allowlist.
+and accepts only exact relative names from the profile’s manifest list.
 
 Startup contribution rows retain their own expected extension ID, optional
 installation ID, contribution kind/ID/version and consuming resource. Operation
@@ -993,8 +1411,10 @@ cannot hide the current resource. Terminal failures retain their diagnostic view
 ## Configured resource graphs and operation discovery
 
 The opt-in [Nantes - Alertes profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/nantes-alertes/README.md)
-is a complete Instance example applicable from `/settings/bootstrap`. ConnectedService,
-Vault, Secret and Schema handlers compose with Storage, DataSource and KnowledgeSource.
+is an Instance example available from `/settings/bootstrap`. Select an existing
+PostgreSQL connection or apply `nantes-postgresql` first to configure one.
+The two Data Sources and their combined Projection use local content Storage.
+The profile also configures JSONB Storage for a separate structured ingestion workflow.
 A Schema may declare `definition.publishVersion`; publication delegates to the normal
 immutable Schema service.
 
@@ -1091,6 +1511,21 @@ for an operation of an exact published Instance Store Profile. Declare it after
 the Store Profile publication. Bootstrap verifies the operation mapping, Tool
 schema, and ownership by the profile's extension before enabling the Tool.
 An already enabled Tool is skipped. Calls still require an admitted Store binding.
+
+For an approved declarative application, set `declarativePlanOptions.activateStoreTool`
+with `mode: explicit` and an effect budget of at least one. Supply the physical
+Instance `StoreProfileVersion` address, its `profileUid` and `profileDigest`,
+and the exact operation. Supply `operationProfile` and `operationProfileVersion`
+together for an ASC-profile operation. Use this selection without profile roots
+or a composition. Bootstrap resolves the Tool from the installed extension
+mapping, and the preview contains one update to that Tool.
+
+Approval binds the native Tool revision, the installation, the provider
+and the operation mapping. The worker checks these again before applying the
+update. If the Tool is already enabled, preview refuses the selection. If
+the application loses its result, the worker can confirm the write from the
+receipt saved in the same Tool revision. Recovery stops for reconciliation
+if a subsequent change has replaced that revision.
 
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
 Query as a Tool. Its metadata name and namespace identify the Data Source in

@@ -375,15 +375,28 @@
             var inventory = new List<StoreResource>();
             for (var skip = 0; ; skip += 100)
             {
-                var page = await Spaces.ListAsync(skip, 100, cancellation.Token);
+                var page = await Spaces.ListSelectableModelsAsync(skip, 100, cancellation.Token);
                 inventory.AddRange(page.Value);
                 if (page.NextLink is null || page.Value.Count == 0) break;
             }
+            if (Value?.Destination is { } pinnedDestination)
+                await RetainPinnedDestinationAsync(inventory, pinnedDestination);
             destinations = inventory.Where(item => item.Definition.Enabled && item.ModelRevisions.Count > 0).ToArray();
             var schemaDefinitions = await Schemas.GetSchemasAsync(cancellation.Token);
             var versions = new List<SchemaVersionResource>();
             foreach (var definition in schemaDefinitions.Where(item => item.Definition.Format == "xml-json-transformation" && item.ScopeRef is not null))
-                versions.AddRange(await Schemas.GetVersionsAsync(definition.ScopeRef!.Value, definition.Namespace, definition.Name, cancellation.Token));
+                versions.AddRange(await Schemas.GetSelectableVersionsAsync(definition.ScopeRef!.Value, definition.Namespace, definition.Name, cancellation.Token));
+            if (Value?.TechnicalAdaptation is { ScopeRef: { } adapterOwner } pinnedAdapter
+                && versions.All(item => !Matches(item, pinnedAdapter)))
+            {
+                try
+                {
+                    var exact = await Schemas.GetVersionAsync(adapterOwner, pinnedAdapter.Namespace ?? ResourceNamespace.Default,
+                        pinnedAdapter.Name, pinnedAdapter.Version, cancellation.Token);
+                    if (Matches(exact, pinnedAdapter) && exact.Format == "xml-json-transformation") versions.Add(exact);
+                }
+                catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden) { }
+            }
             adapters = versions;
             var items = new List<DefinitionChoice>();
             for (var skip = 0; ; skip += 100)
@@ -392,6 +405,8 @@
                 items.AddRange(page.Value.SelectMany(item => item.Versions.Select(version => new DefinitionChoice(item, version))));
                 if (page.NextLink is null || page.Value.Count == 0) break;
             }
+            if (Value?.Materialization is { } pinnedMaterialization)
+                await RetainPinnedMaterializationAsync(items, pinnedMaterialization);
             definitions = items;
             publishedKey = Value?.Materialization is { } pinned ? $"{pinned.Uid}:{pinned.Version}" : null;
             mode = Value is null && destinations.Count == 0 ? "generate" : "existing";
@@ -431,6 +446,28 @@
         { failure = T("StructuredModel.PreviewFailed"); }
         finally { busy = false; }
         if (editing && failure is null) await PreviewAsync();
+    }
+
+    private async Task RetainPinnedDestinationAsync(List<StoreResource> inventory, StoreReference pinned)
+    {
+        var index = inventory.FindIndex(item => item.Uid == pinned.Uid);
+        if (index >= 0 && inventory[index].ModelRevisions.Any(revision => revision.Uid == pinned.ModelRevisionUid)) return;
+        var exact = (await Spaces.GetAsync(pinned.Address, cancellation.Token)).Value;
+        if (exact.Uid != pinned.Uid || !exact.Definition.Enabled
+            || exact.ModelRevisions.SingleOrDefault(revision => revision.Uid == pinned.ModelRevisionUid) is not { } retained) return;
+
+        if (index < 0) inventory.Add(exact with { ModelRevisions = [retained] });
+        else inventory[index] = inventory[index] with { ModelRevisions = [retained, .. inventory[index].ModelRevisions] };
+    }
+
+    private async Task RetainPinnedMaterializationAsync(List<DefinitionChoice> items, DataMaterializationReference pinned)
+    {
+        if (items.Any(item => item.Resource.Uid == pinned.Uid && item.Version.Version == pinned.Version
+            && item.Version.Fingerprint == pinned.Fingerprint)) return;
+        var exact = (await Materializations.GetAsync(pinned.Address, cancellation.Token)).Value;
+        if (exact.Uid == pinned.Uid && exact.Versions.SingleOrDefault(version => version.Version == pinned.Version
+            && version.Fingerprint == pinned.Fingerprint) is { } retained)
+            items.Add(new(exact, retained));
     }
 
     private async Task<JsonElement?> ReadSourceContentAsync(SchemaBinding? binding)

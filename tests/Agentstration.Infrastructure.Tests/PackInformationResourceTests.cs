@@ -300,7 +300,7 @@ public sealed class PackInformationResourceTests
             .ReturnsAsync((ResourceScopeRef _, FlowId id, string version, CancellationToken _) =>
                 new StoredFlowVersion(new(owner, id, version, "Published definition", flow.Definition, flow.Metadata,
                     DateTimeOffset.UnixEpoch, DefinitionHash: "published-" + version), "etag", DateTimeOffset.UnixEpoch));
-        var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object);
+        var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object, context);
         var composer = new PackCompositionService(null!, null!, null!, catalog, TimeProvider.System);
         var preview = await composer.PreviewAsync(new([teamOnly, combined]), default);
         Assert.IsTrue(preview.CanCreate);
@@ -466,7 +466,7 @@ public sealed class PackInformationResourceTests
             }
         };
         sources.Add(agent);
-        var catalog = new WorkspacePackResourceCatalog(sources, null!, null!, null!);
+        var catalog = new WorkspacePackResourceCatalog(sources, null!, null!, null!, context);
         var bindings = new Dictionary<PackCompositionResourceKey, string>
         {
             [new(local.Kind, local.Name, ns) { BindingScope = owner }] = "memory"
@@ -505,7 +505,7 @@ public sealed class PackInformationResourceTests
         var first = AddProfile("global-docs", Scope);
         var second = AddProfile("team-docs", owner);
         var third = AddProfile("more-team-docs", owner);
-        var catalog = new WorkspacePackResourceCatalog(sources, null!, null!, null!);
+        var catalog = new WorkspacePackResourceCatalog(sources, null!, null!, null!, context);
         var projects = new Mock<IResourceStore>();
         projects.Setup(store => store.ListAllAsync<PackProjectResource>(PackAuthoringKinds.PackProject, default)).ReturnsAsync([]);
         projects.Setup(store => store.PutAsync(It.IsAny<PackProjectResource>(), null, true, default))

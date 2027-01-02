@@ -16,7 +16,22 @@
             <State Context="row"><StatusBadge Text="@Label(row)" Status="@Tone(row.Status)" /></State>
             <Information Context="row"><CollectionValue Label="@Localizer["Profile"]">@row.Resource.Profile</CollectionValue><CollectionValue Label="@Localizer["Target"]">@(row.Resource.TargetLabel ?? TargetLabel)</CollectionValue></Information>
             <Actions Context="row"><button type="button" class="button-secondary" @onclick="() => InspectAsync(row)" aria-expanded="@((RowKey(row) == expanded).ToString().ToLowerInvariant())">@Localizer["Details"]</button></Actions>
-            <Details Context="row"><p><code>@row.Resource.Location</code></p>@if (row.Result?.Disposition == BootstrapResourceDisposition.Failed) { <BootstrapFailureView Failure="@row.Result.Failure" /> }</Details>
+            <Details Context="row">
+                <p><code>@row.Resource.Location</code></p>
+                @if (row.JournalStep is { } step)
+                {
+                    @if (step.Code is { } code) { <p><code>@(code)</code></p> }
+                    @if (step.Receipt is { Derived.RunId: { } run, Address: { } owner })
+                    {
+                        <p><a href="@("/flow-runs/" + Uri.EscapeDataString(run) + "?context=" + Uri.EscapeDataString(owner.ScopeRef.Value))">@Localizer["DiscoveryFlowRun"]</a></p>
+                    }
+                    @if (step.CompletedAt is { } completed)
+                    {
+                        <time datetime="@completed.ToString("O")">@completed.ToLocalTime().ToString("g")</time>
+                    }
+                }
+                else if (row.Result?.Disposition == BootstrapResourceDisposition.Failed) { <BootstrapFailureView Failure="@row.Result.Failure" /> }
+            </Details>
         </CollectionView>
         <CollectionPager Page="@pageNumber" PageSize="25" Total="@Filtered.Count" HasMore="@(pageNumber * 25 < Filtered.Count)" SupportsDirectNavigation="true" PageChanged="PageAsync" />
     }
@@ -51,7 +66,9 @@
     private async Task InspectAsync(BootstrapApplicationProgressRow row) { await FollowCurrentChanged.InvokeAsync(false); expanded = expanded == RowKey(row) ? null : RowKey(row); }
     private async Task Search(string value) { await FollowCurrentChanged.InvokeAsync(false); search = value; pageNumber = 1; }
     private async Task PageAsync(int value) { await FollowCurrentChanged.InvokeAsync(false); pageNumber = value; }
-    private string Label(BootstrapApplicationProgressRow row) => row.Result is { } result ? Localizer["Disposition." + result.Disposition] : StepStrings[row.Status.ToString()];
+    private string Label(BootstrapApplicationProgressRow row) => row.JournalStep is { } step
+        ? Localizer[$"ApplicationHistoryStep.{step.State}"] : row.Result is { } result
+            ? Localizer["Disposition." + result.Disposition] : StepStrings[row.Status.ToString()];
     private static UiStatus Tone(ProgressStepStatus status) => status switch
     {
         ProgressStepStatus.Succeeded => UiStatus.Success,

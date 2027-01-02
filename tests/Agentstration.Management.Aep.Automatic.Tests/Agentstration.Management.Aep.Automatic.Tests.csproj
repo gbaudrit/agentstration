@@ -7,8 +7,7 @@
     <ProjectReference Include="../../src/Agentstration.Extensions.Contracts/Agentstration.Extensions.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Extensions/Agentstration.Extensions.csproj" />
     <ProjectReference Include="../../src/Agentstration.Extensions.Aep/Agentstration.Extensions.Aep.csproj" />
-    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" Aliases="crawl4ai" />
-    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj" Aliases="openapi" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" Aliases="hindsight" />
     <ProjectReference Include="../../src/Agentstration.ResourceManagement.Storage.Sqlite/Agentstration.ResourceManagement.Storage.Sqlite.csproj" />
     <ProjectReference Include="../../src/Agentstration.ModelProviders/Agentstration.ModelProviders.csproj" />
     <ProjectReference Include="../../src/Agentstration.Secrets.Local/Agentstration.Secrets.Local.csproj" />
@@ -20,4 +19,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
+  <PropertyGroup>
+    <LegacyAepStorageFixture>true</LegacyAepStorageFixture>
+  </PropertyGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

@@ -84,7 +84,7 @@
         @foreach (var version in versions)
         {
             <article class="panel" data-testid="toolset-version">
-                <div class="panel-header"><div><h3>@T("VersionLabel", version.Version)</h3><CopyableValue Value="@version.DefinitionHash" /></div><StatusBadge Text="@T("Immutable")" Status="UiStatus.Success" /></div>
+                <div class="panel-header"><div><h3>@T("VersionLabel", version.Version)</h3><CopyableValue Value="@version.DefinitionHash" /></div><StatusBadge Text="@T("Immutable")" Status="UiStatus.Success" /><ResourceLifecycleLink Uid="version.Uid" Version="@version.Version" /></div>
                 @PublishedTools(version)
             </article>
         }
@@ -154,7 +154,7 @@
             var snapshot = await (scope is { } owner ? Client.GetToolSetAsync(owner, ns, requestedName, cancellation.Token) : Client.GetToolSetAsync(ns, requestedName, cancellation.Token));
             if (request != loadVersion) return;
             if (snapshot.Value.Name != requestedName || snapshot.Value.Namespace != ns || snapshot.Value.ScopeRef is not { } exact || scope is { } expected && exact != expected) throw new InvalidOperationException(T("ResourceIdentityMismatch"));
-            var history = await Client.GetVersionsAsync(exact, ns, requestedName, cancellation.Token); if (request != loadVersion) return;
+            var history = await Client.GetHistoryAsync(exact, ns, requestedName, cancellation.Token); if (request != loadVersion) return;
             var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
             Apply(snapshot); versions = Publications(snapshot.Value, history); knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
@@ -172,7 +172,7 @@
             var snapshot = await Client.GetToolSetAsync(owner, current.Namespace, current.Name, cancellation.Token); if (request != loadVersion) return;
             var next = snapshot.Value;
             if (next.Uid != current.Uid || next.Address != current.Address || next.ScopeRef != owner) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
-            var history = await Client.GetVersionsAsync(owner, current.Namespace, current.Name, cancellation.Token); if (request != loadVersion) return;
+            var history = await Client.GetHistoryAsync(owner, current.Namespace, current.Name, cancellation.Token); if (request != loadVersion) return;
             var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
             Apply(snapshot); versions = Publications(snapshot.Value, history); knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }

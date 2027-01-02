@@ -7,11 +7,12 @@ namespace Agentstration.Extensions.Aep;
 
 public sealed record AutomaticEnrollmentTarget(ResourceScopeRef ScopeRef, Guid? TenantId, string PolicyName);
 
-public sealed class ExtensionEnrollmentPolicyService(
+public sealed partial class ExtensionEnrollmentPolicyService(
     IResourceStore store,
     IIdentityStore identities,
     ICurrentRequestContext context,
-    AepEnrollmentPolicyOptions options)
+    AepEnrollmentPolicyOptions options,
+    IPlatformAuthorizationService? platformAuthorization = null)
 {
     public Task<StoredResource<ExtensionEnrollmentPolicyResource>?> GetAsync(string name, CancellationToken cancellationToken) =>
         store.GetExactAsync<ExtensionEnrollmentPolicyResource>(
@@ -28,6 +29,8 @@ public sealed class ExtensionEnrollmentPolicyService(
             || definition.InstanceId == Guid.Empty)
             throw new AepEnrollmentException("enrollment_policy_invalid", "The enrollment policy requires a bounded extension ID and a non-empty installation ID when supplied.");
         ValidateLevel(definition.AutoEnrollmentLevel);
+        if (definition.DeclarativeProvisioning is { } declarative)
+            ValidateDeclarative(definition, declarative);
     }
 
     public static void ValidateLevel(string? level)
@@ -44,19 +47,28 @@ public sealed class ExtensionEnrollmentPolicyService(
     public async Task CreateAsync(ExtensionEnrollmentPolicyResource resource, CancellationToken cancellationToken)
     {
         RequireSystem();
+        if (resource.Definition.DeclarativeProvisioning is not null)
+            throw new AepEnrollmentException("enrollment_policy_authority_required", "Declarative enrollment policies require administrator authority.", 403);
+        _ = await SaveAsync(resource, null, cancellationToken);
+    }
+
+    private async Task<StoredResource<ExtensionEnrollmentPolicyResource>> SaveAsync(ExtensionEnrollmentPolicyResource resource,
+        StoredResource<ExtensionEnrollmentPolicyResource>? previous, CancellationToken cancellationToken)
+    {
         Validate(resource.Definition);
         var policies = await ListAsync(cancellationToken);
-        if (policies.Count >= 1000)
+        if (previous is null && policies.Count >= 1000)
             throw new AepEnrollmentException("enrollment_policy_limit", "The instance enrollment policy limit has been reached.");
         if (policies.Any(value => value.Value.Name != resource.Name
             && SameSelector(value.Value.Definition, resource.Definition)))
             throw new AepEnrollmentException("enrollment_policy_conflict", "Only one enrollment policy may select an extension installation at the same specificity.", 409);
-        _ = await store.PutExactAsync(ResourceScopeRef.Instance, resource with
+        return await store.PutExactAsync(ResourceScopeRef.Instance, resource with
         {
             ScopeRef = ResourceScopeRef.Instance,
-            Generation = 1,
+            Uid = previous?.Value.Uid ?? resource.Uid,
+            Generation = previous is null ? 1 : checked(previous.Value.Generation + 1),
             Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded }
-        }, null, true, cancellationToken);
+        }, previous?.ETag, previous is null, cancellationToken);
     }
 
     public async Task ValidateTargetsAsync(CancellationToken cancellationToken)
@@ -113,7 +125,7 @@ public sealed class ExtensionEnrollmentPolicyService(
     public static bool SameSelector(ExtensionEnrollmentPolicyProperties left, ExtensionEnrollmentPolicyProperties right) =>
         left.ExtensionId == right.ExtensionId && left.InstanceId == right.InstanceId;
 
-    private static bool ValidSegment(string value) => value.Length is > 0 and <= 256
+    private static bool ValidSegment(string? value) => value is { Length: > 0 and <= 256 }
         && value is not "." and not ".." && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
     private void RequireSystem()

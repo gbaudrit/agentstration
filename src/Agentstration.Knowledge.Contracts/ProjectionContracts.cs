@@ -38,12 +38,26 @@ public sealed record ProjectionResource : Resource
     public required ProjectionDefinition Definition { get; init; }
     public ResolvedProjectionComposition? Composition { get; init; }
     public string Digest { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectionPackVariantReceipt? PackVariantReceipt { get; init; }
 
     [JsonIgnore]
     public bool CanProduceSnapshot => Definition.RetrievalFlow is not null || Definition.Output is not null
         || Definition.StructuredOutput is not null || Composition is null
         || Composition.DataSources.Any(input => input.Store is not null);
 }
+
+public sealed record ProjectionPackVariantReceipt(Guid ApplicationId, string ActionKey, string PreviousETag,
+    Guid FlowUid, string FlowVersion, string FlowETag, string FlowDefinitionHash)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectionStoreProducerReceipt? StoreProducer { get; init; }
+}
+
+public sealed record ProjectionStoreProducerPin(ScopedResourceAddress Address, Guid StoreUid, long StoreGeneration,
+    string PreviousETag, Guid BindingUid);
+
+public sealed record ProjectionStoreProducerReceipt(ProjectionStoreProducerPin Previous, string ETag);
 
 public sealed record ProjectionReference(ScopedResourceAddress Address, Guid Uid, long Generation, string Digest);
 

@@ -75,7 +75,7 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
     {
         var stored = await RequiredExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);
         var owner = await GetOwnerExactAsync(ownerScopeRef, flowId, cancellationToken);
-        await flows.EnsureEditorAsync(owner.Value.Governance, cancellationToken);
+        await flows.EnsureEditorAsync(owner.Value, cancellationToken);
         if (command.ExpectedMetadataETag is { } expected)
             FlowService.RequireMetadataRevision(owner.Value, expected);
         var updated = stored.Value with
@@ -124,7 +124,7 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
         var published = await repository.GetVersionExactAsync(ownerScopeRef, flowId, version, cancellationToken) ?? throw new FlowValidationException("flow_version_not_found", $"Flow version '{version}' was not found.");
         if (published.Value.Graph is null) throw new FlowValidationException("flow_version_graph_missing", "This legacy Flow version has no editable graph definition.");
         var flow = await GetOwnerExactAsync(ownerScopeRef, flowId, cancellationToken);
-        await flows.EnsureEditorAsync(flow.Value.Governance, cancellationToken);
+        await flows.EnsureEditorAsync(flow.Value, cancellationToken);
         if (published.Value.ResourceUid is { } uid && uid != flow.Value.Uid)
             throw new FlowConcurrencyException("The selected version belongs to a different Flow.");
         var current = await repository.GetDraftExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);

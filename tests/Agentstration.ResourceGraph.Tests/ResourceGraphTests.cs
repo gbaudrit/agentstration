@@ -122,7 +122,7 @@ public sealed class ResourceGraphTests
         agent.Uses("model", model);
         Assert.IsTrue((await graph.ValidateAsync()).Issues.Any(error => error.Code == "persisted-definition-read-only"));
         var uid = Guid.NewGuid();
-        var native = JsonSerializer.SerializeToElement(new { address = new { name = "operation", scopeRef = "/instance", @namespace = "default" }, resourceUid = uid, generation = 7 });
+        var native = JsonSerializer.SerializeToElement(new { address = new { name = "operation", @namespace = "default" }, scopeRef = "/instance", resourceUid = uid, generation = 7 });
         var reference = ResourceGraphNativeReference.Read(native)!;
         Assert.AreEqual(uid, reference.Uid);
         Assert.AreEqual(7, reference.Generation);

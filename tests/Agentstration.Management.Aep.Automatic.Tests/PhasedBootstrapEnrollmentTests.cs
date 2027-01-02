@@ -1,9 +1,10 @@
 using System.Net;
 using Agentstration.Aep.Abstractions;
-using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Tools;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -22,15 +23,12 @@ public sealed partial class AepEnrollmentTests
     private const string PhasedExtensionId = "extension.delayed-bootstrap";
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PhasedBootstrapWaitsForAnExternalExtensionAndItsContributions(bool failFirstProvisioning)
+    public async Task PhasedBootstrapWaitsForAnEnrolledExtensionAndItsMaterializedTool()
     {
         var root = await CreatePhasedCatalogAsync();
         try
         {
-            var failure = new FailFirstBootstrapProvisioner(failFirstProvisioning);
-            await using var factory = PhasedFactory(root, failure);
+            await using var factory = PhasedFactory(root);
             using var client = factory.CreateClient();
             var startup = factory.Services.GetRequiredService<BootstrapStartupState>();
             Assert.IsFalse(startup.IsReady);
@@ -48,6 +46,7 @@ public sealed partial class AepEnrollmentTests
                 new Uri("https://delayed-bootstrap.example/"), null, AepEnrollmentMethod.SharedKeyFile);
             await AnnouncePhasedAsync(client, announcement);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            await SeedPhasedToolAsync(factory, announcement.InstanceId, deadline.Token);
             try { await startup.WaitUntilReadyAsync(deadline.Token); }
             catch (OperationCanceledException) { Assert.Fail($"Phased Bootstrap did not become ready: {startup.Failure}"); }
             Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
@@ -61,7 +60,6 @@ public sealed partial class AepEnrollmentTests
             var selectedTool = tools.Single(value => value.Value.Name == consumer.Value.Definition.Members.Single().Tool.Name);
             Assert.AreEqual("crawl4ai.web.crawl", selectedTool.Value.Definition.ExternalId);
             Assert.IsTrue(selectedTool.Value.Definition.Enabled);
-            Assert.AreEqual(failFirstProvisioning ? 2 : 1, failure.Calls);
             var tenant = await factory.Services.GetRequiredService<IIdentityStore>().FindTenantByNameAsync("bootstrap", default);
             var parameter = await resources.GetExactAsync<ParameterResource>(ScopedResourceAddress.Create(
                 ResourceScopeRef.Tenant(tenant!.Id), ResourceNamespace.Default, ParameterResourceKinds.Parameter, "tenant-bootstrap-ready"), default);
@@ -85,7 +83,7 @@ public sealed partial class AepEnrollmentTests
         var root = await CreatePhasedCatalogAsync();
         try
         {
-            await using var factory = PhasedFactory(root, new(false), "00:00:01");
+            await using var factory = PhasedFactory(root, "00:00:01");
             using var client = factory.CreateClient();
             var startup = factory.Services.GetRequiredService<BootstrapStartupState>();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -111,14 +109,16 @@ public sealed partial class AepEnrollmentTests
         var root = await CreatePhasedCatalogAsync();
         try
         {
-            await using var factory = PhasedFactory(root, new(false));
+            await using var factory = PhasedFactory(root);
             using var client = factory.CreateClient();
             var startup = factory.Services.GetRequiredService<BootstrapStartupState>();
             await WaitForPhasedTopologyAsync(factory);
             await File.AppendAllTextAsync(Path.Combine(root, "base", "20-consumer.yaml"), "\n# changed while waiting\n");
-            await AnnouncePhasedAsync(client, new(Guid.NewGuid(), new(PhasedExtensionId, "Delayed extension", "1.0.0"),
+            var installation = Guid.NewGuid();
+            await AnnouncePhasedAsync(client, new(installation, new(PhasedExtensionId, "Delayed extension", "1.0.0"),
                 new Uri("https://delayed-bootstrap.example/"), null, AepEnrollmentMethod.SharedKeyFile));
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            await SeedPhasedToolAsync(factory, installation, deadline.Token);
             try { await startup.WaitUntilReadyAsync(deadline.Token); Assert.Fail("Changed catalog was applied."); }
             catch (OperationCanceledException) when (startup.Failure is not null) { }
             StringAssert.Contains(startup.Failure, "catalog changed");
@@ -126,7 +126,7 @@ public sealed partial class AepEnrollmentTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private static WebApplicationFactory<Program> PhasedFactory(string root, FailFirstBootstrapProvisioner provisioner, string timeout = "00:01:30") =>
+    private static WebApplicationFactory<Program> PhasedFactory(string root, string timeout = "00:01:30") =>
         EnrollmentFactory(observeStartup: true).WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Agentstration:Authentication:Mode", "Local");
@@ -149,10 +149,9 @@ public sealed partial class AepEnrollmentTests
             {
                 services.RemoveAll<IHttpClientFactory>();
                 services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(
-                    new EnrollmentLifecycleHandler(PhasedExtensionId, advertiseBundle: true)));
+                    new EnrollmentLifecycleHandler(PhasedExtensionId, advertiseCrawlTools: true)));
                 services.RemoveAll<IToolProviderDiscovery>();
                 services.AddSingleton<IToolProviderDiscovery, CrawlToolDiscovery>();
-                services.AddSingleton<IAepEnrollmentResourceProvisioner>(provisioner);
             });
         });
 
@@ -269,21 +268,33 @@ public sealed partial class AepEnrollmentTests
         return root;
     }
 
+    private static async Task SeedPhasedToolAsync(WebApplicationFactory<Program> factory, Guid installation, CancellationToken token)
+    {
+        using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        var owner = ResourceScopeRef.Instance;
+        var ns = ResourceNamespace.Default;
+        var address = new ScopedResourceAddress(owner, ns, ExtensionKinds.AepEnrollmentRequest, installation.ToString("N"));
+        AepEnrollmentRequestProperties? enrollment;
+        while ((enrollment = (await store.GetExactAsync<AepEnrollmentRequestResource>(address, token))?.Value.Definition)
+               is not { State: AepEnrollmentState.Available })
+            await Task.Delay(TimeSpan.FromMilliseconds(50), token);
+        Assert.AreEqual(AepEnrollmentProvisioningState.NotRequested, enrollment.ProvisioningState);
+        Assert.IsFalse(factory.Services.GetRequiredService<BootstrapStartupState>().IsReady);
+        var registration = await store.GetExactAsync<ExtensionRegistrationResource>(new(owner, ns,
+            ExtensionKinds.ExtensionRegistration, enrollment.RegistrationName!), token);
+        Assert.IsNotNull(registration);
+        Assert.IsNull(await store.GetExactAsync<ToolProviderResource>(new(owner, ns,
+            ToolResourceKinds.ToolProvider, registration.Value.Name), token));
+        await ActivatorUtilities.CreateInstance<AepEnrollmentToolProvisioner>(factory.Services)
+            .ProvisionAsync(registration.Value, new EnrollmentLifecycleHandler(PhasedExtensionId, advertiseCrawlTools: true).Manifest(), token, ["crawl4ai.web.crawl"]);
+    }
+
     private static async Task WaitForPhasedTopologyAsync(WebApplicationFactory<Program> factory)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var identities = factory.Services.GetRequiredService<IIdentityStore>();
         while (await identities.FindTenantByNameAsync("bootstrap", deadline.Token) is null)
             await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
-    }
-
-    private sealed class FailFirstBootstrapProvisioner(bool failFirst) : IAepEnrollmentResourceProvisioner
-    {
-        public int Calls { get; private set; }
-        public Task ProvisionAsync(ExtensionRegistrationResource registration, AepManifest? authenticatedManifest, CancellationToken cancellationToken)
-        {
-            Calls++;
-            return failFirst && Calls == 1 ? Task.FromException(new InvalidOperationException("Deterministic first-attempt failure.")) : Task.CompletedTask;
-        }
     }
 }

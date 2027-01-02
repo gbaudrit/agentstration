@@ -1,0 +1,17 @@
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-tool-chat }
+definition:
+  displayName: Nantes tool chat
+  provider: { name: bootstrap-ollama, scopeRef: /instance }
+  model:
+    name: { valueFrom: { configuration: Agentstration:Bootstrap:Parameters:NantesOllamaModel, type: string, default: "qwen3:1.7b" } }
+---
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-json-classifier }
+definition:
+  displayName: Nantes JSON classification
+  provider: { name: bootstrap-ollama, scopeRef: /instance }
+  model:
+    name: { valueFrom: { configuration: Agentstration:Bootstrap:Parameters:NantesOllamaModel, type: string, default: "qwen3:1.7b" } }

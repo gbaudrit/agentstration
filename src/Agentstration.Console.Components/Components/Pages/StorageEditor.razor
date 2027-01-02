@@ -49,7 +49,10 @@ else
                 }
                 <FormField Label="@T("Type")" Tooltip="@T("Type.AccessHelp")" Required><ChildContent><ClearableSelect TValue="string" Value="@TypeKey" ValueChanged="value => TypeChanged(new ChangeEventArgs { Value = value })" data-testid="storage-type">
                     <option value="">@T("SelectType")</option>
-                    @if (model.Type is not null && SelectedType is null) { <option value="@TypeKey" disabled>@T("SavedTypeUnavailable")</option> }
+                    @if (model.Type is { } pinned && !variants.Any(value => value.Matches(pinned)))
+                    {
+                        <option value="@TypeKey" disabled>@(SelectedType is { } selected ? $"{selected.Resource.Definition.DisplayName} · {selected.Version.Version}" : T("SavedTypeUnavailable"))</option>
+                    }
                     @foreach (var choice in variants) { <option value="@choice.Key" disabled="@(!Available(choice))">@choice.Resource.Definition.DisplayName · @choice.Version.Version · @choice.Resource.ScopeRef/@choice.Resource.Namespace/@choice.Resource.Name · @T($"Origin.{choice.Resource.Governance.Origin.Kind}") · @T($"Availability.{TypeAvailability(choice)}") · @T(choice.Resource.ObservedUse?.Use.Allowed == true ? "Type.UseGranted" : "Type.UseNotGranted")</option> }
                 </ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.Type" /></Validation></FormField>
                 @if (model.Type is { } pinnedType) { <details><summary>@T("Type.VersionContract")</summary><p>@T("SelectedType"): <code>@pinnedType.Type.ScopeRef/@pinnedType.Type.Namespace/@pinnedType.Type.Name · @pinnedType.TypeUid · @pinnedType.Version · @pinnedType.SchemaDigest · @pinnedType.ContractDigest</code></p><StorageTypeEvidence Choice="SelectedType" /></details> }
@@ -228,8 +231,11 @@ else
     private StorageResource? original;
     private StorageProperties? pendingProperties;
     private IReadOnlyList<StorageTypeChoice> variants = [];
+    private StorageTypeChoice? pinnedType;
+    private StorageTypeReference? pinnedTypeLookup;
     private IReadOnlyList<ConnectedServiceResource> services = [];
     private IReadOnlyList<ConnectedServiceTypeResource> serviceTypes = [];
+    private (ConnectedServiceRevisionReference Service, IReadOnlyList<ConnectedServiceExportDescriptor> Exports)? pinnedServiceExports;
     private IReadOnlyList<ResourceScopeTargetResponse> scopeTargets = [];
     private ResourceScopeRef? ownerScope;
     private ResourceNamespace resourceNamespace = ResourceNamespace.Default;
@@ -240,19 +246,33 @@ else
     private bool CanWrite => ReadOnlyReason is null && Context.HasPermission("resources/write") && ownerScope?.Value == Context.Current?.SelectedScopeRef && original?.Governance.IsManaged != true;
     private string TypeKey => model.Type is null ? string.Empty : JsonSerializer.Serialize(model.Type);
     private string ServiceKey => model.ConnectedService is null ? string.Empty : JsonSerializer.Serialize(model.ConnectedService);
-    private StorageTypeChoice? SelectedType => variants.FirstOrDefault(value => value.Matches(model.Type));
+    private StorageTypeChoice? SelectedType => variants.FirstOrDefault(value => value.Matches(model.Type))
+        ?? (pinnedType is { } pinned && pinnedTypeLookup == model.Type ? pinned : null);
     private ConnectedServiceResource? SelectedService => services.FirstOrDefault(value => Key(value) == ServiceKey && value.Definition.Type == model.ConnectedServiceType);
     private bool BindingChanged => model.HasBindingChange(original);
     private bool CanSave => CanEdit && !invalidInput && CanWrite && model.Type is not null && configurationValid && envelopeValid && (!BindingChanged || ValidBinding);
     private bool ValidBinding => model.HasValidBinding(SelectedType, SelectedService, Exports);
-    private IReadOnlyList<ConnectedServiceExportDescriptor> Exports => SelectedService is not { } service ? [] : serviceTypes.Where(type => type.Uid == service.Definition.Type.TypeUid && type.Name == service.Definition.Type.Type.Name && type.ScopeRef == service.Definition.Type.Type.ScopeRef && type.Namespace == (service.Definition.Type.Type.Namespace ?? service.Namespace)).SelectMany(type => type.Definition.Versions.Where(version => version.Version == service.Definition.Type.Version && version.SchemaDigest == service.Definition.Type.SchemaDigest)).SelectMany(version => version.Exports).ToArray();
+    private IReadOnlyList<ConnectedServiceExportDescriptor> Exports => SelectedService is not { } service ? []
+        : FindServiceTypeVersion(service, serviceTypes)?.Exports
+            ?? (pinnedServiceExports is { } pinned && pinned.Service == model.ConnectedService ? pinned.Exports : []);
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation(original is null ? "/storages" : StorageLinks.Details(original), Services);
     private string T(string key) => Localizer[key].Value;
     protected override async Task OnParametersSetAsync()
     {
         var key = $"{IsNew}|{Name}|{ScopeRefValue}|{NamespaceValue}|{EmbeddedAddress}|{Context.Current?.SelectedScopeRef}";
-        if (key == loadedKey) { if (InitialSnapshot is { } incoming && incoming.ETag != etag) ApplySnapshot(incoming); return; }
-        loadedKey = key; var request = ++loadVersion; loading = true; busy = false; loadState = new(ResourceLoadStatus.Loading); error = null; original = null; model = new(); etag = baseline = null; variants = []; services = []; serviceTypes = []; scopeTargets = []; ownerScope = null; pendingProperties = null; invalidInput = confirmRebind = validationFailed = false; configurationValid = envelopeValid = true;
+        if (key == loadedKey)
+        {
+            if (InitialSnapshot is { } incoming && incoming.ETag != etag) ApplySnapshot(incoming);
+            if (!loading)
+            {
+                var existingRequest = loadVersion;
+                await LoadPinnedTypeAsync(existingRequest);
+                await LoadPinnedServiceExportsAsync(existingRequest);
+            }
+            return;
+        }
+        loadedKey = key; var request = ++loadVersion; loading = true; busy = false; loadState = new(ResourceLoadStatus.Loading); error = null; original = null; model = new(); etag = baseline = null; variants = []; pinnedType = null; pinnedTypeLookup = null; services = []; serviceTypes = []; scopeTargets = []; ownerScope = null; pendingProperties = null; invalidInput = confirmRebind = validationFailed = false; configurationValid = envelopeValid = true;
+        pinnedServiceExports = null;
         try
         {
             await Context.EnsureLoadedAsync(lifetimeToken);
@@ -283,6 +303,8 @@ else
             if (request != loadVersion || disposed) return;
             variants = (await typesTask).SelectMany(type => type.Definition.Versions.Select(version => new StorageTypeChoice(type, version))).ToArray();
             scopeTargets = await scopesTask;
+            await LoadPinnedTypeAsync(request);
+            await LoadPinnedServiceExportsAsync(request);
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
         catch (Exception exception)
@@ -302,6 +324,29 @@ else
         }
         finally { if (request == loadVersion && !disposed) { NewContext(); baseline = Fingerprint; invalidInput = false; loading = false; if (loadState.Status == ResourceLoadStatus.Loading) loadState = new(ResourceLoadStatus.Ready) { HasContent = true }; } }
     }
+    private async Task LoadPinnedTypeAsync(long request)
+    {
+        if (original is not { } saved || saved.Definition.Type is not { } reference
+            || reference == pinnedTypeLookup || variants.Any(value => value.Matches(reference))
+            || reference.Type.ScopeRef is not { } scope
+            || (Services.GetService<IStorageTypesClient>() ?? Client as IStorageTypesClient) is not { } types) return;
+        pinnedType = null;
+        pinnedTypeLookup = reference;
+        var address = new ScopedResourceAddress(scope, reference.Type.Namespace ?? saved.Namespace,
+            StorageResourceKinds.StorageType, reference.Type.Name);
+        try
+        {
+            var type = (await types.GetTypeAsync(address, lifetimeToken)).Value;
+            if (request != loadVersion || disposed || pinnedTypeLookup != reference || type.ScopeRef != scope
+                || type.Namespace != address.Namespace || type.Name != address.Name || type.Uid != reference.TypeUid) return;
+            var version = type.Definition.Versions.SingleOrDefault(value => value.Version == reference.Version
+                && value.SchemaDigest == reference.SchemaDigest && value.ContractDigest == reference.ContractDigest);
+            if (version is not null) pinnedType = new(type, version);
+        }
+        catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException) { }
+    }
+
     private async Task LoadServiceMetadataAsync(long request)
     {
         servicesUnavailable = false;
@@ -316,6 +361,37 @@ else
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
         catch (Exception) { if (request == loadVersion && !disposed) { services = []; serviceTypes = []; servicesUnavailable = true; } }
     }
+
+    private async Task LoadPinnedServiceExportsAsync(long request)
+    {
+        if (request != loadVersion || disposed || model.ConnectedService is not { } selected || SelectedService is not { } service
+            || pinnedServiceExports?.Service == selected || FindServiceTypeVersion(service, serviceTypes) is not null) return;
+        var pin = service.Definition.Type;
+        if (pin.Type.ScopeRef is not { } scope) return;
+        var address = new ScopedResourceAddress(scope, pin.Type.Namespace ?? service.Namespace,
+            ConnectedServiceResourceKinds.ConnectedServiceType, pin.Type.Name);
+        try
+        {
+            var type = await ServicesClient.GetTypeAsync(address, lifetimeToken);
+            if (request != loadVersion || disposed || model.ConnectedService != selected || SelectedService?.Definition.Type != pin
+                || type is null || FindServiceTypeVersion(service, [type]) is not { } version) return;
+            pinnedServiceExports = (selected, version.Exports);
+        }
+        catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException) { }
+    }
+
+    private static ConnectedServiceTypeVersionDescriptor? FindServiceTypeVersion(ConnectedServiceResource service,
+        IReadOnlyList<ConnectedServiceTypeResource> candidates)
+    {
+        var pin = service.Definition.Type;
+        return candidates.Where(type => type.Kind == ConnectedServiceResourceKinds.ConnectedServiceType && type.Definition.Enabled
+                && type.Uid == pin.TypeUid && type.Name == pin.Type.Name && type.ScopeRef == pin.Type.ScopeRef
+                && type.Namespace == (pin.Type.Namespace ?? service.Namespace))
+            .SelectMany(type => type.Definition.Versions)
+            .FirstOrDefault(version => version.Version == pin.Version && version.SchemaDigest == pin.SchemaDigest);
+    }
+
     private void TypeChanged(ChangeEventArgs args)
     {
         if (!CanWrite || busy || ExternalBusy) return;
@@ -323,7 +399,13 @@ else
         if (choice is not null && !Available(choice) || choice is null && !string.IsNullOrEmpty(args.Value?.ToString())) return;
         model.SelectType(choice); configurationValid = envelopeValid = true; editContext.NotifyFieldChanged(editContext.Field(nameof(model.Type)));
     }
-    private void ServiceChanged(ChangeEventArgs args) { if (!CanWrite || busy || ExternalBusy) return; model.SelectService(services.FirstOrDefault(value => Key(value) == args.Value?.ToString() && ServiceAvailable(value))); editContext.NotifyFieldChanged(editContext.Field(nameof(model.ConnectedService))); }
+    private async Task ServiceChanged(ChangeEventArgs args)
+    {
+        if (!CanWrite || busy || ExternalBusy) return;
+        model.SelectService(services.FirstOrDefault(value => Key(value) == args.Value?.ToString() && ServiceAvailable(value)));
+        editContext.NotifyFieldChanged(editContext.Field(nameof(model.ConnectedService)));
+        await LoadPinnedServiceExportsAsync(loadVersion);
+    }
     private void ExportChanged(string id, ChangeEventArgs args) { if (!CanWrite || busy || ExternalBusy) return; model.Bind(id, Exports.FirstOrDefault(value => ExportKey(value) == args.Value?.ToString())); editContext.NotifyFieldChanged(editContext.Field(nameof(model.Bindings))); }
     private static string Key(ConnectedServiceResource service) => JsonSerializer.Serialize(new ConnectedServiceRevisionReference { Service = new(ResourceAddress.Create(service.Namespace, service.Kind, service.Name), service.ScopeRef!.Value), ServiceUid = service.Uid, Generation = service.Generation });
     private static string ExportKey(ConnectedServiceExportDescriptor? export) => export is null ? string.Empty : JsonSerializer.Serialize(export);

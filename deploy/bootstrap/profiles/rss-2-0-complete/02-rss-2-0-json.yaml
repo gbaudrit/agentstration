@@ -2,7 +2,10 @@
   "apiVersion": "agentstration.io/v1",
   "kind": "Schema",
   "metadata": {
-    "name": "rss-2-0-json"
+    "namespace": "agentstration.nantes",
+    "name": "rss-2-0-json",
+    "tags": {},
+    "annotations": {}
   },
   "definition": {
     "displayName": "RSS 2.0 feed JSON",

@@ -58,6 +58,7 @@ public sealed class PackArchiveReaderBehaviorTests
         var parsed = await new ZipPackArchiveReader().ReadAsync(archive, "typed.zip", default);
         var definition = parsed.Resources.Single().Manifest.GetProperty("definition");
 
+        Assert.IsNull(parsed.ProfileIndex);
         Assert.AreEqual(JsonValueKind.True, definition.GetProperty("enabled").ValueKind);
         Assert.AreEqual(JsonValueKind.Number, definition.GetProperty("retryCount").ValueKind);
     }

@@ -1,7 +1,10 @@
+using Agentstration.Aep.Client;
 using Agentstration.Extensions.Aep;
 using Agentstration.Identity;
 using Agentstration.Infrastructure.Bootstrap;
-using Agentstration.Infrastructure.Packs;
+using Agentstration.Infrastructure.Provisioning;
+using Agentstration.ResourceManagement;
+using Agentstration.Web.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -14,10 +17,24 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<Agentstration.Web.Hosting.BootstrapVersionHistory>();
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapVersionHistory>(provider =>
             provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapVersionHistory>());
+        services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapWorkspaceDestinationService,
+            Agentstration.Web.Hosting.BootstrapWorkspaceDestinationService>();
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.TryAddSingleton<AepEnrollmentPolicyOptions>();
         services.AddSingleton<ExtensionEnrollmentPolicyService>();
-        services.AddSingleton<IBootstrapExtensionReferenceResolver, BootstrapExtensionReferenceResolver>();
+        services.AddSingleton<BootstrapExtensionReferenceResolver>();
+        services.AddSingleton<IBootstrapExtensionReferenceResolver>(provider => provider.GetRequiredService<BootstrapExtensionReferenceResolver>());
+        services.AddScoped<AepDeclarativeCatalogueReader>();
+        services.AddSingleton<AepOptionSetVersionRegistry>();
+        services.AddSingleton<Agentstration.Extensions.Contracts.IAepOptionSetVersionRegistry>(provider => provider.GetRequiredService<AepOptionSetVersionRegistry>());
+        services.AddSingleton<Agentstration.ResourceManagement.Contracts.IAepOptionSetLifecycle>(provider => provider.GetRequiredService<AepOptionSetVersionRegistry>());
+        services.AddSingleton<IResourceIdentityContributor, AepOptionSetVersionRegistry.IdentityContributor>();
+        services.AddScoped<BootstrapAepCompositionReader>();
+        services.AddScoped<BootstrapAepManagedTypes>();
+        services.AddScoped<BootstrapConnectedServiceTypeReferences>();
+        services.AddScoped<BootstrapAepToolMaterialization>();
+        services.AddHttpClient(AepDeclarativeCatalogueReader.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(provider => AepSecureHttpMessageHandler.Create(provider.GetRequiredService<AepTransportSecurityOptions>()));
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapToolContributionResolver>();
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapConnectedServiceTypeContributionResolver>();
         services.AddSingleton<IBootstrapContributionResourceResolver, BootstrapStorageTypeContributionResolver>();
@@ -28,8 +45,31 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, TenantBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, WorkspaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, PrincipalDefaultContextBootstrapResourceHandler>();
-        services.AddScoped<IBootstrapResourceHandler, PackInstallationBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ParameterBootstrapResourceHandler>();
+        services.AddScoped<EditableParameterMaterializer>();
+        services.AddScoped<LocalCatalogReader>();
+        services.AddScoped<BootstrapCompositionCatalogReader>();
+        services.AddScoped<BootstrapExistingDependencyResolver>();
+        services.AddScoped<Agentstration.ResourceGraph.Contracts.IResourceGraphExternalResolver>(provider =>
+            provider.GetRequiredService<BootstrapExistingDependencyResolver>());
+        services.AddScoped<BootstrapCompositionDependencyPlanner>();
+        services.AddScoped(provider =>
+        {
+            var sourceProfiles = provider.GetRequiredService<SourceBootstrapProfileLoader>();
+            var packReader = provider.GetService<BootstrapPackCompositionReader>();
+            return new BootstrapCompositionLoader(provider.GetRequiredService<BootstrapProfileCatalog>(),
+                (pin, limit, token) => sourceProfiles.LoadAsync(pin, token, limit),
+                provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadAsync,
+                provider.GetRequiredService<ResourceManifestBindingPreparer>(),
+                packReader is null ? null : packReader.ReadAsync,
+                provider.GetRequiredService<BootstrapCompositionDependencyPlanner>(),
+                aepReader: provider.GetRequiredService<BootstrapAepCompositionReader>(),
+                loadProspectiveUnit: provider.GetRequiredService<BootstrapCompositionCatalogReader>().ReadForWorkspacePlanAsync,
+                bundledPacks: packReader);
+        });
+        services.AddScoped<LocalFlowProvisioning>();
+        services.AddScoped<LocalParameterProvisioning>();
+        services.AddScoped<SourceParameterProvisioning>();
         services.AddScoped<BootstrapResourcePreparation>();
         services.AddScoped<IBootstrapResourceHandler, VaultBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, SecretBootstrapResourceHandler>();

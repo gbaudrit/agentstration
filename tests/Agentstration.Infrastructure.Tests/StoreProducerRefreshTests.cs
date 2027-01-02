@@ -134,7 +134,7 @@ public sealed class StoreProducerRefreshTests
                     CancellationToken ct) => write(ct));
             var stores = new StoreService(resources.Object, scopes.Object, null!, null!, access.Object, null!, [], Clock);
             var retirement = new StoreRetirementService(stores, null!, null!, scopes.Object, access.Object, resources.Object,
-                new CurrentRequestContext(), Allocation.Object, Clock);
+                new CurrentRequestContext(), Allocation.Object, Clock, new ResourceGovernanceContext());
             var registry = new StoreProducerRegistry(stores, resources.Object, scopes.Object, identities.Object, access.Object,
                 null!, null!, Execution.Object, Clock);
             refresh = new(stores, registry, scopes.Object, resources.Object, retirement, Execution.Object, Clock);

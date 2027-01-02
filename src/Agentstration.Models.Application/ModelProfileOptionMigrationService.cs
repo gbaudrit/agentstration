@@ -1,5 +1,7 @@
+using Agentstration.Aep.Abstractions;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.Models;
@@ -22,7 +24,8 @@ public sealed class ModelProfileOptionMigrationService(
     ModelProfileManagementService profiles,
     ModelProviderManagementService providers,
     IEnumerable<IExtensionOptionsMigrator> migrators,
-    IEnumerable<IExtensionInspector> inspectors)
+    IEnumerable<IExtensionInspector> inspectors,
+    IAepOptionSetLifecycle? optionLifecycle = null)
 {
     public async Task<ModelProfileOptionMigrationPreview> PreviewAsync(
         ResourceNamespace @namespace,
@@ -41,8 +44,10 @@ public sealed class ModelProfileOptionMigrationService(
         ArgumentException.ThrowIfNullOrWhiteSpace(targetVersion);
         var profile = await profiles.GetAsync(@namespace, profileName, scopeRef, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ModelResourceKinds.ModelProfile, profileName, @namespace));
-        var providerAddress = profile.Value.Definition.Provider.Resolve(profile.Value.Namespace, ModelResourceKinds.ModelProvider);
-        var provider = await providers.GetConfigurationRequiredAsync(providerAddress.Namespace, providerAddress.Name, cancellationToken);
+        var profileOwner = profile.Value.ScopeRef
+            ?? throw Invalid("option_source_missing", $"Model profile '{profile.Value.Address}' has no ownership scope.");
+        var provider = await providers.GetAuthorizedConfigurationRequiredAsync(profile.Value.Definition.Provider,
+            profile.Value.Namespace, profileOwner, requireDiscover: true, cancellationToken);
         if (!profile.Value.Definition.ProviderOptions.TryGetValue(provider.ContributionId, out var source))
             throw Invalid("option_source_missing", $"Model profile '{profile.Value.Address}' has no native options for contribution '{provider.ContributionId}'.");
         if (string.IsNullOrWhiteSpace(source.OptionSet)
@@ -58,12 +63,24 @@ public sealed class ModelProfileOptionMigrationService(
             throw Invalid("extension_unavailable", inspection.Details ?? "The extension is unavailable.");
         var optionSet = inspection.OptionSets.SingleOrDefault(value =>
             string.Equals(value.Id, source.OptionSet, StringComparison.Ordinal)
+            && string.Equals(value.ContributionKind, AepContributionKinds.ModelProvider, StringComparison.Ordinal)
             && string.Equals(value.ContributionId, provider.ContributionId, StringComparison.OrdinalIgnoreCase)
             && string.Equals(value.Scope, ExtensionOptionScopes.ModelProfile, StringComparison.Ordinal))
             ?? throw Invalid("option_set_unsupported", $"Option set '{source.OptionSet}' is not supported by contribution '{provider.ContributionId}'.");
         Validate(source, optionSet, source.Version, "source");
-        _ = optionSet.Versions.SingleOrDefault(value => string.Equals(value.Version, targetVersion, StringComparison.Ordinal))
+        var targetContract = optionSet.Versions.SingleOrDefault(value => string.Equals(value.Version, targetVersion, StringComparison.Ordinal))
             ?? throw Invalid("option_version_unsupported", $"Target version '{targetVersion}' is not supported.");
+        bool unlisted;
+        try
+        {
+            unlisted = await ModelProfileOptionLifecycle.IsUnlistedAsync(optionLifecycle, provider, optionSet.Id,
+                targetContract.Version, targetContract.SchemaDigest, cancellationToken);
+        }
+        catch (ResourceLifecycleException exception)
+        {
+            throw Invalid(exception.Code, exception.Message, exception);
+        }
+        if (unlisted) throw Invalid("option_version_unlisted", $"Target version '{targetVersion}' is unlisted for new use.");
         if (!HasMigrationPath(optionSet, source.Version, targetVersion))
             throw Invalid("option_migration_unsupported", $"No migration path exists from '{source.Version}' to '{targetVersion}'.");
         var migrator = migrators.SingleOrDefault(value => value.CanHandle(provider.AdapterType))

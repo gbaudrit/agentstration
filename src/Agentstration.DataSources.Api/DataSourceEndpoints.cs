@@ -135,10 +135,13 @@ internal static class DataSourceProfileEndpoints
         ExecuteAsync(async () => Resource(await service.GetAsync(ResourceNamespace.Parse(@namespace), name,
             ParseScope(scopeRef), cancellationToken) ?? throw NotFound(name, @namespace), response, 200));
 
-    private static Task<IResult> ListRevisionsAsync(string name, string? @namespace, string? scopeRef,
+    private static Task<IResult> ListRevisionsAsync(string name, string? @namespace, string? scopeRef, bool? selectable,
         DataSourceProfileService service, CancellationToken cancellationToken) => ExecuteAsync(async () =>
-            Results.Ok((await service.ListRevisionsAsync(ResourceNamespace.Parse(@namespace), name,
-                ParseScope(scopeRef), cancellationToken)).Select(value => value.Value).ToArray()));
+    {
+        var revisions = await service.ListRevisionsAsync(ResourceNamespace.Parse(@namespace), name, ParseScope(scopeRef), cancellationToken,
+            selectable: selectable is true);
+        return Results.Ok(revisions.Select(value => value.Value).ToArray());
+    });
 
     private static Task<IResult> GetRevisionAsync(string name, string version, string? @namespace, string? scopeRef,
         HttpResponse response, DataSourceProfileService service, CancellationToken cancellationToken) => ExecuteAsync(async () =>

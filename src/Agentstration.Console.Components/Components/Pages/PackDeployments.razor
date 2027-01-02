@@ -1,0 +1,154 @@
+@page "/packs/deployments"
+@implements IDisposable
+@inject IPacksClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+
+<PageTitle>@T("Deployments.Title") · Agentstration</PageTitle>
+
+<div class="pack-deployments">
+    <ResourceCollectionTemplate TItem="PackDeploymentInventoryRow" Title="@T("Deployments.Title")" TestId="pack-deployments"
+                                ContextKey="@contextKey" IdentityColumn="IdentityColumn" Columns="Columns" Items="Items"
+                                ItemAttributes="RowAttributes" RowTestId="pack-deployment-row" Query="query" QueryChanged="ChangeQueryAsync"
+                                Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)" OnRefresh="ResetAndLoadAsync" OnRetry="RetryAsync"
+                                EmptyTitle="@T("Deployments.Empty")" EmptyMessage="@T("Deployments.EmptyHelp")">
+        <Actions><a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/packs", Services)">@T("Packs")</a></Actions>
+    </ResourceCollectionTemplate>
+</div>
+
+@code {
+    private readonly Dictionary<int, PackDeploymentInventoryCursor> cursors = [];
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? request;
+    private PackDeploymentInventoryPage? result;
+    private CollectionQuery query = new();
+    private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
+    private string? contextKey;
+    private bool initialized, disposed, interactive;
+
+    private IReadOnlyList<PackDeploymentInventoryRow> Items => result?.Items ?? [];
+    private CollectionPagination? Pagination => result is null ? null : new(query.Page, query.PageSize, result.Next is not null);
+    private string CurrentContextKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}";
+
+    private CollectionColumn<PackDeploymentInventoryRow> IdentityColumn => new("profile", T("Deployments.Profile"), row => @<text>
+        @if (StartsInstallation(row)) { <strong class="pack-deployment-installation">@PackDeploymentPresentation.Coordinate(row.Identity)</strong> }
+        <CollectionIdentity DisplayName="@row.Deployment.Profile" IconName="package" Href="@ResourceOwnershipContext.PreserveNavigation(PackDeploymentPresentation.DetailsPath(row), Services)"
+                            aria-label="@T("Deployments.OpenProfile", PackDeploymentPresentation.Coordinate(row.Identity), row.Deployment.Profile)" />
+    </text>);
+
+    private IReadOnlyList<CollectionColumn<PackDeploymentInventoryRow>> Columns =>
+    [
+        new("target", T("Deployments.Target"), row => @<ResourceScopeBadge ScopeRef="row.Target" JoinedName />),
+        new("active", T("Deployments.ActiveVersion"), row => @<text>@(row.ActiveRelease?.Version ?? T("Deployments.NotActive"))</text>),
+        new("variant", T("Deployments.ActiveVariant"), row => @<text>@(row.ActiveRelease is null ? "—" : row.ActiveVariant ?? T("Deployments.UnrecordedVariant"))</text>),
+        new("attempt", T("Deployments.LatestAttempt"), row => @<text>
+            @if (row.LatestAttempt is { } attempt)
+            {
+                <StatusBadge Text="@T(PackDeploymentPresentation.StatusKey(attempt.Status))" Status="@PackDeploymentPresentation.StatusTone(attempt.Status)" />
+                <span> @attempt.Release.Version</span>
+                @if (attempt.Variant is { } variant) { <span> · @variant</span> }
+                <time datetime="@((attempt.CompletedAt ?? attempt.StartedAt).ToString("O"))">@((attempt.CompletedAt ?? attempt.StartedAt).ToLocalTime().ToString("g"))</time>
+            }
+            else { @T("Deployments.NoAttempt") }
+        </text>)
+    ];
+
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Context.EnsureLoadedAsync(lifetime.Token);
+        if (disposed) return;
+        Context.Changed += ContextChanged;
+        initialized = true;
+        await ResetAndLoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        interactive = true;
+        StateHasChanged();
+    }
+
+    private IReadOnlyDictionary<string, object> RowAttributes(PackDeploymentInventoryRow row) => new Dictionary<string, object>
+    {
+        ["data-installation-uid"] = row.InstallationUid,
+        ["class"] = StartsInstallation(row) ? "pack-deployment-group-start" : "pack-deployment-group-continuation"
+    };
+
+    private bool StartsInstallation(PackDeploymentInventoryRow row) => ReferenceEquals(
+        Items.FirstOrDefault(item => item.InstallationUid == row.InstallationUid), row);
+
+    private Task ChangeQueryAsync(CollectionQuery next)
+    {
+        if (next.PageSize != query.PageSize)
+        {
+            query = new() { PageSize = next.PageSize };
+            return ResetAndLoadAsync();
+        }
+        if (next.Page < 1 || (next.Page != 1 && !cursors.ContainsKey(next.Page))) return Task.CompletedTask;
+        query = next;
+        return LoadAsync();
+    }
+
+    private Task ResetAndLoadAsync()
+    {
+        cursors.Clear();
+        query = query with { Page = 1 };
+        return LoadAsync();
+    }
+
+    private async Task RetryAsync()
+    {
+        if (Context.Error is not null) await Context.LoadAsync(lifetime.Token);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (disposed) return;
+        request?.Cancel();
+        request?.Dispose();
+        request = new();
+        var token = request.Token;
+        var key = contextKey = CurrentContextKey;
+        result = null;
+        if (Context.Error is not null) { loadState = new(ResourceLoadStatus.Failed); return; }
+        if (PackDeploymentPresentation.Workspace(Context) is not { } target) { loadState = new(ResourceLoadStatus.Forbidden); return; }
+        loadState = new(ResourceLoadStatus.Loading);
+        try
+        {
+            var page = await Client.ListDeploymentInventoryAsync(target, query.PageSize, cursors.GetValueOrDefault(query.Page), token);
+            if (disposed || token.IsCancellationRequested || key != CurrentContextKey) return;
+            if (page.Items.Any(row => row.Target != target)) { loadState = new(ResourceLoadStatus.Forbidden); return; }
+            result = page;
+            cursors.Remove(query.Page + 1);
+            if (page.Next is { } next) cursors[query.Page + 1] = next;
+            loadState = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (!disposed && !token.IsCancellationRequested && key == CurrentContextKey)
+                loadState = PackDeploymentPresentation.LoadFailure(exception);
+        }
+    }
+
+    private void ContextChanged()
+    {
+        if (!initialized || disposed) return;
+        _ = InvokeAsync(async () => { var load = ResetAndLoadAsync(); StateHasChanged(); await load; StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Context.Changed -= ContextChanged;
+        request?.Cancel();
+        request?.Dispose();
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -13,8 +13,11 @@ internal static class DataSourceQueryEndpoints
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/datasourcequeries");
-        group.MapGet("/", (Guid sourceUid, string scopeRef, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
-            Results.Ok((await service.ListAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct)).Select(v => v.Value).ToArray())))
+        group.MapGet("/", (Guid sourceUid, string scopeRef, DataSourceQueryService service, IResourceLifecycleStore lifecycle, CancellationToken ct) => Run(async () =>
+        {
+            var listed = await lifecycle.FilterListedAsync(await service.ListAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct), ct);
+            return Results.Ok(listed.Select(value => value.Value).ToArray());
+        }))
             .Produces<IReadOnlyList<DataSourceQueryResource>>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/", (DataSourceQueryResource body, HttpResponse response, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
         {
@@ -78,8 +81,9 @@ internal static class DataSourceQueryEndpoints
                 body, request.Headers.IfMatch.FirstOrDefault(), ct);
             response.Headers.ETag = saved.ETag; return Results.Ok(saved.Value);
         })).Produces<DataSourceQueryResource>().RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        group.MapGet("/{name}/versions", (string name, string scopeRef, string? @namespace, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
-            Results.Ok(await service.VersionsAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct))))
+        group.MapGet("/{name}/versions", (string name, string scopeRef, string? @namespace, bool? selectable, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+            Results.Ok(await service.VersionsAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct,
+                selectable: selectable is true))))
             .Produces<IReadOnlyList<DataSourceQueryVersionResource>>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/{name}/versions", (string name, string scopeRef, string? @namespace, PublishDataSourceQueryRequest body,
             HttpRequest request, HttpResponse response, DataSourceQueryService service, DataSourceQueryToolService tools, CancellationToken ct) => Run(async () =>

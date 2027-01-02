@@ -77,7 +77,7 @@ else
                     {
                         <EmptyState Title="@T("NoScopedApplications")" />
                     }
-                    @{ var expandedApplication = history.FirstOrDefault(item => item.Id == Application) ?? history.FirstOrDefault(); }
+                    @{ var expandedApplication = Application is { } exact ? history.FirstOrDefault(item => item.Id == exact) : history.FirstOrDefault(); }
                     @foreach (var item in history)
                     {
                         <details @key="item.Id" class="bootstrap-history-entry" open="@(item.Id == expandedApplication?.Id)" data-testid="bootstrap-scoped-application">
@@ -93,6 +93,10 @@ else
                                 </span>
                             </summary>
                             <div class="bootstrap-history-resources">
+                                @if (item.Declaration is not null)
+                                {
+                                    <a href="@ScopedBootstrapApplicationDetails.Path(item.Id, item.Scope, HistoryReturnPath())">@T("ApplicationHistoryOpenExact")</a>
+                                }
                                 @if (item.Resources.Count == 0)
                                 {
                                     <p class="bootstrap-no-outcomes">@T("NoResourceOutcome")</p>
@@ -171,10 +175,17 @@ else
                 return;
             }
 
+            var exact = Application is { } applicationId && ResourceScopeRef.TryParse(Scope, out var exactScope)
+                ? await Client.GetScopedApplicationAsync(applicationId, exactScope, token) : null;
+            if (attempt != request) return;
             var selected = available.SingleOrDefault(value => value.Id == ProfileId);
             if (selected is null)
             {
-                if (attempt == request) load = new(ResourceLoadStatus.NotFound);
+                if (exact is { } archived && archived.Id == Application && archived.Scope.Value == Scope
+                    && archived.Versions.Any(entry => entry.ProfileId == ProfileId && (Version is null || entry.Version == Version)))
+                    Navigation.NavigateTo(ScopedBootstrapApplicationDetails.Path(archived.Id, archived.Scope, "/settings/bootstrap/applied"), replace: true);
+                else
+                    load = new(ResourceLoadStatus.NotFound);
                 return;
             }
             var versionQuery = Client.ListVersionsAsync(selected.Id, token);
@@ -208,8 +219,11 @@ else
             targets = choices;
             version = selectedVersion;
             scope = selectedScope;
-            history = entries;
-            load = new(ResourceLoadStatus.Ready);
+            history = Application is not { } exactId ? entries
+                : exact is { } exactEntry && exactEntry.Id == exactId && exactEntry.Scope.Value == selectedScope
+                    && exactEntry.Versions.Any(entry => entry.ProfileId == selected.Id && entry.Version == selectedVersion)
+                    ? [exactEntry] : entries.Where(item => item.Id == exactId).ToArray();
+            load = Application is not null && history.Count == 0 ? new(ResourceLoadStatus.NotFound) : new(ResourceLoadStatus.Ready);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (AgentstrationApiException exception)
@@ -220,10 +234,12 @@ else
         }
     }
 
+    private string HistoryReturnPath() => "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+
     private string ScopeLabel(BootstrapProfileScope value) => T($"Scope.{value}");
     private string ResourceCount(int count) => count == 1 ? T("OneResource") : Localizer["ApplicationResourceCount", count].Value;
 
-    private static UiStatus ApplicationTone(BootstrapApplicationStatus status) => status switch
+    internal static UiStatus ApplicationTone(BootstrapApplicationStatus status) => status switch
     {
         BootstrapApplicationStatus.Succeeded => UiStatus.Success,
         BootstrapApplicationStatus.PartiallyApplied or BootstrapApplicationStatus.Interrupted => UiStatus.Warning,
@@ -246,7 +262,7 @@ else
             ["version"] = selectedVersion, ["scope"] = selectedScope, ["application"] = null
         }));
 
-    private static string? ResourceLink(BootstrapAppliedResource row)
+    internal static string? ResourceLink(BootstrapAppliedResource row)
     {
         if (!row.ResourceAvailable || row.OwnerScope is not { } owner || row.Namespace is not { } ns) return null;
         if (row.Kind == AgentResourceKinds.Agent)

@@ -12,6 +12,9 @@
     <ProjectReference Include="../Agentstration.ResourceManagement/Agentstration.ResourceManagement.csproj" />
     <ProjectReference Include="../Agentstration.Security.Contracts/Agentstration.Security.Contracts.csproj" />
     <InternalsVisibleTo Include="Agentstration.DataSources.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Infrastructure" />
     <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
+    <InternalsVisibleTo Include="Agentstration.ResourceManagement.Storage.PostgreSql" />
+    <InternalsVisibleTo Include="Agentstration.ResourceManagement.Storage.Sqlite" />
   </ItemGroup>
 </Project>

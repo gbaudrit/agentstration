@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.ConnectedServices;
@@ -12,7 +13,8 @@ public sealed class ConnectedServiceTypeManagementService(
     IResourceStore store,
     IResourceScopeOperations scopeOperations,
     DescendantResourceUseAuthorizer useAuthorizer,
-    IResourceGovernanceContext governance)
+    IResourceGovernanceContext governance,
+    IResourceLifecycleStore? lifecycle = null)
 {
     public const int MaximumDisplayNameLength = 200;
     public const int MaximumDescriptionLength = 2_000;
@@ -26,13 +28,23 @@ public sealed class ConnectedServiceTypeManagementService(
         SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-");
 
     public async Task<IReadOnlyList<StoredResource<ConnectedServiceTypeResource>>> ListAsync(
-        CancellationToken cancellationToken) =>
-        (await store.ListAllAsync<ConnectedServiceTypeResource>(
-            ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken))
-        .OrderBy(value => value.Value.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(value => value.Value.Namespace.Value, StringComparer.Ordinal)
-        .ThenBy(value => value.Value.Name, StringComparer.Ordinal)
-        .ToArray();
+        CancellationToken cancellationToken)
+    {
+        var candidates = await store.ListAllAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken);
+        var listed = await lifecycle.FilterListedAsync(candidates, cancellationToken);
+        var catalogue = await ProjectListedVersionsAsync(lifecycle, listed, cancellationToken);
+        return catalogue.OrderBy(value => value.Value.Definition.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(value => value.Value.Namespace.Value, StringComparer.Ordinal)
+            .ThenBy(value => value.Value.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public static Task<IReadOnlyList<StoredResource<ConnectedServiceTypeResource>>> ProjectListedVersionsAsync(
+        IResourceLifecycleStore? lifecycle, IReadOnlyList<StoredResource<ConnectedServiceTypeResource>> candidates, CancellationToken cancellationToken) =>
+        lifecycle.ProjectListedVersionsAsync<ConnectedServiceTypeResource, ConnectedServiceTypeVersionDescriptor>(
+            candidates, ResourceLifecycleKinds.ConnectedServiceTypeVersion, type => (type.Definition.PreferredVersion, type.Definition.Versions),
+            version => (version.Version, version.Deprecated),
+            (type, preferred, versions) => type with { Definition = type.Definition with { PreferredVersion = preferred, Versions = versions } }, cancellationToken);
 
     public Task<StoredResource<ConnectedServiceTypeResource>?> GetExactAsync(
         ResourceScopeRef scopeRef,
@@ -147,27 +159,7 @@ public sealed class ConnectedServiceTypeManagementService(
             || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ConnectedServiceTypeValidationException("Invalid ConnectedServiceType resource envelope.");
         ValidateName(resource.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service type display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service type descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        if (resource.Definition.Versions is null || resource.Definition.Versions.Count == 0)
-            throw new ConnectedServiceTypeValidationException("Connected Service types require at least one version.");
-        if (resource.Definition.Versions.Count > MaximumVersions)
-            throw new ConnectedServiceTypeValidationException(
-                $"Connected Service types may contain at most {MaximumVersions} versions.");
-        if (resource.Definition.Versions.Any(value => value is null))
-            throw new ConnectedServiceTypeValidationException("Connected Service type versions cannot be null.");
-        if (resource.Definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal)
-            .Any(group => group.Count() > 1))
-            throw new ConnectedServiceTypeValidationException("Connected Service type versions must be unique.");
-        if (resource.Definition.Versions.All(value =>
-            !string.Equals(value.Version, resource.Definition.PreferredVersion, StringComparison.Ordinal)))
-            throw new ConnectedServiceTypeValidationException("The preferred Connected Service type version was not published.");
-        foreach (var version in resource.Definition.Versions) ValidateVersion(version);
+        ValidateDefinitionShape(resource.Definition);
         if (existing is not null)
             foreach (var previous in existing.Definition.Versions)
             {
@@ -183,7 +175,29 @@ public sealed class ConnectedServiceTypeManagementService(
         await useAuthorizer.ValidateAsync(scopeRef, resource.Definition.UsePolicy, cancellationToken);
     }
 
-    private static void ValidateVersion(ConnectedServiceTypeVersionDescriptor version)
+    internal static void ValidateDefinitionShape(ConnectedServiceTypeProperties? definition, bool portable = false)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName) || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service type display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service type descriptions cannot exceed {MaximumDescriptionLength} characters.");
+        if (definition.Versions is null || definition.Versions.Count == 0)
+            throw new ConnectedServiceTypeValidationException("Connected Service types require at least one version.");
+        if (definition.Versions.Count > MaximumVersions)
+            throw new ConnectedServiceTypeValidationException(
+                $"Connected Service types may contain at most {MaximumVersions} versions.");
+        if (definition.Versions.Any(value => value is null))
+            throw new ConnectedServiceTypeValidationException("Connected Service type versions cannot be null.");
+        if (definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            throw new ConnectedServiceTypeValidationException("Connected Service type versions must be unique.");
+        if (definition.Versions.All(value => !string.Equals(value.Version, definition.PreferredVersion, StringComparison.Ordinal)))
+            throw new ConnectedServiceTypeValidationException("The preferred Connected Service type version was not published.");
+        foreach (var version in definition.Versions) ValidateVersion(version, portable);
+    }
+
+    private static void ValidateVersion(ConnectedServiceTypeVersionDescriptor version, bool portable)
     {
         if (string.IsNullOrWhiteSpace(version.Version) || version.Version.Length > 64
             || version.Version.Any(character => !char.IsLetterOrDigit(character)
@@ -223,15 +237,15 @@ public sealed class ConnectedServiceTypeManagementService(
                 throw new ConnectedServiceTypeValidationException(
                     $"Export '{export.Id}' must reference an input with the same type and protection.");
         }
-        ValidateOperationDiscovery(version.OperationDiscovery);
+        ValidateOperationDiscovery(version.OperationDiscovery, portable);
     }
 
-    private static void ValidateOperationDiscovery(ConnectedServiceOperationDiscoveryDescriptor? discovery)
+    private static void ValidateOperationDiscovery(ConnectedServiceOperationDiscoveryDescriptor? discovery, bool portable)
     {
         if (discovery is null) return;
         var flow = discovery.Flow
             ?? throw new ConnectedServiceTypeValidationException("Operation discovery requires an exact Flow reference.");
-        if (flow.Flow.ScopeRef is null || flow.FlowUid == Guid.Empty
+        if (!HasReferenceIdentity(flow.Flow, flow.FlowUid, portable)
             || string.IsNullOrWhiteSpace(flow.Version) || string.IsNullOrWhiteSpace(flow.DefinitionHash))
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery Flow references require an exact scope, UID, version and definition hash.");
@@ -241,8 +255,8 @@ public sealed class ConnectedServiceTypeManagementService(
         if (discovery.ProducedTypes is null || discovery.ProducedTypes.Count == 0)
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery must declare at least one produced operation type.");
-        if (discovery.ProducedTypes.Any(reference => reference.Type.ScopeRef is null
-                || reference.TypeUid == Guid.Empty || string.IsNullOrWhiteSpace(reference.Version)
+        if (discovery.ProducedTypes.Any(reference => reference is null || !HasReferenceIdentity(reference.Type, reference.TypeUid, portable)
+                || string.IsNullOrWhiteSpace(reference.Version)
                 || string.IsNullOrWhiteSpace(reference.SchemaDigest)))
             throw new ConnectedServiceTypeValidationException(
                 "Produced operation types require an exact scope, UID, version and schema digest.");
@@ -256,6 +270,11 @@ public sealed class ConnectedServiceTypeManagementService(
         }).Any(group => group.Count() > 1))
             throw new ConnectedServiceTypeValidationException("Produced operation type references must be unique.");
     }
+
+    internal static bool HasReferenceIdentity(ResourceReference? reference, Guid uid, bool portable) =>
+        reference is not null && (portable && uid == Guid.Empty
+            ? reference.Namespace is not null
+            : uid != Guid.Empty && reference.ScopeRef is not null);
 
     private static ConnectedServiceTypeProperties MergeVersions(
         ConnectedServiceTypeProperties existing,
@@ -288,9 +307,13 @@ public sealed class ConnectedServiceTypeManagementService(
         ConnectedServiceTypeProperties right) =>
         string.Equals(JsonSerializer.Serialize(left), JsonSerializer.Serialize(right), StringComparison.Ordinal);
 
-    private static string SchemaDigest(JsonElement schema)
+    public static string ContractDigest(ConnectedServiceTypeVersionDescriptor version) => Digest(version);
+
+    private static string SchemaDigest(JsonElement schema) => Digest(schema);
+
+    private static string Digest<T>(T value)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(schema, SchemaDigestJsonOptions);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, SchemaDigestJsonOptions);
         return $"sha256:{Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()}";
     }
 

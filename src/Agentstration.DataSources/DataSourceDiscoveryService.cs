@@ -388,12 +388,13 @@ public sealed class DataSourceAcquisitionTargetService(
     ISecurityAuditWriter audit,
     DataSourceManagementService sources,
     DataSourceProfileService profiles,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IResourceLifecycleStore? lifecycle = null)
 {
     private readonly DataSourceExecutionContext execution = new(requestContext, requestScopes);
 
     public async Task<IReadOnlyList<DataSourceAcquisitionTargetView>> ListAsync(ResourceNamespace sourceNamespace,
-        string sourceName, ResourceScopeRef? sourceScope, CancellationToken cancellationToken)
+        string sourceName, ResourceScopeRef? sourceScope, CancellationToken cancellationToken, bool selectable = false)
     {
         var context = RequireContext();
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ResourcesRead, cancellationToken);
@@ -402,6 +403,9 @@ public sealed class DataSourceAcquisitionTargetService(
         var source = await sources.GetAsync(sourceNamespace, sourceName, sourceScope, cancellationToken)
             ?? throw Error("data_source_not_found", $"Data Source '{sourceNamespace}/{sourceName}' was not found.");
         execution.EnsureVisible(source.Value.ScopeRef!.Value);
+        if (selectable && lifecycle is not null
+            && (await lifecycle.FindUnlistedAsync([source.Value.Uid], cancellationToken)).Contains(source.Value.Uid))
+            return [];
         // Native datasets already pin their operation and parameters; promoted targets belong to legacy profiles.
         if (source.Value.Definition.Dataset is not null) return [];
         var profile = await profiles.ResolveActiveAsync(source.Value.ScopeRef!.Value, source.Value.Namespace,
@@ -411,7 +415,9 @@ public sealed class DataSourceAcquisitionTargetService(
         var latestDiscovery = DataSourceTargetFreshness.LatestSuccessful(source.Value.Uid, discoveries.Select(item => item.Value));
         var targets = await execution.InWorkspaceAsync(() => store.ListExactAsync<DataSourceAcquisitionTargetResource>(ResourceScopeRef.Workspace(context.WorkspaceId),
             DataSourceResourceKinds.DataSourceAcquisitionTarget, 0, 1_000, cancellationToken));
-        return targets.Where(value => value.Value.DataSourceUid == source.Value.Uid)
+        var owned = targets.Where(value => value.Value.DataSourceUid == source.Value.Uid).ToArray();
+        var visible = selectable ? await lifecycle.FilterListedAsync(owned, cancellationToken) : owned;
+        return visible
             .Select(value => DataSourceTargetFreshness.Evaluate(value.Value, source.Value, profile, latestDiscovery)).ToArray();
     }
 

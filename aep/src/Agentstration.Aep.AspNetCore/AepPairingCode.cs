@@ -7,6 +7,7 @@ using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -265,6 +266,7 @@ internal sealed record AepPairingOptions(
 internal sealed class AepPairingCoordinator(
     AepPairingOptions options,
     AepPairingStateStore state,
+    AepProvisionalPairingCatalogue catalogue,
     IHttpClientFactory httpClients,
     IOptions<AepExtensionOptions> extensionOptions,
     ILogger<AepPairingCoordinator> logger) : BackgroundService
@@ -287,7 +289,8 @@ internal sealed class AepPairingCoordinator(
                 using var client = Client();
                 using var response = await client.PostAsJsonAsync(AepEnrollmentProtocol.AnnouncementPath, new AepEnrollmentAnnouncement(
                     state.InstanceId, extensionOptions.Value.Extension,
-                    options.PublicEndpoint, options.PairingUri), AepProtocol.JsonOptions, stoppingToken);
+                    options.PublicEndpoint, options.PairingUri)
+                { SupportsProvisionalCatalogue = true }, AepProtocol.JsonOptions, stoppingToken);
                 await EnsureSuccessAsync(response, stoppingToken);
                 return;
             }
@@ -317,9 +320,19 @@ internal sealed class AepPairingCoordinator(
         try
         {
             using var client = Client();
+            var claim = new AepEnrollmentClaim(state.InstanceId, state.InstanceId, code.Trim());
             using var claimResponse = await client.PostAsJsonAsync(AepEnrollmentProtocol.ClaimPath,
-                new AepEnrollmentClaim(state.InstanceId, state.InstanceId, code.Trim()), AepProtocol.JsonOptions, cancellationToken);
-            var credential = await ReadAsync<AepEnrollmentCredential>(claimResponse, cancellationToken);
+                claim, AepProtocol.JsonOptions, cancellationToken);
+            AepEnrollmentCredential credential;
+            try { credential = await ReadAsync<AepEnrollmentCredential>(claimResponse, cancellationToken); }
+            catch (AepPairingException exception) when (exception.Code == AepEnrollmentProtocol.CatalogueClaimRequiredCode)
+            {
+                await OpenCatalogueAsync(claim, cancellationToken);
+                var (title, message) = text.Language == "fr"
+                    ? ("Catalogue AEP disponible", "Revenez dans Agentstration pour sélectionner et confirmer les ressources à appliquer.")
+                    : ("AEP catalogue available", "Return to Agentstration to select and confirm the resources to apply.");
+                return (200, Page(text, title, message, includeForm: false, theme, autoClose: true));
+            }
             state.SetPaired(credential.ClientId, credential.AccessToken);
             using var readyResponse = await client.PostAsJsonAsync(AepEnrollmentProtocol.ReadyPath,
                 new AepEnrollmentReady(state.InstanceId, state.InstanceId, credential.CompletionToken), AepProtocol.JsonOptions, cancellationToken);
@@ -335,6 +348,27 @@ internal sealed class AepPairingCoordinator(
         {
             AuthorityUnavailable(logger, exception);
             return (502, Page(text, text.FailedTitle, text.AuthorityUnavailableMessage, includeForm: !state.IsPaired, theme));
+        }
+    }
+
+    private async Task OpenCatalogueAsync(AepEnrollmentClaim claim, CancellationToken cancellationToken)
+    {
+        using var client = httpClients.CreateClient(AepProvisionalPairingCatalogue.AuthorityClientName);
+        client.BaseAddress = options.AuthorityUrl;
+        using var response = await client.PostAsJsonAsync(AepEnrollmentProtocol.CatalogueClaimPath,
+            claim, AepProtocol.JsonOptions, cancellationToken);
+        var grant = await ReadAsync<AepProvisionalCatalogueGrant>(response, cancellationToken);
+        catalogue.Open(grant);
+        try
+        {
+            using var ready = await client.PostAsJsonAsync(AepEnrollmentProtocol.CatalogueReadyPath,
+                new AepProvisionalCatalogueLease(grant.StageId, state.InstanceId, grant.LeaseProof), AepProtocol.JsonOptions, cancellationToken);
+            await EnsureSuccessAsync(ready, cancellationToken);
+        }
+        catch
+        {
+            catalogue.Cancel(grant.StageId);
+            throw;
         }
     }
 
@@ -536,11 +570,15 @@ internal static class AepPairingRegistration
             authority, endpoint, pairingUri,
             section["StateFile"] ?? Path.Combine(AppContext.BaseDirectory, ".aep", "pairing-state.json"));
         services.AddSingleton(options);
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<AepPairingStateStore>();
+        services.AddSingleton<AepProvisionalPairingCatalogue>();
         services.AddSingleton<IAepDynamicCredentialStore>(provider => provider.GetRequiredService<AepPairingStateStore>());
         services.AddSingleton<AepPairingCoordinator>();
         services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<AepPairingCoordinator>());
         services.AddHttpClient("aep-enrollment-authority", client => client.Timeout = TimeSpan.FromSeconds(15));
+        services.AddHttpClient(AepProvisionalPairingCatalogue.AuthorityClientName, client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(static () => new HttpClientHandler { AllowAutoRedirect = false });
         return services.AddAepStaticBearerAuthentication(_ => { });
     }
 

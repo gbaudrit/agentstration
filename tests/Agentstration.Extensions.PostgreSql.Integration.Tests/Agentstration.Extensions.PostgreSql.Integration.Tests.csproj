@@ -8,6 +8,8 @@
     <ProjectReference Include="../../json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/Agentstration.JsonSchemaToEdm.csproj" />
     <None Include="../Agentstration.Extensions.PostgreSql.Tests/Fixtures/*.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Storage/Agentstration.Storage.csproj" />
     <ProjectReference Include="../../asc/samples/StructuredDocuments/StructuredDocuments.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>

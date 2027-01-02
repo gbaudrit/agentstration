@@ -16,7 +16,9 @@ public sealed partial class SourceManagementService(
     ISourceManifestRetriever retrieval,
     TimeProvider timeProvider,
     ResourceScopeOperationService scopeOperations,
-    SourceVerificationService verification)
+    SourceVerificationService verification,
+    IResourceReferenceResolver? bindingReferences = null,
+    IAepOptionSetLifecycle? optionLifecycle = null)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> refreshLocks = new(StringComparer.Ordinal);
 
@@ -414,6 +416,19 @@ public sealed partial class SourceManagementService(
         }
         else
         {
+            try
+            {
+                var previous = versions.OrderByDescending(value => value.Value.Definition.ImportedAt).FirstOrDefault();
+                if (previous is not null)
+                    await ValidateNewChannelOptionPinsAsync(source, previous.Value.Definition.PublishedDefinition,
+                        manifest.Definition, cancellationToken);
+            }
+            catch (SourceValidationException exception)
+            {
+                await RecordAsync(source, now, SourceImportOutcome.Rejected, manifest.Definition.Version, parsed.Digest,
+                    null, origin, trigger, exception.Code, exception.Message, cancellationToken);
+                throw;
+            }
             var versionName = VersionResourceName(manifest.Metadata.Name, manifest.Definition.Version);
             var storedVersion = await store.CreateImmutableAsync(new SourceVersionResource
             {
@@ -472,6 +487,37 @@ public sealed partial class SourceManagementService(
         await RecordAsync(source, now, outcome, manifest.Definition.Version, parsed.Digest, version.Uid, origin, trigger, null, null, cancellationToken);
         var view = await BuildViewAsync(source, cancellationToken);
         return new SourceImportResult(view, version, outcome, await verification.VerifyDefinitionAsync(version, cancellationToken));
+    }
+
+    private async Task ValidateNewChannelOptionPinsAsync(SourceResource source, PublishedSourceVersionDefinition previous,
+        PublishedSourceVersionDefinition proposed, CancellationToken cancellationToken)
+    {
+        if (optionLifecycle is null || bindingReferences is null || proposed.Channels.Count == 0) return;
+        var previousChannels = previous.Channels.ToDictionary(channel => channel.Name, StringComparer.Ordinal);
+        var newPins = proposed.Channels.Where(channel => !previousChannels.TryGetValue(channel.Name, out var existing)
+            || existing.Provider.Binding != channel.Provider.Binding || existing.Configuration.OptionSet != channel.Configuration.OptionSet
+            || existing.Configuration.Version != channel.Configuration.Version || existing.Configuration.SchemaDigest != channel.Configuration.SchemaDigest)
+            .ToArray();
+        if (newPins.Length == 0) return;
+
+        var owner = RequireScope(source);
+        var configuration = await store.GetExactAsync<SourceConfigurationResource>(ScopedResourceAddress.Create(owner,
+            source.Namespace, SourceResourceKinds.SourceConfiguration, source.Name), cancellationToken);
+        if (configuration is null) return;
+
+        var declarations = proposed.Bindings.ToDictionary(binding => binding.Name, StringComparer.Ordinal);
+        foreach (var group in newPins.GroupBy(channel => channel.Provider.Binding, StringComparer.Ordinal))
+        {
+            if (!declarations.TryGetValue(group.Key, out var declaration)) continue;
+            var selection = configuration.Value.Definition.Bindings.SingleOrDefault(binding =>
+                binding.Name == group.Key && binding.TargetKind == declaration.TargetKind);
+            if (selection is null) continue;
+            var provider = await bindingReferences.ResolveAsync<SourceProviderResource>(selection.Target, source.Namespace,
+                SourceResourceKinds.SourceProvider, owner, cancellationToken);
+            if (provider is not null)
+                await SourceChannelOptionAdoption.ValidateAsync(optionLifecycle, bindingReferences, provider.Value,
+                    group.ToArray(), cancellationToken);
+        }
     }
 
     private async Task TryRecordRejectedAsync(

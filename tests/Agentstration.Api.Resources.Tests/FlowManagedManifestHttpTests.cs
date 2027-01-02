@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.Aep.Abstractions;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -40,10 +39,10 @@ public sealed class FlowManagedManifestHttpTests
         var identities = factory.Services.GetRequiredService<IIdentityStore>();
         var flows = factory.Services.GetRequiredService<FlowService>();
         var authority = ResourceGovernance.Extension("bundle-installation", "test-extension", "1.0.0");
-        var bundle = new AepDataSourceProfileBundleContribution("ops", "Operations", "1.0.0",
+        var bundle = new HistoricalDataSourceProfileBundle("ops", "Operations", "1.0.0",
             [ResourceManifestSerializer.ToYaml(Document("extension-flow", Namespace.Value, "supplied"))]);
         await using var services = factory.Services.CreateAsyncScope();
-        var installer = services.ServiceProvider.GetRequiredService<AepDataSourceProfileBundleInstaller>();
+        var installer = ActivatorUtilities.CreateInstance<AepDataSourceProfileBundleInstaller>(services.ServiceProvider);
         using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context))
         using (factory.Services.GetRequiredService<IResourceGovernanceContext>().Push(authority))
         {

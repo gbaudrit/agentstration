@@ -26,7 +26,8 @@ public sealed class ModelProfileManagementService(
     ReadableResourceScopeService readableScopes,
     IIdentityStore identities,
     IModelProfileLookupQueries? profileLookup = null,
-    IAgentProfileUsageQueries? usageQueries = null) : IModelProfileStore, IModelDeploymentStore, IModelProfileReferenceValidator
+    IAgentProfileUsageQueries? usageQueries = null,
+    IAepOptionSetLifecycle? optionLifecycle = null) : IModelProfileStore, IModelDeploymentStore, IModelProfileReferenceValidator
 {
     public static string ProfileId(string name) => name;
     public async Task ValidateForCreateAsync(ModelProfileResource resource, CancellationToken cancellationToken)
@@ -34,7 +35,8 @@ public sealed class ModelProfileManagementService(
         ValidateIdentity(resource);
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ModelResourceKinds.ModelProfile);
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
-        await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, cancellationToken);
+        var provider = await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, cancellationToken);
+        await ValidateOptionAdoptionAsync(resource.Namespace, resource.Definition, null, provider, cancellationToken);
     }
 
     public async Task<StoredResource<ModelProfileResource>> CreateAsync(ModelProfileResource resource, CancellationToken cancellationToken)
@@ -43,7 +45,8 @@ public sealed class ModelProfileManagementService(
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ModelResourceKinds.ModelProfile);
         return await scopeOperations.WriteAsync(resource, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
-            await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, token);
+            var provider = await ValidateDefinitionAsync(resource.Namespace, resource.Definition, scopeRef, token);
+            await ValidateOptionAdoptionAsync(resource.Namespace, resource.Definition, null, provider, token);
             var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, ModelResourceKinds.ModelProfile, resource.Name);
             if (await store.GetExactAsync<ModelProfileResource>(address, token) is not null)
                 throw new ResourceConcurrencyException($"Model profile '{resource.Address}' already exists in scope '{scopeRef}'.");
@@ -63,7 +66,8 @@ public sealed class ModelProfileManagementService(
         var resolvedScopeRef = existing.Value.ScopeRef ?? throw Invalid("scopeRef", "The model profile has no ownership scope.");
         return await scopeOperations.WriteAsync(existing.Value, resolvedScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
-            await ValidateDefinitionAsync(existing.Value.Namespace, definition, resolvedScopeRef, token);
+            var provider = await ValidateDefinitionAsync(existing.Value.Namespace, definition, resolvedScopeRef, token);
+            await ValidateOptionAdoptionAsync(existing.Value.Namespace, definition, existing.Value.Definition, provider, token);
             return await store.PutExactAsync(resolvedScopeRef, existing.Value with
             {
                 Generation = checked(existing.Value.Generation + 1),
@@ -511,7 +515,7 @@ public sealed class ModelProfileManagementService(
         CancellationToken cancellationToken) =>
         await ResolveReferenceAsync(profileReference, ownerNamespace, consumerScopeRef, cancellationToken);
 
-    private async Task ValidateDefinitionAsync(ResourceNamespace ownerNamespace, ModelProfileProperties definition, ResourceScopeRef ownerScopeRef, CancellationToken cancellationToken)
+    private async Task<ModelProviderConfiguration> ValidateDefinitionAsync(ResourceNamespace ownerNamespace, ModelProfileProperties definition, ResourceScopeRef ownerScopeRef, CancellationToken cancellationToken)
     {
         using var dependencyScope = EnterInstanceDependencyScope();
         ArgumentNullException.ThrowIfNull(definition);
@@ -555,6 +559,39 @@ public sealed class ModelProfileManagementService(
                 requireAll: false);
             if (issues.Count > 0)
                 throw Invalid("definition.secretBindings", issues[0].Message);
+        }
+        return provider;
+    }
+
+    private async Task ValidateOptionAdoptionAsync(ResourceNamespace ownerNamespace, ModelProfileProperties definition,
+        ModelProfileProperties? previous, ModelProviderConfiguration provider, CancellationToken cancellationToken)
+    {
+        if (optionLifecycle is null || definition.ProviderOptions.Count == 0) return;
+        var retained = previous is not null && previous.Provider.ScopeRef == definition.Provider.ScopeRef
+            && previous.Provider.Resolve(ownerNamespace, ModelResourceKinds.ModelProvider) == definition.Provider.Resolve(ownerNamespace, ModelResourceKinds.ModelProvider)
+            ? previous.ProviderOptions.Values : [];
+
+        foreach (var options in definition.ProviderOptions.Values)
+        {
+            if (retained.Any(existing => existing.OptionSet == options.OptionSet && existing.Version == options.Version
+                && existing.SchemaDigest == options.SchemaDigest)) continue;
+            ValidateVersionedOptions(provider.ContributionId, options);
+            var field = $"definition.providerOptions.{provider.ContributionId}.version";
+            bool unlisted;
+            try
+            {
+                unlisted = await ModelProfileOptionLifecycle.IsUnlistedAsync(optionLifecycle, provider, options.OptionSet,
+                    options.Version, options.SchemaDigest, cancellationToken);
+            }
+            catch (ResourceLifecycleException exception)
+            {
+                throw new ModelProfileValidationException(exception.Code, exception.Message, new Dictionary<string, string[]> { [field] = [exception.Message] });
+            }
+            if (unlisted)
+            {
+                var message = $"Option set '{options.OptionSet}' version '{options.Version}' is unlisted for new use.";
+                throw new ModelProfileValidationException("option_version_unlisted", message, new Dictionary<string, string[]> { [field] = [message] });
+            }
         }
     }
 

@@ -9,19 +9,19 @@
         <ItemContent Context="item">
             <UiIcon Name="@(item.Key switch { "sets" => "layers", "individual" => "wrench", _ => "shield-check" })" />
             @item.Label
-            <strong class="tab-count" aria-live="polite">@(item.Key switch { "sets" => Versions.Count, "individual" => Tools.Count, _ => rows.Count })</strong>
+            <strong class="tab-count" aria-live="polite">@(item.Key switch { "sets" => VisibleVersions.Count, "individual" => Tools.Count, _ => rows.Count })</strong>
         </ItemContent>
     </ResourcePageTabs>
     <div id="agent-tools-content" role="tabpanel" aria-labelledby="@($"agent-tools-{tab}")">
         @if (tab == "sets")
         {
-            <AgentToolSetConfiguration Versions="Versions" Selected="Model.ToolSets" SelectedChanged="ToolSetsChanged"
+            <AgentToolSetConfiguration Versions="Versions" RetainedVersions="RetainedVersions" Selected="Model.ToolSets" SelectedChanged="ToolSetsChanged"
                 Tools="Tools" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly" FocusVersion="focusVersion" />
         }
         else if (tab == "individual")
         {
             <AgentToolConfiguration Tools="Tools" Providers="Providers" Categories="Categories" Direct="Model.Tools"
-                Versions="Versions" Selected="Model.ToolSets" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly"
+                Versions="VisibleVersions" Selected="Model.ToolSets" OwnerNamespace="@Model.Namespace" ReadOnly="ReadOnly"
                 DirectChanged="ToolsChanged" OpenVersion="ShowVersion" InitialSearch="@individualSearch" />
         }
         else
@@ -107,6 +107,8 @@
     [Parameter] public IReadOnlyList<ToolProviderResource> Providers { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolCategoryResource> Categories { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> RetainedVersions { get; set; } = [];
+    private IReadOnlyList<ToolSetVersionResource> VisibleVersions => AgentToolAccess.IncludeRetained(Versions, RetainedVersions, Model.ToolSets, Model.Namespace);
     [Parameter] public EventCallback<IReadOnlyList<ResourceReference>> ToolsChanged { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<AgentToolSetSelection>> ToolSetsChanged { get; set; }
 
@@ -161,7 +163,7 @@
             var source = memory?.Key ?? knowledge?.Binding?.Address.Name ?? knowledge?.Key ?? T(key);
             result.Add(new(tool.Name, tool.Name, tool.Description, key, source, false, false, []));
         }
-        var access = AgentToolAccess.Create(Tools, Model.Tools, Versions, Model.ToolSets, Model.Namespace);
+        var access = AgentToolAccess.Create(Tools, Model.Tools, VisibleVersions, Model.ToolSets, Model.Namespace);
         foreach (var grant in access.Values.OrderByDescending(g => g.Sources.Count).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             result.Add(new(grant.Name, grant.Tool?.Definition.DisplayName ?? grant.Name, grant.Tool?.Definition.Description,

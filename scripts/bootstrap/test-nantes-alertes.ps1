@@ -4,14 +4,15 @@
 Opt-in live smoke test using isolated data, real processes and public endpoints.
 .DESCRIPTION
 Run from the repository root after a Release build. No live model is required.
-The default run uses a synthetic, unused database password. Add -Acquire to test
-the real PostgreSQL database with a password supplied through a masked prompt.
+The catalogue configures a PostgreSQL connection. Use a disposable password by
+default. -Acquire exercises both live sources and local content publication.
+PostgreSQL and OpenAPI types are applied from their enrolled extension catalogues
+through approved Bootstrap plans. This profile no longer writes raw content to PostgreSQL JSONB.
 The test creates only its own processes and data, and always stops those processes.
 #>
 [CmdletBinding()]
 param([switch] $Live, [switch] $Acquire, [securestring] $PostgreSqlPassword, [string] $BrowserSmokeScript)
 if (-not $Live) { throw 'Pass -Live to authorize the public Nantes/Google News requests.' }
-if ($Acquire -and -not $PostgreSqlPassword) { $PostgreSqlPassword = Read-Host 'PostgreSQL password' -AsSecureString }
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
 $root = Join-Path $repo ('.agentstration/nantes-alertes/smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -35,7 +36,7 @@ function Start-App($project, $settings, $name) {
     $sourceRoot = if ($project -like 'Agentstration.Extensions.*') { 'src/extensions' } else { 'src' }
     $projectDirectory = Join-Path (Join-Path $repo $sourceRoot) $project
     $dll = Join-Path $projectDirectory "bin/Release/net10.0/$project.dll"
-    $process = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList @($dll) -WorkingDirectory $projectDirectory -Environment $settings -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root "$name.log") -RedirectStandardError (Join-Path $root "$name.err")
+    $process = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList @($dll) -WorkingDirectory $projectDirectory -Environment $settings -PassThru -RedirectStandardOutput (Join-Path $root "$name.log") -RedirectStandardError (Join-Path $root "$name.err")
     $processes.Add($process)
 }
 function Until($check, $label) {
@@ -48,9 +49,10 @@ function Until($check, $label) {
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     throw "Timeout: $label ($root)"
 }
+Import-Module Microsoft.PowerShell.Utility
 $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
-function Api($method, $path, $body) {
-    $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = 10 }
+function Api($method, $path, $body, $timeoutSec = 10) {
+    $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = $timeoutSec }
     if ($null -ne $body) { $arguments.Body = ConvertTo-Json -InputObject $body -Depth 100 -Compress; $arguments.ContentType = 'application/json' }
     Invoke-RestMethod @arguments
 }
@@ -62,11 +64,11 @@ try {
         Agentstration__Bootstrap__Path = (Join-Path $repo 'deploy/bootstrap/profiles')
         Agentstration__Bootstrap__InitialBootstrapEnabled = 'true'; Agentstration__Bootstrap__InitialProfiles__0 = 'development'
         Agentstration__Bootstrap__Secrets__AdminPassword = $fixturePassword
-        Agentstration__Bootstrap__Secrets__NantesPostgreSqlPassword = $(if ($Acquire) { [Net.NetworkCredential]::new('', $PostgreSqlPassword).Password } else { [Guid]::NewGuid().ToString('N') })
+        Agentstration__Bootstrap__Secrets__NantesPostgreSqlPassword = $(if ($PostgreSqlPassword) { [Net.NetworkCredential]::new('', $PostgreSqlPassword).Password } else { [Guid]::NewGuid().ToString('N') })
         Agentstration__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__Enabled = 'true'; Agentstration__AwpWorkerTrust__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__MaximumBodyBytes = '2097152'
-        Agentstration__Aep__Enrollment__AutoEnrollmentLevel = '/instance'
+        Agentstration__Aep__Enrollment__AutoEnrollmentLevel = $null
         Agentstration__Aep__SecretAccess__PublicBaseUrl = $authority
         'Agentstration__Extensions__Agentstration.Extensions.OpenApi__EnrollmentMode' = 'SharedKeyFile'
         'Agentstration__Extensions__Agentstration.Extensions.OpenApi__SharedKeyFile__Path' = $key
@@ -91,8 +93,62 @@ try {
         }
         Start-App $pair[0] $settings $pair[2]
     }
-    Until { $null = Api GET '/api/storage-types/postgresql.jsonb?scopeRef=/instance&namespace=agentstration.extensions.postgresql'; $true } 'PostgreSQL enrollment'
-    Until { $null = Api GET '/api/connected-service-types/openapi?scopeRef=/instance&namespace=Agentstration.Extensions.OpenApi'; $true } 'OpenAPI enrollment'
+    $postgresId = 'agentstration.extensions.postgresql'
+    $openApiId = 'Agentstration.Extensions.OpenApi'
+    Until {
+        $requests = Api GET '/api/aep/enrollments/'
+        $script:postgresRequest = $requests | Where-Object { $_.definition.extensionId -ceq $postgresId -and $_.definition.state -eq 'pending' }
+        $script:openApiRequest = $requests | Where-Object { $_.definition.extensionId -ceq $openApiId -and $_.definition.state -eq 'pending' }
+        $postgresRequest -and $openApiRequest
+    } 'Extension enrollment requests'
+    function Apply-ExtensionProfile($request, $profileName, $release, [string[]] $expectedResources) {
+        $null = Api POST "/api/aep/enrollments/$($request.metadata.name)/assign-enrollment-only" @{ scopeRef = '/instance' } 60
+        Until {
+            $script:enrolledCatalogue = Api POST '/api/bootstrap/aep-catalogue' @{
+                extensionId = $request.definition.extensionId; instanceId = $request.definition.instanceId
+            }
+            $true
+        } "Enrolled $profileName catalogue"
+        $selected = $enrolledCatalogue.profiles | Where-Object {
+            $_.enrolled.name -ceq $profileName -and $_.enrolled.catalogue.version -ceq $release -and $_.enrolled.version -ceq '1.0.0'
+        }
+        if (-not $selected -or @($selected).Count -ne 1) { throw "Expected one $profileName 1.0.0 in catalogue $release." }
+        $summary = Api POST '/api/bootstrap/aep-profile' $selected
+        $approval = @{
+            profiles = @()
+            composition = @{
+                format = 'agentstration-bootstrap-composition-v1'; scope = 'instance'; unitRoots = @()
+                profiles = @(@{ version = $summary.version; digest = $summary.digest; aep = $selected.enrolled })
+            }
+            declarativePlanOptions = @{ mode = 'explicit'; maximumEffects = $expectedResources.Count }
+        }
+        $preview = Api POST '/api/bootstrap/profiles/preview' $approval 30
+        $creates = @($preview.declarativePlan.actions | Where-Object kind -EQ 'create' | ForEach-Object {
+            $_.resource.kind + '/' + $_.resource.name
+        })
+        if (-not $preview.canApply -or $creates.Count -ne $expectedResources.Count -or
+            @(Compare-Object $expectedResources $creates -CaseSensitive).Count -ne 0) {
+            $issues = @($preview.declarativePlan.issues | ForEach-Object { $_.code })
+            throw "Expected the plan to create the exact resources for $profileName. Issues: $($issues -join ', ')."
+        }
+        $approval.expectedDigest = $preview.digest
+        $approval.requestId = [Guid]::NewGuid().ToString('D')
+        $application = Api POST '/api/bootstrap/applications' $approval 30
+        Until {
+            $script:extensionApplication = Api GET "/api/bootstrap/applications/$($application.metadata.name)"
+            $extensionApplication.definition.status -ne 'running'
+        } "Applying $profileName"
+        if ($extensionApplication.definition.status -ne 'succeeded') {
+            $failedSteps = @($extensionApplication.definition.declarativeExecution.steps | Where-Object code | ForEach-Object { $_.code })
+            throw "Application of $profileName failed: $($failedSteps -join ', ')."
+        }
+        $commits = @($extensionApplication.definition.declarativeExecution.steps | Where-Object { $_.state -eq 'committed' -and $_.receipt.revision.uid })
+        if ($commits.Count -ne $expectedResources.Count) { throw "Missing committed receipts for $profileName." }
+    }
+    Apply-ExtensionProfile $postgresRequest 'postgresql-types' '1.0.0' @('ConnectedServiceType/postgresql', 'StorageType/postgresql.jsonb')
+    Apply-ExtensionProfile $openApiRequest 'openapi-connected-service-types' '1.3.0' @(
+        'Flow/openapi-operation-discovery', 'Flow/openapi-operation-acquisition', 'ConnectedServiceType/openapi', 'ConnectedServiceOperationType/openapi-operation'
+    )
     $workerId = [Guid]::NewGuid().ToString('D')
     $null = Api POST '/api/awp/enrollment/announce' @{ workerId = $workerId; displayName = 'Nantes smoke'; protocolVersion = '1' }
     $pairing = Api POST "/api/identity/awp-workers/$workerId/pairing-code" @{}
@@ -123,19 +179,47 @@ try {
     if (@($catalogApplication.definition.resources | Where-Object disposition -NE 'skip').Count -gt 0) { throw 'The second application created resources.' }
     Write-Host 'Both catalogue applications succeeded; every second-application resource was skipped.'
     if ($Acquire) {
-        $acquisitions = @{}
-        foreach ($sourceName in @('nantes-alertes', 'nantes-actualites')) {
+        $sources = [ordered]@{ alertes = 'nantes-alertes'; actualites = 'nantes-actualites' }
+        $acquisitionIds = @{}
+        $publications = @{}
+        foreach ($bindingName in $sources.Keys) {
+            $sourceName = $sources[$bindingName]
             $run = Api POST "/api/datasources/$sourceName/acquisitions?scopeRef=/instance&namespace=default" @{dataSourceScopeRef='/instance'}
             $runName = $run.metadata.name
             Until { $script:completed = Api GET "/api/datasourceacquisitions/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } "Acquisition $sourceName"
             if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Acquisition failed: $($completed.errorCode)" }
-            $acquisitions[$(if($sourceName -eq 'nantes-alertes'){'alertes'}else{'actualites'})] = $runName
+            $publication = $completed.publication
+            if ($publication.target.storage.storage.name -cne 'nantes-alertes-content' -or
+                $publication.binding.type.type.name -cne 'local' -or -not $publication.key -or
+                -not $publication.version -or -not $publication.sha256) {
+                throw "Acquisition did not retain an exact local publication: $sourceName"
+            }
+            $acquisitionIds[$bindingName] = $runName
+            $publications[$bindingName] = $publication
         }
-        $run = Api POST '/api/projections/nantes-alertes/runs?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitions;idempotencyKey=[Guid]::NewGuid().ToString('N')}
+        $run = Api POST '/api/projections/nantes-alertes/runs?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitionIds;idempotencyKey=[Guid]::NewGuid().ToString('N')}
         $runName = $run.metadata.name
-        Until { $script:completed = Api GET "/api/projection-runs/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Knowledge projection'
-        if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Knowledge projection failed: $($completed.errorCode)" }
-        Write-Host 'Live PostgreSQL acquisitions and combined Knowledge projection passed.'
+        Until { $script:completed = Api GET "/api/projection-runs/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Projection'
+        if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Projection failed: $($completed.errorCode)" }
+        if (-not $completed.snapshotName) { throw "Projection did not publish a Snapshot: $runName" }
+        $snapshotName = [Uri]::EscapeDataString($completed.snapshotName)
+        $snapshot = (Api GET "/api/knowledgesnapshots/${snapshotName}?namespace=default").snapshot
+        if ($snapshot.projectionId -cne $runName -or @($snapshot.projectionInputs).Count -ne $sources.Count) {
+            throw "Snapshot does not record both inputs for Projection: $runName"
+        }
+        foreach ($bindingName in $sources.Keys) {
+            $inputs = @($snapshot.projectionInputs | Where-Object bindingName -CEQ $bindingName)
+            $publication = $publications[$bindingName]
+            if ($inputs.Count -ne 1 -or $inputs[0].dataSourceName -cne $sources[$bindingName] -or
+                $inputs[0].acquisitionId -cne $acquisitionIds[$bindingName] -or
+                $inputs[0].storageInput.storage.storageUid -cne $publication.target.storage.storageUid -or
+                $inputs[0].storageInput.key -cne $publication.key -or
+                $inputs[0].storageInput.version -cne $publication.version -or
+                $inputs[0].storageInput.sha256 -cne $publication.sha256) {
+                throw "Snapshot input does not match the retained acquisition and publication: $bindingName"
+            }
+        }
+        Write-Host "Both live acquisitions and their exact local publications are recorded in Snapshot $($snapshot.metadata.name)."
     }
     # Exercise PR #1218 using the full, unmodified RSS query and local publication.
     $run = Api POST '/api/datasources/nantes-actualites/acquisitions?scopeRef=/instance&namespace=default' @{ dataSourceScopeRef = '/instance' }
@@ -160,7 +244,7 @@ try {
     if ($BrowserSmokeScript) {
         $browser = Start-Process -FilePath (Get-Command node).Source -ArgumentList @($BrowserSmokeScript) -Environment @{
             NANTES_SMOKE_AUTHORITY=$authority; NANTES_SMOKE_PASSWORD=$fixturePassword; NANTES_SMOKE_OUTPUT=$root
-        } -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'browser.log') -RedirectStandardError (Join-Path $root 'browser.err')
+        } -PassThru -RedirectStandardOutput (Join-Path $root 'browser.log') -RedirectStandardError (Join-Path $root 'browser.err')
         $processes.Add($browser)
         if (-not $browser.WaitForExit(120000)) { throw 'Browser smoke timed out.' }
         if ($browser.ExitCode -ne 0) { throw "Browser smoke failed: $root/browser.err" }

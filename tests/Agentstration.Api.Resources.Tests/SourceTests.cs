@@ -3,14 +3,17 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Extensions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Api;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
 using Agentstration.Packs;
+using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
@@ -35,7 +38,7 @@ using static Agentstration.TestFixtures.SourceManifestFixtures;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class SourceTests
+public sealed partial class SourceTests
 {
     [TestMethod]
     public async Task ExactDefinitionDigestIsVerifiedForYamlAndUrlImportsWithoutBecomingRequiredAsync()
@@ -179,17 +182,248 @@ public sealed class SourceTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnitManifestCatalogPinsSourceSnapshotAndRejectsSameVersionSubstitutionAsync(bool json)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var system = fixture.Context.PushSystem();
+        await fixture.CreateSourceProviderAsync();
+        var catalogPath = json ? "catalogs/resources.json" : "catalogs/resources.yaml";
+        var (index, manifest) = UnitManifestPublication("initial", json);
+        fixture.Materializer.Content = CatalogArchive(
+            (catalogPath, index), ("catalogs/definitions/caption.json", manifest),
+            ("unreferenced/invalid.yaml", "not: a resource"));
+        var sourceManifest = ManifestWithCatalog("1", SourceCatalogKinds.ResourceManifest, catalogPath);
+        var imported = await fixture.Service.ImportYamlAsync(sourceManifest, default);
+        _ = await fixture.Bindings.ConfigureAsync(
+            "agentstration", "official-samples", imported.Version.Uid, [Selection()], imported.Source.Configuration.ETag!, default);
+        var published = await fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default);
+
+        var entries = await fixture.Catalogs.BrowseAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid,
+            "stable", published.Snapshot.Uid, "en-US", default);
+        var catalog = entries.Single();
+        Assert.IsNotNull(catalog.ManifestIndex);
+        var entry = catalog.ManifestIndex.Entries.Single();
+        Assert.AreEqual("fr-FR", entry.Identity.Locale);
+        var selection = new SourceCatalogContentSelection(ResourceScopeRef.Instance, "agentstration", "official-samples",
+            imported.Version.Uid, "stable", published.Snapshot.Uid, SourceCatalogKinds.ResourceManifest, "unit-resources");
+        var pinned = await fixture.ResourceManifests.GetAsync(selection, catalog.ManifestIndex.Pin.IndexDigest, entry.Identity, default);
+        Assert.AreEqual("initial", pinned.Resource.Manifest.GetProperty("definition").GetProperty("value").GetString());
+        Assert.AreEqual(catalogPath, pinned.Provenance.CatalogPath);
+        Assert.AreEqual(imported.Version.Uid, pinned.Provenance.SourceVersionUid);
+        Assert.AreEqual(published.Snapshot.Uid, pinned.Provenance.SnapshotUid);
+        Assert.AreEqual(published.Snapshot.Definition.Artifact.Sha256, pinned.Provenance.SnapshotDigest);
+
+        foreach (var (kind, valueType, expectedCode) in new[]
+        {
+            ("UnregisteredFamily", "string", "manifest_definition_schema_unavailable"),
+            (ParameterResourceKinds.Parameter, "integer", "parameter_definition_invalid")
+        })
+        {
+            var (candidateIndex, candidateManifest) = UnitManifestPublication("initial", json, kind, valueType);
+            fixture.Materializer.Revision = expectedCode;
+            fixture.Materializer.Content = CatalogArchive(
+                (catalogPath, candidateIndex), ("catalogs/definitions/caption.json", candidateManifest));
+            var rejected = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Snapshots.RefreshExactAsync(
+                ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default));
+            Assert.AreEqual(expectedCode, rejected.Code);
+        }
+
+        var (changedIndex, changedManifest) = UnitManifestPublication("changed", json);
+        fixture.Materializer.Revision = "changed";
+        fixture.Materializer.Content = CatalogArchive(
+            (catalogPath, changedIndex), ("catalogs/definitions/caption.json", changedManifest));
+        var conflict = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default));
+        Assert.AreEqual("manifest_version_conflict", conflict.Code);
+        var unchanged = await fixture.ResourceManifests.GetAsync(selection, catalog.ManifestIndex.Pin.IndexDigest, entry.Identity, default);
+        Assert.AreEqual("initial", unchanged.Resource.Manifest.GetProperty("definition").GetProperty("value").GetString());
+        Assert.HasCount(1, await fixture.Snapshots.ListAsync(ResourceScopeRef.Instance, "agentstration", "official-samples",
+            imported.Version.Uid, "stable", default));
+    }
+
+    [TestMethod]
+    public async Task UnitManifestReplayPreservesThePublishedArchiveAndRejectsChangedPinsAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-source-publication-");
+        try
+        {
+            await using var fixture = await Fixture.CreateAsync(artifacts: new FileSystemSourceSnapshotArtifactStore(directory.FullName));
+            using var system = fixture.Context.PushSystem();
+            await fixture.CreateSourceProviderAsync();
+            const string catalogPath = "catalogs/resources.yaml";
+            const string manifestPath = "catalogs/definitions/caption.json";
+            var (index, manifest) = UnitManifestPublication("initial");
+            var originalTimestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            (string Path, string Content)[] archiveEntries = [(catalogPath, index), (manifestPath, manifest)];
+            var originalArchive = CatalogArchive(archiveEntries, symbolicLink: false, lastWriteTime: originalTimestamp);
+            fixture.Materializer.Content = originalArchive;
+            var originalRevision = fixture.Materializer.Revision;
+            var imported = await fixture.Service.ImportYamlAsync(
+                ManifestWithCatalog("1", SourceCatalogKinds.ResourceManifest, catalogPath), default);
+            var version = imported.Version.Uid;
+            _ = await fixture.Bindings.ConfigureAsync(
+                "agentstration", "official-samples", version, [Selection()], imported.Source.Configuration.ETag!, default);
+            Task<SourceChannelRefreshResult> RefreshAsync() => fixture.Snapshots.RefreshExactAsync(
+                ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default);
+
+            var first = await RefreshAsync();
+            string[] PublishedArchiveNames() => directory.GetFiles().Select(file => file.Name).ToArray();
+            string[] expectedArchives = [first.Snapshot.Definition.Artifact.StorageKey];
+            CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
+
+            var (changedIndex, changedManifest) = UnitManifestPublication("changed");
+            fixture.Materializer.Revision = "next-revision";
+            fixture.Materializer.Content = CatalogArchive((catalogPath, changedIndex), (manifestPath, changedManifest));
+            var changedVersionError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => RefreshAsync());
+            Assert.AreEqual("manifest_version_conflict", changedVersionError.Code);
+            CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
+
+            fixture.Materializer.Content = originalArchive;
+            var next = await RefreshAsync();
+            Assert.AreNotEqual(first.Snapshot.Uid, next.Snapshot.Uid);
+
+            fixture.Materializer.Revision = originalRevision;
+            foreach (var conflictingIndex in new[]
+            {
+                index + "\n# Revised index metadata",
+                index.Replace("name: unit-resources", "name: renamed-resources", StringComparison.Ordinal)
+            })
+            {
+                fixture.Materializer.Content = CatalogArchive((catalogPath, conflictingIndex), (manifestPath, manifest));
+                var existingRevisionError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => RefreshAsync());
+                Assert.AreEqual("source_revision_conflict", existingRevisionError.Code);
+                CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
+
+                var observed = await fixture.Snapshots.GetObservedAsync(
+                    ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default);
+                Assert.AreEqual(next.Snapshot.Uid, observed?.Definition.CurrentSnapshotUid);
+            }
+
+            var repacked = CatalogArchive(archiveEntries, symbolicLink: false, lastWriteTime: originalTimestamp.AddDays(1));
+            Assert.AreNotEqual(first.Snapshot.Definition.Artifact.Sha256, Digest(repacked));
+            fixture.Materializer.Content = repacked;
+            var replayed = await RefreshAsync();
+            Assert.AreEqual(first.Snapshot.Uid, replayed.Snapshot.Uid);
+            Assert.AreEqual(first.Snapshot.Definition.Artifact.Sha256, replayed.Snapshot.Definition.Artifact.Sha256);
+            Assert.AreEqual(first.Snapshot.Uid, replayed.Observed.Definition.CurrentSnapshotUid);
+            CollectionAssert.AreEqual(expectedArchives, PublishedArchiveNames());
+            Assert.HasCount(2, await fixture.Snapshots.ListAsync(
+                ResourceScopeRef.Instance, "agentstration", "official-samples", version, "stable", default));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task LocalUnitManifestCatalogReadsAnExplicitIndexAndRejectsSameVersionReplacementAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-unit-manifests-");
+        try
+        {
+            directory.CreateSubdirectory("definitions");
+            var indexPath = Path.Combine(directory.FullName, "catalog.yaml");
+            var manifestPath = Path.Combine(directory.FullName, "definitions", "caption.json");
+            var (index, manifest) = UnitManifestPublication("initial");
+            await File.WriteAllTextAsync(indexPath, index);
+            await File.WriteAllTextAsync(manifestPath, manifest);
+            var catalog = new LocalResourceManifestCatalog(new([new ParameterManifestDefinitionValidator()]), directory.FullName, "catalog.yaml");
+            var listing = await catalog.BrowseAsync(default);
+            var entry = listing.Entries.Single();
+            var verified = await catalog.GetAsync(listing.Pin, entry.Identity, default);
+            Assert.AreEqual("initial", verified.Manifest.GetProperty("definition").GetProperty("value").GetString());
+
+            var (changedIndex, changedManifest) = UnitManifestPublication("changed");
+            await File.WriteAllTextAsync(indexPath, changedIndex);
+            await File.WriteAllTextAsync(manifestPath, changedManifest);
+            var error = await Assert.ThrowsExactlyAsync<ResourceValidationException>(() => catalog.BrowseAsync(default));
+            Assert.AreEqual("manifest_version_conflict", error.Issues.Single().Code);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static (string Catalog, string Manifest) UnitManifestPublication(string value, bool json = false,
+        string kind = ParameterResourceKinds.Parameter, string valueType = "string", string version = "1.0.0")
+    {
+        var manifest = $$$"""
+            {"apiVersion":"agentstration.io/v1","kind":"{{{kind}}}","metadata":{"name":"caption"},"definition":{"displayName":"Caption","valueType":"{{{valueType}}}","value":"{{{value}}}"}}
+            """;
+        using var document = JsonDocument.Parse(manifest);
+        var contentDigest = ResourceManifestCatalogReader.Digest(Encoding.UTF8.GetBytes(manifest));
+        var canonicalDigest = ResourceManifestCatalogReader.CanonicalDigest(document.RootElement);
+        if (json)
+        {
+            // YAML folds U+0085 to a space. JSON preserves it in the distinct annotation key.
+            const char nextLine = '\u0085';
+            var jsonCatalog = $$$"""
+                {
+                  "apiVersion": "agentstration.io/v1",
+                  "kind": "ResourceManifestCatalog",
+                  "metadata": {
+                    "name": "unit-resources",
+                    "annotations": {"release notes": "space", "release{{{nextLine}}}notes": "next line"}
+                  },
+                  "definition": {
+                    "entries": [{
+                      "identity": {
+                        "kind": "{{{kind}}}", "namespace": "default", "name": "caption", "version": "{{{version}}}", "locale": "fr-FR"
+                      },
+                      "path": "definitions/caption.json",
+                      "contentDigest": "{{{contentDigest}}}",
+                      "canonicalDigest": "{{{canonicalDigest}}}",
+                      "managementIntent": "editable"
+                    }]
+                  }
+                }
+                """;
+            return (jsonCatalog, manifest);
+        }
+
+        var catalog = $$"""
+            apiVersion: agentstration.io/v1
+            kind: ResourceManifestCatalog
+            metadata:
+              name: unit-resources
+            definition:
+              entries:
+                - identity:
+                    kind: {{kind}}
+                    namespace: default
+                    name: caption
+                    version: '{{version}}'
+                    locale: fr-FR
+                  path: definitions/caption.json
+                  contentDigest: {{contentDigest}}
+                  canonicalDigest: {{canonicalDigest}}
+                  managementIntent: editable
+            """;
+        return (catalog, manifest);
+    }
+
+    [TestMethod]
     public async Task SourceBootstrapUsesPinnedLocaleAndPersistsCompleteProvenanceAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
         using var system = fixture.Context.PushSystem();
         await fixture.CreateSourceProviderAsync();
-        fixture.Materializer.Content = CatalogArchive(
+        static byte[] Archive(string epic) => CatalogArchive(
             ("catalog.yaml", BootstrapCatalog()),
+            ("data/plans/example.yaml", $"epic: {epic}"),
             ("profiles/solution-discovery/fr-FR/profile.yaml", BootstrapProfileWithoutBindings("instance")),
             ("profiles/solution-discovery/fr-FR/10-recording.yaml", RecordingResource("accueil-fr")),
+            ("profiles/solution-discovery/fr-FR/bootstrap/harness/10-recording.yaml", RecordingResource("harness-fr")),
+            ("profiles/solution-discovery/fr-FR/connections/10-recording.yaml", RecordingResource("connection-fr")),
             ("profiles/solution-discovery/en-US/profile.yaml", BootstrapProfileWithoutBindings("instance")),
             ("profiles/solution-discovery/en-US/10-recording.yaml", RecordingResource("welcome-en")));
+        fixture.Materializer.Content = Archive("initial");
         var manifest = ManifestWithCatalog("1");
         var imported = await fixture.Service.ImportRegistryAsync(
             manifest, RegistryProvenance(manifest), ResourceScopeRef.Instance, default);
@@ -217,7 +451,9 @@ public sealed class SourceTests
 
         var preview = await management.PreviewAsync(selection, actor, default);
         Assert.AreEqual("fr-FR", preview.SourceProvenance?.Locale);
-        Assert.AreEqual("accueil-fr", preview.Resources.Single().Name);
+        Assert.AreEqual("2.3.4", preview.Profiles.Single().Version);
+        var names = new[] { "accueil-fr", "harness-fr", "connection-fr" };
+        CollectionAssert.AreEqual(names, preview.Resources.Select(item => item.Name).ToArray());
 
         var englishSelection = selection with
         {
@@ -253,7 +489,26 @@ public sealed class SourceTests
         Assert.AreEqual("profiles/solution-discovery/fr-FR", provenance.Path);
         Assert.IsNotNull(provenance.Registry);
         Assert.AreEqual(imported.Version.Definition.Origin!.Registry!.Selection, provenance.Registry.Selection);
-        CollectionAssert.AreEqual(new[] { "accueil-fr" }, handler.Applied.ToArray());
+        CollectionAssert.AreEqual(names, handler.Applied.ToArray());
+        var inspected = await management.GetFilesAsync(new("solution-discovery", "bootstrap/harness/10-recording.yaml",
+            french, preview.Profiles.Single().Digest), actor, default);
+        Assert.AreEqual(RecordingResource("harness-fr"), inspected.Yaml);
+
+        fixture.Materializer.Revision = "revision-3";
+        fixture.Materializer.Content = Archive("regrouped");
+        var regrouped = await fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default);
+        var changed = await management.PreviewAsync(selection with { Source = french with { SnapshotUid = regrouped.Snapshot.Uid } }, actor, default);
+        Assert.AreEqual("revision-3", changed.SourceProvenance!.ProviderRevision);
+        Assert.AreNotEqual(provenance.SnapshotDigest, changed.SourceProvenance.SnapshotDigest);
+        Assert.AreNotEqual(preview.Digest, changed.Digest);
+        Assert.AreEqual(preview.Profiles.Single().Digest, changed.Profiles.Single().Digest);
+        Assert.AreEqual("2.3.4", changed.Profiles.Single().Version);
+        var original = (await fixture.Store.ListAllAsync<BootstrapApplicationResource>(BootstrapKinds.BootstrapApplication, default)).Single();
+        Assert.AreEqual(application.Metadata.Name, original.Value.Metadata.Name);
+        Assert.AreEqual(provenance.SnapshotUid, original.Value.Definition.SourceProvenance?.SnapshotUid);
+        Assert.AreEqual(provenance.ProviderRevision, original.Value.Definition.SourceProvenance?.ProviderRevision);
+        CollectionAssert.AreEqual(names, handler.Applied.ToArray());
 
         var mismatch = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
             management.PreviewAsync(selection with { Source = french with { Publisher = "different-publisher" } }, actor, default));
@@ -646,6 +901,41 @@ public sealed class SourceTests
     }
 
     [TestMethod]
+    public async Task SnapshotHistoryContinuesAfterAnEarlierUnrelatedSnapshotIsDeletedAsync()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var system = fixture.Context.PushSystem();
+        await fixture.CreateSourceProviderAsync();
+        var scope = ResourceScopeRef.Instance;
+        var publisher = new ResourceNamespace("agentstration");
+        var imported = await fixture.Service.ImportYamlAsync(Manifest("1", "Published name", includeChannel: true), default);
+        await fixture.Bindings.ConfigureAsync(
+            publisher.Value, "official-samples", imported.Version.Uid, [Selection()], imported.Source.Configuration.ETag!, default);
+        var original = (await fixture.Snapshots.RefreshExactAsync(
+            scope, publisher.Value, "official-samples", imported.Version.Uid, "stable", default)).Snapshot;
+        var sourceUid = original.Definition.SourceUid;
+        var unrelated = await AddSnapshotAsync("other-source", publisher, Guid.NewGuid());
+        var second = await AddSnapshotAsync("snapshot-resources-01", publisher, sourceUid);
+        var last = await AddSnapshotAsync("snapshot-resources-02", publisher, sourceUid);
+        await AddSnapshotAsync("other-publisher", new ResourceNamespace("other"), sourceUid);
+
+        var firstPage = await fixture.SnapshotHistory.ReadPageAsync(scope, publisher, sourceUid, null, 2, default);
+        CollectionAssert.AreEqual(new[] { original.Uid, second.Value.Uid }, firstPage.Select(snapshot => snapshot.Uid).ToArray());
+        await fixture.Store.DeleteExactAsync(
+            ScopedResourceAddress.Create(scope, publisher, unrelated.Value.Kind, unrelated.Value.Name), unrelated.ETag, default);
+
+        var nextPage = await fixture.SnapshotHistory.ReadPageAsync(scope, publisher, sourceUid, firstPage[^1].Name, 2, default);
+        Assert.AreEqual(last.Value.Uid, nextPage.Single().Uid);
+
+        Task<StoredResource<SourceChannelSnapshotResource>> AddSnapshotAsync(string name, ResourceNamespace owner, Guid uid) =>
+            fixture.Store.CreateImmutableAsync(original with
+            {
+                Metadata = original.Metadata with { Name = name, Namespace = owner },
+                Definition = original.Definition with { SourceUid = uid }
+            }, default);
+    }
+
+    [TestMethod]
     public async Task MovedRevisionCreatesSnapshotAndFailureRetainsLastUsablePinAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -742,6 +1032,33 @@ public sealed class SourceTests
         finally
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task SnapshotArtifactReuseRejectsCorruptBytesWithoutReplacingTheFileAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-source-artifacts-");
+        try
+        {
+            var store = new FileSystemSourceSnapshotArtifactStore(directory.FullName);
+            var content = new byte[100_000];
+            var materialized = new MaterializedSourceRevision(
+                "revision", "application/zip", content, content.Length, 1, new("sha256", Digest(content)));
+            var first = await store.SaveAsync(materialized, default);
+            Assert.AreEqual(first, await store.SaveAsync(materialized, default));
+
+            var storedPath = Path.Combine(directory.FullName, first.StorageKey);
+            var corrupted = (byte[])content.Clone();
+            corrupted[^1] = 1;
+            await File.WriteAllBytesAsync(storedPath, corrupted);
+            var error = await Assert.ThrowsExactlyAsync<SourceRetrievalException>(() => store.SaveAsync(materialized, default));
+            Assert.AreEqual("source_artifact_collision", error.Code);
+            CollectionAssert.AreEqual(corrupted, await File.ReadAllBytesAsync(storedPath));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 
@@ -1259,6 +1576,7 @@ public sealed class SourceTests
         metadata:
           name: solution-discovery
         definition:
+          version: 2.3.4
           targetScope: {{targetScope}}
           bindings: []
         """;
@@ -1317,7 +1635,8 @@ public sealed class SourceTests
         return CatalogArchive(("pack.yaml", manifest), ("resources/welcome.yaml", resource));
     }
 
-    private static byte[] CatalogArchive((string Path, string Content)[] entries, bool symbolicLink)
+    private static byte[] CatalogArchive(
+        (string Path, string Content)[] entries, bool symbolicLink, DateTimeOffset? lastWriteTime = null)
     {
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
@@ -1326,6 +1645,7 @@ public sealed class SourceTests
             {
                 var entry = archive.CreateEntry(item.Path);
                 if (symbolicLink) entry.ExternalAttributes = unchecked((int)0xA0000000);
+                if (lastWriteTime is { } timestamp) entry.LastWriteTime = timestamp;
                 using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
                 writer.Write(item.Content);
             }
@@ -1416,10 +1736,13 @@ public sealed class SourceTests
         public SourceManagementService Service => services.GetRequiredService<SourceManagementService>();
         public CurrentRequestContext Context => services.GetRequiredService<CurrentRequestContext>();
         public IResourceStore Store => services.GetRequiredService<IResourceStore>();
+        public IIdentityStore Identities => services.GetRequiredService<IIdentityStore>();
         public SourceBindingManagementService Bindings => services.GetRequiredService<SourceBindingManagementService>();
         public SourceChannelSnapshotService Snapshots => services.GetRequiredService<SourceChannelSnapshotService>();
+        public ISourceChannelSnapshotHistory SnapshotHistory => services.GetRequiredService<ISourceChannelSnapshotHistory>();
         public SourceRefreshScheduler Scheduler => services.GetRequiredService<SourceRefreshScheduler>();
         public SourceCatalogService Catalogs => services.GetRequiredService<SourceCatalogService>();
+        public SourceResourceManifestCatalog ResourceManifests => services.GetRequiredService<SourceResourceManifestCatalog>();
         public PackSourceInstallationService SourcePacks => services.GetRequiredService<PackSourceInstallationService>();
         public ISourceSnapshotContentReader ContentReader => services.GetRequiredService<ISourceSnapshotContentReader>();
         public SourceVerificationService Verification => services.GetRequiredService<SourceVerificationService>();
@@ -1436,7 +1759,8 @@ public sealed class SourceTests
             this.ownsDatabase = ownsDatabase;
         }
 
-        public static async Task<Fixture> CreateAsync(string? database = null, TimeProvider? timeProvider = null)
+        public static async Task<Fixture> CreateAsync(
+            string? database = null, TimeProvider? timeProvider = null, ISourceSnapshotArtifactStore? artifacts = null)
         {
             var ownsDatabase = database is null;
             database ??= Path.Combine(Path.GetTempPath(), $"agentstration-source-{Guid.NewGuid():N}.db");
@@ -1472,13 +1796,21 @@ public sealed class SourceTests
             collection.AddSingleton<SourceChannelCompatibilityEvaluator>();
             collection.AddSingleton<FakeSourceProviderMaterializer>();
             collection.AddSingleton<ISourceProviderMaterializer>(provider => provider.GetRequiredService<FakeSourceProviderMaterializer>());
-            collection.AddSingleton<ISourceSnapshotArtifactStore, MemorySourceSnapshotArtifactStore>();
+            if (artifacts is null)
+                collection.AddSingleton<ISourceSnapshotArtifactStore, MemorySourceSnapshotArtifactStore>();
+            else
+                collection.AddSingleton(artifacts);
             collection.AddSingleton<ISourceSnapshotContentReader, ZipSourceSnapshotContentReader>();
             collection.AddSingleton<ISourceCatalogManifestReader, SourceCatalogManifestReader>();
             collection.AddSingleton(new SourceMaterializationLimits());
             collection.AddSingleton<SourceChannelSnapshotService>();
             collection.AddSingleton<SourceRefreshScheduler>();
             collection.AddSingleton<ISourceCatalogContentResolver, SourceCatalogContentResolver>();
+            collection.AddSingleton<ResourceManifestCatalogReader>();
+            collection.AddSingleton<IResourceManifestDefinitionValidator, ParameterManifestDefinitionValidator>();
+            collection.AddSingleton<SourceResourceManifestPublication>();
+            collection.AddSingleton<SourceResourceManifestCatalog>();
+            collection.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<SourceResourceManifestCatalog>());
             collection.AddSingleton<PackSourceCatalogHandler>();
             collection.AddSingleton<ISourceCatalogHandler>(provider => provider.GetRequiredService<PackSourceCatalogHandler>());
             collection.AddSingleton<SourceCatalogService>();

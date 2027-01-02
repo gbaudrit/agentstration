@@ -18,7 +18,8 @@
     <FormField Label="@T("CompositionOrchestration")" Help="@T("CompositionBoundaryHelp")"><ClearableSelect TValue="string" Value="@SelectedKey" ValueChanged="changed => ChangeRootAsync(new ChangeEventArgs { Value = changed })" disabled="@ReadOnly" data-testid="source-orchestration">
         <option value="">@T("CompositionStandard")</option>
         @foreach (var option in options) { <option value="@Key(option.Reference)">@option.Label</option> }
-        @if (Orchestration is not null && options.All(option => Key(option.Reference) != SelectedKey)) { <option value="@SelectedKey">@Orchestration.ResourceId · @T("SequenceUnavailable")</option> }
+        @if (Orchestration is not null && options.All(option => Key(option.Reference) != SelectedKey))
+        { <option value="@SelectedKey">@(SelectedOption?.Label ?? $"{Orchestration.ResourceId} · {T("SequenceUnavailable")}")</option> }
     </ClearableSelect></FormField>
     </details>
 </section>
@@ -42,6 +43,7 @@
     [Parameter] public JsonElement? AcquisitionOutputSchema { get; set; }
     private readonly CancellationTokenSource cancellation = new();
     private readonly List<Option> options = [];
+    private Option? retained;
     private bool loadFailed;
     private bool PreviewUsesBoundary(string point) => Orchestration is null ? point == StandardPoint
         : DeclaredPoint(point)?.InputMapping is { ValueKind: JsonValueKind.String } mapping
@@ -49,7 +51,8 @@
     private string SelectedKey => Orchestration is null ? string.Empty : Key(Orchestration);
     private Option? SelectedOption => Orchestration is null
         ? options.FirstOrDefault(option => option.IsActive && option.Reference.ScopeRef == ResourceScopeRef.Instance && option.Reference.Namespace == ResourceNamespace.Default && option.Reference.ResourceId == (Boundary == "projection" ? "knowledge-orchestration-builtin" : "data-source-orchestration-builtin"))
-        : options.FirstOrDefault(option => Key(option.Reference) == SelectedKey);
+        : options.FirstOrDefault(option => Key(option.Reference) == SelectedKey)
+            ?? (retained is { } exact && Key(exact.Reference) == SelectedKey ? exact : null);
     private IEnumerable<string> DeclaredPointNames => SelectedOption?.Points.Select(point => point.Point) ?? (Orchestration is null ? [StandardPoint] : []);
     private FlowCompositionPointStepDefinition? DeclaredPoint(string name) => SelectedOption?.Points.FirstOrDefault(point => point.Point == name);
     private bool ReceivesAcquisition(string point) => Boundary == "acquisition" && (SelectedOption is { } option
@@ -66,21 +69,40 @@
             {
                 var flow = await flows.GetFlowAsync(summary.Namespace, summary.Id, summary.ScopeRef, cancellation.Token);
                 if (!flow.Enabled || flow.ScopeRef is null) continue;
-                foreach (var version in await flows.GetFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, cancellation.Token))
+                foreach (var version in await flows.GetSelectableFlowVersionsAsync(flow.Namespace, flow.Id, flow.ScopeRef, cancellation.Token))
                 {
-                    var points = version.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().ToArray() ?? [];
-                    if (points.Count(point => point.Point == Boundary && !point.AllowEmpty) != 1) continue;
-                    options.Add(new(new(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef),
-                        $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {version.Version}", points.Where(point => point.Point != Boundary).ToArray(), version.Version == flow.ActiveVersion, points.Single(point => point.Point == Boundary).Name));
+                    var reference = new FlowCallReference(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef);
+                    if (Project(reference, version, flow.DisplayName ?? flow.Name, version.Version == flow.ActiveVersion) is { } choice)
+                        options.Add(choice);
                 }
+            }
+            if (Orchestration is { VersionStrategy: FlowCallVersionStrategy.Exact, ScopeRef: { } owner, Version: { } versionName } pin
+                && options.All(option => Key(option.Reference) != Key(pin)))
+            {
+                try
+                {
+                    var exact = await flows.GetFlowVersionAsync(pin.Namespace ?? OwnerNamespace, pin.ResourceId, versionName, owner, cancellation.Token);
+                    if (exact.Version == versionName && exact.FlowId == pin.ResourceId) retained = Project(pin, exact, pin.ResourceId, false);
+                }
+                catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden) { }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { loadFailed = true; }
     }
+    private Option? Project(FlowCallReference reference, FlowVersionResponse version, string label, bool active)
+    {
+        var points = version.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().ToArray() ?? [];
+        var boundary = points.Where(point => point.Point == Boundary).ToArray();
+        return boundary is [{ AllowEmpty: false } entry]
+            ? new(reference, $"{label} · {reference.ScopeRef} · {version.Version}", points.Where(point => point.Point != Boundary).ToArray(), active, entry.Name)
+            : null;
+    }
     private async Task ChangeRootAsync(ChangeEventArgs args)
     {
         var key = args.Value?.ToString();
-        await OrchestrationChanged.InvokeAsync(string.IsNullOrEmpty(key) ? null : options.Single(option => Key(option.Reference) == key).Reference);
+        if (string.IsNullOrEmpty(key)) await OrchestrationChanged.InvokeAsync(null);
+        else if (options.SingleOrDefault(option => Key(option.Reference) == key) is { } selected)
+            await OrchestrationChanged.InvokeAsync(selected.Reference);
     }
     private Task RemovePointAsync(string point) => ValueChanged.InvokeAsync(Value.Where(pair => pair.Key != point).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
     private Task SetPointAsync(string point, IReadOnlyList<FlowCompositionCall> calls)

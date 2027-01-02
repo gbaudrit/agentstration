@@ -142,6 +142,25 @@ public sealed class PackProjectFoundationTests
         page.FindAll("[data-testid=distribution-pack-project-details] button").Single(value => value.TextContent.Trim() == "Discard").Click(); Assert.IsFalse(page.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!()); Assert.AreEqual(0, api.MetadataWrites);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Portable Pack built. Download the verified archive from Builds.")]
+    [DataRow("fr-FR", "Pack portable généré. Téléchargez l’archive vérifiée dans Builds.")]
+    public async Task PortableBuildOpensDownloadWithoutPreviewingOrInstalling(string culture, string message)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new Handler();
+        api.Resource = api.Resource with { Definition = api.Resource.Definition with { SourceKind = PackProjectSourceKind.PortableProfile } };
+        using var context = Context(api);
+        var page = Render(context, api);
+        await page.WaitForElement("[data-testid=pack-project-build]").ClickAsync(new());
+        page.WaitForAssertion(() => Assert.AreEqual(message, page.Find("[data-testid=pack-project-status]").TextContent));
+        Assert.AreEqual(0, api.PreviewCount);
+        Assert.IsNull(api.Install);
+        await Select(page, "builds");
+        Assert.HasCount(1, page.FindAll("a[href$='/download']"));
+        Assert.IsEmpty(page.FindAll("button").Where(button => button.TextContent.Trim() is "Preview" or "Prévisualiser"));
+    }
+
     private static Task Select(IRenderedComponent<PackProjectDetails> page, string path) => page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection(path));
     private static Task Refresh(IRenderedComponent<PackProjectDetails> page) => page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
     private static IRenderedComponent<PackProjectDetails> Render(BunitContext context, Handler api) => context.Render<PackProjectDetails>(p => p.Add(value => value.ProjectId, api.Resource.Uid));
@@ -172,15 +191,42 @@ public sealed class PackProjectFoundationTests
         public HttpStatusCode? ReadFailure { get; set; }
         public int MetadataWrites { get; private set; }
         public int SourceWrites { get; private set; }
+        public int PreviewCount { get; private set; }
         public string? IfMatch { get; private set; }
         private readonly Guid buildId = Guid.NewGuid();
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
-            if (path.EndsWith("/builds", StringComparison.Ordinal)) return BuildFailure ? Error(HttpStatusCode.ServiceUnavailable) : Ok(new[] { new PackProjectBuildResource { ApiVersion = ResourceApiVersions.CoreV1, Kind = PackAuthoringKinds.PackProjectBuild, ScopeRef = ResourceScopeRef.Instance, Uid = buildId, Metadata = new() { Name = "immutable-build" }, Definition = new() { ProjectId = Resource.Uid, ProjectRevision = 1, Publisher = "publisher", PackName = "pack-name", Version = "1.2.3", Artifact = new("PRIVATE-STORAGE-KEY", "sha256:build", 123, "public.pack.zip"), CreatedAt = DateTimeOffset.Parse("2030-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture) } } });
+            if (path.EndsWith("/builds", StringComparison.Ordinal))
+            {
+                if (BuildFailure) return Error(HttpStatusCode.ServiceUnavailable);
+                var build = new PackProjectBuildResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = PackAuthoringKinds.PackProjectBuild,
+                    ScopeRef = Resource.ScopeRef,
+                    Uid = buildId,
+                    Metadata = new() { Name = "immutable-build" },
+                    Definition = new()
+                    {
+                        ProjectId = Resource.Uid,
+                        ProjectRevision = 1,
+                        Publisher = "publisher",
+                        PackName = "pack-name",
+                        Version = "1.2.3",
+                        Artifact = new("PRIVATE-STORAGE-KEY", "sha256:build", 123, "public.pack.zip"),
+                        PortableProfile = Resource.Definition.SourceKind == PackProjectSourceKind.PortableProfile,
+                        CreatedAt = DateTimeOffset.Parse("2030-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture)
+                    }
+                };
+                return request.Method == HttpMethod.Post ? Ok(build) : Ok(new[] { build });
+            }
             if (path.EndsWith("/preview", StringComparison.Ordinal))
+            {
+                ++PreviewCount;
                 return Ok(new PackInstallationPreview(new() { Publisher = "publisher", Name = "pack-name", Version = "1.2.3" }, [], AlreadyInstalled)
                 { TargetScope = ResourceScopeKind.Instance, Bindings = Bindings });
+            }
             if (path.EndsWith("/install", StringComparison.Ordinal))
             {
                 Install = await request.Content!.ReadFromJsonAsync<PackBuildInstallRequest>(token);

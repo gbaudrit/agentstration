@@ -53,6 +53,10 @@ public interface IModelsClient
 
 public interface IExtensionsClient
 {
+    Task<IReadOnlyList<AepObservedOptionSetVersion>> ObserveOptionVersionsAsync(ScopedResourceAddress registration,
+        string extensionId, Guid instanceId, CancellationToken token) =>
+        throw new NotSupportedException();
+
     Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
         Task.FromResult(new ExtensionConfigurationView(false, null, null, null, false, new Dictionary<string, System.Text.Json.JsonElement>()));
     Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>
@@ -88,6 +92,10 @@ public interface IExtensionsClient
                 value.RegistrationEnabled,
                 value.EnrollmentMode,
                 value.Status)])).ToArray();
+    Task<ExtensionInventoryItemResponse?> GetRegistrationInventoryAsync(ResourceScopeRef? owner, ResourceNamespace resourceNamespace,
+        string name, CancellationToken cancellationToken) => Task.FromResult<ExtensionInventoryItemResponse?>(null);
+    Task<ExtensionInventoryItemResponse?> GetEnrollmentInventoryAsync(Guid instanceId, CancellationToken cancellationToken) =>
+        Task.FromResult<ExtensionInventoryItemResponse?>(null);
     Task<IReadOnlyList<ExtensionRegistrationResource>> GetRegistrationsAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
@@ -113,6 +121,12 @@ public interface IExtensionsClient
     Task AssignEnrollmentAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException("Enrollment administration is not supported by this client."));
 
+    Task AssignEnrollmentOnlyAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException("Enrollment-only administration is not supported by this client."));
+
+    Task<AepProvisionalEnrollmentSession> StageEnrollmentCatalogueAsync(Guid requestId, ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
     Task<AepPairingCodeResult> RotateEnrollmentCodeAsync(Guid requestId, CancellationToken cancellationToken) =>
         Task.FromException<AepPairingCodeResult>(new NotSupportedException("Enrollment administration is not supported by this client."));
 
@@ -134,6 +148,20 @@ public interface IExtensionsClient
 
 public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClient
 {
+    public async Task<IReadOnlyList<AepObservedOptionSetVersion>> ObserveOptionVersionsAsync(ScopedResourceAddress registration,
+        string extensionId, Guid instanceId, CancellationToken token)
+    {
+        var path = $"api/aep/enrollments/{instanceId:D}/option-versions?extensionId={Uri.EscapeDataString(extensionId)}"
+            + $"&scopeRef={Uri.EscapeDataString(registration.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(registration.Namespace.Value)}"
+            + $"&registrationName={Uri.EscapeDataString(registration.Name)}";
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.TryAddWithoutValidation(ConsoleContextHeaders.Name, registration.ScopeRef.Value);
+        using var response = await httpClient.SendAsync(request, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<AepObservedOptionSetVersion[]>(cancellationToken: token)
+            ?? throw new InvalidOperationException("The option versions response is empty.");
+    }
+
     public Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
         ApiResponse.ReadAsync<ExtensionConfigurationView>(httpClient, $"api/extensionregistrations/{Uri.EscapeDataString(name)}/configuration?resourceNamespace={Uri.EscapeDataString(ns.Value)}", token);
     public Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>
@@ -162,6 +190,18 @@ public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClie
 
     public async Task<IReadOnlyList<ExtensionInventoryItemResponse>> GetExtensionInventoryAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ExtensionInventoryItemResponse>>(httpClient, "api/extensions/inventory", cancellationToken)).Value;
+
+    public async Task<ExtensionInventoryItemResponse?> GetRegistrationInventoryAsync(ResourceScopeRef? owner,
+        ResourceNamespace resourceNamespace, string name, CancellationToken cancellationToken)
+    {
+        var path = $"api/extensions/inventory/registrations/{Uri.EscapeDataString(name)}?resourceNamespace={Uri.EscapeDataString(resourceNamespace.Value)}";
+        if (owner is { } scope) path += $"&scopeRef={Uri.EscapeDataString(scope.Value)}";
+        return await ApiResponse.ReadAsync<ExtensionInventoryItemResponse>(httpClient, path, cancellationToken);
+    }
+
+    public async Task<ExtensionInventoryItemResponse?> GetEnrollmentInventoryAsync(Guid instanceId, CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<ExtensionInventoryItemResponse>(httpClient,
+            $"api/extensions/inventory/enrollments/{instanceId:D}", cancellationToken);
 
     public async Task<IReadOnlyList<ExtensionRegistrationResource>> GetRegistrationsAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ExtensionRegistrationResource>>(httpClient, "api/extensionregistrations", cancellationToken)).Value;
@@ -200,17 +240,37 @@ public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClie
     public async Task<IReadOnlyList<AepEnrollmentRequestResource>> GetEnrollmentsAsync(CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<AepEnrollmentRequestResource[]>(httpClient, "api/aep/enrollments", cancellationToken);
 
-    public async Task AssignEnrollmentAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
+    public Task AssignEnrollmentAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        AssignEnrollmentActionAsync(requestId, scopeRef, "assign", cancellationToken);
+
+    public Task AssignEnrollmentOnlyAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        AssignEnrollmentActionAsync(requestId, scopeRef, "assign-enrollment-only", cancellationToken);
+
+    public async Task<AepProvisionalEnrollmentSession> StageEnrollmentCatalogueAsync(Guid requestId, ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(
-            HttpMethod.Post,
-            $"api/aep/enrollments/{requestId:D}/assign")
+        using var request = EnrollmentAssignment(requestId, scopeRef, "stage-catalogue");
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<AepProvisionalEnrollmentSession>(cancellationToken)
+            ?? throw new AgentstrationApiException("Agentstration API returned an empty enrollment stage.", Guid.NewGuid().ToString("N"));
+    }
+
+    private async Task AssignEnrollmentActionAsync(Guid requestId, ResourceScopeRef scopeRef, string action, CancellationToken cancellationToken)
+    {
+        using var request = EnrollmentAssignment(requestId, scopeRef, action);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private static HttpRequestMessage EnrollmentAssignment(Guid requestId, ResourceScopeRef scopeRef, string action)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"api/aep/enrollments/{requestId:D}/{action}")
         {
             Content = JsonContent.Create(new AssignAepEnrollmentRequest(scopeRef))
         };
         request.Headers.TryAddWithoutValidation(ConsoleContextHeaders.Name, scopeRef.Value);
-        using var response = await httpClient.SendAsync(request, cancellationToken);
-        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return request;
     }
 
     public Task<AepEnrollmentSettingsSnapshot> GetEnrollmentSettingsAsync(CancellationToken cancellationToken) =>

@@ -76,7 +76,7 @@ public partial class FlowDesigner
         JsonElement? schema;
         if (step is FlowCallStepDefinition call && !(ReadOnly && (port == "input" ? call.Flow.InputSchema is not null : call.Flow.OutputSchema is not null)))
         {
-            var versions = await Resources.GetFlowVersionsAsync(ResolveFlowScope(call.Flow), call.Flow.Namespace ?? Namespace, call.Flow.ResourceId, cancellation.Token);
+            var versions = await ReadCallVersionsAsync(call, cancellation.Token);
             var version = ResolveFlowVersion(call, versions);
             var named = version?.NamedOutputs.FirstOrDefault(output => output.Name == port);
             schema = port == "input" ? version?.InputSchema : named is not null ? named.Schema : port is "completed" or "success" or "output" ? version?.OutputSchema : null;

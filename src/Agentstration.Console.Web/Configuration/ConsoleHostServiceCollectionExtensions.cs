@@ -2,6 +2,7 @@ using Agentstration.Console.Web.Features.Flows;
 using Agentstration.Console.Web.Security;
 using Agentstration.Identity.Contracts;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Configuration;
 using Agentstration.Web.Console;
@@ -45,6 +46,7 @@ public static class ConsoleHostServiceCollectionExtensions
     {
         services.TryAddSingleton(TimeProvider.System);
         services.AddAgentstrationWebComponents();
+        services.AddScoped<BootstrapAepSelectionHandoff>();
         services.Replace(ServiceDescriptor.Scoped<IConsoleContextProvider, ConsoleContextProvider>());
         services.Replace(ServiceDescriptor.Scoped<IConsoleContextSwitchResolver, ConsoleContextSwitchResolver>());
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
@@ -117,6 +119,7 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<StoresApiClient, IStoresClient>(services, configured.ManagementApi, resilient: false);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
+        AddClient<ResourceLifecycleApiClient, IResourceLifecycleClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);
         AddClient<RuntimeApiClient, IAgentRunnerRuntimeClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         services.AddScoped<BffDelegatingHttpClientFactory>();

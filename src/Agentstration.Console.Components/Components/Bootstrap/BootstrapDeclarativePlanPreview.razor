@@ -1,0 +1,180 @@
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings> Localizer
+
+<section class="bootstrap-plan" data-testid="bootstrap-declarative-plan">
+    <dl class="plan-facts">
+        <dt>@T("Target")</dt>
+        <dd>
+            @if (Plan.Target.PlannedWorkspace is { } planned)
+            {
+                <span>@T("PlanPlannedWorkspace")</span> <code>@planned.Name</code>
+                @if (planned.DisplayName is { } display && display != planned.Name) { <span> · @display</span> }
+                <span> · @T("Tenant")</span> <code>@ResourceScopeRef.Tenant(planned.TenantId).Value</code>
+            }
+            else if (Plan.Target.ExistingScope is { } target)
+            {
+                <span>@T(Plan.Target.Scope.ToString())</span> <code>@target.Value</code>
+            }
+        </dd>
+        @if (Plan.Variant is { } variant) { <dt>@T("PlanActiveVariant")</dt><dd><code>@variant</code></dd> }
+        <dt>@T("PlanEffectBoundary")</dt>
+        <dd>@T("PlanEffectCount", Plan.Actions.Count(action => action.Kind != BootstrapDeclarativeActionKind.Retain), Plan.MaximumEffects)</dd>
+        @if (Plan.Actions.Count > 0)
+        {
+            <dt>@T("PlanActionSummary")</dt>
+            <dd data-testid="bootstrap-plan-action-summary">@ActionSummary</dd>
+        }
+        <dt>@T("PlanFingerprint")</dt><dd class="plan-fingerprint"><CopyableValue Value="@Plan.Fingerprint" /></dd>
+    </dl>
+
+    @if (UsesRemoteProvider)
+    {
+        <p class="form-alert form-alert-warning" role="status">@T("PlanRemoteProcessing")</p>
+    }
+
+    @if (Plan.Issues.Count > 0)
+    {
+        <ul class="plan-issues" aria-label="@T("PlanFindings")">
+            @foreach (var finding in Plan.Issues)
+            {
+                <li class="form-alert @(finding.BlocksApproval ? "form-alert-danger" : "form-alert-warning")"
+                    role="@(finding.BlocksApproval ? "alert" : "status")">
+                    <strong>@T(finding.BlocksApproval ? "PlanBlockingConflict" : "PlanNonBlockingFinding")</strong>
+                    <span>@IssueLabel(finding.Code)</span>
+                    @if (finding.ActionId is { } actionId) { <code>@actionId</code> }
+                </li>
+            }
+        </ul>
+    }
+
+    @if (Plan.PackDeployments is { } variantDeployments && variantDeployments.Any(HasPackVariantChange))
+    {
+        <section class="plan-pack-variant-changes">
+            <h3>@T("PlanPackVariantChange")</h3>
+            @foreach (var deployment in variantDeployments.Where(HasPackVariantChange))
+            {
+                @Facts(PackVariantEvidence(deployment, deployment.VariantComparison!))
+            }
+        </section>
+    }
+
+    @if (Plan.PackDeployments is { } deployments && deployments.Any(deployment => deployment.Upgrade is not null))
+    {
+        <section class="plan-pack-upgrades">
+            <h3>@T("PlanPackUpgrade")</h3>
+            @foreach (var deployment in deployments)
+            {
+                @if (deployment.Upgrade is { } upgrade)
+                {
+                    @Facts(PackUpgradeEvidence(deployment, upgrade))
+                }
+            }
+        </section>
+    }
+
+    @if (Plan.Profiles.Count > 0)
+    {
+        <details class="plan-profiles">
+            <summary>@T("PlanProfilePins")</summary>
+            <ul>
+                @foreach (var profile in Plan.Profiles)
+                {
+                    <li>
+                        <strong><code>@profile.Profile</code></strong> <span>@profile.Version</span>
+                        @Facts(ProfileEvidence(profile))
+                    </li>
+                }
+            </ul>
+        </details>
+    }
+
+    <h3>@T("PlanOrderedActions")</h3>
+    @if (Plan.Actions.Count == 0) { <p>@T("PlanNoActions")</p> }
+    else
+    {
+        <ol class="plan-actions" start="@((actionPage - 1) * PageSize + 1)">
+            @foreach (var action in Plan.Actions.Skip((actionPage - 1) * PageSize).Take(PageSize))
+            {
+                <li @key="action.Id" data-testid="bootstrap-plan-action">
+                    <details>
+                        <summary>
+                            <strong>@T($"PlanAction.{action.Kind}")</strong>
+                            <code>@(action.Resource?.ToString() ?? action.Id)</code>
+                            @if (Plan.Issues.Any(issue => issue.ActionId == action.Id && issue.BlocksApproval))
+                            {
+                                <StatusBadge Text="@T("PlanBlockingConflict")" Status="UiStatus.Danger" />
+                            }
+                            @if (action.Deferred) { <StatusBadge Text="@T("PlanDeferredCheck")" Status="UiStatus.Warning" /> }
+                        </summary>
+                        @Facts(ActionFacts(action))
+                        @if ((action.Unlist?.Impact ?? action.Delete?.ObservedGraph) is { } impact)
+                        {
+                            <h4>@T("PlanUnlistImpact")</h4>
+                            <p>@T(action.Delete is not null ? "PlanDeleteEffect" : "PlanUnlistEffect")</p>
+                            @if (!impact.GloballyComplete) { <p>@T("PlanUnlistPartialImpact")</p> }
+                            @if (impact.Truncated) { <p>@T("PlanUnlistTruncatedImpact")</p> }
+                            @if (impact.HasCycles) { <p>@T("PlanUnlistCyclicImpact")</p> }
+                            @ImpactPaths(impact.Paths)
+                        }
+                        @if (action.Unlist?.SchemaMigration is { } migration)
+                        {
+                            <h4>@T("PlanSchemaMigration")</h4>
+                            @Facts(SchemaMigrationFacts(migration))
+                            @if (migration.PinnedPublications.Count > 0)
+                            {
+                                <h5>@T("PlanPinnedSchemaPublications")</h5>
+                                @ImpactPaths(migration.PinnedPublications)
+                            }
+                        }
+                        @if (action.Deferred) { <p>@T("PlanDeferredExplanation")</p> }
+                        @if (action.DependsOn.Count > 0)
+                        {
+                            <h4>@T("PlanDependencies")</h4>
+                            <ul>@foreach (var dependency in action.DependsOn) { <li><code>@dependency</code></li> }</ul>
+                        }
+                        @if (action.Reasons.Count > 0)
+                        {
+                            <h4>@T("PlanReasons")</h4>
+                            <ul>
+                                @foreach (var reason in action.Reasons)
+                                {
+                                    <li>
+                                        @if (ReasonLabel(reason) is { } label) { @label }
+                                        else { <code>@reason</code> }
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </details>
+                </li>
+            }
+        </ol>
+        @if (Plan.Actions.Count > PageSize)
+        {
+            <CollectionPager Page="@actionPage" Total="@Plan.Actions.Count" PageSize="@PageSize"
+                HasMore="@(actionPage * PageSize < Plan.Actions.Count)" SupportsDirectNavigation="true" PageChanged="value => actionPage = value" />
+        }
+    }
+</section>
+
+@code {
+    private RenderFragment ImpactPaths(IReadOnlyList<BootstrapUnlistImpactPath> paths) => @<text>
+        @if (paths.Count > 0)
+        {
+            <ul class="plan-impact-paths">
+                @foreach (var path in paths)
+                {
+                    <li><span>@ImpactAssessment(path.Assessment)</span> <code>@string.Join(" → ", path.Nodes)</code></li>
+                }
+            </ul>
+        }
+    </text>;
+
+    private RenderFragment Facts(IEnumerable<PlanFact> facts) => @<dl class="plan-facts">
+        @foreach (var fact in facts)
+        {
+            <dt>@fact.Label</dt>
+            <dd>@if (fact.IsCode) { <code>@fact.Value</code> } else { @fact.Value }</dd>
+        }
+    </dl>;
+}

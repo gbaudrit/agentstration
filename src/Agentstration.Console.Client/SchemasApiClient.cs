@@ -23,6 +23,9 @@ public interface ISchemasClient
         string name, PutSchemaRequest request, string etag, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SchemaVersionResource>> GetVersionsAsync(ResourceScopeRef scopeRef,
         ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SchemaVersionResource>> GetSelectableVersionsAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
+        GetVersionsAsync(scopeRef, @namespace, name, cancellationToken);
     Task<SchemaVersionResource> GetVersionAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace,
         string name, string version, CancellationToken cancellationToken = default);
     Task<SchemaVersionResource> PublishAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace,
@@ -93,6 +96,11 @@ public sealed class SchemasApiClient(HttpClient httpClient) : ISchemasClient
         ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
         (await ApiResponse.ReadAsync<ValueResponse<SchemaVersionResource>>(httpClient,
             VersionsPath(scopeRef, @namespace, name), cancellationToken)).Value;
+
+    public async Task<IReadOnlyList<SchemaVersionResource>> GetSelectableVersionsAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
+        (await ApiResponse.ReadAsync<ValueResponse<SchemaVersionResource>>(httpClient,
+            VersionsPath(scopeRef, @namespace, name) + "&selectable=true", cancellationToken)).Value;
 
     public Task<SchemaVersionResource> GetVersionAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace,
         string name, string version, CancellationToken cancellationToken = default) =>

@@ -34,10 +34,12 @@ internal static class ToolCategoryEndpoints
     private static Task<IResult> ListAsync(
         string? resourceNamespace,
         ToolCategoryService service,
+        IResourceLifecycleStore lifecycle,
         CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () =>
         {
-            var values = (await service.ListAsync(cancellationToken)).Select(value => value.Value);
+            var categories = await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken);
+            var values = categories.Select(value => value.Value);
             if (!string.IsNullOrWhiteSpace(resourceNamespace))
             {
                 var @namespace = ResourceNamespace.Parse(resourceNamespace);

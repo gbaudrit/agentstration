@@ -1,8 +1,9 @@
 import { FlowCollectionPage } from './flow-collection.page.js';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { seedPortablePackParameter } from '../fixtures/pack-composer.js';
 import { fillAndCommit } from './controls.js';
-import { CollectionVersionTextByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
+import { CollectionVersionTextByLocale, WorkspaceDestinationTitleByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 
 type DistributionMarker = keyof Pick<typeof TestIds.distribution,
   'extensions' | 'extensionDetails' | 'sourceProviders' | 'sourceProviderDetails' |
@@ -27,6 +28,25 @@ export class DistributionPage {
     const response = await this.page.goto(`${consoleUrl}${path}`, { waitUntil: 'domcontentloaded' });
     if (!response?.ok()) throw new Error(`Distribution route '${path}' returned HTTP ${response?.status() ?? 'no response'}.`);
     await this.page.getByTestId(TestIds.distribution[marker]).waitFor({ state: 'visible' });
+  }
+
+  public async inspectWorkspaceDestinationDialog(profile: string, locale: SupportedTestLocale): Promise<void> {
+    await this.page.locator(`[data-profile-name="${profile}"]`).check();
+    const existing = this.page.locator(`[data-target-profile="${profile}"]`);
+    await expect(existing).toHaveValue('');
+    const destination = this.page.locator(`[data-bootstrap-profile="${profile}"]`);
+    const prepare = destination.getByTestId(TestIds.distribution.workspaceDestinationOpen);
+    await prepare.press('Enter');
+    const dialog = this.page.getByRole('dialog', { name: WorkspaceDestinationTitleByLocale[locale] });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationTenant)).toHaveValue('');
+    await expect(dialog.getByTestId(TestIds.distribution.workspaceDestinationCheck)).toBeDisabled();
+    const overflow = await dialog.evaluate(element => element.scrollWidth > element.clientWidth + 1);
+    expect(overflow).toBe(false);
+    await this.page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(prepare).toBeFocused();
+    await expect(existing).toHaveValue('');
   }
 
   public async inspectVersionPlacement(consoleUrl: string, route: string, locale: SupportedTestLocale): Promise<void> {
@@ -249,15 +269,18 @@ export class DistributionPage {
   }
 
   public async createPackProject(consoleUrl: string, project: PackProjectDefinition): Promise<string> {
-    await this.open(consoleUrl, '/pack-projects/new', 'packComposer');
+    const fixture = project.resourceName ? null : await seedPortablePackParameter(this.page, consoleUrl);
+    const resourceName = fixture?.name ?? project.resourceName;
+    const resourceKind = project.resourceKind ?? (fixture ? 'Parameter' : 'Flow');
+    const path = fixture ? `/pack-projects/new?context=${encodeURIComponent(fixture.scopeRef)}` : '/pack-projects/new';
+    await this.open(consoleUrl, path, 'packComposer');
     await this.page.locator(`[data-testid="${TestIds.distribution.packComposer}"][data-interactive="true"]`).waitFor({ state: 'visible' });
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectPublisher), project.publisher);
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectName), project.name);
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectVersion), project.version);
     await fillAndCommit(this.page.getByTestId(TestIds.distribution.packProjectDisplayName), project.displayName);
     await expect(this.page.getByTestId(TestIds.distribution.packProjectName)).toHaveValue(project.name);
-    const resourceName = project.resourceName ?? 'system-direct-agent-dotnet-expert';
-    let resource = this.page.locator(`[data-resource-kind="${project.resourceKind ?? 'Flow'}"][data-resource-name="${resourceName}"]`);
+    let resource = this.page.locator(`[data-resource-kind="${resourceKind}"][data-resource-name="${resourceName}"]`);
     if (project.resourceNamespace) {
       resource = resource.filter({ has: this.page.getByText(`${project.resourceNamespace}/${resourceName}`, { exact: true }) });
     }

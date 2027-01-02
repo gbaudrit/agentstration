@@ -10,7 +10,7 @@ public sealed record StoreRetirementPreview(string State, StoreDeletionGuarantee
 
 public sealed class StoreRetirementService(StoreService stores, StoreProfileManagementService profiles, IInstallationIdentity installation,
     IResourceScopeOperations scopes, IResourceAccessPolicyService access, IResourceStore resources, IRequestContextScopeFactory requestScopes,
-    IStoreAllocation allocation, TimeProvider clock, IStoreExecutionLeaseReader? executionLeases = null)
+    IStoreAllocation allocation, TimeProvider clock, IResourceGovernanceContext governance, IStoreExecutionLeaseReader? executionLeases = null)
 {
     public async Task ReconcileExpiredAsync(CancellationToken ct)
     {
@@ -144,7 +144,7 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
             try
             {
                 using var system = requestScopes.PushSystem();
-                await resources.PutExactAsync(address.ScopeRef, store with { Provisioning = intent }, stored.ETag, false, ct);
+                await WriteUseStateAsync(stored, address, intent, ct);
                 return;
             }
             catch (ResourceConcurrencyException) when (attempt < 5) { }
@@ -182,11 +182,20 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
             }
             try
             {
-                await resources.PutExactAsync(address.ScopeRef, store with { Provisioning = intent }, stored.ETag, false, ct);
+                await WriteUseStateAsync(stored, address, intent, ct);
                 return;
             }
             catch (ResourceConcurrencyException) when (attempt < 5) { }
         }
+    }
+
+    private async Task WriteUseStateAsync(StoredResource<StoreResource> stored, ScopedResourceAddress address, StoreProvisioningIntent intent,
+        CancellationToken ct)
+    {
+        var store = stored.Value;
+        using var authority = store.Governance is { Origin.Kind: ResourceOriginKind.Pack, ManagedBy.Kind: ResourceManagementAuthorityKind.PackInstallation }
+            ? governance.PushExact(store.Governance, address) : null;
+        await resources.PutExactAsync(address.ScopeRef, store with { Provisioning = intent }, stored.ETag, false, ct);
     }
 
     private async Task<StoreProfileSnapshot> ProfileAsync(StoreResource store, CancellationToken ct)

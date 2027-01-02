@@ -1,0 +1,33 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: postgresql-types }
+definition:
+  version: "1.0.0"
+  displayName: PostgreSQL types
+  description: Native PostgreSQL connected service and JSONB storage type contracts.
+  targetScope: instance
+  unitRoots:
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.postgresql, name: postgresql }
+          manifest:
+            kind: ConnectedServiceType
+            namespace: agentstration.extensions.postgresql
+            name: postgresql
+            version: "1.0.0"
+            locale: neutral
+        indexDigest: sha256:adf79a0d11373dd7c1c2c7e98d385a68845dc5f815a77d58ab6654e6c61e3e7d
+        contentDigest: sha256:207c4cff79e805da6ffa0e8557ff3cd3b7b9b9e5632f7102b5d6954cd71d4366
+        canonicalDigest: sha256:f889c7b84d2e04672d4c12b1f72803415b8ae970fb12c3db0abb27376c7fe84c
+    - pin:
+        reference:
+          catalog: { provider: aep.agentstration.extensions.postgresql, name: postgresql }
+          manifest:
+            kind: StorageType
+            namespace: agentstration.extensions.postgresql
+            name: postgresql.jsonb
+            version: "1.1.0"
+            locale: neutral
+        indexDigest: sha256:adf79a0d11373dd7c1c2c7e98d385a68845dc5f815a77d58ab6654e6c61e3e7d
+        contentDigest: sha256:b4dc62bdcc088ca6fd416093b5fed2c8e02d71b7092fa553b38d8dfd1ecdf0ea
+        canonicalDigest: sha256:92094595cf28d1c0353a8fa463336ce976d4b9dbe41bbe04c65213bd4819b3eb

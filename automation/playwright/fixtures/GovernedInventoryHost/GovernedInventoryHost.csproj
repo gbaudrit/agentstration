@@ -7,4 +7,5 @@
     <ProjectReference Include="../../../../src/Agentstration.Web/Agentstration.Web.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
+  <Import Project="../../../../tests/LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

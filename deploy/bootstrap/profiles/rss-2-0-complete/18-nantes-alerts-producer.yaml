@@ -1,0 +1,27 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StoreProducerBinding",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-alerts-producer",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "store": {
+      "name": "nantes-metropole-alertes",
+      "namespace": "agentstration.nantes"
+    },
+    "producer": {
+      "kind": "DataSource",
+      "name": "nantes-metropole-alertes",
+      "namespace": "agentstration.nantes"
+    },
+    "modelVersion": "1.0.0",
+    "entitySet": "NantesAlerts",
+    "freshness": {
+      "maximumAge": "01:00:00",
+      "refreshOnDemand": true
+    }
+  }
+}

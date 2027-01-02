@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Agentstration.Infrastructure.Sources;
@@ -7,11 +8,45 @@ public sealed class ZipSourceSnapshotContentReader(ISourceSnapshotArtifactStore 
 {
     public async Task<ISourceSnapshotContent> OpenAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken)
     {
-        if (!string.Equals(reference.MediaType, "application/zip", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(reference.MediaType, "application/x-zip-compressed", StringComparison.OrdinalIgnoreCase))
-            throw new SourceValidationException("source_snapshot_media_type_unsupported", $"Snapshot media type '{reference.MediaType}' is not supported for catalog discovery.");
+        ValidateMediaType(reference.MediaType);
         var stream = await artifacts.OpenReadAsync(reference, cancellationToken);
-        try { return new Content(stream, reference); }
+        return await OpenZipAsync(stream, reference.EntryCount, reference.ExpandedBytes);
+    }
+
+    public async Task<ISourceSnapshotContent> OpenVerifiedAsync(SourceSnapshotArtifactReference reference, CancellationToken cancellationToken)
+    {
+        ValidateMediaType(reference.MediaType);
+        var stream = await artifacts.OpenReadAsync(reference, cancellationToken);
+        try { await SourceSnapshotArtifactVerification.VerifyStoredAsync(stream, reference, cancellationToken); }
+        catch { await stream.DisposeAsync(); throw; }
+        return await OpenZipAsync(stream, reference.EntryCount, reference.ExpandedBytes);
+    }
+
+    public Task<ISourceSnapshotContent> OpenUnpublishedAsync(
+        MaterializedSourceRevision revision, SourceMaterializationLimits limits, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (revision.Content.Length > limits.MaxArchiveBytes || revision.EntryCount < 0 || revision.EntryCount > limits.MaxEntries
+            || revision.ExpandedBytes < 0 || revision.ExpandedBytes > limits.MaxExpandedBytes)
+            throw new SourceRetrievalException("source_limits_exceeded", "The Source Provider returned an archive outside the requested limits.");
+        _ = SourceSnapshotArtifactVerification.VerifyIntegrity(revision);
+        ValidateMediaType(revision.MediaType);
+        var stream = MemoryMarshal.TryGetArray(revision.Content, out var bytes)
+            ? new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false)
+            : new MemoryStream(revision.Content.ToArray(), writable: false);
+        return OpenZipAsync(stream, revision.EntryCount, revision.ExpandedBytes);
+    }
+
+    private static void ValidateMediaType(string mediaType)
+    {
+        if (!string.Equals(mediaType, "application/zip", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(mediaType, "application/x-zip-compressed", StringComparison.OrdinalIgnoreCase))
+            throw new SourceValidationException("source_snapshot_media_type_unsupported", $"Snapshot media type '{mediaType}' is not supported for catalog discovery.");
+    }
+
+    private static async Task<ISourceSnapshotContent> OpenZipAsync(Stream stream, int entryCount, long expandedBytes)
+    {
+        try { return new Content(stream, entryCount, expandedBytes); }
         catch { await stream.DisposeAsync(); throw; }
     }
 
@@ -22,7 +57,7 @@ public sealed class ZipSourceSnapshotContentReader(ISourceSnapshotArtifactStore 
         private readonly ZipArchive archive;
         private readonly IReadOnlyDictionary<string, ZipArchiveEntry> entries;
 
-        public Content(Stream stream, SourceSnapshotArtifactReference reference)
+        public Content(Stream stream, int entryCount, long expandedBytes)
         {
             this.stream = stream;
             try { archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
@@ -39,7 +74,7 @@ public sealed class ZipSourceSnapshotContentReader(ISourceSnapshotArtifactStore 
                 if (entry.FullName.EndsWith('/')) continue;
                 files++;
                 expanded = checked(expanded + entry.Length);
-                if (files > reference.EntryCount || expanded > reference.ExpandedBytes)
+                if (files > entryCount || expanded > expandedBytes)
                     throw new SourceValidationException("source_snapshot_limits_invalid", "Source snapshot archive exceeds its validated entry or expanded-size metadata.");
                 if (!indexed.TryAdd(path, entry))
                     throw new SourceValidationException("source_snapshot_path_duplicate", $"Archive path '{path}' is duplicated or differs only by case.");

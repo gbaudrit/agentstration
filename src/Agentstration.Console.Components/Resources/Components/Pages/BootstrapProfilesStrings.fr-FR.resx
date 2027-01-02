@@ -16,6 +16,7 @@
   <data name="Instance" xml:space="preserve"><value>Instance</value></data><data name="TenantNotSelected" xml:space="preserve"><value>Tenant non sélectionné</value></data><data name="WorkspaceNotSelected" xml:space="preserve"><value>Workspace non sélectionné</value></data><data name="NoTarget" xml:space="preserve"><value>Aucune cible</value></data>
   <data name="Scope.Instance" xml:space="preserve"><value>Instance</value></data><data name="Scope.Tenant" xml:space="preserve"><value>Tenant</value></data><data name="Scope.Workspace" xml:space="preserve"><value>Workspace</value></data>
   <data name="BindingTargetKind.ModelProfile" xml:space="preserve"><value>Profil de modèle</value></data><data name="BindingTargetKind.ModelProvider" xml:space="preserve"><value>Fournisseur de modèles</value></data><data name="BindingTargetKind.RuntimeProfile" xml:space="preserve"><value>Profil de runtime</value></data><data name="BindingTargetKind.ExtensionRegistration" xml:space="preserve"><value>Enregistrement d’extension</value></data><data name="BindingTargetKind.Secret" xml:space="preserve"><value>Secret</value></data>
+  <data name="Disposition.Invalid" xml:space="preserve"><value>Non valide</value></data>
   <data name="Disposition.Create" xml:space="preserve"><value>Créer</value></data><data name="Disposition.Skip" xml:space="preserve"><value>Ignorer</value></data><data name="Disposition.Conflict" xml:space="preserve"><value>Conflit</value></data><data name="Disposition.Failed" xml:space="preserve"><value>Échec</value></data>
   <data name="ApplicationStatus.Running" xml:space="preserve"><value>En cours</value></data><data name="ApplicationStatus.Succeeded" xml:space="preserve"><value>Réussie</value></data><data name="ApplicationStatus.PartiallyApplied" xml:space="preserve"><value>Partiellement appliquée</value></data><data name="ApplicationStatus.Failed" xml:space="preserve"><value>Échec</value></data><data name="ApplicationStatus.Interrupted" xml:space="preserve"><value>Interrompue</value></data>
   <data name="SourceSelection" xml:space="preserve"><value>Source {0}/{1} · locale du contenu {2}</value></data><data name="SourceVersion" xml:space="preserve"><value>Version de la Source</value></data><data name="ContentLocale" xml:space="preserve"><value>Locale du contenu</value></data><data name="ContentPath" xml:space="preserve"><value>Chemin du contenu</value></data>
@@ -86,6 +87,9 @@
   <data name="ApplicationSource.Startup" xml:space="preserve"><value>Démarrage</value></data>
   <data name="ApplicationSource.Manual" xml:space="preserve"><value>Manuelle</value></data>
   <data name="AppliedDisposition.Create" xml:space="preserve"><value>Créée</value></data>
+  <data name="AppliedDisposition.Update" xml:space="preserve"><value>Mise à jour</value></data>
+  <data name="AppliedDisposition.Delete" xml:space="preserve"><value>Supprimée</value></data>
+  <data name="AppliedDisposition.Unlist" xml:space="preserve"><value>Retirée du catalogue</value></data>
   <data name="AppliedDisposition.Skip" xml:space="preserve"><value>Ignorée</value></data>
   <data name="AppliedDisposition.Conflict" xml:space="preserve"><value>En conflit</value></data>
   <data name="AppliedDisposition.Invalid" xml:space="preserve"><value>Non valide</value></data>
@@ -137,4 +141,224 @@
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Chargement des fichiers du profil…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Fichier du profil</value></data>
   <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Service connecté</value></data>
+  <data name="WorkspaceDestinationPrepare" xml:space="preserve"><value>Préparer un nouvel espace de travail</value></data>
+  <data name="WorkspaceDestinationEdit" xml:space="preserve"><value>Modifier l’espace de travail prévu</value></data>
+  <data name="WorkspaceDestinationClear" xml:space="preserve"><value>Effacer l’espace de travail prévu</value></data>
+  <data name="WorkspaceDestinationHelp" xml:space="preserve"><value>Choisissez un tenant et renseignez l’identité de l’espace de travail. Cette vérification ne crée ni ne réserve l’espace.</value></data>
+  <data name="WorkspaceDestinationName" xml:space="preserve"><value>Nom de l’espace de travail</value></data>
+  <data name="WorkspaceDestinationNameHelp" xml:space="preserve"><value>Utilisez de 2 à 64 lettres, chiffres ou tirets.</value></data>
+  <data name="WorkspaceDestinationDisplayName" xml:space="preserve"><value>Nom affiché de l’espace de travail</value></data>
+  <data name="WorkspaceDestinationCheck" xml:space="preserve"><value>Vérifier la destination</value></data>
+  <data name="WorkspaceDestinationChecking" xml:space="preserve"><value>Vérification de la destination…</value></data>
+  <data name="WorkspaceDestinationSummary" xml:space="preserve"><value>Destination prévue : {0} / {1} ({2})</value></data>
+  <data name="WorkspaceDestinationDeferred" xml:space="preserve"><value>Les droits de création et la disponibilité du nom doivent être revérifiés à la confirmation. Les accès et les liaisons qui dépendent de l’identité du nouvel espace sont vérifiés après sa création.</value></data>
+  <data name="WorkspaceDestinationInherited" xml:space="preserve"><value>Ressources candidates à l’héritage</value></data>
+  <data name="WorkspaceDestinationNoInherited" xml:space="preserve"><value>Aucun fournisseur de modèles, profil d’exécution ou service connecté n’est visible depuis ce tenant.</value></data>
+  <data name="WorkspaceDestinationNoTenant" xml:space="preserve"><value>Aucun tenant actif n’est disponible pour un nouvel espace de travail.</value></data>
+  <data name="WorkspaceDestinationNoExisting" xml:space="preserve"><value>Aucun espace de travail existant n’est disponible pour ce profil.</value></data>
+  <data name="WorkspaceDestinationInvalidTenant" xml:space="preserve"><value>Choisissez un tenant actif.</value></data>
+  <data name="WorkspaceDestinationInvalidName" xml:space="preserve"><value>Saisissez un nom de 2 à 64 lettres, chiffres ou tirets. Les noms réservés sont interdits.</value></data>
+  <data name="WorkspaceDestinationInvalidDisplayName" xml:space="preserve"><value>Saisissez un nom affiché de 2 à 120 caractères.</value></data>
+  <data name="WorkspaceDestinationConflict" xml:space="preserve"><value>Ce nom est déjà utilisé dans le tenant sélectionné.</value></data>
+  <data name="WorkspaceDestinationForbidden" xml:space="preserve"><value>Vous n’avez pas l’autorisation de préparer cet espace de travail.</value></data>
+  <data name="WorkspaceDestinationError" xml:space="preserve"><value>Impossible de vérifier la destination. Réessayez.</value></data>
+  <data name="ProfileRevisionChanged" xml:space="preserve"><value>Le profil sélectionné a changé. Actualisez le catalogue et sélectionnez à nouveau la version du profil.</value></data>
+  <data name="PlanEffectBoundary"><value>Effets soumis à approbation</value></data>
+  <data name="PlanPackUpgrade"><value>Mise à niveau du déploiement Pack</value></data>
+  <data name="PlanPackVariantChange"><value>Changement de variante du Pack</value></data>
+  <data name="ReviewPackVariantChange"><value>Prévisualiser la reconfiguration de la variante</value></data>
+  <data name="PlanPackVariantArchive"><value>Archive du Pack</value></data>
+  <data name="PlanPackCurrentVariant"><value>Variante actuelle</value></data>
+  <data name="PlanPackRequestedVariant"><value>Variante demandée</value></data>
+  <data name="PlanPackModelRole.ToolChat"><value>Modèle de conversation avec outils</value></data>
+  <data name="PlanPackModelRole.JsonClassification"><value>Modèle de classification JSON</value></data>
+  <data name="PlanPackActiveModelBinding"><value>Modèle déclaré par la variante active</value></data>
+  <data name="PlanPackRequestedModelBinding"><value>Modèle déclaré par la variante demandée</value></data>
+  <data name="PlanPackNoModelBinding"><value>Aucune liaison de modèle déclarée</value></data>
+  <data name="PlanPackRoleCompatible"><value>Compatible avec ce rôle</value></data>
+  <data name="PlanPackRoleUnverified"><value>Compatibilité avec le rôle non vérifiée</value></data>
+  <data name="PlanPackModelCapabilities"><value>Outils {0}, sortie structurée {1}</value></data>
+  <data name="PlanPackRemoteModel"><value>Traitement distant</value></data>
+  <data name="PlanPackAffectedResource"><value>Ressource affectée</value></data>
+  <data name="PlanPackSuccessorRevision"><value>Révision proposée</value></data>
+  <data name="PlanPackReferenceUpdate"><value>Référence actuelle</value></data>
+  <data name="PlanPackReferenceUpdateRequired"><value>Mise à jour nécessaire après publication</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_evidence_unavailable"><value>Les données natives nécessaires à la comparaison des variantes sont indisponibles.</value></data>
+  <data name="PlanPackNoVariant"><value>Aucune variante</value></data>
+  <data name="PlanIssue.pack_deployment_variant_reconfiguration_required"><value>Changer la variante active du Pack exige une reconfiguration.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_evidence_changed"><value>Le déploiement actif ou les liaisons de modèles sélectionnées ont changé. Actualisez la comparaison.</value></data>
+  <data name="PlanIssue.bootstrap_pack_variant_switch_successor_unavailable"><value>La ressource de remplacement prévue n’a pas pu être vérifiée.</value></data>
+  <data name="PlanPreviousPackArchive"><value>Archive actuelle</value></data>
+  <data name="PlanNextPackArchive"><value>Archive proposée</value></data>
+  <data name="PlanPackDeploymentUid"><value>UID du déploiement Pack</value></data>
+  <data name="PlanRetainedPackProfile"><value>Profil actif conservé</value></data>
+  <data name="PlanStoreDraft"><value>Brouillon du profil Store</value></data>
+  <data name="PlanStoreOperation"><value>Opération Store</value></data>
+  <data name="PlanStoreOperationProfile"><value>Profil d’opération Store</value></data>
+  <data name="PlanStoreMappingDigest"><value>Empreinte de la correspondance de l’outil</value></data>
+  <data name="PlanEffectCount"><value>{0} effets prévus, sur un maximum de {1} autorisés par ce plan.</value></data>
+  <data name="PlanActiveVariant"><value>Variante active</value></data>
+  <data name="PlanFingerprint"><value>Empreinte du plan</value></data>
+  <data name="PlanPlannedWorkspace"><value>Espace de travail prévu</value></data>
+  <data name="PlanSymbolicAction"><value>Espace de travail prévu {0}</value></data>
+  <data name="PlanRemoteProcessing"><value>Ce plan utilise une extension distante ou prévoit des opérations chez un fournisseur. Les actions approuvées peuvent lui envoyer des requêtes.</value></data>
+  <data name="PlanFindings"><value>Vérifications du plan</value></data>
+  <data name="PlanBlockingConflict"><value>Bloque l’approbation</value></data>
+  <data name="PlanNonBlockingFinding"><value>Point à examiner</value></data>
+  <data name="PlanProfilePins"><value>Révisions exactes des profils</value></data>
+  <data name="PlanOrderedActions"><value>Actions dans l’ordre d’exécution</value></data>
+  <data name="PlanNoActions"><value>Le plan ne contient aucune action sur des ressources.</value></data>
+  <data name="PlanActionId"><value>Identifiant de l’action</value></data>
+  <data name="PlanDeferredCheck"><value>Vérification différée et bornée</value></data>
+  <data name="PlanDeferredExplanation"><value>Cette vérification se déroule lorsque son préalable est disponible. L’effet affiché reste dans le périmètre du plan approuvé.</value></data>
+  <data name="PlanDependencies"><value>Dépend de</value></data>
+  <data name="PlanReasons"><value>Motifs</value></data>
+  <data name="PlanOrigin"><value>Origine</value></data>
+  <data name="PlanOriginAep"><value>Catalogue AEP inscrit</value></data>
+  <data name="PlanOriginSource"><value>Instantané Source publié</value></data>
+  <data name="PlanOriginLocal"><value>Catalogue local</value></data>
+  <data name="PlanOriginPack"><value>Archive de Pack exacte</value></data>
+  <data name="PlanOriginProfileDeclaration"><value>Déclaration de profil</value></data>
+  <data name="PlanOriginReference"><value>Référence d’origine</value></data>
+  <data name="PlanCatalogue"><value>Catalogue</value></data>
+  <data name="PlanCatalogueDigest"><value>Empreinte du catalogue</value></data>
+  <data name="PlanPublication"><value>Publication</value></data>
+  <data name="PlanPublicationScope"><value>Périmètre de publication</value></data>
+  <data name="PlanSnapshot"><value>Instantané Source</value></data>
+  <data name="PlanPath"><value>Chemin publié</value></data>
+  <data name="PlanContentDigest"><value>Empreinte du contenu</value></data>
+  <data name="PlanAuthority"><value>Autorité de gestion</value></data>
+  <data name="PlanAuthorityReference"><value>Référence de l’autorité</value></data>
+  <data name="PlanRevisionUid"><value>UID de la ressource native</value></data>
+  <data name="PlanGeneration"><value>Génération</value></data>
+  <data name="PlanETag"><value>ETag</value></data>
+  <data name="PlanArchiveDigest"><value>Empreinte de l’archive</value></data>
+  <data name="PlanBuild"><value>UID du projet et de la compilation</value></data>
+  <data name="PlanInstallation"><value>Installation</value></data>
+  <data name="PlanAction.Create"><value>Créer</value></data>
+  <data name="PlanAction.Update"><value>Mettre à jour</value></data>
+  <data name="PlanAction.Retain"><value>Conserver la ressource existante</value></data>
+  <data name="PlanAction.CreateWorkspace"><value>Créer l’espace de travail</value></data>
+  <data name="PlanAction.Discover"><value>Découvrir les contributions</value></data>
+  <data name="PlanAction.Enroll"><value>Inscrire l’extension</value></data>
+  <data name="PlanAction.Unlist"><value>Retirer de la découverte</value></data>
+  <data name="PlanAction.Delete"><value>Supprimer définitivement</value></data>
+  <data name="PlanActionSummary"><value>Actions par type</value></data>
+  <data name="PlanActionTotal"><value>{0} ({1})</value></data>
+  <data name="PlanUnlistEffect"><value>Les références autorisées existantes continuent d’utiliser la ressource exacte.</value></data>
+  <data name="PlanDeleteEffect"><value>L’approbation supprime définitivement cette ressource exacte.</value></data>
+  <data name="PlanDeleteImpactBasis"><value>Périmètre de la suppression</value></data>
+  <data name="PlanDeleteToolCategoryImpact"><value>La catégorie est retirée du catalogue. Les outils de la catégorie sont conservés.</value></data>
+  <data name="PlanUnlistImpact"><value>Chemins de dépendance observés</value></data>
+  <data name="PlanUnlistPartialImpact"><value>Le graphe couvre les relations visibles par le compte actuel et les types de ressources pris en charge.</value></data>
+  <data name="PlanUnlistTruncatedImpact"><value>Le graphe a atteint sa limite de recherche. D’autres chemins peuvent exister.</value></data>
+  <data name="PlanUnlistCyclicImpact"><value>Le graphe contient un cycle.</value></data>
+  <data name="PlanReplacementSuccessor"><value>Successeur prévu</value></data>
+  <data name="PlanSchemaMigration"><value>Migration du schéma de sortie de la source de données</value></data>
+  <data name="PlanSchemaCompatibility"><value>Compatibilité</value></data>
+  <data name="PlanSchemaCompatibility.Unverified"><value>Non vérifiée</value></data>
+  <data name="PlanSchemaCompatibility.Compatible"><value>Compatible</value></data>
+  <data name="PlanSchemaCompatibility.Incompatible"><value>Incompatible</value></data>
+  <data name="PlanPreviousSchemaPublication"><value>Publication actuelle du schéma</value></data>
+  <data name="PlanSuccessorSchemaPublication"><value>Publication proposée du schéma</value></data>
+  <data name="PlanSchemaConsumer"><value>Source de données à rattacher</value></data>
+  <data name="PlanSchemaMigrationAction"><value>Action demandée</value></data>
+  <data name="PlanSchemaRebindRequested"><value>Rattacher la sortie de la source de données au schéma proposé</value></data>
+  <data name="PlanPinnedSchemaPublications"><value>Publications qui conservent le schéma actuel</value></data>
+  <data name="PlanImpactAssessment.recorded-dependency-review"><value>Dépendance enregistrée</value></data>
+  <data name="PlanImpactAssessment.historical-publication"><value>Publication historique</value></data>
+  <data name="PlanImpactAssessment.dynamic-selection-review"><value>Sélection dynamique à vérifier</value></data>
+  <data name="PlanImpactAssessment.generation-drift"><value>La génération enregistrée diffère</value></data>
+  <data name="PlanReason.Selected"><value>Sélection explicite</value></data>
+  <data name="PlanReason.Dependency"><value>Dépendance requise</value></data>
+  <data name="PlanReason.Target"><value>Requis pour créer l’espace de travail cible</value></data>
+  <data name="PlanReason.Replacement"><value>Retirer le prédécesseur après confirmation de la création du successeur.</value></data>
+  <data name="PlanReason.Profile"><value>Requis par le profil {0}</value></data>
+  <data name="PlanNativeOrigin.User"><value>Définition utilisateur</value></data>
+  <data name="PlanNativeOrigin.BuiltIn"><value>Définition intégrée</value></data>
+  <data name="PlanNativeOrigin.Pack"><value>Installation de Pack</value></data>
+  <data name="PlanNativeOrigin.Extension"><value>Installation d’extension</value></data>
+  <data name="PlanAuthorityKind.Core"><value>Noyau</value></data>
+  <data name="PlanAuthorityKind.PackInstallation"><value>Installation de Pack</value></data>
+  <data name="PlanAuthorityKind.ExtensionInstallation"><value>Installation d’extension</value></data>
+  <data name="PlanManagementIntent.Editable"><value>Modifiable dans le périmètre propriétaire de la ressource</value></data>
+  <data name="PlanManagementIntent.ExtensionManaged"><value>Gérée par une extension</value></data>
+  <data name="PlanIssue.bootstrap_plan_effect_budget_exceeded"><value>Les actions demandées dépassent la limite d’effets du plan.</value></data>
+  <data name="PlanIssue.bootstrap_plan_dependency_cycle"><value>Un cycle de dépendances empêche l’exécution.</value></data>
+  <data name="PlanIssue.bootstrap_plan_input_missing"><value>Renseignez le paramètre requis avant l’approbation.</value></data>
+  <data name="PlanIssue.bootstrap_plan_action_conflict"><value>Des publications incompatibles revendiquent cette action.</value></data>
+  <data name="PlanIssue.bootstrap_plan_dependency_unresolved"><value>Résolvez la dépendance requise avant l’approbation.</value></data>
+  <data name="PlanIssue.bootstrap_plan_dependency_incompatible"><value>La dépendance sélectionnée est incompatible.</value></data>
+  <data name="PlanIssue.bootstrap_plan_native_resource_unresolved"><value>La ressource native n’a pas pu être résolue.</value></data>
+  <data name="PlanIssue.bootstrap_plan_native_revision_changed"><value>La ressource native a changé. Demandez un nouvel aperçu.</value></data>
+  <data name="PlanIssue.bootstrap_plan_borrowed_revision_changed"><value>La dépendance conservée a changé. Demandez un nouvel aperçu.</value></data>
+  <data name="PlanIssue.bootstrap_plan_managed_authority_required"><value>Cette publication requiert une autorité de gestion correspondante.</value></data>
+  <data name="PlanIssue.bootstrap_plan_pack_workspace_required"><value>Sélectionnez un espace de travail autorisé pour ce Pack.</value></data>
+  <data name="PlanIssue.catalog-reference-ambiguous"><value>Plusieurs publications de catalogue peuvent fournir cette dépendance. Sélectionnez une origine exacte.</value></data>
+  <data name="PlanRegistration"><value>Révision de l’enregistrement</value></data>
+  <data name="PlanEnrollment"><value>Révision de l’inscription</value></data>
+  <data name="PlanSourceVersion"><value>Révision Source exacte</value></data>
+  <data name="PlanIssue.bootstrap_delete_in_use"><value>Une dépendance enregistrée bloque la suppression.</value></data>
+  <data name="PlanIssue.bootstrap_delete_impact_unknown"><value>Le graphe de dépendances n’a pas permis d’établir l’impact de la suppression.</value></data>
+  <data name="PlanIssue.Unrecognized"><value>Examinez le diagnostic de planification {0}.</value></data>
+  <data name="PlanPreviewUnavailable"><value>L’aperçu exact du plan est indisponible. Demandez un nouvel aperçu.</value></data>
+  <data name="PackCatalogue" xml:space="preserve"><value>Retour aux profils du Pack</value></data>
+  <data name="PackProfileUnavailable" xml:space="preserve"><value>Le profil de Pack sélectionné est indisponible.</value></data>
+  <data name="ApplicationHistoryBack" xml:space="preserve"><value>Retour à l’historique des applications</value></data>
+  <data name="ApplicationHistoryId" xml:space="preserve"><value>Identifiant de l’application</value></data>
+  <data name="ApplicationHistoryOutcome" xml:space="preserve"><value>Résultat</value></data>
+  <data name="ApplicationHistoryFingerprint" xml:space="preserve"><value>Empreinte du plan approuvé</value></data>
+  <data name="ApplicationHistoryActions" xml:space="preserve"><value>Actions approuvées</value></data>
+  <data name="ApplicationHistoryApplication" xml:space="preserve"><value>Application Bootstrap</value></data>
+  <data name="ApplicationHistoryOpenExact" xml:space="preserve"><value>Ouvrir cette application</value></data>
+  <data name="ApplicationHistoryPinnedInputsUnavailable" xml:space="preserve"><value>Les entrées approuvées n’ont pas pu être vérifiées. Ouvrez un nouvel aperçu pour contrôler les entrées épinglées.</value></data>
+  <data name="ApplicationHistoryNewApprovalRequired" xml:space="preserve"><value>Examinez et approuvez un nouvel aperçu pour continuer.</value></data>
+  <data name="ApplicationHistoryStep.Pending" xml:space="preserve"><value>En attente</value></data>
+  <data name="ApplicationHistoryStep.Running" xml:space="preserve"><value>En cours</value></data>
+  <data name="ApplicationHistoryStep.Committed" xml:space="preserve"><value>Enregistrée</value></data>
+  <data name="ApplicationHistoryStep.Retained" xml:space="preserve"><value>Conservée</value></data>
+  <data name="ApplicationHistoryStep.Uncertain" xml:space="preserve"><value>Rapprochement nécessaire</value></data>
+  <data name="ApplicationHistoryStep.Failed" xml:space="preserve"><value>En échec</value></data>
+  <data name="ApplicationHistoryStep.Blocked" xml:space="preserve"><value>Bloquée</value></data>
+  <data name="ApplicationHistoryStep.AwaitingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
+  <data name="ApplicationHistoryStep.AwaitingProvider" xml:space="preserve"><value>En attente du fournisseur</value></data>
+  <data name="ApplicationHistoryStep.Cancelled" xml:space="preserve"><value>Annulée</value></data>
+  <data name="ApproveExistingWorkspace"><value>Appliquer à l’espace de travail</value></data>
+  <data name="ApproveNewWorkspace"><value>Créer l’espace de travail et appliquer</value></data>
+  <data name="ApproveExistingWorkspaceText"><value>Appliquez ce plan exact à {0}.</value></data>
+  <data name="ApproveNewWorkspaceText"><value>Créez {0}, puis appliquez ce plan exact une fois l’espace de travail disponible.</value></data>
+  <data name="WorkspaceApprovalPending"><value>{0} · Création de l’espace de travail en attente</value></data>
+  <data name="ReconnectApplication"><value>Se reconnecter à cette application</value></data>
+  <data name="ResumeApprovedApplication"><value>Reprendre l’application approuvée</value></data>
+  <data name="ReconcileApplication"><value>Vérifier l’effet incertain</value></data>
+  <data name="ReviewChangedPlan"><value>Prévisualiser le plan modifié</value></data>
+  <data name="BootstrapRecoveryUncertainDetails"><value>Le dernier effet est incertain. Vérifiez le résultat enregistré avant de poursuivre.</value></data>
+  <data name="BootstrapRecoverySafeDetails"><value>Les effets terminés sont conservés. Reprenez uniquement les actions approuvées restantes.</value></data>
+  <data name="HistoryUnavailable"><value>Cette application n’est plus disponible pour vous.</value></data>
+  <data name="InfrastructureStep"><value>Infrastructure</value></data>
+  <data name="InfrastructureVariant"><value>Variante de fournisseur</value></data>
+  <data name="InfrastructureSelectVariant"><value>Sélectionnez une variante</value></data>
+  <data name="InfrastructureNoCommonVariant"><value>Les profils sélectionnés n’ont aucune variante d’infrastructure commune.</value></data>
+  <data name="InfrastructureLoadingModels"><value>Vérification des modèles autorisés…</value></data>
+  <data name="InfrastructureModelsUnavailable"><value>Les modèles sont indisponibles pour ce fournisseur et cette cible. Vérifiez vos droits et réessayez.</value></data>
+  <data name="InfrastructureNoProvider"><value>Aucun fournisseur de modèles pour cette variante n’est visible depuis la cible sélectionnée.</value></data>
+  <data name="InfrastructureInputsUnavailable"><value>Sélectionnez une destination autorisée et une variante dont les entrées de modèles sont vérifiées.</value></data>
+  <data name="InfrastructureModelForRole"><value>Modèle pour {0}</value></data>
+  <data name="InfrastructureSelectModel"><value>Sélectionnez un modèle compatible</value></data>
+  <data name="InfrastructureNoCompatibleModel"><value>Aucun modèle disponible ne possède les capacités exactes requises pour ce rôle.</value></data>
+  <data name="InfrastructureRetry"><value>Vérifier à nouveau les modèles</value></data>
+  <data name="InfrastructureRole.ToolChat"><value>Conversation avec outils</value></data>
+  <data name="InfrastructureRole.JsonClassification"><value>Classification JSON</value></data>
+  <data name="SelectUnitResources" xml:space="preserve"><value>Sélectionner des ressources individuelles</value></data>
+  <data name="LoadingUnitCatalogues" xml:space="preserve"><value>Lecture des catalogues de ressources autorisés…</value></data>
+  <data name="UnitCataloguesUnavailable" xml:space="preserve"><value>Certains catalogues de ressources sont indisponibles. Vérifiez vos droits et l’instantané publié exact.</value></data>
+  <data name="UnitCompanionProfiles" xml:space="preserve"><value>Profils fixes facultatifs pour l’espace de travail</value></data>
+  <data name="AepSelectionUnavailable"><value>La sélection de l’extension a expiré. Rouvrez le catalogue pour la vérifier.</value></data>
+  <data name="CancelAepEnrollment"><value>Annuler l’inscription préparée</value></data>
+  <data name="ApproveAepEnrollment"><value>Inscrire et appliquer le plan</value></data>
+  <data name="ApproveAepApplication"><value>Appliquer le plan exact</value></data>
+  <data name="ApproveAepEnrollmentText"><value>Inscrivez {0} et appliquez ce plan exact à {1}.</value></data>
+  <data name="PlanAepStage"><value>Inscription provisoire</value></data>
+  <data name="PlanAepStageExpiry"><value>Expiration de l’accès provisoire</value></data>
+  <data name="AepStageCancellationUnavailable"><value>Impossible d’annuler l’inscription préparée. Rouvrez l’extension pour vérifier son état actuel.</value></data>
 </root>

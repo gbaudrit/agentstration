@@ -35,6 +35,8 @@ public sealed partial class SourceManifestValidator
             ?? throw Invalid("source_channels_invalid", "definition.channels must be an array.");
         var catalogs = manifest.Definition.Catalogs
             ?? throw Invalid("source_catalogs_invalid", "definition.catalogs must be an array.");
+        if (catalogs.Count(catalog => catalog.Kind == SourceCatalogKinds.ResourceManifest) > 32)
+            throw Invalid("source_catalog_limit", "A Source Version cannot publish more than 32 resource manifest catalogs.");
         EnsureUnique(bindings.Select(value => value.Name), "source_binding_duplicate", "binding");
         foreach (var binding in bindings)
         {

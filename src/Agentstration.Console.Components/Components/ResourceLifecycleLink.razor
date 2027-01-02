@@ -1,0 +1,15 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceLifecycleStrings> Labels
+
+@if (Uid != Guid.Empty && Services.GetService(typeof(IResourceLifecycleClient)) is not null
+    && (Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState)?.HasPermission(AuthorizationPermissions.ResourcesRead) == true)
+{
+    <a class="text-button" href="@ResourceLifecycleLocations.Resource(Services, Uid, Version)">@Labels["Title"]</a>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid Uid { get; set; }
+    [Parameter] public string? Version { get; set; }
+}

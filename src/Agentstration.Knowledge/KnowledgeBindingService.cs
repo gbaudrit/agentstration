@@ -10,10 +10,15 @@ using Agentstration.Stores;
 namespace Agentstration.Knowledge;
 
 public sealed class KnowledgeBindingService(IResourceStore resources, IResourceScopeOperations scopes,
-    IResourceAccessPolicyService access, KnowledgeDefinitionService definitions, StoreProfileManagementService profiles)
+    IResourceAccessPolicyService access, KnowledgeDefinitionService definitions, StoreProfileManagementService profiles,
+    IResourceLifecycleStore? lifecycle = null)
 {
-    public Task<IReadOnlyList<StoredResource<KnowledgeBindingResource>>> ListAsync(int skip, int take, CancellationToken ct) =>
-        resources.ListVisibleAsync<KnowledgeBindingResource>(scopes.DefaultScopeRef(KnowledgeKinds.Binding), KnowledgeKinds.Binding, skip, take, ct);
+    public Task<IReadOnlyList<StoredResource<KnowledgeBindingResource>>> ListAsync(int skip, int take, CancellationToken ct)
+    {
+        var target = scopes.DefaultScopeRef(KnowledgeKinds.Binding);
+        return lifecycle.ListPageAsync<KnowledgeBindingResource>((offset, limit, token) =>
+            resources.ListVisibleAsync<KnowledgeBindingResource>(target, KnowledgeKinds.Binding, offset, limit, token), skip, take, ct);
+    }
 
     public async Task<StoredResource<KnowledgeBindingResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         await resources.GetExactAsync<KnowledgeBindingResource>(address, ct)

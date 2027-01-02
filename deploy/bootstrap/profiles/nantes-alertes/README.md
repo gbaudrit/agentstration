@@ -82,10 +82,17 @@ repository root:
 ./scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire
 ```
 
-It prompts for the PostgreSQL password, starts its own isolated authority,
-extensions and Worker, applies the **catalogue** twice, performs explicit
-acquisitions/projection, and stops only its own processes. It accesses the real
-public endpoints and writes sample records to the configured development database.
+The smoke starts an isolated authority, extensions and Worker, applies the
+**catalogue** twice, then verifies that the combined Projection's Knowledge
+Snapshot records both live acquisitions and their exact local publications.
+The smoke stops its own processes. It supplies a disposable password for
+the configured PostgreSQL connection unless given a secure string explicitly.
+
+The structured ingestion change in [PR #1511](https://github.com/gbaudrit/agentstration/pull/1511)
+superseded direct JSONB storage of raw Nantes responses. Both acquisitions
+publish to local content Storage. This smoke cannot establish a PostgreSQL
+write. Testing structured publication through a Store requires a separate
+scenario with an adopted model and a confirmed mapping.
 
 ## Composition migration
 

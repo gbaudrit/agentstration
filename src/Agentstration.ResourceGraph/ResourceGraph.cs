@@ -12,7 +12,7 @@ public sealed record ResourceApplicationPlan(IReadOnlyList<ResourceGraphNode> Or
 }
 
 /// <summary>Mutable authoring graph over native definitions; calculations do not execute family commands.</summary>
-public sealed class ResourceGraph
+public sealed partial class ResourceGraph
 {
     private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, IResourceGraphFamily> families;
@@ -36,17 +36,24 @@ public sealed class ResourceGraph
     public ResourceGraphNode Add<TDefinition>(ScopedResourceAddress address, TDefinition nativeDefinition, ResourceGraphEvidence? evidence = null) =>
         Add(address, JsonSerializer.SerializeToElement(nativeDefinition, NativeJson), evidence);
 
-    public ResourceGraphNode Add(ScopedResourceAddress address, JsonElement nativeDefinition, ResourceGraphEvidence? evidence = null)
+    public ResourceGraphNode Add(ScopedResourceAddress address, JsonElement nativeDefinition, ResourceGraphEvidence? evidence = null) =>
+        AddNode(address, nativeDefinition, evidence, catalog: null);
+
+    private ResourceGraphNode AddNode(ScopedResourceAddress address, JsonElement nativeDefinition, ResourceGraphEvidence? evidence,
+        string? catalog)
     {
         if (nodes.Count >= 10_000) throw new InvalidOperationException("resource_graph_node_limit");
         var node = new ResourceGraphNode(this, address, nativeDefinition.Clone(),
-            families.GetValueOrDefault(address.Kind), evidence);
+            families.GetValueOrDefault(address.Kind), evidence, catalog);
         if (!nodes.TryAdd(node.Id, node))
             issues.Add(new(address, "", "", address.Kind, "", "duplicate-resource"));
         return node;
     }
 
-    public async Task<ResourceGraphValidation> ValidateAsync(CancellationToken cancellationToken = default)
+    public Task<ResourceGraphValidation> ValidateAsync(CancellationToken cancellationToken = default) =>
+        ValidateAsync(closure: null, cancellationToken);
+
+    private async Task<ResourceGraphValidation> ValidateAsync(ClosureLookups? closure, CancellationToken cancellationToken)
     {
         var result = new List<ResourceGraphBinding>();
         var errors = new List<ResourceGraphIssue>(issues);
@@ -75,18 +82,30 @@ public sealed class ResourceGraph
                 foreach (var reference in requirement.References)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var scopes = visibleScopes(node.Address.ScopeRef);
-                    var targetKind = reference.ProducerKind ?? requirement.TargetKind;
-                    var ns = reference.Resource.Namespace ?? node.Address.Namespace;
+                    var lookup = Lookup(node, requirement, reference, closure);
+                    var scopes = lookup.VisibleScopes;
+                    var targetKind = lookup.TargetKind;
                     var explicitScope = reference.Resource.ScopeRef;
                     if (explicitScope is { } owner && !scopes.Contains(owner)) { AddIssue("reference-outside-scope"); continue; }
-                    var matches = scopes.Where(scope => explicitScope is null || scope == explicitScope).Distinct()
-                        .Select(scope => nodes.GetValueOrDefault(Id(new(scope, ns, targetKind, reference.Resource.Name))))
-                        .OfType<ResourceGraphNode>().ToArray();
+                    if (closure?.IssueFor(lookup) is { } closureIssue)
+                    {
+                        var state = closureIssue switch
+                        {
+                            "catalog-reference-promised" => ResourceGraphBindingState.UnverifiedExternal,
+                            "reference-unavailable" => ResourceGraphBindingState.Unavailable,
+                            _ => ResourceGraphBindingState.Invalid
+                        };
+                        result.Add(new(node.Address, requirement.Name, "", state, requirement.OrdersApplication));
+                        AddIssue(closureIssue);
+                        continue;
+                    }
+                    var matches = FindNodes(lookup);
                     if (matches.Length > 1) { AddIssue("reference-ambiguous"); continue; }
                     if (matches.Length == 1)
                     {
                         var target = matches[0];
+                        if (target.CatalogPublicationFingerprint is not null && closure?.HasObservedExisting(lookup) == true)
+                        { AddIssue("catalog-reference-incompatible"); continue; }
                         if (target.Evidence is null && (reference.Uid is not null || reference.Generation is not null))
                         {
                             result.Add(new(node.Address, requirement.Name, target.Id, ResourceGraphBindingState.UnverifiedExternal, requirement.OrdersApplication));
@@ -94,33 +113,37 @@ public sealed class ResourceGraph
                             continue;
                         }
                         if (!MatchesEvidence(reference, target.Evidence)) { AddIssue("reference-pin-mismatch"); continue; }
+                        if (DeclarationMismatch(target, requirement, reference) is { } mismatch) { AddIssue(mismatch); continue; }
                         if (reference.Output is { } output)
-                        {
-                            if (!target.Description.Outputs.Any(item => item.Name == output && item.Kind == requirement.TargetKind))
-                            { AddIssue("output-not-declared"); continue; }
-                            result.Add(new(node.Address, requirement.Name, OutputId(target.Id, output), ResourceGraphBindingState.DeferredOutput, requirement.OrdersApplication));
-                        }
-                        else if (reference.Version is { } version && !target.Description.Publications.Contains(version, StringComparer.Ordinal)
-                            && target.Evidence?.Version != version) AddIssue("publication-not-declared");
+                            result.Add(new(node.Address, requirement.Name, OutputId(target.Id, output), ResourceGraphBindingState.DeferredOutput, requirement.OrdersApplication)
+                            { TargetAddress = closure is null ? null : target.Address });
                         else result.Add(new(node.Address, requirement.Name, target.Id,
-                            target.Evidence is null ? ResourceGraphBindingState.Declared : ResourceGraphBindingState.Persisted, requirement.OrdersApplication));
+                            target.Evidence is null ? ResourceGraphBindingState.Declared : ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
+                        { Evidence = closure is null ? null : target.Evidence, TargetAddress = closure is null ? null : target.Address });
                         continue;
                     }
                     // Output promises always need their producer declaration, not a same-name resource join.
                     if (reference.Output is not null) { AddIssue("output-producer-missing"); continue; }
-                    var found = external is null ? null : await external.ResolveAsync(new(node.Address, targetKind, reference, scopes), cancellationToken);
+                    var found = closure is null
+                        ? await ResolveExternalAsync(lookup, cancellationToken)
+                        : await closure.GetExternalAsync(lookup, cancellationToken);
                     if (found is null)
                     {
                         var state = external is null ? ResourceGraphBindingState.UnverifiedExternal : ResourceGraphBindingState.Unavailable;
                         result.Add(new(node.Address, requirement.Name, "", state, requirement.OrdersApplication));
                         AddIssue(external is null ? "external-reference-unverified" : "reference-unavailable");
                     }
-                    else if (found.Address.Kind != targetKind || found.Address.Name != reference.Resource.Name || found.Address.Namespace != ns
-                        || !scopes.Contains(found.Address.ScopeRef) || explicitScope is { } exact && found.Address.ScopeRef != exact
-                        || !MatchesEvidence(reference, found.Evidence)) AddIssue("reference-pin-mismatch");
+                    else if (!MatchesAddress(lookup, found.Address) || !MatchesEvidence(reference, found.Evidence)
+                        || closure is not null && !HasVerifiedExternalEvidence(lookup, found))
+                        AddIssue("reference-pin-mismatch");
                     else if (reference.Version is { } selected && found.Evidence.Version != selected && !found.Publications.Contains(selected, StringComparer.Ordinal))
                         AddIssue("publication-unavailable");
-                    else result.Add(new(node.Address, requirement.Name, Id(found.Address), ResourceGraphBindingState.Persisted, requirement.OrdersApplication));
+                    else
+                    {
+                        var target = found.PublicationAddress ?? found.Address;
+                        result.Add(new(node.Address, requirement.Name, Id(target), ResourceGraphBindingState.Persisted, requirement.OrdersApplication)
+                        { Evidence = closure is null ? null : found.Evidence, TargetAddress = closure is null ? null : target });
+                    }
                 }
 
                 void AddIssue(string code) => errors.Add(new(node.Address, requirement.Name, requirement.Description,
@@ -131,9 +154,12 @@ public sealed class ResourceGraph
             .ThenBy(error => error.Requirement, StringComparer.Ordinal).ThenBy(error => error.Code, StringComparer.Ordinal).ToList().AsReadOnly());
     }
 
-    public async Task<ResourceApplicationPlan> GetApplicationPlanAsync(CancellationToken cancellationToken = default)
+    public Task<ResourceApplicationPlan> GetApplicationPlanAsync(CancellationToken cancellationToken = default) =>
+        GetApplicationPlanAsync(closure: null, cancellationToken);
+
+    private async Task<ResourceApplicationPlan> GetApplicationPlanAsync(ClosureLookups? closure, CancellationToken cancellationToken)
     {
-        var validation = await ValidateAsync(cancellationToken);
+        var validation = await ValidateAsync(closure, cancellationToken);
         var ids = nodes.Keys.ToList();
         var edges = new List<DependencyEdge<string>>();
         foreach (var node in nodes.Values)
@@ -143,8 +169,9 @@ public sealed class ResourceGraph
                 ids.Add(id);
                 edges.Add(new(id, node.Id));
             }
+        var declaredIds = ids.ToHashSet(StringComparer.Ordinal);
         foreach (var binding in validation.Bindings.Where(binding => binding.OrdersApplication))
-            if (ids.Contains(binding.TargetId, StringComparer.Ordinal)) edges.Add(new(Id(binding.Source), binding.TargetId));
+            if (declaredIds.Contains(binding.TargetId)) edges.Add(new(Id(binding.Source), binding.TargetId));
         var dependencies = new DependencyGraph<string>(ids, edges, StringComparer.Ordinal, cancellationToken).GetApplicationPlan(cancellationToken);
         var cycleIssues = new List<ResourceGraphIssue>();
         foreach (var cycle in dependencies.Cycles)
@@ -162,6 +189,13 @@ public sealed class ResourceGraph
         new[] { address.ScopeRef.Value, address.Namespace.Value, address.Kind, address.Name }.Select(Uri.EscapeDataString));
 
     private static string OutputId(string producer, string output) => producer + ":output:" + Uri.EscapeDataString(output);
+    private static bool HasVerifiedExternalEvidence(ResourceGraphLookup lookup, ResourceGraphExternalTarget target) =>
+        target.Evidence.Uid != Guid.Empty && (target.Evidence.Generation is >= 1
+            || target.Evidence.Generation is null && lookup.TargetKind == "Flow"
+                && lookup.Reference.Resource.ScopeRef == target.Address.ScopeRef
+                && lookup.Reference.Version is { Length: > 0 } version && target.Evidence.Version == version
+                && !string.IsNullOrWhiteSpace(target.Evidence.ETag));
+
     private static bool MatchesEvidence(ResourceGraphReference reference, ResourceGraphEvidence? evidence) =>
         (reference.Uid is null || evidence?.Uid == reference.Uid) && (reference.Generation is null || evidence?.Generation == reference.Generation);
 
@@ -175,9 +209,9 @@ public sealed class ResourceGraphNode
     private readonly ResourceGraph graph;
     private readonly Dictionary<string, ResourceGraphIssue> issues = new(StringComparer.Ordinal);
     internal ResourceGraphNode(ResourceGraph graph, ScopedResourceAddress address, JsonElement definition,
-        IResourceGraphFamily? family, ResourceGraphEvidence? evidence)
+        IResourceGraphFamily? family, ResourceGraphEvidence? evidence, string? catalog)
     {
-        this.graph = graph; Address = address; NativeDefinition = definition; Family = family; Evidence = evidence;
+        this.graph = graph; Address = address; NativeDefinition = definition; Family = family; Evidence = evidence; CatalogPublicationFingerprint = catalog;
         Description = Describe();
     }
 
@@ -185,9 +219,15 @@ public sealed class ResourceGraphNode
     public ScopedResourceAddress Address { get; }
     public JsonElement NativeDefinition { get; private set; }
     public ResourceGraphEvidence? Evidence { get; }
+    public string? CatalogPublicationFingerprint { get; }
     public ResourceGraphDescription Description { get; private set; }
     internal IResourceGraphFamily? Family { get; }
     internal IEnumerable<ResourceGraphIssue> Issues => issues.Values;
+
+    internal void CopyIssuesTo(ResourceGraphNode copy)
+    {
+        foreach (var (key, issue) in issues) copy.issues.Add(key, issue);
+    }
 
     public ResourceGraphNode Uses(string requirementName, ResourceGraphNode target, string? version = null)
     {

@@ -1,0 +1,7 @@
+.resource-selector { display: grid; gap: .75rem; min-width: 0; }
+.resource-selector-list { display: grid; gap: .75rem; list-style: none; padding: 0; margin: 0; }
+.resource-selector-list > li { border: 1px solid var(--border); border-radius: .5rem; padding: .75rem; min-width: 0; }
+.resource-selector-primary, .resource-selector-origin { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .7rem; }
+.resource-selector-primary code, .resource-selector-origin, .resource-selector-reasons, .resource-selector-issues { overflow-wrap: anywhere; }
+.resource-selector-origin, .resource-selector-reasons { margin-block: .4rem 0; }
+.resource-selector-issues span { display: block; }

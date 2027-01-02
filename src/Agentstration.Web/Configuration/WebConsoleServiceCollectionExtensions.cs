@@ -1,5 +1,6 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Agentstration.Web.Features.Flows.Designer;
@@ -28,6 +29,7 @@ public static class WebConsoleServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.TryAddSingleton(TimeProvider.System);
         services.AddAgentstrationConsoleComponents();
+        services.AddScoped<BootstrapAepSelectionHandoff>();
         services.AddAgentstrationConsoleApiClients(configured);
         services.AddAgentstrationConsoleRealtime(configured);
         // Authentication and authorization belong to the authoritative Identity API composition.
@@ -114,6 +116,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<DataMaterializationsApiClient, IDataMaterializationsClient>(services, configured.ManagementApi);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
+        AddClient<ResourceLifecycleApiClient, IResourceLifecycleClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);
         AddClient<RuntimeApiClient, IAgentRunnerRuntimeClient>(services, configured.RuntimeApi);
         services.AddScoped<IConsoleContextHttpClientFactory, ConsoleContextHttpClientFactory>();

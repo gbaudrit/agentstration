@@ -120,8 +120,8 @@ internal static class ConnectedServiceEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
 
         var services = endpoints.MapGroup("/api/connected-services");
-        services.MapGet("/", async (ConnectedServiceManagementService service, CancellationToken token) =>
-            Results.Ok((await service.ListAsync(token)).Select(value => value.Value)))
+        services.MapGet("/", async (ConnectedServiceManagementService service, IResourceLifecycleStore lifecycle, CancellationToken token) =>
+            Results.Ok((await lifecycle.FilterListedAsync(await service.ListAsync(token), token)).Select(value => value.Value)))
             .Produces<IEnumerable<ConnectedServiceResource>>()
             .WithSummary("List Connected Services")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
@@ -213,7 +213,7 @@ internal static class ConnectedServiceEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         services.MapGet("/{name}/operations", async (string name, string scopeRef, string? @namespace,
             ConnectedServiceOperationDiscoveryService service, CancellationToken token) =>
-            await Execute(async () => Results.Ok(await service.ListOperationsAsync(
+            await Execute(async () => Results.Ok(await service.ListCataloguedOperationsAsync(
                 ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace ?? ResourceNamespace.DefaultValue), name, token))))
             .Produces<ConnectedServiceOperationResource[]>()
             .WithSummary("List Connected Service operations")

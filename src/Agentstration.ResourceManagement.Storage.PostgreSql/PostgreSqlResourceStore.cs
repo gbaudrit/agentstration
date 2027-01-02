@@ -1,13 +1,18 @@
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.Security.Contracts;
 using Agentstration.Sources.Contracts;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Triggers;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +24,7 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql;
 public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagementDbContext> options) : DbContext(options)
 {
     internal DbSet<ControlPlaneDocument> Documents => Set<ControlPlaneDocument>();
+    internal DbSet<ResourceCatalogMaterializationReceiptRow> ResourceCatalogMaterializationReceipts => Set<ResourceCatalogMaterializationReceiptRow>();
     internal DbSet<ResourceScopeRow> ResourceScopes => Set<ResourceScopeRow>();
     internal DbSet<TenantRow> Tenants => Set<TenantRow>();
     internal DbSet<WorkspaceRow> Workspaces => Set<WorkspaceRow>();
@@ -35,6 +41,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<PersonalAccessTokenRow> PersonalAccessTokens => Set<PersonalAccessTokenRow>();
     internal DbSet<TriggerOccurrenceRow> TriggerOccurrences => Set<TriggerOccurrenceRow>();
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
+    internal DbSet<ResourceLifecycleRow> ResourceLifecycles => Set<ResourceLifecycleRow>();
     internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
     internal DbSet<AgentToolSetAdoptionReceiptRow> AgentToolSetAdoptionReceipts => Set<AgentToolSetAdoptionReceiptRow>();
     internal DbSet<ToolSetRelayAdoptionReceiptRow> ToolSetRelayAdoptionReceipts => Set<ToolSetRelayAdoptionReceiptRow>();
@@ -43,6 +50,12 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("management");
+        var catalogReceipt = modelBuilder.Entity<ResourceCatalogMaterializationReceiptRow>();
+        catalogReceipt.ToTable("ResourceCatalogMaterializationReceipts");
+        catalogReceipt.HasKey(value => new { value.OwnerScopeRef, value.Fingerprint });
+        catalogReceipt.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        catalogReceipt.Property(value => value.Fingerprint).HasMaxLength(71);
+
         var document = modelBuilder.Entity<ControlPlaneDocument>();
         document.ToTable("ControlPlaneResources");
         document.HasKey(value => value.StorageKey);
@@ -83,6 +96,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         accessPolicy.Property(value => value.Version).HasMaxLength(128);
         accessPolicy.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         accessPolicy.HasIndex(value => value.OwnerScopeRef);
+        ResourceLifecycleRow.Configure(modelBuilder);
         var adoption = modelBuilder.Entity<AgentModelProfileAdoptionReceiptRow>();
         adoption.ToTable("AgentModelProfileAdoptionReceipts");
         adoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
@@ -128,7 +142,7 @@ public sealed partial class PostgreSqlResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
+    ISecurityAuditWriter? audit = null) : IResourceStore, IResourceCatalogMaterializationStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore, ISourceChannelSnapshotHistory
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -199,7 +213,13 @@ public sealed partial class PostgreSqlResourceStore(
         return Deserialize<T>(document);
     }
 
-    public async Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken)
+    public async Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) =>
+        (await ReadIdentityAsync(uid, includeLifecycle: false, version: null, cancellationToken))?.Identity;
+
+    public Task<ResourceLifecycleIdentity?> GetLifecycleIdentityByUidAsync(Guid uid, string? version, CancellationToken cancellationToken) =>
+        ReadIdentityAsync(uid, includeLifecycle: true, version, cancellationToken);
+
+    private async Task<ResourceLifecycleIdentity?> ReadIdentityAsync(Guid uid, bool includeLifecycle, string? version, CancellationToken cancellationToken)
     {
         if (uid == Guid.Empty) throw new ArgumentException("A resource UID cannot be empty.", nameof(uid));
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -211,14 +231,17 @@ public sealed partial class PostgreSqlResourceStore(
         var root = payload.RootElement;
         var generation = root.TryGetProperty("generation", out var generationValue)
             && generationValue.TryGetInt64(out var parsedGeneration) ? parsedGeneration : 0;
-        var version = root.TryGetProperty("version", out var versionValue)
+        var nativeVersion = root.TryGetProperty("version", out var versionValue)
             && versionValue.ValueKind == JsonValueKind.String ? versionValue.GetString() : null;
-        return new(document.Uid, ResourceScopeRef.Parse(document.Scope.Ref),
-            ResourceNamespace.Parse(document.Namespace), document.Kind, document.Name, generation, version, document.ETag)
+        var identity = new ResourceIdentitySnapshot(document.Uid, ResourceScopeRef.Parse(document.Scope.Ref),
+            ResourceNamespace.Parse(document.Namespace), document.Kind, document.Name, generation, nativeVersion, document.ETag)
         {
             AccessPolicySource = (await LoadAccessPolicySourcesAsync(context, [document], cancellationToken))
                 .GetValueOrDefault(document.Uid).Identity
         };
+        return includeLifecycle
+            ? ResourceLifecycleIdentity.FromDocument(identity, ReadGovernance(document.Payload), root, version)
+            : new(identity, ResourceGovernance.User);
     }
 
     public async Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken cancellationToken) where T : Resource
@@ -236,8 +259,34 @@ public sealed partial class PostgreSqlResourceStore(
     public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource =>
         ListScopedAsync<T>(scopeRef, kind, skip, take, visible: false, cancellationToken);
 
+    public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string kind,
+        int skip, int take, CancellationToken cancellationToken) where T : Resource =>
+        ListScopedAsync<T>(scopeRef, kind, skip, take, visible: false, cancellationToken, @namespace);
+
     public Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource =>
         ListScopedAsync<T>(targetScopeRef, kind, skip, take, visible: true, cancellationToken);
+
+    public async Task<IReadOnlyList<SourceChannelSnapshotResource>> ReadPageAsync(
+        ResourceScopeRef scopeRef, ResourceNamespace @namespace, Guid sourceUid, string? afterName,
+        int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        take = Math.Min(take, 100);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
+        await EnsureCanReadInventoryAsync(context, scope, cancellationToken);
+        FormattableString sql = $"""
+            SELECT * FROM management."ControlPlaneResources"
+            WHERE "ScopeId" = {scope.Id}
+              AND "Namespace" = {@namespace.Value}
+              AND "Kind" = {SourceResourceKinds.SourceChannelSnapshot}
+              AND jsonb_extract_path_text("Payload"::jsonb, 'definition', 'sourceUid') = {sourceUid.ToString("D")}
+              AND "Name" > {afterName ?? string.Empty}
+            """;
+        var snapshots = await context.Documents.FromSqlInterpolated(sql).AsNoTracking()
+            .Include(value => value.Scope).OrderBy(value => value.Name).Take(take).ToArrayAsync(cancellationToken);
+        return snapshots.Select(DeserializeValue<SourceChannelSnapshotResource>).ToArray();
+    }
 
     public async Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
         ResourceScopeRef scopeRef,
@@ -315,6 +364,7 @@ public sealed partial class PostgreSqlResourceStore(
             var normalizedKind = ownerKind.ToLowerInvariant();
             query = query.Where(value => value.Scope.Kind == normalizedKind);
         }
+        query = query.Where(value => !context.ResourceLifecycles.Any(state => state.Uid == value.Uid && state.Kind == value.Kind && !state.IsListed));
         var candidates = await query.Include(value => value.Scope).OrderBy(value => value.ScopeId)
             .ThenBy(value => value.Namespace).ThenBy(value => value.Name).Skip(offset).Take(take).ToArrayAsync(cancellationToken);
         var visible = await FilterDiscoverableAsync(context, candidates, cancellationToken);
@@ -356,13 +406,27 @@ public sealed partial class PostgreSqlResourceStore(
     public async Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource
         => await PutExactAsync(ResolveWriteScopeRef(resource), resource, ifMatch, ifNoneMatch, cancellationToken);
 
-    public async Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource
+    public async Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch,
+        CancellationToken cancellationToken) where T : Resource =>
+        (await PutExactCoreAsync(scopeRef, resource, ifMatch, ifNoneMatch, null, cancellationToken)).Resource;
+
+    private async Task<(StoredResource<T> Resource, ResourceCatalogMaterializationReceipt? Receipt)> PutExactCoreAsync<T>(
+        ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, ResourceCatalogMaterializationProof? proof,
+        CancellationToken cancellationToken, StoreToolActivationProof? activation = null,
+        DataSourceOutputSchemaMigrationProof? outputSchemaMigration = null, ResourceIdentitySnapshot? borrowedDefinition = null,
+        StorageRevisionReference? storageDependency = null) where T : Resource
     {
         if (resource is IImmutableResource or AgentRevision or SourceResource or SourceVersionResource or SourceChannelSnapshotResource)
             throw new InvalidOperationException($"Resource kind '{resource.Kind}' is immutable and must be created through CreateImmutableAsync.");
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         EnsureCanWrite(scopeRef);
         var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
+        await using var dependencyTransaction = borrowedDefinition is null && storageDependency is null ? null
+            : await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        if (borrowedDefinition is not null)
+            await RequireBorrowableDefinitionAsync(context, scope.Id, borrowedDefinition, cancellationToken);
+        if (storageDependency is not null)
+            await RequireProfileStorageAsync(context, storageDependency, cancellationToken);
         var namespaceValue = resource.Namespace.Value;
         var existing = await context.Documents.SingleOrDefaultAsync(
             value => value.ScopeId == scope.Id && value.Namespace == namespaceValue && value.Kind == resource.Kind && value.Name == resource.Metadata.Name, cancellationToken);
@@ -377,7 +441,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (existing is not null && ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
 
-        resource = await ApplyGovernanceAsync(resource, existing is null ? null : DeserializeValue<T>(existing), cancellationToken);
+        resource = await ApplyGovernanceAsync(scopeRef, resource, existing is null ? null : DeserializeValue<T>(existing), cancellationToken);
 
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
@@ -408,28 +472,47 @@ public sealed partial class PostgreSqlResourceStore(
             existing.Namespace = namespaceValue;
             existing.ScopeId = scope.Id;
             existing.Scope = scope;
-            existing.Payload = JsonSerializer.Serialize(versioned, JsonOptions);
+            existing.Payload = outputSchemaMigration is not null
+                ? DataSourceOutputSchemaMigrationReceiptDocument.Serialize((DataSourceResource)(Resource)versioned, outputSchemaMigration, JsonOptions)
+                : activation is not null ? StoreToolActivationReceiptDocument.Serialize((ToolResource)(Resource)versioned, activation, JsonOptions)
+                : JsonSerializer.Serialize(versioned, JsonOptions);
             existing.ETag = etag;
             existing.UpdatedAt = now;
         }
+        ResourceCatalogMaterializationReceipt? receipt = null;
+        if (proof is not null)
+        {
+            receipt = new(proof, new(uid, scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, versioned.Generation, null, etag));
+            context.ResourceCatalogMaterializationReceipts.Add(new()
+            {
+                OwnerScopeRef = scopeRef.Value,
+                Fingerprint = proof.Fingerprint(),
+                Payload = JsonSerializer.Serialize(receipt, JsonOptions)
+            });
+        }
         await SaveAsync(context, cancellationToken);
+        if (dependencyTransaction is not null) await dependencyTransaction.CommitAsync(cancellationToken);
         if (existing is null && versioned.Governance.AppliedBy is not null)
             governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
-        return new StoredResource<T>(versioned, etag, now);
+        return (new StoredResource<T>(versioned, etag, now), receipt);
     }
 
-    public async Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource
+    public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource =>
+        CreateImmutableCoreAsync(resource, null, cancellationToken);
+
+    private async Task<StoredResource<T>> CreateImmutableCoreAsync<T>(T resource, StoredResource<SchemaResource>? draft,
+        CancellationToken cancellationToken, StoredResource<StoreProfileDefinitionResource>? storeProfileDraft = null) where T : Resource
     {
-        resource = await ApplyGovernanceAsync(resource, null, cancellationToken);
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
         var uid = Guid.NewGuid();
         var scopeRef = ResolveWriteScopeRef(resource);
         EnsureCanWrite(scopeRef);
+        resource = await ApplyGovernanceAsync(scopeRef, resource, null, cancellationToken);
         var versioned = ApplySystemState(resource, uid, scopeRef, etag);
         var suffixed = IsSuffixedAgentRevision(resource);
-        if (suffixed)
+        if (suffixed || draft is not null || storeProfileDraft is not null)
         {
             await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
             await strategyContext.Database.CreateExecutionStrategy().ExecuteAsync(PersistAsync, cancellationToken);
@@ -446,10 +529,14 @@ public sealed partial class PostgreSqlResourceStore(
         async Task PersistAsync(CancellationToken ct)
         {
             await using var context = await contextFactory.CreateDbContextAsync(ct);
-            await using var transaction = suffixed
+            await using var transaction = suffixed || draft is not null || storeProfileDraft is not null
                 ? await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct) : null;
             var scope = await RequireScopeAsync(context, scopeRef, ct);
-            if (suffixed && resource is AgentRevision revision)
+            if (draft is not null)
+                await RequirePublicationDraftAsync(context, scope.Id, draft, ct);
+            else if (storeProfileDraft is not null)
+                await RequireStoreProfileDraftAsync(context, scope.Id, storeProfileDraft, ct);
+            else if (suffixed && resource is AgentRevision revision)
                 await EnsureAgentToolSetAdoptionSlotAsync(context, scope, revision, ct);
             context.Documents.Add(new ControlPlaneDocument
             {
@@ -478,7 +565,7 @@ public sealed partial class PostgreSqlResourceStore(
             return;
         }
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var matches = await context.Documents.Where(value => value.Namespace == key.Namespace.Value && value.Kind == key.Kind && value.Name == key.Name).Take(2).ToArrayAsync(cancellationToken);
+        var matches = await context.Documents.Include(value => value.Scope).Where(value => value.Namespace == key.Namespace.Value && value.Kind == key.Kind && value.Name == key.Name).Take(2).ToArrayAsync(cancellationToken);
         var existing = matches.Length switch
         {
             0 => throw new ResourceNotFoundException(key),
@@ -488,7 +575,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
         var governance = ReadGovernance(existing.Payload);
-        await EnsureManagedMutationAsync(governance, cancellationToken);
+        await EnsureManagedMutationAsync(key.AtScope(ResourceScopeRef.Parse(existing.Scope.Ref)), governance, cancellationToken);
         var accessPolicy = await context.ResourceAccessPolicies
             .SingleOrDefaultAsync(value => value.ResourceUid == existing.Uid, cancellationToken);
         if (accessPolicy is not null) context.ResourceAccessPolicies.Remove(accessPolicy);
@@ -507,7 +594,7 @@ public sealed partial class PostgreSqlResourceStore(
         if (ifMatch is not null && !string.Equals(existing.ETag, ifMatch, StringComparison.Ordinal))
             throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
         var governance = ReadGovernance(existing.Payload);
-        await EnsureManagedMutationAsync(governance, cancellationToken);
+        await EnsureManagedMutationAsync(address, governance, cancellationToken);
         var accessPolicy = await context.ResourceAccessPolicies
             .SingleOrDefaultAsync(value => value.ResourceUid == existing.Uid, cancellationToken);
         if (accessPolicy is not null) context.ResourceAccessPolicies.Remove(accessPolicy);
@@ -523,14 +610,15 @@ public sealed partial class PostgreSqlResourceStore(
         return new StoredResource<T>(value, document.ETag, document.UpdatedAt);
     }
 
-    private async Task<T> ApplyGovernanceAsync<T>(T resource, T? existing, CancellationToken cancellationToken) where T : Resource
+    private async Task<T> ApplyGovernanceAsync<T>(ResourceScopeRef scope, T resource, T? existing, CancellationToken cancellationToken) where T : Resource
     {
         try
         {
+            var address = new ScopedResourceAddress(scope, resource.Namespace, resource.Kind, resource.Name);
+            var authority = governanceContext.CurrentFor(address);
             var governance = existing is null
-                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, governanceContext.Current,
-                    governanceContext.GetBootstrapApplication(resource.Kind, resource.Namespace, resource.Name))
-                : ResourceGovernanceEnforcement.PrepareUpdate(existing.Governance, resource.Governance, governanceContext.Current);
+                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, authority, governanceContext.GetBootstrapApplication(address))
+                : ResourceGovernanceEnforcement.PrepareUpdate(existing.Governance, resource.Governance, authority);
             return (T)resource.WithGovernance(governance);
         }
         catch (ResourceGovernanceViolationException exception)
@@ -540,9 +628,9 @@ public sealed partial class PostgreSqlResourceStore(
         }
     }
 
-    private async Task EnsureManagedMutationAsync(ResourceGovernance governance, CancellationToken cancellationToken)
+    private async Task EnsureManagedMutationAsync(ScopedResourceAddress address, ResourceGovernance governance, CancellationToken cancellationToken)
     {
-        try { ResourceGovernanceEnforcement.EnsureManager(governance, governanceContext.Current); }
+        try { ResourceGovernanceEnforcement.EnsureManager(governance, governanceContext.CurrentFor(address)); }
         catch (ResourceGovernanceViolationException exception)
         {
             await AuditDeniedAsync(exception.Code, cancellationToken);
@@ -571,31 +659,43 @@ public sealed partial class PostgreSqlResourceStore(
 
     public Task<IReadOnlyDictionary<Guid, string>> FindLatestToolSetVersionsAsync(
         IReadOnlyCollection<Guid> toolSetUids, CancellationToken cancellationToken) =>
-        FindLatestPublicationVersionsAsync(toolSetUids, "ToolSet", "ToolSetVersion", "toolSetUid", cancellationToken);
+        FindLatestPublicationVersionsAsync(toolSetUids, "ToolSet", "ToolSetVersion", "toolSetUid", false, cancellationToken);
 
     public Task<IReadOnlyDictionary<Guid, string>> FindLatestDataSourceProfileVersionsAsync(
         IReadOnlyCollection<Guid> profileUids, CancellationToken cancellationToken) =>
-        FindLatestPublicationVersionsAsync(profileUids, "DataSourceProfile", "DataSourceProfileRevision", "profileUid", cancellationToken);
+        FindLatestPublicationVersionsAsync(profileUids, "DataSourceProfile", "DataSourceProfileRevision", "profileUid", false, cancellationToken);
+
+    public Task<IReadOnlyDictionary<Guid, string>> FindPreferredDataSourceProfileVersionsAsync(
+        IReadOnlyCollection<Guid> profileUids, CancellationToken cancellationToken) =>
+        FindLatestPublicationVersionsAsync(profileUids, "DataSourceProfile", "DataSourceProfileRevision", "profileUid", true, cancellationToken);
 
     private async Task<IReadOnlyDictionary<Guid, string>> FindLatestPublicationVersionsAsync(
-        IReadOnlyCollection<Guid> resourceUids, string parentKind, string kind, string ownerProperty, CancellationToken cancellationToken)
+        IReadOnlyCollection<Guid> resourceUids, string parentKind, string kind, string ownerProperty, bool preferActive, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(resourceUids.Count, 200);
         if (resourceUids.Count == 0) return new Dictionary<Guid, string>();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var parents = await Scoped(context.Documents.AsNoTracking()).Include(value => value.Scope)
-            .Where(value => value.Kind == parentKind && resourceUids.Contains(value.Uid)).ToArrayAsync(cancellationToken);
+            .Where(value => value.Kind == parentKind && resourceUids.Contains(value.Uid)
+                && !context.ResourceLifecycles.Any(state => state.Uid == value.Uid && state.Kind == value.Kind && !state.IsListed))
+            .ToArrayAsync(cancellationToken);
         var visibleParents = await FilterDiscoverableAsync(context, parents, cancellationToken);
         if (visibleParents.Length == 0) return new Dictionary<Guid, string>();
         var identities = JsonSerializer.Serialize(visibleParents.Select(value => value.Uid));
+        var activeVersions = preferActive ? JsonSerializer.Serialize(visibleParents.ToDictionary(parent => parent.Uid,
+            parent => JsonSerializer.Deserialize<JsonElement>(parent.Payload).TryGetProperty("activeVersion", out var version) ? version.GetString() : null)) : "{}";
         // This is publication metadata of the authorized parent, not a grant to the version resource itself.
         var documents = await Scoped(context.Documents.FromSqlInterpolated($"""
             SELECT * FROM management."ControlPlaneResources" WHERE "Uid" IN (
                 SELECT "Uid" FROM (
                     SELECT "Uid", ROW_NUMBER() OVER (
                         PARTITION BY "Payload"::jsonb->>{ownerProperty}
-                        ORDER BY "Payload"::jsonb->>'publishedAt' DESC, "Uid" DESC) AS position
-                    FROM management."ControlPlaneResources" WHERE "Kind" = {kind}
+                        ORDER BY CASE WHEN {activeVersions}::jsonb->>("Payload"::jsonb->>{ownerProperty})
+                            = "Payload"::jsonb->>'version' THEN 1 ELSE 0 END DESC,
+                            "Payload"::jsonb->>'publishedAt' DESC, "Uid" DESC) AS position
+                    FROM management."ControlPlaneResources" AS publication WHERE "Kind" = {kind}
+                        AND NOT EXISTS (SELECT 1 FROM management."ResourceLifecycles" AS lifecycle
+                            WHERE lifecycle."Uid" = publication."Uid" AND lifecycle."Kind" = publication."Kind" AND NOT lifecycle."IsListed")
                         AND "Payload"::jsonb->>{ownerProperty} IN (SELECT jsonb_array_elements_text({identities}::jsonb))) latest
                 WHERE position = 1)
             """).AsNoTracking()).Include(value => value.Scope).ToArrayAsync(cancellationToken);
@@ -669,7 +769,8 @@ public sealed partial class PostgreSqlResourceStore(
         throw new InvalidOperationException("Control Plane access requires an explicit workspace or system context.");
     }
 
-    private async Task<IReadOnlyList<StoredResource<T>>> ListScopedAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, bool visible, CancellationToken cancellationToken) where T : Resource
+    private async Task<IReadOnlyList<StoredResource<T>>> ListScopedAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, bool visible, CancellationToken cancellationToken,
+        ResourceNamespace? @namespace = null) where T : Resource
     {
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
         ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
@@ -681,10 +782,16 @@ public sealed partial class PostgreSqlResourceStore(
         var scopeIds = visible ? await VisibleScopeIdsAsync(context, target, cancellationToken) : [target.Id];
         var query = context.Documents.AsNoTracking().Where(value => value.Kind == kind);
         query = query.Where(value => scopeIds.Contains(value.ScopeId));
+        if (@namespace is { } exactNamespace)
+            query = query.Where(value => value.Namespace == exactNamespace.Value);
+        if (!visible)
+        {
+            var exact = await query.Include(value => value.Scope).OrderBy(value => value.Namespace).ThenBy(value => value.Name)
+                .Skip(skip).Take(take).ToArrayAsync(cancellationToken);
+            return exact.Select(Deserialize<T>).ToArray();
+        }
         var candidates = await query.Include(value => value.Scope).OrderBy(value => value.ScopeId).ThenBy(value => value.Namespace).ThenBy(value => value.Name).ToArrayAsync(cancellationToken);
-        var documents = visible
-            ? (await FilterDiscoverableAsync(context, candidates, cancellationToken)).Skip(skip).Take(take)
-            : candidates.Skip(skip).Take(take);
+        var documents = (await FilterDiscoverableAsync(context, candidates, cancellationToken)).Skip(skip).Take(take);
         return documents.Select(Deserialize<T>).ToArray();
     }
 
@@ -900,6 +1007,8 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.TryAddSingleton<ITriggerExecutionContext, TriggerExecutionContextAdapter>();
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "management").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
+        services.AddSingleton<IResourceCatalogMaterializationStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
+        services.AddSingleton<ISourceChannelSnapshotHistory>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentToolSetAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolSetRelayAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
@@ -909,6 +1018,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceScopeResolver>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceAccessPolicyStore, PostgreSqlResourceAccessPolicyStore>();
+        services.AddSingleton<IResourceLifecycleStore, PostgreSqlResourceLifecycleStore>();
         services.AddSingleton<ITriggerOccurrenceStore, PostgreSqlTriggerOccurrenceStore>();
         services.AddSingleton<PostgreSqlIdentityStore>();
         services.AddSingleton<IIdentityStore>(provider => provider.GetRequiredService<PostgreSqlIdentityStore>());

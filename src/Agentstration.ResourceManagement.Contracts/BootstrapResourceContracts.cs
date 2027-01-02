@@ -29,7 +29,10 @@ public enum BootstrapResourceDisposition
     [JsonStringEnumMemberName("skip")] Skip,
     [JsonStringEnumMemberName("conflict")] Conflict,
     [JsonStringEnumMemberName("invalid")] Invalid,
-    [JsonStringEnumMemberName("failed")] Failed
+    [JsonStringEnumMemberName("failed")] Failed,
+    [JsonStringEnumMemberName("update")] Update,
+    [JsonStringEnumMemberName("delete")] Delete,
+    [JsonStringEnumMemberName("unlist")] Unlist
 }
 
 public sealed record BootstrapApplicationTarget(Guid? TenantId = null, Guid? WorkspaceId = null);
@@ -59,6 +62,7 @@ public sealed record BootstrapResourceOperationContext(string ProfileName, strin
     [JsonIgnore] public Action<string, string>? ObserveOperation { get; init; }
     [JsonIgnore] public string? StartupResourceId { get; init; }
     [JsonIgnore] public string? StartupProfileDigest { get; init; }
+    [JsonIgnore] public string? ApprovedActionKey { get; init; }
 }
 public sealed record BootstrapInputSelection(string Profile, string Configuration, string Kind,
     JsonElement? Literal = null, ScopedResourceAddress? Resource = null);

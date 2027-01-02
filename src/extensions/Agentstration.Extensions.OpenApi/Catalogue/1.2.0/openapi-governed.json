@@ -1,0 +1,41 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ToolSet",
+  "metadata": {
+    "name": "openapi-governed"
+  },
+  "bindings": [
+    {
+      "name": "discover",
+      "kind": "resource",
+      "targetKind": "Tool"
+    },
+    {
+      "name": "invoke",
+      "kind": "resource",
+      "targetKind": "Tool"
+    }
+  ],
+  "definition": {
+    "displayName": "Governed OpenAPI",
+    "description": "Technical discovery and explicit invocation Tools supplied by the OpenAPI extension.",
+    "version": "1.0.0",
+    "publish": true,
+    "members": [
+      {
+        "tool": {
+          "binding": "discover"
+        },
+        "capability": "openapi.discover",
+        "route": "default"
+      },
+      {
+        "tool": {
+          "binding": "invoke"
+        },
+        "capability": "openapi.invoke",
+        "route": "default"
+      }
+    ]
+  }
+}

@@ -46,6 +46,7 @@
 
 .bootstrap-workflow { display: grid; gap: var(--space-4); margin-top: var(--space-4); min-width: 0; }
 .bootstrap-workflow > details { margin: 0; }
+.bootstrap-workflow ::deep .status-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .bootstrap-config > summary, .bootstrap-application-audit > summary { cursor: pointer; font-weight: 600; }
 
 .bootstrap-application-audit { margin-top: var(--space-4); }
@@ -77,3 +78,9 @@
 .bootstrap-scope-group { min-width: 0; }
 .bootstrap-scope-group h3 { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-2); font-size: .9375rem; }
 .bootstrap-scope-group h3::after { content: ""; flex: 1; background: var(--border); height: 1px; }
+
+.bootstrap-infrastructure-model { display: grid; gap: var(--space-2); margin-block: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.bootstrap-infrastructure-model h3, .bootstrap-infrastructure-model p { margin: 0; }
+.bootstrap-infrastructure-model code { white-space: normal; }
+
+.bootstrap-workspace-destination, .bootstrap-profile-source { flex: 1 1 100%; min-width: 0; }

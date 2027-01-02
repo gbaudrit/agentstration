@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
@@ -34,9 +35,50 @@ public sealed record ResourceIdentitySnapshot(
     public ResourceAccessIdentity? AccessPolicySource { get; init; }
 }
 
+public sealed record ResourceLifecycleIdentity(ResourceIdentitySnapshot Identity, ResourceGovernance Governance, string? Version = null,
+    bool PublisherDeprecated = false)
+{
+    public static ResourceLifecycleIdentity? FromDocument(ResourceIdentitySnapshot identity, ResourceGovernance governance,
+        JsonElement payload, string? requestedVersion)
+    {
+        // A retained attestation requires the current installation proof supplied by its identity contributor.
+        if (identity.Kind == ResourceLifecycleKinds.AepOptionSetVersion) return null;
+        var definition = payload.TryGetProperty("definition", out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
+        if (requestedVersion is not null && ResourceLifecycleKinds.EmbeddedVersionKind(identity.Kind) is { } memberKind)
+        {
+            var (owner, property) = memberKind switch
+            {
+                ResourceLifecycleKinds.StoreModelRevision => (payload, "modelRevisions"),
+                ResourceLifecycleKinds.DataMaterializationVersion => (payload, "versions"),
+                _ => (definition, "versions")
+            };
+            if (owner.ValueKind != JsonValueKind.Object || !owner.TryGetProperty(property, out var members)
+                || members.ValueKind != JsonValueKind.Array) return null;
+            var matches = members.EnumerateArray().Where(member => ReadVersion(member) == requestedVersion).Take(2).ToArray();
+            if (matches is not [var member]) return null;
+            var deprecated = member.TryGetProperty("deprecated", out var flag) && flag.ValueKind == JsonValueKind.True;
+            return new(identity with
+            {
+                Kind = memberKind,
+                Version = requestedVersion,
+                AccessPolicySource = new(identity.Uid, identity.ScopeRef, identity.Namespace, identity.Kind)
+            }, governance, requestedVersion, deprecated);
+        }
+
+        var publication = payload.TryGetProperty("publishedAt", out _) ? identity.Version ?? ReadVersion(definition) : null;
+        return requestedVersion is null || requestedVersion == publication ? new(identity, governance, publication) : null;
+
+        static string? ReadVersion(JsonElement value) => value.ValueKind == JsonValueKind.Object
+            && value.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.String ? version.GetString() : null;
+    }
+}
+
 public interface IResourceIdentityContributor
 {
     Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken);
+    async Task<ResourceLifecycleIdentity?> GetLifecycleIdentityAsync(Guid uid, string? version, CancellationToken cancellationToken) =>
+        version is null && await GetIdentityByUidAsync(uid, cancellationToken) is { } identity
+            ? new(identity, ResourceGovernance.User) : null;
     Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken);
@@ -45,6 +87,7 @@ public interface IResourceIdentityContributor
 public interface IResourceIdentityCatalog
 {
     Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken);
+    Task<ResourceLifecycleIdentity?> GetLifecycleIdentityAsync(Guid uid, string? version, CancellationToken cancellationToken);
     Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken);
@@ -64,6 +107,24 @@ public sealed class ResourceIdentityCatalog(
         foreach (var contributor in contributors)
         {
             var candidate = await contributor.GetIdentityByUidAsync(uid, cancellationToken);
+            if (candidate is not null) matches.Add(candidate);
+        }
+        return matches.Count switch
+        {
+            0 => null,
+            1 => matches[0],
+            _ => throw new InvalidOperationException($"Resource UID '{uid:D}' is not unique across resource families.")
+        };
+    }
+
+    public async Task<ResourceLifecycleIdentity?> GetLifecycleIdentityAsync(Guid uid, string? version, CancellationToken cancellationToken)
+    {
+        var matches = new List<ResourceLifecycleIdentity>();
+        var stored = await resources.GetLifecycleIdentityByUidAsync(uid, version, cancellationToken);
+        if (stored is not null) matches.Add(stored);
+        foreach (var contributor in contributors)
+        {
+            var candidate = await contributor.GetLifecycleIdentityAsync(uid, version, cancellationToken);
             if (candidate is not null) matches.Add(candidate);
         }
         return matches.Count switch
@@ -114,8 +175,13 @@ public interface IResourceStore
     Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken cancellationToken) where T : Resource;
     Task<StoredResource<T>?> GetByUidAsync<T>(Guid uid, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support UID lookup.");
     Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) => throw new NotSupportedException("This store does not support resource identity lookup.");
+    async Task<ResourceLifecycleIdentity?> GetLifecycleIdentityByUidAsync(Guid uid, string? version, CancellationToken cancellationToken) =>
+        await GetIdentityByUidAsync(uid, cancellationToken) is { } identity && (version is null || version == identity.Version)
+            ? new(identity, ResourceGovernance.User, identity.Version) : null;
     Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope lookup.");
     Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope enumeration.");
+    Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string kind,
+        int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact namespace enumeration.");
     Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support descendant-visible enumeration.");
     Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(ResourceScopeRef scopeRef, int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException("This store does not support exact-scope inventory enumeration.");
     Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource;
@@ -151,6 +217,9 @@ public interface IResourceStore
 
     Task<IReadOnlyDictionary<Guid, string>> FindLatestDataSourceProfileVersionsAsync(IReadOnlyCollection<Guid> profileUids, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This store does not provide Data Source Profile publication projections.");
+
+    Task<IReadOnlyDictionary<Guid, string>> FindPreferredDataSourceProfileVersionsAsync(IReadOnlyCollection<Guid> profileUids, CancellationToken cancellationToken) =>
+        FindLatestDataSourceProfileVersionsAsync(profileUids, cancellationToken);
 
     // Latest immutable ToolSet publication for an already-visible, bounded set of identities.
     Task<IReadOnlyDictionary<Guid, string>> FindLatestToolSetVersionsAsync(IReadOnlyCollection<Guid> toolSetUids, CancellationToken cancellationToken) =>

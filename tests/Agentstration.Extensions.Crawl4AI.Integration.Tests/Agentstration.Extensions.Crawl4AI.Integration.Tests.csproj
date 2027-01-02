@@ -10,6 +10,8 @@
     <PackageReference Include="Agentstration.Aep.Client" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../LegacyAepFixtures/HistoricalCrawl4AiBundle.cs" Link="Fixtures/HistoricalCrawl4AiBundle.cs" />
+    <Compile Include="../LegacyAepFixtures/HistoricalDataSourceProfileBundle.cs" Link="Fixtures/HistoricalDataSourceProfileBundle.cs" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>

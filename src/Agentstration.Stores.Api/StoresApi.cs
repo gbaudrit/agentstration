@@ -13,15 +13,16 @@ public static class StoresApi
     public static IEndpointRouteBuilder MapStoresApi(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/stores").WithTags("Stores");
-        group.MapGet("/", (int? skip, int? take, HttpRequest http, StoreService spaces, CancellationToken ct) =>
+        group.MapGet("/", (int? skip, int? take, bool? selectable, HttpRequest http, StoreService spaces, CancellationToken ct) =>
             ExecuteAsync(async () =>
             {
                 var count = take ?? 50;
                 if (count is < 1 or > 100)
                     throw new StoreException("store_page_invalid", "The page size must be between 1 and 100.");
                 var offset = skip ?? 0;
-                var values = await spaces.ListAsync(offset, count + 1, ct);
-                var next = values.Count > count ? $"{http.Path}?skip={checked(offset + count)}&take={count}" : null;
+                var values = await spaces.ListAsync(offset, count + 1, selectable == true, ct);
+                var selectionQuery = selectable == true ? "&selectable=true" : "";
+                var next = values.Count > count ? $"{http.Path}?skip={checked(offset + count)}&take={count}{selectionQuery}" : null;
                 return Results.Ok(new PagedResponse<StoreResource>(values.Take(count).Select(stored => stored.Value).ToArray(), next));
             })).Produces<PagedResponse<StoreResource>>().WithSummary("List visible Stores")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);

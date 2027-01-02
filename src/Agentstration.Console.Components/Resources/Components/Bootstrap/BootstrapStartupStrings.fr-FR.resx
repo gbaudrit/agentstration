@@ -84,6 +84,15 @@
   <data name="Created" xml:space="preserve">
     <value>Créées</value>
   </data>
+  <data name="Updated" xml:space="preserve">
+    <value>Mises à jour</value>
+  </data>
+  <data name="Unlisted" xml:space="preserve">
+    <value>Dérépertoriées</value>
+  </data>
+  <data name="Deleted" xml:space="preserve">
+    <value>Supprimées</value>
+  </data>
   <data name="Skipped" xml:space="preserve">
     <value>Déjà présentes</value>
   </data>

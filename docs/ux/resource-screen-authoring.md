@@ -107,6 +107,8 @@ Existing adopters using `Content` and `Sections` remain supported during migrati
 
 Bootstrap creation provenance appears in the same Identity content slot through `BootstrapResourceProvenance`. It reads `AppliedBy` from the saved resource and shows the profile, immutable version, and relative manifest location. Platform administrators can follow the link to the exact version, application and target. Pack origin remains visible alongside Bootstrap provenance. Use the same component in previews and legacy Identity layouts for resources that carry `AppliedBy`.
 
+The managed Agent’s Definition Identity links to its Pack profile deployment when an authorized inventory read confirms the exact Agent UID, owner and generation. Borrowed resources retain their own ownership. The retained catalogue link requires access to the exact archive digest and carries a return link to the Agent in the same Workspace. Identity presents the logical administrative scope when the Agent is stored in its internal operating Workspace.
+
 ### Storage, freshness and published Tools
 
 For a saved Data Source dataset or Data Projection, place `#definition/freshness` immediately after `#definition/storage`. Keep the same edit model across both children. Creation groups these controls in its existing wizard. Data Source controls apply to acquisitions and Data Projection controls apply to Snapshots.

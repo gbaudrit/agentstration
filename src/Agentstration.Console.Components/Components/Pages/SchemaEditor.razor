@@ -340,7 +340,7 @@ else
                     @if (selectedVersion is not null)
                     {
                         <section class="schema-version-details" data-testid="schema-version-details">
-                            <div class="panel-header"><div><p class="eyebrow">@T("ImmutableVersion")</p><h3>@T("VersionDetails", selectedVersion.Version)</h3></div><StatusBadge Text="@T("Published")" Status="UiStatus.Success" /></div>
+                            <div class="panel-header"><div><p class="eyebrow">@T("ImmutableVersion")</p><h3>@T("VersionDetails", selectedVersion.Version)</h3></div><StatusBadge Text="@T("Published")" Status="UiStatus.Success" /><ResourceLifecycleLink Uid="selectedVersion.Uid" Version="@selectedVersion.Version" /></div>
                             <dl class="resource-details">
                                 <dt>@T("Format")</dt><dd><code>@selectedVersion.Format</code></dd>
                                 <dt>@T("Dialect")</dt><dd><code>@(selectedVersion.Dialect ?? "—")</code></dd>

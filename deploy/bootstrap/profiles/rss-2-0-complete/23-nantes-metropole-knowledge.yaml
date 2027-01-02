@@ -1,0 +1,57 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Knowledge",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-metropole-knowledge",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "publish": "1.0.0",
+    "content": {
+      "displayName": "Nantes - Alertes et actualités",
+      "description": "Alertes officielles, actualités locales et corpus classé consultables indépendamment.",
+      "units": [
+        {
+          "key": "alertes",
+          "description": "Alertes et notifications de Nantes Métropole.",
+          "required": true,
+          "requirements": {
+            "operations": [
+              {
+                "operation": "query"
+              }
+            ]
+          }
+        },
+        {
+          "key": "actualites",
+          "description": "Articles du flux Google News sur Nantes.",
+          "required": true,
+          "requirements": {
+            "operations": [
+              {
+                "operation": "query"
+              }
+            ]
+          }
+        },
+        {
+          "key": "corpus",
+          "description": "Actualités et alertes classées avec leurs données originales et leur provenance.",
+          "required": false,
+          "requirements": {
+            "operations": [
+              {
+                "operation": "query",
+                "profile": "asc.documents/1",
+                "profileVersion": "1.0.0"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Extensions;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity;
@@ -219,6 +220,125 @@ public sealed class SourceProviderManagementTests
         }
     }
 
+    [TestMethod]
+    public async Task UnlistedOptionVersionBlocksNewBindingsAndPreservesTheExactExistingSelectionAsync()
+    {
+        var schema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var digest = ExtensionOptionSchemaDigest.Compute(schema);
+        var inspector = new FakeInspector
+        {
+            OptionSets = [new("git/source-channel", "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+                "1.0", [new("1.0", digest, schema, false)], [])]
+        };
+        using var fixture = new Fixture([inspector]);
+        var registration = await fixture.Registrations.CreateAsync(Extension(), default);
+        await fixture.SourceProviders.CreateAsync(SourceProvider(), default);
+        await fixture.SourceProviders.CreateAsync(SourceProvider() with { Metadata = new ResourceMetadata { Name = "git-other" } }, default);
+        var lifecycle = new Mock<IAepOptionSetLifecycle>(MockBehavior.Strict);
+        var target = new ResourceLifecycleTarget(registration.Value.Uid, ScopedResourceAddress.Create(ResourceScopeRef.Instance,
+            registration.Value.Namespace, ExtensionKinds.ExtensionRegistration, registration.Value.Name), "1.0");
+        var unlisted = true;
+        lifecycle.Setup(store => store.FindAsync(registration.Value.Uid, "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+                "git/source-channel", "1.0", digest, default))
+            .ReturnsAsync(() => unlisted ? new ResourceLifecycleSnapshot(new(target, IsListed: false), null) : null);
+        var (sources, bindings) = fixture.CreateBindingServices(lifecycle.Object);
+        var manifest = Manifest("1", "Published name", includeChannel: true).Replace("sha256:test", digest, StringComparison.Ordinal);
+        var imported = await sources.ImportYamlAsync(manifest, default);
+        var selection = new SourceBindingSelection
+        {
+            Name = "git-distribution",
+            TargetKind = SourceKinds.SourceProvider,
+            Target = new ResourceReference("git-local")
+        };
+        var initial = await bindings.GetStatusAsync("agentstration", "official-samples", imported.Version.Uid, default);
+
+        var refused = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => ConfigureAsync(selection, initial.ConfigurationETag));
+        Assert.AreEqual("source_channel_option_version_unlisted", refused.Code);
+        var unchanged = await bindings.GetStatusAsync("agentstration", "official-samples", imported.Version.Uid, default);
+        Assert.AreEqual(initial.ConfigurationETag, unchanged.ConfigurationETag);
+        Assert.IsFalse(unchanged.Ready);
+
+        unlisted = false;
+        var accepted = await ConfigureAsync(selection, initial.ConfigurationETag);
+        Assert.IsTrue(accepted.Status.Ready);
+
+        unlisted = true;
+        var retained = await ConfigureAsync(selection, accepted.Status.ConfigurationETag);
+        Assert.IsTrue(retained.Status.Ready);
+        var rejectedRebind = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => ConfigureAsync(
+            selection with { Target = new("git-other") }, retained.Status.ConfigurationETag));
+        Assert.AreEqual("source_channel_option_version_unlisted", rejectedRebind.Code);
+        var exact = await bindings.GetStatusExactAsync(ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, default);
+        Assert.AreEqual(retained.Status.ConfigurationETag, exact.ConfigurationETag);
+        Assert.IsTrue(exact.Ready);
+        Assert.AreEqual("git-local", exact.Bindings.Single().Target!.Name);
+        lifecycle.VerifyAll();
+        lifecycle.VerifyNoOtherCalls();
+
+        Task<SourceBindingConfigurationResult> ConfigureAsync(SourceBindingSelection selected, string etag) =>
+            bindings.ConfigureExactAsync(ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, [selected], etag, default);
+    }
+
+    [TestMethod]
+    public async Task SourcePublicationChecksOnlyNewPinsWithAnExistingBindingAsync()
+    {
+        var digest = ExtensionOptionSchemaDigest.Compute(JsonSerializer.SerializeToElement(new { type = "object" }));
+        using var fixture = new Fixture();
+        var registration = await fixture.Registrations.CreateAsync(Extension(), default);
+        await fixture.SourceProviders.CreateAsync(SourceProvider(), default);
+        var lifecycle = new Mock<IAepOptionSetLifecycle>(MockBehavior.Strict);
+        var uid = registration.Value.Uid;
+        var target = new ResourceLifecycleTarget(uid, ScopedResourceAddress.Create(ResourceScopeRef.Instance,
+            registration.Value.Namespace, ExtensionKinds.ExtensionRegistration, registration.Value.Name), "2.0");
+        var canAdoptOriginal = true;
+        lifecycle.Setup(store => store.FindAsync(uid, "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+                "git/source-channel", "1.0", digest, default))
+            .ReturnsAsync(() => canAdoptOriginal ? null : new(new(target with { Version = "1.0" }, IsListed: false), null));
+        lifecycle.Setup(store => store.FindAsync(uid, "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+                "git/source-channel", "2.0", digest, default))
+            .ReturnsAsync(new ResourceLifecycleSnapshot(new(target, IsListed: false), null));
+        var (sources, bindings) = fixture.CreateBindingServices(lifecycle.Object);
+        var initialManifest = Publication("1");
+        var published = await sources.ImportYamlAsync(initialManifest, default);
+        var selection = new SourceBindingSelection
+        {
+            Name = "git-distribution",
+            TargetKind = SourceKinds.SourceProvider,
+            Target = new ResourceReference("git-local")
+        };
+        var binding = await bindings.ConfigureAsync("agentstration", "official-samples", published.Version.Uid,
+            [selection], published.Source.Configuration.ETag!, default);
+
+        canAdoptOriginal = false;
+        var refusal = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => sources.ImportYamlAsync(Publication("2", "2.0"), default));
+        Assert.AreEqual("source_channel_option_version_unlisted", refusal.Code);
+        Assert.HasCount(1, await sources.ListVersionsAsync("agentstration", "official-samples", default));
+        var unchanged = await sources.GetAsync("agentstration", "official-samples", default);
+        Assert.IsNotNull(unchanged);
+        Assert.AreEqual(published.Version.Uid, unchanged.Observed!.Definition.LastSuccessfulVersionUid);
+        Assert.AreEqual(binding.Status.ConfigurationETag, unchanged.Configuration.ETag);
+
+        var replay = await sources.ImportYamlAsync(initialManifest, default);
+        Assert.AreEqual(SourceImportOutcome.Unchanged, replay.Outcome);
+        Assert.AreEqual(published.Version.Uid, replay.Version.Uid);
+        var retained = await sources.ImportYamlAsync(Publication("2"), default);
+        Assert.AreEqual(SourceImportOutcome.Created, retained.Outcome);
+        Assert.AreEqual("1.0", retained.Version.Definition.PublishedDefinition.Channels.Single().Configuration.Version);
+
+        await sources.ImportYamlAsync(Publication("1").Replace("official-samples", "unbound-samples", StringComparison.Ordinal), default);
+        var unbound = await sources.ImportYamlAsync(Publication("2", "2.0").Replace("official-samples", "unbound-samples", StringComparison.Ordinal), default);
+        Assert.AreEqual(SourceImportOutcome.Created, unbound.Outcome);
+        lifecycle.Verify(store => store.FindAsync(uid, "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+            "git/source-channel", "1.0", digest, default), Times.Once);
+        lifecycle.Verify(store => store.FindAsync(uid, "source-provider", "git", ExtensionOptionScopes.SourceChannel,
+            "git/source-channel", "2.0", digest, default), Times.Once);
+        lifecycle.VerifyNoOtherCalls();
+
+        string Publication(string version, string optionVersion = "1.0") => Manifest(version, "Published name", includeChannel: true)
+            .Replace("version: \"1.0\"", $"version: \"{optionVersion}\"", StringComparison.Ordinal)
+            .Replace("sha256:test", digest, StringComparison.Ordinal);
+    }
+
     private static ExtensionRegistrationResource Extension(ResourceScopeRef? scopeRef = null) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
@@ -257,9 +377,11 @@ public sealed class SourceProviderManagementTests
         private readonly IResourceReferenceResolver references;
         private readonly ResourceScopeOperationService operations;
         private readonly IDisposable systemScope;
+        private readonly IEnumerable<IExtensionInspector> inspectors;
 
         public Fixture(IEnumerable<IExtensionInspector>? inspectors = null)
         {
+            this.inspectors = inspectors ?? [];
             context = new CurrentRequestContext();
             systemScope = context.PushSystem();
             Store = new MemoryStore();
@@ -273,22 +395,23 @@ public sealed class SourceProviderManagementTests
                 null!,
                 scopes);
             Registrations = new ExtensionRegistrationManagementService(Store, references, operations);
-            SourceProviders = new SourceProviderManagementService(Store, references, operations, inspectors ?? [], TimeProvider.System);
+            SourceProviders = new SourceProviderManagementService(Store, references, operations, this.inspectors, TimeProvider.System);
         }
 
         public MemoryStore Store { get; }
         public ExtensionRegistrationManagementService Registrations { get; }
         public SourceProviderManagementService SourceProviders { get; }
 
-        public (SourceManagementService Sources, SourceBindingManagementService Bindings) CreateBindingServices()
+        public (SourceManagementService Sources, SourceBindingManagementService Bindings) CreateBindingServices(IAepOptionSetLifecycle? lifecycle = null)
         {
             var remoteManifests = new Mock<ISourceManifestRetriever>(MockBehavior.Strict);
             var verificationIndex = new Mock<ISourceVerificationIndexProvider>(MockBehavior.Loose);
             verificationIndex.Setup(index => index.GetAsync(CancellationToken.None))
                 .ReturnsAsync((VerifiedSourceIndexManifest?)null);
             var sources = new SourceManagementService(Store, context, new SourceManifestReader(),
-                remoteManifests.Object, TimeProvider.System, operations, new SourceVerificationService(verificationIndex.Object, []));
-            return (sources, new SourceBindingManagementService(sources, Store, references, [], operations));
+                remoteManifests.Object, TimeProvider.System, operations, new SourceVerificationService(verificationIndex.Object, []),
+                references, lifecycle);
+            return (sources, new SourceBindingManagementService(sources, Store, references, inspectors, operations, lifecycle));
         }
 
         public void Dispose() => systemScope.Dispose();
@@ -297,6 +420,7 @@ public sealed class SourceProviderManagementTests
     private sealed class FakeInspector : IExtensionInspector
     {
         public bool IncludeContribution { get; set; } = true;
+        public IReadOnlyList<ExtensionOptionSet> OptionSets { get; init; } = [];
         public bool CanHandle(string providerType) => true;
         public bool CanInspectEndpoint(Uri endpoint) => true;
         public ValueTask<ExtensionInspection> InspectAsync(ModelProviderConfiguration provider, CancellationToken cancellationToken = default) =>
@@ -308,7 +432,7 @@ public sealed class SourceProviderManagementTests
                 "available",
                 new("source-extension", "Source extension", "1.0.0", null),
                 IncludeContribution ? [new("source-provider", "git")] : [],
-                []));
+                OptionSets));
     }
 
     private sealed class TestScopeResolver : IResourceScopeResolver

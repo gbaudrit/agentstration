@@ -1,0 +1,27 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "StoreProducerBinding",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-classified-records-producer",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "store": {
+      "name": "nantes-classified-records",
+      "namespace": "agentstration.nantes"
+    },
+    "producer": {
+      "kind": "Projection",
+      "name": "nantes-classified-records",
+      "namespace": "agentstration.nantes"
+    },
+    "modelVersion": "1.0.0",
+    "entitySet": "ClassifiedRecords",
+    "freshness": {
+      "maximumAge": "01:00:00",
+      "refreshOnDemand": true
+    }
+  }
+}

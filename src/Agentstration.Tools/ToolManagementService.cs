@@ -12,7 +12,7 @@ public sealed class ToolResourceValidationException(string message) : Exception(
 public sealed class ToolProviderDiscoveryFailedException(string message, Exception? innerException = null) : Exception(message, innerException);
 public sealed record ToolDiscoveryDiff(int New, int Changed, int Unchanged, int Unavailable, int Total);
 
-public sealed class ToolManagementService(
+public sealed partial class ToolManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IResourceScopeOperations scopeOperations,
@@ -156,27 +156,8 @@ public sealed class ToolManagementService(
                 }
                 else
                 {
-                    var name = ToolResourceName(provider.Name, descriptor.ExternalId);
-                    await store.PutExactAsync(providerScope, new ToolResource
-                    {
-                        ApiVersion = ResourceApiVersions.CoreV1,
-                        Kind = ToolResourceKinds.Tool,
-                        Metadata = new ResourceMetadata { Name = name, Namespace = provider.Namespace },
-                        ScopeRef = providerScope,
-                        Generation = 1,
-                        Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded },
-                        Definition = new ToolResourceProperties
-                        {
-                            DisplayName = descriptor.DisplayName,
-                            Description = descriptor.Description,
-                            Provider = new ResourceReference(provider.Name, providerScope, provider.Namespace),
-                            ExternalId = descriptor.ExternalId,
-                            Enabled = requiredTools?.Contains(descriptor.ExternalId) == true,
-                            Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = now, LastSeenAt = now },
-                            Schema = new ToolSchema { Input = descriptor.InputSchema, Output = descriptor.OutputSchema },
-                            Metadata = descriptor.Metadata
-                        }
-                    }, null, true, token);
+                    await store.PutExactAsync(providerScope, DiscoveredTool(provider, descriptor, now,
+                        enabled: requiredTools?.Contains(descriptor.ExternalId) == true), null, true, token);
                     newCount++;
                 }
             }
@@ -247,6 +228,45 @@ public sealed class ToolManagementService(
                 Definition = tool.Definition with { Enabled = enabled }
             }, stored.ETag, false, token);
         }, cancellationToken);
+    }
+
+    internal async Task<StoredResource<ToolResource>> ActivateStoreToolAsync(StoreToolActivationProof proof, CancellationToken cancellationToken)
+    {
+        proof.Validate();
+        if (store is not IStoreToolActivationReceiptStore receipts)
+            throw new ToolResourceValidationException("The storage provider cannot record an activation receipt.");
+        var saved = await GetToolExactAsync(proof.Tool.ScopeRef, proof.Tool.Name, proof.Tool.Namespace, cancellationToken);
+        var provider = new ResourceReference(proof.Installation.Name, proof.Installation.ScopeRef, proof.Installation.Namespace);
+        if (saved is not { Value: var tool } || tool.Uid != proof.ToolUid || tool.Generation != proof.ToolGeneration
+            || saved.ETag != proof.ToolETag || tool.Definition.Enabled || !tool.SupportsActivation || tool.Definition.Provider != provider
+            || tool.Name != ToolResourceName(provider.Name, tool.Definition.ExternalId!))
+            throw new ResourceConcurrencyException("The approved Store Tool revision has changed.");
+        return await scopeOperations.WriteAsync(tool, proof.Tool.ScopeRef, AuthorizationPermissions.ResourcesWrite, async ct =>
+        {
+            var registration = (await store.GetExactAsync<ExtensionRegistrationResource>(proof.Installation, ct))?.Value;
+            var installation = $"{proof.Installation.ScopeRef.Value}/{proof.Installation.Kind}/{proof.Installation.Namespace.Value}/{proof.Installation.Name}";
+            if (registration is not { Definition.Enabled: true } || registration.Uid != proof.InstallationUid
+                || registration.Generation != proof.InstallationGeneration || registration.ScopeRef != proof.Installation.ScopeRef
+                || registration.Address != proof.Installation.Address || string.IsNullOrWhiteSpace(registration.Definition.ExpectedExtensionId)
+                || tool.Governance.Origin.Kind != ResourceOriginKind.Extension
+                || tool.Governance.Origin.Reference != registration.Definition.ExpectedExtensionId
+                || tool.Governance.ManagedBy is not { Kind: ResourceManagementAuthorityKind.ExtensionInstallation } manager
+                || manager.Reference != installation)
+                throw new ToolResourceValidationException("The activation does not match the Tool's exact extension installation.");
+            using var authority = governance.PushExact(tool.Governance, proof.Tool);
+            return await receipts.ActivateWithReceiptAsync(tool with
+            {
+                Generation = checked(tool.Generation + 1),
+                Definition = tool.Definition with { Enabled = true }
+            }, proof, ct);
+        }, cancellationToken);
+    }
+
+    internal Task<StoreToolActivationReceipt?> FindStoreToolActivationAsync(StoreToolActivationProof proof, CancellationToken cancellationToken)
+    {
+        proof.Validate();
+        return store is IStoreToolActivationReceiptStore receipts
+            ? receipts.FindStoreToolActivationAsync(proof, cancellationToken) : Task.FromResult<StoreToolActivationReceipt?>(null);
     }
 
     public async Task<StoredResource<ToolResource>> PutToolAsync(ToolResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)

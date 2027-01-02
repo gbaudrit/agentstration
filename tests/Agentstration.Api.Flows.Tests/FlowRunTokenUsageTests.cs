@@ -376,7 +376,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(1, unavailable.Direct.InvocationCount);
     }
 
-    private static FlowRun UsageRun(string id, IReadOnlyList<FlowStepRun> steps)
+    internal static FlowRun UsageRun(string id, IReadOnlyList<FlowStepRun> steps)
     {
         var definition = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent"));
         return new FlowRun
@@ -397,7 +397,7 @@ public sealed partial class FlowTests
         };
     }
 
-    private static FlowStepRun AgentStep(string name, FlowStepRunStatus status, FlowStepRunUsage? usage) => new()
+    internal static FlowStepRun AgentStep(string name, FlowStepRunStatus status, FlowStepRunUsage? usage) => new()
     {
         StepName = name,
         StepType = "agent",

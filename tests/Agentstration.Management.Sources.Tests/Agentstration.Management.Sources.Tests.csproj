@@ -1,9 +1,22 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <PackageReference Include="Moq" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <Compile Include="../ApiResourceTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../ApiResourceTestFixtures/RssTransformationTestData.cs" Link="Fixtures/RssTransformationTestData.cs" />
+    <Compile Include="../ApiResourceTestFixtures/MemoryPostgreSqlDocumentProvider.cs" Link="Fixtures/MemoryPostgreSqlDocumentProvider.cs" />
+    <Compile Include="../SourceManifestFixtures/PinnedParameterSourceFixture.cs" Link="PinnedParameterSourceFixture.cs" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj" />
     <ProjectReference Include="../../src/Agentstration.Agents/Agentstration.Agents.csproj" />
     <ProjectReference Include="../../src/Agentstration.Flows/Agentstration.Flows.csproj" />
     <ProjectReference Include="../../src/Agentstration.Models/Agentstration.Models.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Profiles/Agentstration.Runtime.Profiles.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Runtime.Api/Agentstration.Runtime.Api.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Identity.Api/Agentstration.Identity.Api.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" Aliases="awpworker" />
+    <ProjectReference Include="../../asc/samples/StructuredDocuments/StructuredDocuments.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Agentstration.Api.Contracts/Agentstration.Api.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Bootstrap.Contracts/Agentstration.Bootstrap.Contracts.csproj" />
@@ -27,4 +40,8 @@
     <ProjectReference Include="../../src/Agentstration.Security.Contracts/Agentstration.Security.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Work/Agentstration.Work.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <LegacyAepStorageFixture>true</LegacyAepStorageFixture>
+  </PropertyGroup>
+  <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

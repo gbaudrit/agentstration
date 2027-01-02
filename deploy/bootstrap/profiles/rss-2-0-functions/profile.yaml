@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: rss-2-0-functions
 definition:
+  version: 1.0.1
   displayName: rss-2-0-functions
   description: Explicitly expose the previously published RSS 2.0 mapping. Apply rss-2-0-schemas first in the same scope.
   # Installation owner: instance, tenant or workspace.

@@ -28,7 +28,6 @@ public sealed partial class AepEnrollmentTests
                 builder.UseSetting("Agentstration:Aep:Enrollment:AutoEnrollmentLevel", level);
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:EnrollmentMode", "SharedKeyFile");
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:SharedKeyFile:Path", keyPath);
-                builder.ConfigureServices(services => services.RemoveAll<IAepEnrollmentResourceProvisioner>());
             });
             var context = await GetBootstrapContextAsync(factory);
             var service = factory.Services.GetRequiredService<AepEnrollmentService>();
@@ -69,7 +68,6 @@ public sealed partial class AepEnrollmentTests
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:EnrollmentMode", "SharedKeyFile");
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:SharedKeyFile:Path", keyPath);
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:RegistrationName", "legacy-registration");
-                builder.ConfigureServices(services => services.RemoveAll<IAepEnrollmentResourceProvisioner>());
             });
             var context = await GetBootstrapContextAsync(factory);
             var announcement = AutomaticAnnouncement();
@@ -126,6 +124,33 @@ public sealed partial class AepEnrollmentTests
     }
 
     [TestMethod]
+    public async Task EnrollmentPoliciesRejectInactiveTargetsAndWorkspacesOutsideTheirTenant()
+    {
+        await using var factory = EnrollmentFactory();
+        var context = await GetBootstrapContextAsync(factory);
+        using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        var policies = factory.Services.GetRequiredService<ExtensionEnrollmentPolicyService>();
+        var otherTenant = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await identities.AddTenantAsync(new(Guid.NewGuid(), "disabled", "Disabled", TenantStatus.Disabled, now), default);
+        await identities.AddTenantAsync(new(otherTenant, "other", "Other", TenantStatus.Active, now), default);
+        await identities.AddWorkspaceAsync(new(Guid.NewGuid(), otherTenant, "disabled", "Disabled", WorkspaceStatus.Disabled, now), default);
+
+        foreach (var level in new[]
+        {
+            "/tenants/disabled",
+            "/tenants/other/workspaces/disabled",
+            $"/tenants/{otherTenant:D}/workspaces/{context.WorkspaceId:D}"
+        })
+        {
+            var failure = await Assert.ThrowsAsync<AepEnrollmentException>(() =>
+                policies.ResolveLevelAsync(level, "enrollment", default));
+            Assert.AreEqual("enrollment_target_missing", failure.Code, level);
+        }
+    }
+
+    [TestMethod]
     public async Task AutomaticInstallationsWithTheSamePublicIdKeepIndependentTrustAndRegistrations()
     {
         var firstPath = Path.GetTempFileName();
@@ -144,7 +169,6 @@ public sealed partial class AepEnrollmentTests
                 builder.UseSetting("Agentstration:Extensions:extension.automatic:EnrollmentMode", "SharedKeyFile");
                 builder.UseSetting($"Agentstration:Extensions:extension.automatic:Instances:{first.InstanceId:D}:SharedKeyFile:Path", firstPath);
                 builder.UseSetting($"Agentstration:Extensions:extension.automatic:Instances:{second.InstanceId:D}:SharedKeyFile:Path", secondPath);
-                builder.ConfigureServices(services => services.RemoveAll<IAepEnrollmentResourceProvisioner>());
             });
             var context = await GetBootstrapContextAsync(factory);
             var service = factory.Services.GetRequiredService<AepEnrollmentService>();

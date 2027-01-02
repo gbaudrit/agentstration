@@ -215,6 +215,12 @@ public interface IFlowApiClient
         GetFlowVersionsAsync(@namespace, flowId, cancellationToken);
     Task<IReadOnlyList<FlowVersionResponse>> GetFlowVersionsAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         GetFlowVersionsAsync(@namespace, flowId, scopeRef, cancellationToken);
+    Task<IReadOnlyList<FlowVersionResponse>> GetSelectableFlowVersionsAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef,
+        CancellationToken cancellationToken, ResourceScopeRef? contextScope = null) =>
+        contextScope is { } actor ? GetFlowVersionsAsync(@namespace, flowId, scopeRef, actor, cancellationToken)
+            : GetFlowVersionsAsync(@namespace, flowId, scopeRef, cancellationToken);
+    Task<IReadOnlyList<FlowVersionResponse>> GetFlowVersionHistoryAsync(ResourceNamespace @namespace, string flowId, ResourceScopeRef? scopeRef,
+        CancellationToken cancellationToken) => GetFlowVersionsAsync(@namespace, flowId, scopeRef, cancellationToken);
     Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, ResourceScopeRef? scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         GetFlowVersionAsync(@namespace, flowId, version, scopeRef, cancellationToken);
     async Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, CancellationToken cancellationToken) =>

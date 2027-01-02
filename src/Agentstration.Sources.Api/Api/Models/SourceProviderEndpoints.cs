@@ -1,5 +1,6 @@
 using Agentstration.Api.Contracts;
 using Agentstration.Extensions.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
@@ -22,10 +23,10 @@ public static class SourceProviderEndpoints
         group.MapDelete("/{providerName}", DeleteAsync).RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
     }
 
-    private static Task<IResult> ListAsync(SourceProviderManagementService service, CancellationToken cancellationToken) =>
+    private static Task<IResult> ListAsync(SourceProviderManagementService service, IResourceLifecycleStore lifecycle, CancellationToken cancellationToken) =>
         SourcesApiHttp.ExecuteAsync(async () =>
         {
-            var providers = await service.ListAsync(cancellationToken);
+            var providers = await lifecycle.FilterListedAsync(await service.ListAsync(cancellationToken), cancellationToken);
             var values = await Task.WhenAll(providers.Select(async provider =>
             {
                 var scopeRef = provider.Value.ScopeRef

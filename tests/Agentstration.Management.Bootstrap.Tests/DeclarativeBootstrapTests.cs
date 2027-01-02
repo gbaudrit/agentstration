@@ -140,7 +140,7 @@ public sealed partial class DeclarativeBootstrapTests
     }
 
     [TestMethod]
-    public async Task FoundryProviderBootstrapIsAnOptionalWorkspaceProfileWithValueBindings()
+    public async Task FoundryProviderBootstrapIsAnOptionalInstanceProfileWithValueBindings()
     {
         var repositoryRoot = FindRepositoryRoot();
         var profilesPath = Path.Combine(repositoryRoot, "deploy", "bootstrap", "profiles");
@@ -153,7 +153,8 @@ public sealed partial class DeclarativeBootstrapTests
         var profile = snapshot.Profiles.Single(value => value.Name == "foundry");
 
         Assert.IsTrue(profile.Valid, profile.Error);
-        Assert.AreEqual(BootstrapProfileScope.Workspace, profile.Scope);
+        Assert.AreEqual(BootstrapProfileScope.Instance, profile.Scope);
+        Assert.AreEqual("2.0.0", profile.Version);
         Assert.AreEqual(1, profile.ResourceCount);
         Assert.AreEqual(4, profile.Bindings.Count);
         Assert.AreEqual(3, profile.Bindings.Count(value => value.TargetKind == BootstrapBindingTargetKind.Parameter));

@@ -33,8 +33,17 @@ public partial class SystemExplorer
     private string deploymentTargetKind = "worker-pool", deploymentRuntime = "awp-worker", deploymentRevision = "";
     private string ActiveRoot => graphRoot ?? (localExploration ? explorationRoot : RootQuery) ?? "";
     private bool HasPlacement => diagramOptions?.Placements?.Count > 0;
-    private bool CanAssign => canWrite && contextScope.Kind == ResourceScopeKind.Workspace && catalog?.Revisions.Count > 0 && !loading && !busy;
-    private bool CanReassign => CanAssign && assignment?.ScopeRef == contextScope;
+    private IReadOnlyList<SystemGraphNode> DeploymentRevisionChoices => catalog?.SelectableRevisions ?? catalog?.Revisions ?? [];
+    private bool CanEditAssignment => canWrite && contextScope.Kind == ResourceScopeKind.Workspace;
+    private SystemGraphNode? PinnedDeploymentRevision => assignment?.ScopeRef == contextScope && configuration is { } pinned
+        && !DeploymentRevisionChoices.Any(node => node.Identity.ResourceUid == pinned.RevisionUid)
+        ? catalog?.Revisions.FirstOrDefault(node => node.Identity.ResourceUid == pinned.RevisionUid)
+        : null;
+    private bool HasSelectableDeploymentRevision => Guid.TryParse(deploymentRevision, out var uid)
+        && DeploymentRevisionChoices.Any(node => node.Identity.ResourceUid == uid);
+    private bool CanAssign => CanEditAssignment && !loading && !busy && HasSelectableDeploymentRevision;
+    private bool CanReassign => CanEditAssignment && !loading && !busy && assignment?.ScopeRef == contextScope
+        && (HasSelectableDeploymentRevision || PinnedDeploymentRevision?.Identity.ResourceUid.ToString("D") == deploymentRevision);
 
     private void ResetPerspectiveState()
     {
@@ -68,7 +77,7 @@ public partial class SystemExplorer
             diagramOptions = new("definition", graphRoot);
             return definitionRoots;
         }
-        if (catalog is not null) deploymentRevision = catalog.Revisions.FirstOrDefault()?.Identity.ResourceUid.ToString("D") ?? "";
+        deploymentRevision = DeploymentRevisionChoices.FirstOrDefault()?.Identity.ResourceUid.ToString("D") ?? "";
         if (Perspective == "deployment")
         {
             var available = await Client.DeploymentsAsync(actor, ns, catalog?.Agent.Identity.ResourceUid, ct);
@@ -84,7 +93,9 @@ public partial class SystemExplorer
                 diagramOptions = new("deployment", graphRoot);
                 deploymentEnvironment = configuration.Environment; deploymentTargetId = configuration.Target.Id;
                 deploymentTargetName = configuration.Target.Name; deploymentTargetKind = configuration.Target.Kind;
-                deploymentRuntime = configuration.Target.Runtime; deploymentRevision = configuration.RevisionUid.ToString("D");
+                deploymentRuntime = configuration.Target.Runtime;
+                if (assignment.ScopeRef == contextScope)
+                    deploymentRevision = configuration.RevisionUid.ToString("D");
                 return [graphRoot];
             }
             // An empty deployment selection must not fall back to the Agent's definition graph.
@@ -121,7 +132,7 @@ public partial class SystemExplorer
     private void ChooseAgent(ChangeEventArgs args) => Navigation.NavigateTo(PerspectiveUrl(Perspective, root: args.Value?.ToString()));
     private async Task SaveAssignmentAsync(bool create)
     {
-        if (!CanAssign || !create && !CanReassign || !Guid.TryParse(deploymentRevision, out var revisionUid)) return;
+        if (!(create ? CanAssign : CanReassign) || !Guid.TryParse(deploymentRevision, out var revisionUid)) return;
         var current = revision; busy = true; perspectiveError = null;
         try
         {

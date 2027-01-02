@@ -22,6 +22,8 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
+    private const string QueryPublicationVersionAnnotation = "agentstration.io/query-publication-version";
+    private const string QueryPublicationUidAnnotation = "agentstration.io/query-publication-uid";
     public const string GenericName = "datasource-query";
     public const string GenericVersion = "1.0.0";
     public async Task<ResourceReference> EnsureGenericAsync(ResourceScopeRef scope, ResourceNamespace ns, CancellationToken ct)
@@ -312,6 +314,9 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         if (managed)
         {
             annotations["agentstration.io/query-managed"] = reference.QueryUid.ToString("D");
+            // Record the publication used to build this relay while new invocations follow the compatible contract.
+            annotations[QueryPublicationVersionAnnotation] = selected.Version;
+            annotations[QueryPublicationUidAnnotation] = selected.Uid.ToString("D");
             annotations[ResourceAccessPolicyLink.SourceUid] = reference.QueryUid.ToString("D");
             annotations[ResourceAccessPolicyLink.SourceKind] = DataSourceResourceKinds.DataSourceQuery;
         }

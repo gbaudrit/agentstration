@@ -30,8 +30,13 @@ builder.Services.AddAgentstrationAep(options =>
     options.Tools.Add(new AepToolContribution("crawl4ai.content.extract", "Extract acquired content", new("crawl4ai", "content_extract"), "Extract normalized text from acquired temporary content."));
     options.Tools.Add(new AepToolContribution("crawl4ai.content.read", "Read acquired content", new("crawl4ai", "content_read"), "Read a bounded chunk from acquired temporary content."));
     options.Tools.Add(new AepToolContribution("crawl4ai.content.delete", "Delete acquired content", new("crawl4ai", "content_delete"), "Delete acquired temporary content after transfer."));
-    options.DataSourceProfileBundles.Add(Crawl4AiDataSourceProfileBundle.Create());
+    options.Capabilities[AepDeclarativeCatalogueProtocol.DataSourceProfilesCapability] = new(AepDeclarativeCatalogueProtocol.Version);
 });
+builder.Services.AddDeclarativeCatalogue(Crawl4AiTransferCatalogue.Create());
+builder.Services.AddDeclarativeCatalogue(Crawl4AiAcquisitionCatalogue.Create());
+builder.Services.AddDeclarativeCatalogue(Crawl4AiDataSourceCatalogue.Create());
+builder.Services.AddDeclarativeCatalogue(Crawl4AiDataSourceCatalogue.CreateToolSet());
+builder.Services.AddDeclarativeCatalogue(Crawl4AiDataSourceCatalogue.CreateScoped());
 builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
 builder.Services.AddMcpServer().WithHttpTransport().WithToolsFromAssembly();
 

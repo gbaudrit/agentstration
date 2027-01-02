@@ -16,7 +16,7 @@
 <PageTitle>@(agent?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 @{ var presentations = Presentations; }
 <div class="namespaced-agent-screen">
-<ConsoleResourceDetailsTemplate CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/agents", Services)" CollectionLabel="@T("BackToAgents")" Resource="agent" Name="@(agent?.Definition.DisplayName ?? Name)" ResourceType="@T("Agent")" Domain="agent" IconName="agent" Description="@agent?.Definition.Description"
+<ConsoleResourceDetailsTemplate CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/agents", Services)" CollectionLabel="@T("BackToAgents")" Resource="agent" Name="@(agent?.Definition.DisplayName ?? Name)" ResourceType="@T("Agent")" Domain="agent" IconName="agent" Description="@agent?.Definition.Description" PresentationScopeRef="LogicalPresentationScope" DefinitionContextScope="DefinitionScopeContext" ShowOwnerContextAction="CanOpenOwnerContext"
     StatusText="@(agent is null ? null : AgentStatus)" Status="@AgentStatusTone" ResourceIdentity="@(loadedKey ?? Name)" SectionState="sectionState" SectionPresentations="presentations"
     DefinitionSections="DefinitionSections" NavigationLabel="@T("AgentDetails")" LoadState="loadState" OnRetry="RetryAsync" OnRefresh="RefreshAsync" Busy="@(loading || deploying)"
     Yaml="@DefinitionYaml" YamlTitle="@(originalSource is null ? Shared["Yaml"] : T("AgentSourceYaml"))" YamlDescription="@T(originalSource is null ? "SavedDefinitionFallback" : "AgentSourceYamlHelp")" YamlLabel="@(originalSource is null ? Shared["Yaml"] : T("OriginalAgentYamlDefinition"))"
@@ -27,7 +27,7 @@
     <OverviewMetrics>@if (agent is not null) { @Metrics }</OverviewMetrics>
     <OverviewSummary Context="identity">@if (agent is not null) {
         <AgentResourceSummary Resource="agent" Identity="identity" ShowModelResolution="false" KnownModelProfileHref="@ModelProfileUrl" KnownRuntimeProfileHref="@RuntimeProfileUrl">
-            <AdditionalContent><p class="muted">@T("NamespacedProvenance")</p></AdditionalContent>
+            <AdditionalContent><p class="muted">@T(HasDeploymentManager(agent) ? "ManagedDefinitionReadOnly" : "NamespacedProvenance")</p></AdditionalContent>
         </AgentResourceSummary>
     }</OverviewSummary>
     <DefinitionContent Context="path"><ResourceDefinitionForm @key="inspectionModel" EditContext="FormContext" Id="managed-agent-inspection-form" FormName="managed-agent-inspection"
@@ -45,8 +45,35 @@
     private RenderFragment Configuration => @<CollectionView TItem="ConfigurationEntry" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="entry"><strong class="configuration-key">@entry.Label</strong></Identity><Information Context="entry"><CollectionValue Label="@Shared["Saved"]">@if (entry.Href is { } href) { <a class="configuration-value resource-name-link" href="@href">@entry.Value</a> } else { <span class="configuration-value">@entry.Value</span> }</CollectionValue></Information></CollectionView>;
     private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@AgentResourceKinds.Agent" DisplayName="@inspectionModel.DisplayName" DisplayNameExpression="@(() => inspectionModel.DisplayName)"
         TechnicalName="@inspectionModel.Name" TechnicalNameExpression="@(() => inspectionModel.Name)" Namespace="@inspectionModel.Namespace" NamespaceExpression="@(() => inspectionModel.Namespace)"
-        ScopeRef="inspectionModel.ScopeRef" Description="@inspectionModel.Description" DescriptionExpression="@(() => inspectionModel.Description)" Labels="@inspectionModel.Tags" LabelsExpression="@(() => inspectionModel.Tags)"
-        ReadOnly="true" TestId="managed-agent-identity-editor"><AdditionalPanels><FormSection Title="@T("InstallationConfiguration")"><p>@T("NamespacedProvenance")</p>@if (ownerPack is not null) { <dl class="resource-details"><dt>@T("ManagedBy")</dt><dd><a href="@PackUrl">@PackIdentity</a></dd></dl> }</FormSection></AdditionalPanels></ResourceIdentityEditor>;
+        ScopeRef="inspectionModel.ScopeRef" PresentationScopeRef="LogicalPresentationScope" Description="@inspectionModel.Description" DescriptionExpression="@(() => inspectionModel.Description)" Labels="@inspectionModel.Tags" LabelsExpression="@(() => inspectionModel.Tags)"
+        ReadOnly="true" TestId="managed-agent-identity-editor"><AdditionalPanels>
+            @if (agent is { } saved && HasDeploymentManager(saved))
+            {
+                <FormSection Title="@T("PackProvenance")" TestId="agent-pack-provenance">
+                    <p>@T("ManagedDefinitionReadOnly")</p>
+                    <dl class="resource-details">
+                        <dt>@T("ManagedBy")</dt>
+                        <dd>
+                            @if (PackCatalogueUrl is { } catalogue)
+                            { <a href="@catalogue" data-testid="agent-pack-catalogue">@saved.Governance.Origin.Reference @saved.Governance.Origin.Version</a> }
+                            else { @saved.Governance.Origin.Reference @saved.Governance.Origin.Version }
+                        </dd>
+                        @if (saved.Governance.AppliedBy is { } application && application.TargetScope == saved.ScopeRef)
+                        {
+                            <dt>@T("PackProfile")</dt><dd>@application.Profile @application.Version</dd>
+                        }
+                        @if (PackDeploymentUrl is { } deployment && VisiblePackTrace is { } trace)
+                        {
+                            <dt>@T("PackDeployment")</dt><dd><a href="@deployment" data-testid="agent-pack-deployment">@trace.Deployment.Deployment.Profile</a></dd>
+                        }
+                    </dl>
+                </FormSection>
+            }
+            else
+            {
+                <FormSection Title="@T("InstallationConfiguration")"><p>@T("NamespacedProvenance")</p>@if (ownerPack is not null) { <dl class="resource-details"><dt>@T("ManagedBy")</dt><dd><a href="@PackUrl">@PackIdentity</a></dd></dl> }</FormSection>
+            }
+        </AdditionalPanels></ResourceIdentityEditor>;
     private RenderFragment KnowledgeSummary => @<FormSection Title="@Editor["Knowledge.Title"]" TestId="managed-agent-knowledge">
         @if (agent is { Definition.Knowledge.Count: > 0 })
         {
@@ -170,7 +197,6 @@
     private bool deploying;
     private string? loadedKey;
     private long loadVersion;
-    private bool CanPrepareRuntime => Services.GetService(typeof(ConsoleContextState)) is not ConsoleContextState context || context.Current is null || context.HasPermission(Agentstration.Identity.Contracts.AuthorizationPermissions.ResourcesWrite);
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/source", T("OriginalDefinition"), "file"), new("definition/model", T("Tab.Model"), "brain"), new("definition/runtime", T("Tab.Runtime"), "server"),
         new("definition/knowledge", Editor["Knowledge.Title"], "brain")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
@@ -206,7 +232,6 @@
         new(Editor["OutputContract"], JsonSerializer.Serialize(new { agent.Definition.OutputContract, agent.Definition.OutputSchema, agent.Definition.OutputSchemaBinding }, new JsonSerializerOptions { WriteIndented = true }))
     ];
     private ResourceNamespace AgentResourceNamespace => ResourceNamespace.Parse(AgentNamespace);
-    private string? SafeReturnUrl => ConsoleResourceUrls.LocalReturnUrl(ReturnUrl);
     private ResourceAddress ModelProfileAddress => agent?.Definition.ModelProfile.Resolve(AgentResourceNamespace, ModelResourceKinds.ModelProfile)
         ?? ResourceAddress.Create(ResourceNamespace.Default, ModelResourceKinds.ModelProfile, "unavailable");
     private string ModelProfileUrl => ResourceOwnershipContext.Resource(Services, "/modelprofiles", ModelProfileAddress.Name, ModelProfileAddress.Namespace, agent?.Definition.ModelProfile.ScopeRef);
@@ -257,7 +282,19 @@
         Definition = agent.Definition, ScopeRef = agent.ScopeRef
     }));
 
-    private string ContextKey => $"{AgentNamespace}|{Name}|{ScopeRefValue}|{ResourceOwnershipContext.TryGetCurrent(Services)}";
+    protected override async Task OnInitializedAsync()
+    {
+        if (ConsoleContext is not { } context) return;
+        await context.EnsureLoadedAsync(cancellation.Token);
+        if (!cancellation.IsCancellationRequested) context.Changed += ContextChanged;
+    }
+    private void ContextChanged() => _ = InvokeAsync(async () =>
+    {
+        var load = OnParametersSetAsync();
+        StateHasChanged();
+        await load;
+        StateHasChanged();
+    });
     protected override Task OnParametersSetAsync()
     {
         if (ContextKey == loadedKey) return Task.CompletedTask;
@@ -268,13 +305,13 @@
     private Task RefreshAsync() => loading || deploying ? Task.CompletedTask : LoadAsync(refresh: true);
     private void ClearInspection()
     {
-        agent = null; ownerPack = null; originalSource = null; modelBindings = runtimeBindings = []; readiness = null;
+        agent = null; ownerPack = null; packTrace = null; originalSource = null; modelBindings = runtimeBindings = []; readiness = null;
         inspectionModel = new(); editContext = null; deploymentError = deploymentMessage = null; deploying = false;
     }
     private async Task LoadAsync(bool refresh)
     {
         var request = ++loadVersion; var expected = agent; var requestedName = Name; var requestedNamespace = AgentResourceNamespace;
-        loading = true; loadState = new(refresh && agent is not null ? ResourceLoadStatus.Refreshing : ResourceLoadStatus.Loading) { HasContent = agent is not null };
+        loading = true; packTrace = null; loadState = new(refresh && agent is not null ? ResourceLoadStatus.Refreshing : ResourceLoadStatus.Loading) { HasContent = agent is not null };
         try
         {
             ResourceScopeRef? owner = string.IsNullOrWhiteSpace(ScopeRefValue) ? null : ResourceScopeRef.Parse(ScopeRefValue);
@@ -295,9 +332,10 @@
                 if (fragment is "#definition/source") fragment = "#yaml";
                 ClearInspection(); Navigation.NavigateTo(target + fragment, replace: true); return;
             }
-            var context = await ReadPackContextAsync(candidate, request);
+            var context = HasDeploymentManager(candidate) ? new PackContext(null, null, [], []) : await ReadPackContextAsync(candidate, request);
+            var trace = HasDeploymentManager(candidate) ? await ReadDeploymentTraceAsync(candidate, request) : null;
             if (request != loadVersion) return;
-            agent = candidate; ownerPack = context.Pack; originalSource = context.Source;
+            agent = candidate; ownerPack = context.Pack; packTrace = trace; originalSource = context.Source;
             modelBindings = context.ModelBindings; runtimeBindings = context.RuntimeBindings;
             var next = ManagedAgentInspectionModel.From(candidate, DefinitionYaml);
             if (next != inspectionModel) { inspectionModel = next; editContext = null; }
@@ -363,7 +401,10 @@
     private sealed record PackContext(InstalledPackResource? Pack, PackProjectSourceDocument? Source, IReadOnlyList<PackBindingResolution> ModelBindings, IReadOnlyList<PackBindingResolution> RuntimeBindings);
     private async Task<PackContext> ReadPackContextAsync(AgentResource resource, long request)
     {
-        if (!resource.Metadata.Annotations.TryGetValue(PackProvenanceAnnotations.Publisher, out var publisher)
+        if (resource.Governance.Origin.Kind != ResourceOriginKind.Pack
+            || ConsoleContext is { } context && (context.Error is not null || !context.HasPermission(Agentstration.Identity.Contracts.AuthorizationPermissions.ResourcesRead)
+                || resource.ScopeRef?.Value != context.Current?.SelectedScopeRef)
+            || !resource.Metadata.Annotations.TryGetValue(PackProvenanceAnnotations.Publisher, out var publisher)
             || !resource.Metadata.Annotations.TryGetValue(PackProvenanceAnnotations.Name, out var packName)) return new(null, null, [], []);
         try
         {
@@ -383,5 +424,11 @@
     }
 
     private static string BindingTarget(ResourceReference target) => $"{(target.Namespace ?? ResourceNamespace.Default).Value}/{target.Name}";
-    public void Dispose() { ++loadVersion; cancellation.Cancel(); cancellation.Dispose(); }
+    public void Dispose()
+    {
+        ++loadVersion;
+        if (ConsoleContext is { } context) context.Changed -= ContextChanged;
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
 }

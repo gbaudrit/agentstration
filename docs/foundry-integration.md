@@ -24,7 +24,7 @@ The remaining `Foundry` settings are operator-owned technical policy:
 
 ## Configure a Model Provider
 
-1. In **Parameters**, create three string Parameters for the project endpoint, inference endpoint and authentication mode.
+1. In the **Instance** context, create three string Parameters for the project endpoint, inference endpoint and authentication mode.
 2. For `ApiKey`, create a Secret containing the Foundry key. The Secret value is never copied into the Model Provider.
 3. In **Extensions**, verify `Agentstration.Extensions.Foundry`, then create a Model Provider for contribution `microsoft-foundry`.
 4. Bind `projectEndpoint`, `inferenceEndpoint` and `authenticationMode` to the three Parameters. A standard requirement may instead bind a Secret.
@@ -32,7 +32,9 @@ The remaining `Foundry` settings are operator-owned technical policy:
 6. Test the connection and inspect discovered deployments. Create a Model Profile from the selected deployment.
 7. Assign the Model Profile to an Agent or Flow and run streaming chat. Token usage and Tool calls continue through the ordinary Runtime, approval and governed Tool-execution pipeline.
 
-The optional tenant Bootstrap profile `foundry` asks for those three Parameters and one Secret, then creates the bound Model Provider. It does not create a model, Azure resource, credential or Model Profile.
+Apply the optional Bootstrap profile `foundry` version `2.0.0` in the Instance context for API-key authentication. Select three Instance Parameters and one Instance Secret to create the Instance Model Provider `foundry`. Configure other authentication modes through the Model Provider bindings above. The version 1 Workspace descriptor remains part of historical application records.
+
+Grant `use` on the Instance Model Provider to each authorized Workspace or its Tenant before creating a Workspace Model Profile. Reference the provider with `scopeRef: /instance`. The Nantes infrastructure profile offers Foundry as an explicit choice and uses the ordinary Instance runtime `maf-builtin` when referenced by business resources.
 
 ## Bound values
 

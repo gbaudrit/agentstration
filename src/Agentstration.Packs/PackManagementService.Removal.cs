@@ -12,9 +12,15 @@ public sealed partial class PackManagementService
     public Task UninstallAsync(PackIdentity identity, CancellationToken cancellationToken) =>
         UninstallAsync(identity, new PackRemovalOptions(), cancellationToken);
 
-    public async Task UninstallAsync(PackIdentity identity, PackRemovalOptions removalOptions, CancellationToken cancellationToken)
+    public Task UninstallAsync(PackIdentity identity, PackRemovalOptions removalOptions, CancellationToken cancellationToken) =>
+        UninstallAsync(identity, removalOptions, null, cancellationToken);
+
+    public async Task UninstallAsync(PackIdentity identity, PackRemovalOptions removalOptions, string? expectedETag,
+        CancellationToken cancellationToken)
     {
         var installed = await GetAsync(identity, cancellationToken) ?? throw new PackNotFoundException(identity);
+        if (expectedETag is not null && !string.Equals(expectedETag, installed.ETag, StringComparison.Ordinal))
+            throw new ResourceConcurrencyException("The supplied ETag does not match the installed Pack.");
         if (scopeOperations is not null && installed.Value.ScopeRef is { } scopeRef)
         {
             _ = await scopeOperations.WriteAsync(

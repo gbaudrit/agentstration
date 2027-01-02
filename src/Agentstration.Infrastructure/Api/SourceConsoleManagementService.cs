@@ -17,20 +17,23 @@ public sealed class SourceConsoleManagementService(
     SourceCatalogService catalogs,
     SourceVerificationService verification,
     IResourceScopeResolver resourceScopes,
-    IPlatformAuthorizationService platformAuthorization) : ISourceConsoleQueryService
+    IPlatformAuthorizationService platformAuthorization,
+    IResourceLifecycleStore? lifecycle = null) : ISourceConsoleQueryService
 {
     public async Task<IReadOnlyList<SourceConsoleListItem>> ListAsync(Guid actorPrincipalId, CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
         var available = await sources.ListAsync(cancellationToken);
+        var unlistedSources = await FindUnlistedAsync(available.Select(item => item.Source.Uid).ToArray(), cancellationToken);
         var results = new List<SourceConsoleListItem>(available.Count);
-        foreach (var source in available)
+        foreach (var source in available.Where(item => !unlistedSources.Contains(item.Source.Uid)))
         {
             var scopeRef = source.Source.ScopeRef
                 ?? throw new InvalidOperationException($"Source '{source.Source.Address}' has no ownership scope.");
             var versions = await sources.ListVersionsExactAsync(
                 scopeRef, source.Source.Definition.Publisher, source.Source.Name, cancellationToken);
-            results.Add(new(source, versions.FirstOrDefault()));
+            var unlistedVersions = await FindUnlistedAsync(versions.Select(item => item.Uid).ToArray(), cancellationToken);
+            results.Add(new(source, versions.FirstOrDefault(item => !unlistedVersions.Contains(item.Uid))));
         }
         return results;
     }
@@ -68,8 +71,9 @@ public sealed class SourceConsoleManagementService(
         var source = await sources.GetExactAsync(scopeRef, publisher, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(SourceResourceKinds.Source, name, new ResourceNamespace(publisher)));
         var versions = await sources.ListVersionsExactAsync(scopeRef, publisher, name, cancellationToken);
+        var unlistedVersions = await FindUnlistedAsync(versions.Select(item => item.Uid).ToArray(), cancellationToken);
         var selectedVersion = versionUid is null
-            ? versions.FirstOrDefault()
+            ? versions.FirstOrDefault(value => !unlistedVersions.Contains(value.Uid))
             : versions.SingleOrDefault(value => value.Uid == versionUid);
         if (selectedVersion is null)
             throw new ResourceNotFoundException(
@@ -84,6 +88,8 @@ public sealed class SourceConsoleManagementService(
                 scopeRef, publisher, name, selectedVersion.Uid, channel.Name, cancellationToken);
             var history = await snapshots.ListAsync(
                 scopeRef, publisher, name, selectedVersion.Uid, channel.Name, cancellationToken);
+            var unlistedSnapshots = await FindUnlistedAsync(history.Select(item => item.Uid).ToArray(), cancellationToken);
+            history = history.Where(value => !unlistedSnapshots.Contains(value.Uid)).ToArray();
             var current = status.Refresh?.Definition.CurrentSnapshotUid is Guid currentUid
                 ? history.SingleOrDefault(value => value.Uid == currentUid)
                 : null;
@@ -109,11 +115,12 @@ public sealed class SourceConsoleManagementService(
             channelViews.Add(new(channel, status, history, current, snapshotVerification, discoveredCatalogs, catalogFailure));
         }
 
-        var availableProviders = await providers.ListVisibleAsync(scopeRef, cancellationToken);
-        var providerCandidates = await DiscoverProviderCandidatesAsync(scopeRef, availableProviders, cancellationToken);
+        var visibleProviders = await providers.ListVisibleAsync(scopeRef, cancellationToken);
+        var availableProviders = await lifecycle.FilterListedAsync(visibleProviders, cancellationToken);
+        var providerCandidates = await DiscoverProviderCandidatesAsync(scopeRef, visibleProviders, cancellationToken);
         return new(
             source,
-            versions,
+            versions.Where(value => value.Uid == versionUid || !unlistedVersions.Contains(value.Uid)).ToArray(),
             selectedVersion,
             await verification.VerifyDefinitionAsync(selectedVersion, cancellationToken),
             bindingStatus,
@@ -121,6 +128,9 @@ public sealed class SourceConsoleManagementService(
             providerCandidates,
             channelViews);
     }
+
+    private Task<IReadOnlySet<Guid>> FindUnlistedAsync(IReadOnlyCollection<Guid> candidates, CancellationToken cancellationToken) =>
+        lifecycle?.FindUnlistedAsync(candidates, cancellationToken) ?? Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
 
     public async Task UpdateDisplayNameAsync(
         ResourceScopeRef scopeRef,
@@ -232,7 +242,7 @@ public sealed class SourceConsoleManagementService(
             ?? throw new SourceProviderValidationException($"Source scope '{sourceScopeRef}' does not exist.");
         var visibleScopeRefs = new HashSet<ResourceScopeRef>(
             [sourceScope.Scope.Ref, .. sourceScope.Ancestors.Select(value => value.Ref)]);
-        foreach (var extension in await extensions.ListAsync(cancellationToken))
+        foreach (var extension in await extensions.ListCataloguedAsync(cancellationToken))
         {
             if (!string.Equals(extension.Status, "available", StringComparison.OrdinalIgnoreCase)
                 || extension.RegistrationScopeRef is not { } registrationScopeRef
@@ -257,7 +267,7 @@ public sealed class SourceConsoleManagementService(
         SourceConsoleProviderCandidate candidate,
         CancellationToken cancellationToken)
     {
-        var extension = (await extensions.ListAsync(cancellationToken)).SingleOrDefault(value =>
+        var extension = (await extensions.ListCataloguedAsync(cancellationToken)).SingleOrDefault(value =>
             string.Equals(value.RegistrationNamespace, candidate.RegistrationNamespace.Value, StringComparison.Ordinal)
             && string.Equals(value.RegistrationName, candidate.RegistrationName, StringComparison.Ordinal)
             && value.RegistrationScopeRef == candidate.RegistrationScopeRef);
@@ -270,7 +280,12 @@ public sealed class SourceConsoleManagementService(
 
         var availableProviders = await providers.ListAsync(cancellationToken);
         var existing = availableProviders.SingleOrDefault(provider => References(provider.Value, extension, candidate.ContributionId));
-        if (existing is not null) return ProviderReference(existing.Value);
+        if (existing is not null)
+        {
+            if ((await FindUnlistedAsync([existing.Value.Uid], cancellationToken)).Contains(existing.Value.Uid))
+                throw new SourceProviderValidationException("The selected Source Provider contribution is no longer available.");
+            return ProviderReference(existing.Value);
+        }
 
         var baseName = Slug($"{candidate.RegistrationName}-{candidate.ContributionId}");
         var name = baseName;
@@ -303,6 +318,8 @@ public sealed class SourceConsoleManagementService(
             var raced = (await providers.ListAsync(cancellationToken))
                 .SingleOrDefault(provider => References(provider.Value, extension, candidate.ContributionId));
             if (raced is null) throw;
+            if ((await FindUnlistedAsync([raced.Value.Uid], cancellationToken)).Contains(raced.Value.Uid))
+                throw new SourceProviderValidationException("The selected Source Provider contribution is no longer available.");
             created = raced;
         }
         return ProviderReference(created.Value);
