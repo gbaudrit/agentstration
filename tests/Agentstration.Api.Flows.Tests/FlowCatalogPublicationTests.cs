@@ -64,7 +64,7 @@ public sealed class FlowCatalogPublicationTests
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = FlowResourceKinds.Flow,
-                Metadata = new() { Name = flow.Value, Namespace = flow.Namespace },
+                Metadata = new() { Name = flow.Value, Namespace = flow.Namespace, Tags = new Dictionary<string, string> { ["team"] = "catalogue" } },
                 Definition = new() { Version = nativeVersion, Spec = spec, Description = authoredNote, Activate = false }
             };
             var bytes = Encoding.UTF8.GetBytes(ResourceManifestSerializer.ToJson(manifest));
@@ -152,6 +152,8 @@ public sealed class FlowCatalogPublicationTests
                 var live = await repository.GetExactAsync(scopeA, id, token);
                 Assert.IsNotNull(live);
                 Assert.IsNull(live.Value.ActiveVersion);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(live.Value.MetadataETag));
+                Assert.AreEqual("catalogue", live.Value.ResourceMetadata.Tags["team"]);
                 Assert.AreEqual(ResourceGovernance.User, live.Value.Governance);
                 var publication = (await repository.ListVersionsExactAsync(scopeA, id, token)).Single();
                 Assert.AreEqual(live.Value.Uid, first.ResourceUid);

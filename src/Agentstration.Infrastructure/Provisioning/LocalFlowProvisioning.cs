@@ -35,7 +35,9 @@ internal sealed class LocalFlowProvisioning(
             var evidence = new FlowLocalCatalogEvidence(selector.Installation, new(selected.Catalog.Identity, selected.Entry.Identity),
                 selected.Catalog.IndexDigest, selected.Entry.ContentDigest, selected.Entry.CanonicalDigest, selected.CanonicalFormat);
             var result = await flows.CreateCatalogPublicationAsync(target, new(manifest.Metadata.Name, value.Description,
-                value.Version, value.Enabled, value.Spec, value.Metadata, value.Graph, value.DisplayName), manifest.Metadata.Namespace, evidence, token);
+                value.Version, value.Enabled, value.Spec, value.Metadata, value.Graph, value.DisplayName)
+            { DescriptiveMetadata = FlowMetadataPatch.FromEnvelope(selected.Manifest.GetProperty("metadata")) },
+                manifest.Metadata.Namespace, evidence, token);
             await VerifyNativeIdentityAsync(result.Receipt, token);
             return result;
         }, cancellationToken);

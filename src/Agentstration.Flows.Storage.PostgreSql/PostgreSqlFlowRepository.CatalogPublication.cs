@@ -31,11 +31,14 @@ public sealed partial class PostgreSqlFlowRepository
         var now = timeProvider.GetUtcNow();
         var version = Document(owner, VersionKey(owner, id, publication.Version), VersionKind, id, publication.Version, publication, now);
         var receipt = FlowCatalogPublicationReceipt.FromPublication(definition, publication, evidence, version.ETag);
-        context.Documents.Add(Document(owner, DefinitionKey(owner, id), DefinitionKind, id, null, definition, now));
-        context.Documents.Add(version);
+        FlowValidator.ValidateIdentity(definition);
+        context.Documents.AddRange(
+            Document(owner, DefinitionKey(owner, id), DefinitionKind, id, null, definition, now),
+            Document(owner, MetadataKey(definition), MetadataKind, id, null, definition.ResourceMetadata, now),
+            version);
         context.Documents.Add(Document(owner, CatalogPublicationReceiptKey(owner, id, publication.Version), CatalogPublicationReceiptKind,
             id, publication.Version, receipt, now));
-        // SaveChanges commits the initial definition, immutable version and receipt in one transaction.
+        // SaveChanges commits the initial definition, descriptive metadata, immutable version and receipt in one transaction.
         await SaveCreateAsync(context, cancellationToken);
         return receipt;
     }
