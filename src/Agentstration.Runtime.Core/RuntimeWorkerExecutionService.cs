@@ -531,7 +531,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment),
-            SuppressToolsDuringOutputCorrection = authorization.Assignment.ExecutionMaterialVersion
+            UsesDeferredGraphOutputCorrection = authorization.Assignment.ExecutionMaterialVersion
                 == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
         }, lease.Token);
     }

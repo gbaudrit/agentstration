@@ -47,9 +47,11 @@ public sealed partial class RuntimeWorkerOperationGateway(
     ExecutionCausalEvidenceRecorder? usageEvidence = null,
     ToolRetryDefaults? toolRetries = null,
     FlowContentOptions? flowContentOptions = null,
-    IRuntimeDeferredPayloadProtector? deferredPayloads = null) : IRuntimeWorkerOperationGateway, IDisposable
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    RuntimeDeferredToolOptions? deferredToolOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
-    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider, deferredPayloads);
+    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider, deferredPayloads,
+        deferredToolOptions?.PreserveToolDefinitionsDuringOutputCorrection == true);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)

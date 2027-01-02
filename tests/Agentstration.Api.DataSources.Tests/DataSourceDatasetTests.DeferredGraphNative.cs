@@ -23,6 +23,7 @@ public sealed partial class DataSourceDatasetTests
     private sealed class GraphOllamaFixture(GraphCorrectionModel model) : WebApplicationFactory<OllamaAepModelProvider>
     {
         private int requestCount;
+        private JsonElement? declarationsBeforeCorrection;
         public int RequestCount => Volatile.Read(ref requestCount);
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -53,6 +54,11 @@ public sealed partial class DataSourceDatasetTests
                             function.GetProperty("description").GetString(), function.GetProperty("parameters"));
                     }).ToList();
                 var history = nativeMessages.Skip(1).Select(MapMessage).ToArray();
+                if (tools.ValueKind == JsonValueKind.Array && tools.GetArrayLength() > 0)
+                {
+                    fixture.declarationsBeforeCorrection ??= tools.Clone();
+                    Assert.IsTrue(JsonElement.DeepEquals(fixture.declarationsBeforeCorrection.Value, tools));
+                }
                 var response = await model.GetResponseAsync(history, options, cancellationToken);
                 var assistant = response.Messages.Single();
                 var calls = assistant.Contents.OfType<FunctionCallContent>().Select((call, index) => new

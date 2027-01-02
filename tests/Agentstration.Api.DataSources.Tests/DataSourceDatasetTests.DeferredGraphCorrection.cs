@@ -25,36 +25,42 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("valid", 1, 0, true)]
-    [DataRow("knowledge", 1, 1, true)]
-    [DataRow("repair", 1, 1, true)]
-    [DataRow("required-then-repair", 1, 1, true)]
-    [DataRow("restart-before-review", 1, 1, true)]
-    [DataRow("restart", 1, 1, true)]
-    [DataRow("restart-native", 1, 1, true)]
-    [DataRow("restart-accepted", 1, 1, true)]
-    [DataRow("invalid", 0, 0, false)]
-    [DataRow("invalid", 2, 2, false)]
-    [DataRow("tool-call", 1, 1, false)]
-    [DataRow("cancel", 1, 0, false)]
+    [DataRow("valid", 1, 0, true, false)]
+    [DataRow("knowledge", 1, 1, true, false)]
+    [DataRow("repair", 1, 1, true, false)]
+    [DataRow("required-then-repair", 1, 1, true, false)]
+    [DataRow("restart-before-review", 1, 1, true, false)]
+    [DataRow("restart", 1, 1, true, false)]
+    [DataRow("restart-native", 1, 1, true, false)]
+    [DataRow("restart-accepted", 1, 1, true, false)]
+    [DataRow("invalid", 0, 0, false, false)]
+    [DataRow("invalid", 2, 2, false, false)]
+    [DataRow("tool-call", 1, 1, false, false)]
+    [DataRow("cancel", 1, 0, false, false)]
+    [DataRow("restart-native", 1, 1, true, true)]
+    [DataRow("tool-call", 1, 1, false, true)]
     public async Task DeferredGraphCorrectsOnlyTheOutputAndRetainsAllToolResults(
-        string behavior, int retries, int expectedCorrections, bool succeeds)
+        string behavior, int retries, int expectedCorrections, bool succeeds, bool preserveToolDefinitions)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
         const string lookupFlow = "correction-lookup";
         const string deliveryFlow = "corrected-delivery";
         using var probe = new DeferredKnowledgeProbe();
-        using var model = new GraphCorrectionModel(behavior);
+        var useNativeFixture = behavior == "restart-native" || behavior == "tool-call" && preserveToolDefinitions;
+        using var model = new GraphCorrectionModel(behavior, useNativeFixture, preserveToolDefinitions);
         var required = behavior == "required-then-repair";
-        await using var ollama = behavior == "restart-native" ? new GraphOllamaFixture(model) : null;
+        await using var ollama = useNativeFixture ? new GraphOllamaFixture(model) : null;
         using var nativeHttp = ollama?.CreateClient();
         using var nativeModel = nativeHttp is null ? null : new AepChatClient(
             new AepClient(nativeHttp).CreateModelProvider("ollama"), "qwen3.5:4b");
         await using var factory = DeferredFlowFactory(probe, model: nativeModel is null ? model : new GraphNativeResolver(nativeModel)).WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions()));
+                services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions
+                {
+                    PreserveToolDefinitionsDuringOutputCorrection = preserveToolDefinitions
+                }));
                 if (required)
                     services.Replace(ServiceDescriptor.Singleton(new ToolRetryDefaults { ModelCorrection = new() { MaximumRetries = 1 } }));
             }));
@@ -200,7 +206,7 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private sealed class GraphCorrectionModel(string behavior) : IChatClientResolver, IChatClient
+    private sealed class GraphCorrectionModel(string behavior, bool native, bool preserveToolDefinitions) : IChatClientResolver, IChatClient
     {
         private const string Continuation = "synthetic continuation";
         private string? toolName;
@@ -228,7 +234,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsEmpty(message.Text);
                 var reasoning = message.Contents.OfType<TextReasoningContent>().Single();
                 Assert.AreEqual(Continuation, reasoning.Text);
-                Assert.AreEqual(behavior == "restart-native" ? null : "opaque-fixture", reasoning.ProtectedData);
+                Assert.AreEqual(native ? null : "opaque-fixture", reasoning.ProtectedData);
             }
             var results = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => JsonSerializer.SerializeToElement(result.Result))
@@ -236,7 +242,10 @@ public sealed partial class DataSourceDatasetTests
             if (history.Any(message => message.Role == ChatRole.User && message.Text.Contains("Correct the previous answer.", StringComparison.Ordinal)))
             {
                 Corrections++;
-                Assert.IsTrue(options?.Tools is null or { Count: 0 });
+                if (preserveToolDefinitions)
+                    Assert.AreEqual(toolName, options.Tools!.OfType<AIFunctionDeclaration>().Single().Name);
+                else
+                    Assert.IsTrue(options.Tools is null or { Count: 0 });
                 CollectionAssert.AreEqual(ExpectedResults, results);
                 Assert.IsTrue(history.Any(message => message.Role == ChatRole.Assistant && message.Text == "invalid draft"));
                 return behavior switch
