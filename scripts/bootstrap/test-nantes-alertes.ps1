@@ -6,7 +6,8 @@ Opt-in live smoke test using isolated data, real processes and public endpoints.
 Run from the repository root after a Release build. No live model is required.
 The catalogue configures a PostgreSQL connection. Use a disposable password by
 default. -Acquire exercises both live sources and local content publication.
-This profile no longer writes raw content to PostgreSQL JSONB.
+PostgreSQL types are applied from the enrolled extension catalogue through an
+approved Bootstrap plan. This profile no longer writes raw content to PostgreSQL JSONB.
 The test creates only its own processes and data, and always stops those processes.
 #>
 [CmdletBinding()]
@@ -50,8 +51,8 @@ function Until($check, $label) {
 }
 Import-Module Microsoft.PowerShell.Utility
 $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
-function Api($method, $path, $body) {
-    $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = 10 }
+function Api($method, $path, $body, $timeoutSec = 10) {
+    $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = $timeoutSec }
     if ($null -ne $body) { $arguments.Body = ConvertTo-Json -InputObject $body -Depth 100 -Compress; $arguments.ContentType = 'application/json' }
     Invoke-RestMethod @arguments
 }
@@ -67,7 +68,7 @@ try {
         Agentstration__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__Enabled = 'true'; Agentstration__AwpWorkerTrust__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__MaximumBodyBytes = '2097152'
-        Agentstration__Aep__Enrollment__AutoEnrollmentLevel = '/instance'
+        Agentstration__Aep__Enrollment__AutoEnrollmentLevel = $null
         Agentstration__Aep__SecretAccess__PublicBaseUrl = $authority
         'Agentstration__Extensions__Agentstration.Extensions.OpenApi__EnrollmentMode' = 'SharedKeyFile'
         'Agentstration__Extensions__Agentstration.Extensions.OpenApi__SharedKeyFile__Path' = $key
@@ -92,7 +93,47 @@ try {
         }
         Start-App $pair[0] $settings $pair[2]
     }
-    Until { $null = Api GET '/api/storage-types/postgresql.jsonb?scopeRef=/instance&namespace=agentstration.extensions.postgresql'; $true } 'PostgreSQL enrollment'
+    $postgresId = 'agentstration.extensions.postgresql'
+    $openApiId = 'Agentstration.Extensions.OpenApi'
+    Until {
+        $requests = Api GET '/api/aep/enrollments/'
+        $script:postgresRequest = $requests | Where-Object { $_.definition.extensionId -ceq $postgresId -and $_.definition.state -eq 'pending' }
+        $script:openApiRequest = $requests | Where-Object { $_.definition.extensionId -ceq $openApiId -and $_.definition.state -eq 'pending' }
+        $postgresRequest -and $openApiRequest
+    } 'Extension enrollment requests'
+    $null = Api POST "/api/aep/enrollments/$($postgresRequest.metadata.name)/assign-enrollment-only" @{ scopeRef = '/instance' } 60
+    Until {
+        $script:postgresCatalogue = Api POST '/api/bootstrap/aep-catalogue' @{ extensionId = $postgresId; instanceId = $postgresRequest.definition.instanceId }
+        $true
+    } 'Enrolled PostgreSQL catalogue'
+    $selected = $postgresCatalogue.profiles | Where-Object { $_.enrolled.name -ceq 'postgresql-types' -and $_.enrolled.version -ceq '1.0.0' }
+    if (@($selected).Count -ne 1 -or -not $selected) { throw 'Expected one published postgresql-types 1.0.0 profile.' }
+    $summary = Api POST '/api/bootstrap/aep-profile' $selected
+    $approval = @{
+        profiles = @()
+        composition = @{
+            format = 'agentstration-bootstrap-composition-v1'; scope = 'instance'; unitRoots = @()
+            profiles = @(@{ version = $summary.version; digest = $summary.digest; aep = $selected.enrolled })
+        }
+        declarativePlanOptions = @{ mode = 'explicit'; maximumEffects = 2 }
+    }
+    $preview = Api POST '/api/bootstrap/profiles/preview' $approval
+    $creates = @($preview.declarativePlan.actions | Where-Object kind -EQ 'create')
+    if (-not $preview.canApply -or $creates.Count -ne 2 -or
+        @($creates | Where-Object { $_.resource.kind -ceq 'ConnectedServiceType' -and $_.resource.name -ceq 'postgresql' }).Count -ne 1 -or
+        @($creates | Where-Object { $_.resource.kind -ceq 'StorageType' -and $_.resource.name -ceq 'postgresql.jsonb' }).Count -ne 1) {
+        throw 'Expected the approved PostgreSQL plan to create both exact native types after enrollment.'
+    }
+    $approval.expectedDigest = $preview.digest
+    $approval.requestId = [Guid]::NewGuid().ToString('D')
+    $application = Api POST '/api/bootstrap/applications' $approval
+    Until {
+        $script:postgresApplication = Api GET "/api/bootstrap/applications/$($application.metadata.name)"
+        $postgresApplication.definition.status -ne 'running'
+    } 'PostgreSQL native type application'
+    if ($postgresApplication.definition.status -ne 'succeeded') { throw 'The PostgreSQL native type application failed.' }
+    $null = Api GET '/api/storage-types/postgresql.jsonb?scopeRef=/instance&namespace=agentstration.extensions.postgresql'
+    $null = Api POST "/api/aep/enrollments/$($openApiRequest.metadata.name)/assign" @{ scopeRef = '/instance' } 60
     Until { $null = Api GET '/api/connected-service-types/openapi?scopeRef=/instance&namespace=Agentstration.Extensions.OpenApi'; $true } 'OpenAPI enrollment'
     $workerId = [Guid]::NewGuid().ToString('D')
     $null = Api POST '/api/awp/enrollment/announce' @{ workerId = $workerId; displayName = 'Nantes smoke'; protocolVersion = '1' }

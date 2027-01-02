@@ -117,7 +117,7 @@ For the Nantes qualification, produce the archive with `NantesPackQualificationT
 | Area | Evidence and remaining work |
 | --- | --- |
 | M12 Compose | Startup and restart returned HTTP 200 on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The seven services, Worker, Data Source identity and profile history were retained. This evidence uses the historical runtime images and the documented Cloud certificate and proxy configuration. Independent acceptance remains pending. [#2033 evidence](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) |
-| Live Nantes acquisition | The isolated Release replay reached `ConnectedServiceOperationDiscovery/nantes-operations` and stopped with `bootstrap_discovery_failed`. The current Cloud proxy returned HTTP 200 for both sources. The .NET DNS resolver in the executor returned `TryAgain` for both names, consistent with the earlier OpenAPI response `openapi_dns_failed`. Verify DNS from the OpenAPI extension and acquisition runtime before replaying `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire`. Both live publications and the joined Snapshot remain unverified. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
+| Live Nantes acquisition | After the Cloud network change, .NET resolved both source hosts. The isolated Release replay of `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire` applied the catalogue, then skipped every resource on the second application. The OpenAPI alerts acquisition succeeded and retained a local publication with SHA-256 `32f0479e99ce8249345853333490fff6a65268ea2e92a04a5485bbab5ed8a279`. The RSS acquisition stopped with `http_acquisition_failed`. The Cloud proxy could reach the feed, but its private address was denied by the acquisition transport. Direct connections to the resolved public endpoint also failed in this environment. The RSS publication and joined Snapshot still require a replay with public egress from the acquisition runtime. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
 | Mixed-origin application | The focused restart suite covers the journal, Pack activation and rejection of an old registration pin after replacement. `ExpiredStageRejectsACompositionWithAVerifiedPackWithoutWrites` loads a verified Pack with a valid staged AEP profile, then rejects the same selection after expiry without reading more profile files or writing resources. The provisional and bundled Pack suites passed 16 cases. Recheck mixed-origin evidence after the provider cutover. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
 | Extension migration | The new OpenAPI and Crawl4AI releases are exposed through authenticated AEP catalogue routes. The native ToolSet test checks the exact Tool and provider UIDs retained in the immutable publication. Qualify migration of the remaining startup profiles, the OpenAPI service and operation types and the retirement of implicit installers. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
 | Scoped maintenance | The completed maintenance qualification records replacement and withdrawal behavior for the retained publications and data. [#2959](https://github.com/gbaudrit/agentstration/issues/2959) |
@@ -147,14 +147,28 @@ fresh test archives for this revision and use isolated fixture stores. Its
 canonical Nantes archive has SHA-256
 `db7b2f1e42efc508257324c115cbf558f4666757b68286f6e0873d7427db8027`.
 
-The Release checks for `35567e6d` passed 43 focused Infrastructure cases
+The Release checks for `840f91f4` passed 49 focused Infrastructure cases
 with PostgreSQL 17 and SQLite, without skips. The scenario using the
 authenticated Crawl4AI extension passed separately. Enrollment created no Tools.
 The approved materialization created three enabled Tools and the catalogue
 published the ToolSet and Data Source Profile with their exact references.
-The scenario uses in-process HTTP and MCP transport. The startup profiles that
+The scenario uses in-process HTTP and MCP transport. The Infrastructure cases
+include materialization for Instance, Tenant and Workspace installations and
+the mixed Pack and AEP recovery and expiry cases. The startup profiles that
 still depend on implicit installation and the OpenAPI service and operation
 types remain in the cutover inventory. [#1632](https://github.com/gbaudrit/agentstration/issues/1632)
+
+After the live Nantes replay exposed a Worker reporting error, three focused
+AWP tests passed on `dea16477`. Plain-text details now preserve the typed
+acquisition failure and structured JSON details remain available. The next
+live replay retained the RSS failure on the acquisition record. The unchanged
+HTTP operation and acquisition transport passed 17 targeted tests.
+
+The Nantes smoke test now enrolls PostgreSQL without provisioning. An explicit
+Bootstrap approval of the `postgresql-types` 1.0.0 profile creates the two types
+and records both effects in the journal. Both subsequent Nantes catalogue
+applications succeeded. OpenAPI service and operation types still use the
+legacy enrollment path in that test.
 
 See the testing and migration items for prior evidence and open checks.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)
