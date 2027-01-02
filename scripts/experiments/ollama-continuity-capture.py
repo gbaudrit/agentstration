@@ -40,21 +40,32 @@ class Capture:
         messages = payload.get("messages") or []
         systems = [message for message in messages if message.get("role") == "system"]
         fingerprint = hashlib.sha256(json.dumps(systems, sort_keys=True).encode()).digest()
-        names, ids = {}, {}
+        names, ids, argument_sets = {}, {}, {}
 
         def alias(values, value):
             return values.setdefault(value, len(values) + 1) if isinstance(value, str) else None
+
+        def describe_call(call):
+            function = call.get("function") or {}
+            name = function.get("name")
+            arguments = function.get("arguments")
+            signature = None
+            if isinstance(arguments, dict):
+                canonical = json.dumps([name, arguments], sort_keys=True, separators=(",", ":"))
+                signature = hashlib.sha256(canonical.encode()).hexdigest()
+            return {
+                "call": alias(ids, call.get("id")),
+                "tool": alias(names, name),
+                "argument_count": len(arguments) if isinstance(arguments, dict) else None,
+                "argument_set": alias(argument_sets, signature),
+            }
 
         def describe(message):
             role = message.get("role")
             description = {
                 "role": role if role in ("system", "user", "assistant", "tool") else "other",
                 "thinking": bool(message.get("thinking")),
-                "calls": [
-                    {"call": alias(ids, call.get("id")), "tool": alias(names, call.get("function", {}).get("name")),
-                     "argument_count": len(call.get("function", {}).get("arguments") or {})}
-                    for call in message.get("tool_calls") or []
-                ],
+                "calls": [describe_call(call) for call in message.get("tool_calls") or []],
             }
             if role == "tool":
                 content = json_object(message.get("content"))

@@ -3,10 +3,31 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import runpy
 import subprocess
 import threading
 
 from pathlib import Path
+
+
+def check_argument_aliases():
+    capture = runpy.run_path(str(Path(__file__).with_name('ollama-continuity-capture.py')))['Capture']()
+    arguments = [
+        {'pageSize': 1, 'filters': {'name': 'synthetic-only', 'active': True}},
+        {'filters': {'active': True, 'name': 'synthetic-only'}, 'pageSize': 1},
+        {'pageSize': 2, 'filters': {'name': 'synthetic-only', 'active': True}},
+    ]
+    messages = [
+        {'role': 'assistant', 'tool_calls': [{'id': f'call-{index}', 'function': {
+            'name': 'lookup_record', 'arguments': value,
+        }}]}
+        for index, value in enumerate(arguments)
+    ]
+    captured = capture.begin({'messages': messages})
+    calls = [call for message in captured['messages'] for call in message['calls']]
+    assert [call['call'] for call in calls] == [1, 2, 3]
+    assert [call['argument_set'] for call in calls] == [1, 1, 2]
+    assert 'synthetic-only' not in json.dumps(captured)
 
 
 class OllamaFixture(BaseHTTPRequestHandler):
@@ -59,6 +80,7 @@ class OllamaFixture(BaseHTTPRequestHandler):
         pass
 
 
+check_argument_aliases()
 with ThreadingHTTPServer(('127.0.0.1', 0), OllamaFixture) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     capture_command = ['python3', str(Path(__file__).with_name('ollama-continuity-capture.py')),
@@ -77,6 +99,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), OllamaFixture) as server:
     assert native[2]['messages'][-1]['tool'] == 1
     assert native[2]['messages'][-1]['call'] == 2
     assert native[2]['messages'][-1]['wrapped'] is False
+    calls = [call for message in native[2]['messages'] for call in message['calls']]
+    assert [call['tool'] for call in calls] == [1, 1]
+    assert [call['argument_set'] for call in calls] == [1, 2]
     assert 'synthetic continuation' not in ''.join(native_lines)
     records = [json.loads(row) for row in output.splitlines()]
     assert [row['valid'] for row in records if row['event'] == 'run'] == [True, True]
