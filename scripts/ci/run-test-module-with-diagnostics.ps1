@@ -166,6 +166,10 @@ if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
 }
 
 if ($status -eq 'failed') {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $annotation = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+        Write-Host "::error title=Hosted module diagnostics::$annotation"
+    }
     throw "Test module '$moduleName' failed: $reasonSummary. See '$resolvedReport' for counts, exit code and budgets; rerun directly for test failure details."
 }
 if ($status -eq 'warning') {
