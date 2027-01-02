@@ -136,7 +136,7 @@ still load. An unselected GUID block never runs. Keep each Bootstrap block in it
 own GUID file; Bootstrap arrays are neither concatenated into Core nor rewritten
 by deployment tooling.
 
-All applications are structurally prepared before topology mutation. Existing
+Pending applications are structurally prepared before topology mutation. Existing
 scope/target checks and profile-local resource/Pack validation remain active.
 The fenced startup lifecycle opens enrollment, waits within the configured
 contribution deadline, applies dependent resources and only then reports ready.
@@ -198,6 +198,12 @@ Ordinary deploys and metadata-only changes preserve storage, identities,
 passwords and operator edits. Deselection does not delete resources created
 previously; selecting a new profile creates only missing resources. Settings
 changes affect the next process but do not reconcile existing definitions.
+Under [ADR-0310](../decisions/0310-startup-bootstrap-remembers-completed-compositions.md),
+startup skips a successfully completed composition for the same resolved target,
+ordered profiles, digests and bindings. Later deletions persist, and a matching
+restart adds no application history. Reapply explicitly to restore missing resources.
+Changed registered profile files need a new version under
+[ADR-0309](../decisions/0309-bootstrap-versions-scoped-history-and-application-provenance.md).
 Explicit `/preview redeploy` resets owned infrastructure/data using the existing
 lifecycle. Persistent `preview:auto:redeploy` keeps its existing source-update
 reset contract; a metadata-only GUID change alone never resets data.

@@ -146,7 +146,8 @@ key. The optional `preview-postgresql-documents` Instance profile in
 `deploy/bootstrap/profiles` creates the resource graph after initialization and
 extension enrollment, through the existing profile application flow. It does
 not enable initial bootstrap, create a login, or select a Tenant/Workspace.
-Automatic GUID profile selection remains #1419.
+Select [GUID profiles](../reference/additional-settings.md#pr-selection-and-lifecycle)
+in the PR description independently of extension labels.
 
 Secured AEP exports use a separate **internal HTTPS** Kestrel listener on port
 8443, with no host port publication and no additional service. OpenSSL on the

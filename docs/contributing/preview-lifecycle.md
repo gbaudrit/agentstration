@@ -142,7 +142,8 @@ read-only `GITHUB_TOKEN`, with a temporary Docker auth directory; no bootstrap P
 or cloud credential is required. Only validated public requests and safe results
 are uploaded; host keys/configuration/logs are excluded. URLs are host-local in
 the Docker provider. Azure uses the [VM adapter](preview-azure.md) on a hosted
-runner with its own scoped OIDC configuration; accessible URLs remain #1285.
+runner with its own scoped OIDC configuration. A [protected URL](preview-access.md)
+can provide administrative access while application readiness remains false.
 
 The reusable outputs expose result JSON, environment ID, state, URL and provider
 resource IDs. Calling workflows grant `contents: read`, `packages: read` and

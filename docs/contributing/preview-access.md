@@ -2,15 +2,18 @@
 
 [#1285](https://github.com/gbaudrit/agentstration/issues/1285) protects manually
 deployed previews through Cloudflare Tunnel and a shared Access policy. The
-selected domain is `agentstration.cloud`; PR hostnames will be
+selected domain is `agentstration.cloud`. A PR hostname looks like
 `dev-pr-123.agentstration.cloud`. The existing `agentstration.io` website and
 `docs.agentstration.io` DNS remain independent.
 
 The read-only configuration audit is complemented by an owned route in the
 existing [manual deployment](preview-on-demand.md). It publishes an HTTPS URL
-only after protection checks pass. #1284 and #1285 remain open until the merged
-route has been qualified against Azure, Cloudflare and real Entra users.
-See [ADR-0259](../decisions/0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md).
+only after protection checks pass. Manual deployment #1284 is complete.
+[#1905](https://github.com/gbaudrit/agentstration/issues/1905) tracks the
+remaining operational checks for #1285. See
+[ADR-0259](../decisions/0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md)
+and the revised publication gate in
+[ADR-0276](../decisions/0276-preview-administration-access-is-independent-of-execution-readiness.md).
 
 ## One-time configuration
 
@@ -286,4 +289,6 @@ explicit reset, verify unchanged OCI digests and verify no owned DNS/tunnel is
 left after destruction. Local proxy checks are not evidence of live Entra
 authorization. Access protects the route; the application retains its own
 bootstrap/account and authorization model. No Development fixture is enabled.
-PR/TTL automation remains #1286 and reusable deployed Playwright journeys #1287.
+[PR and expiry automation](preview-automation.md) is implemented. See the
+[qualification guide](preview-qualification.md) for the open access checks
+and deferred deployed browser testing.

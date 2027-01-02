@@ -1,0 +1,14 @@
+{
+  "AI": { "Provider": "Deterministic" },
+  "75676998-b05f-4341-bfeb-d7f5ea2970fa": {
+    "Bootstrap": {
+      "InitialBootstrapEnabled": true,
+      "ProfileReferences": [
+        {
+          "Path": "bootstrap/profiles/openapi-configuration",
+          "TargetLevel": "/instance"
+        }
+      ]
+    }
+  }
+}

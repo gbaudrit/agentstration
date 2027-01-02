@@ -15,7 +15,7 @@ on:
         default: manual-preview
         required: true
       revision:
-        description: Published server revision (branch, tag, SHA or pr:NUMBER); ignored for status/destroy
+        description: Published server branch, tag or SHA, or pr:NUMBER for CI-selected images. Ignored for status/destroy.
         type: string
         default: main
         required: true
@@ -35,7 +35,7 @@ on:
         options: ['1', '2', '3', '4', '5']
         default: '1'
       ttl_hours:
-        description: Recorded TTL, 1-168 hours (automatic cleanup is follow-up 1286)
+        description: Expiry in hours (1-168). Scheduled reconciliation removes expired previews unless retained.
         type: number
         default: 2
       data_mode:
@@ -49,7 +49,7 @@ on:
         options: [readiness, none]
         default: readiness
       worker_revision:
-        description: Independent Worker revision, or published for its newest tagged image
+        description: Independent Worker revision or published for its newest tagged image. PR selection overrides this field.
         type: string
         default: published
   workflow_call:
