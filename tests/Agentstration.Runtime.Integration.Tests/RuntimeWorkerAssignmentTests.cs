@@ -262,6 +262,57 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    public async Task DeferredGraphOutputCorrectionRequiresTheCombinedWorkerCapability()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        const string version = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection;
+        await fixture.CreateAssignmentAsync(materialVersion: version);
+
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+        var claim = await fixture.Service.ClaimNextAsync(
+            new RuntimeWorkerId(Guid.NewGuid()), new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { version }, 1, default);
+        Assert.IsNotNull(claim);
+        Assert.AreEqual(version, claim.Assignment.ExecutionMaterialVersion);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task GraphCorrectionCheckpointsAreRemovedAtRunDeadline(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        const string runId = "flowrun-correction-timeout";
+        const string version = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection;
+        var deadline = fixture.Clock.GetUtcNow().AddSeconds(30);
+        await fixture.Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), Guid.NewGuid(),
+            RuntimeAssignmentTargetKind.FlowRun, runId, "microsoft-agent-framework", "1.0", version,
+            "material-root", "sha256:flow", default, runDeadline: deadline,
+            graphAdmission: new(new Dictionary<string, Guid>(), []) { OutputCorrectionSteps = ["compose"] });
+        var claim = await fixture.Service.ClaimNextAsync(
+            new RuntimeWorkerId(Guid.NewGuid()), new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { version }, 1, default)
+            ?? throw new AssertFailedException("Expected a correction-capable Worker claim.");
+        var step = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, runId, "1.0.0", "sha256:def",
+            "compose", "compose", "agent", 0, default);
+        var checkpointId = RuntimeDeferredToolProtocol.GraphCorrectionCheckpointPrefix(step.Id) + Guid.NewGuid().ToString("N");
+        await fixture.Service.StoreCheckpointAsync(claim.Ownership, checkpointId,
+            RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema, claim.Assignment.ExecutionMaterialDigest,
+            JsonSerializer.SerializeToElement("protected-correction-session"), default);
+        Assert.IsNotNull(await fixture.Service.GetCheckpointAsync(claim.Ownership, checkpointId, default));
+        Assert.IsTrue((await fixture.Assignments.GetAsync(Workspace, claim.Assignment.Id, default))!.Value.HasGraphCorrectionCheckpoint(step.Id));
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        var terminal = (await fixture.Service.ExpireLeasesAsync(20, default)).Single();
+        Assert.AreEqual(RuntimeRunState.TimedOut, terminal.RunState);
+        var stored = (await fixture.Assignments.GetAsync(Workspace, claim.Assignment.Id, default))!.Value;
+        Assert.IsFalse(stored.HasGraphCorrectionCheckpoint(step.Id));
+    }
+
+    [TestMethod]
     public async Task WorkerCapacityIsEnforcedByTheAtomicStoreClaim()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
@@ -722,6 +773,127 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    [DataRow(false, "waiting")]
+    [DataRow(false, "dispatched")]
+    [DataRow(false, "confirmed")]
+    [DataRow(true, "waiting")]
+    [DataRow(true, "dispatched")]
+    [DataRow(true, "confirmed")]
+    public async Task GraphCancellationKeepsOnlyUnsettledDispatchReferences(bool postgres, string phase)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        const string runId = "flowrun-cancelled";
+        _ = await fixture.Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), Guid.NewGuid(),
+            RuntimeAssignmentTargetKind.FlowRun, runId, "microsoft-agent-framework", "1.0", RuntimeExecutionMaterialVersions.DeferredGraph,
+            "material-root", "sha256:flow", default, graphAdmission: new(new Dictionary<string, Guid>(), []));
+        var first = await fixture.ClaimRequiredAsync();
+        var step = await fixture.Service.OpenStepExecutionAsync(first.Ownership, runId, "1.0.0", "sha256:def",
+            "send", "send", "tool", 0, default);
+        var now = fixture.Clock.GetUtcNow();
+        var work = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "send", Guid.NewGuid(), 1, "send",
+            Guid.Empty, Guid.Empty, "protected-arguments", now)
+        { GraphToolStep = "send", StepExecutionId = step.Id };
+        var checkpoint = new RuntimeAssignmentCheckpoint(work.CheckpointId, RuntimeDeferredToolProtocol.GraphCheckpointSchema,
+            first.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        await fixture.Service.SuspendForToolAsync(first.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
+        var waiting = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!;
+        Guid? attemptId = null;
+        if (phase != "waiting")
+        {
+            var claim = work with
+            {
+                ExecutionId = Guid.NewGuid(),
+                AttemptNumber = 1,
+                DeadlineAt = work.GetToolDeadline(now),
+                LeaseExpiresAt = now.AddMinutes(1)
+            };
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claim, RuntimeAssignmentState.WaitingForTool, now, default));
+            var leased = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!;
+            var completed = claim with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
+            attemptId = claim.ExecutionId;
+            if (phase == "confirmed")
+                Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(leased, completed, RuntimeAssignmentState.Pending, now, default));
+            else
+                waiting = leased;
+        }
+
+        _ = await fixture.Service.RequestCancellationAsync(Workspace, first.Assignment.Id, default);
+        var stored = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!.Value;
+        var retained = stored.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(RuntimeAssignmentState.Cancelled, stored.State);
+        Assert.AreEqual(work.Id, retained.Id);
+        Assert.AreEqual(attemptId, retained.ExecutionId);
+        Assert.AreEqual(phase == "dispatched" ? "deferred_tool_outcome_uncertain" : null, retained.OutcomeCode);
+        Assert.AreEqual(retained.OutcomeCode, stored.TerminationErrorCode);
+        Assert.IsNull(retained.ProtectedResult);
+        Assert.IsNull(retained.ProtectedArguments);
+        Assert.IsNull(retained.LeaseExpiresAt);
+        Assert.IsEmpty(stored.Checkpoints);
+
+        if (phase == "dispatched")
+        {
+            var late = waiting.Value.DeferredBatch!.Calls.Single() with { ProtectedResult = "late-result", LeaseExpiresAt = null };
+            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, late, RuntimeAssignmentState.Pending, now, default));
+            var afterLateResult = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!.Value;
+            Assert.AreEqual(RuntimeAssignmentState.Cancelled, afterLateResult.State);
+            Assert.AreEqual(retained, afterLateResult.DeferredBatch!.Calls.Single());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task GraphRejectsCompletionAfterCancellationEvenBeforeTheNextHeartbeat(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        const string runId = "flowrun-cancelled";
+        _ = await fixture.Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), Guid.NewGuid(),
+            RuntimeAssignmentTargetKind.FlowRun, runId, "microsoft-agent-framework", "1.0", RuntimeExecutionMaterialVersions.DeferredGraph,
+            "material-root", "sha256:flow", default, graphAdmission: new(new Dictionary<string, Guid>(), []));
+        var first = await fixture.ClaimRequiredAsync();
+        var step = await fixture.Service.OpenStepExecutionAsync(first.Ownership, runId, "1.0.0", "sha256:def",
+            "send", "send", "tool", 0, default);
+        var now = fixture.Clock.GetUtcNow();
+        var work = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "send", Guid.NewGuid(), 1, "send",
+            Guid.Empty, Guid.Empty, "protected-arguments", now)
+        { GraphToolStep = "send", StepExecutionId = step.Id };
+        var checkpoint = new RuntimeAssignmentCheckpoint(work.CheckpointId, RuntimeDeferredToolProtocol.GraphCheckpointSchema,
+            first.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        await fixture.Service.SuspendForToolAsync(first.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
+        var waiting = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!;
+        var dispatched = work with
+        {
+            ExecutionId = Guid.NewGuid(),
+            AttemptNumber = 1,
+            DeadlineAt = work.GetToolDeadline(now),
+            LeaseExpiresAt = now.AddMinutes(1)
+        };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, dispatched, RuntimeAssignmentState.WaitingForTool, now, default));
+        var leased = (await fixture.Assignments.GetAsync(Workspace, first.Assignment.Id, default))!;
+        var completed = dispatched with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(leased, completed, RuntimeAssignmentState.Pending, now, default));
+        var claim = await fixture.ClaimRequiredAsync();
+        Assert.AreNotEqual(first.Ownership.AttemptId, claim.Ownership.AttemptId);
+        _ = await fixture.Service.RequestCancellationAsync(Workspace, claim.Assignment.Id, default);
+        var completion = new RuntimeAssignmentExecutionEvent
+        {
+            EventId = Guid.NewGuid(),
+            AttemptEventSequence = 1,
+            OccurredAt = fixture.Clock.GetUtcNow(),
+            Kind = "StepCompleted",
+            RunId = runId,
+            StepExecutionId = step.Id,
+            Payload = JsonSerializer.SerializeToElement(new { status = "succeeded", selectedTransition = "done" })
+        };
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
+            fixture.Service.AppendEventsAsync(claim.Ownership, [completion], default));
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.CancellationRequested, refused.Code);
+        Assert.IsEmpty((await fixture.Assignments.GetAsync(Workspace, claim.Assignment.Id, default))!.Value.ExecutionEvents);
+    }
+
+    [TestMethod]
     public async Task ChildMaterialResolutionReportsCancellationAfterTheChildIsRegistered()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
@@ -901,7 +1073,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             new RuntimeWorkerSessionId(sessionId),
             "microsoft-agent-framework",
             new HashSet<string>(StringComparer.Ordinal) { "1.0" },
-            new HashSet<string>(StringComparer.Ordinal) { "1.0", RuntimeDeferredToolProtocol.MaterialVersion },
+            new HashSet<string>(StringComparer.Ordinal) { "1.0", RuntimeDeferredToolProtocol.MaterialVersion, RuntimeExecutionMaterialVersions.DeferredGraph },
             maximumConcurrentAssignments,
             default);
 

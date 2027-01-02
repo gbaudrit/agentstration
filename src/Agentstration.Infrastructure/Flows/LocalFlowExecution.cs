@@ -545,9 +545,12 @@ public sealed class ManagedFlowToolExecutor(
             throw Error("tool_disabled", $"Tool resource '{tool.Address}' is disabled.");
         if (tool.Definition.Discovery?.Available != true)
             throw Error("tool_unavailable", $"Tool resource '{tool.Address}' is no longer available from its provider.");
-        if (tool.Definition.Execution.Mode == ToolExecutionMode.Deferred)
+        if (request.Publication is { } publication && (publication.ToolUid != tool.Uid || publication.ToolGeneration != tool.Generation))
+            throw Error("tool_contract_stale", "The admitted Tool has changed.");
+        var dispatched = request.InvocationOwner is not null && request.Publication is not null;
+        if (!dispatched && tool.Definition.Execution.Mode == ToolExecutionMode.Deferred)
             throw Error("deferred_flow_step_unsupported", $"Tool resource '{tool.Address}' requires durable dispatch, which this Flow step does not support.");
-        if (tool.Definition.RequiresApproval)
+        if (!dispatched && tool.Definition.RequiresApproval)
             throw Error("tool_approval_required", $"Tool resource '{tool.Address}' requires approval and cannot be invoked without an approval response.");
         var providerId = tool.Definition.Provider?.Name
             ?? throw Error("tool_mapping_invalid", $"Tool resource '{tool.Address}' has no ToolProvider mapping.");
@@ -558,6 +561,9 @@ public sealed class ManagedFlowToolExecutor(
         if (provider is null)
             throw Error("tool_provider_not_found",
                 $"ToolProvider resource '{providerNamespace}/{providerId}' was not found.");
+        if (request.Publication is { } selected && (selected.ProviderUid != provider.Value.Uid
+            || selected.ProviderGeneration != provider.Value.Generation))
+            throw Error("tool_contract_stale", "The admitted Tool Provider has changed.");
         if (request.Route is { } pinnedProviderIdentity
             && (provider.Value.Uid != pinnedProviderIdentity.ProviderUid
                 || provider.Value.Generation != pinnedProviderIdentity.ProviderGeneration))
@@ -605,7 +611,10 @@ public sealed class ManagedFlowToolExecutor(
             {
                 OwnerKind = ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = logicalCallId,
-                InvocationId = invocationId,
+                InvocationOwner = request.InvocationOwner,
+                UsesAuthorityAttemptBudget = dispatched,
+                RedactFailureDetails = dispatched,
+                InvocationId = request.InvocationOwner is { } owner ? $"awp-deferred:{owner.AttemptId:D}" : invocationId,
                 ToolId = tool.Metadata.Name,
                 ToolNamespace = tool.Metadata.Namespace,
                 ToolScopeRef = tool.ScopeRef,
@@ -668,11 +677,12 @@ public sealed class ManagedFlowToolExecutor(
         FlowRunScope runScope,
         CancellationToken cancellationToken) where T : Resource
     {
-        using var exactScope = ExactResolutionScope(address.ScopeRef, runScope);
+        using var exactScope = ExactResolutionScope(address.ScopeRef, runScope, requestScopes);
         return await store.GetExactAsync<T>(address, cancellationToken);
     }
 
-    private IDisposable? ExactResolutionScope(ResourceScopeRef resourceScope, FlowRunScope runScope)
+    internal static IDisposable? ExactResolutionScope(ResourceScopeRef resourceScope, FlowRunScope runScope,
+        IRequestContextScopeFactory? requestScopes)
     {
         if (requestScopes is null || resourceScope.Kind == ResourceScopeKind.Workspace) return null;
         var operational = new RequestContext(runScope.PrincipalId, runScope.TenantId, runScope.WorkspaceId.Value);

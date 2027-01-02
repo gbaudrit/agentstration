@@ -37,6 +37,9 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
         services.AddSingleton<RuntimeExecutionMaterialResolver>();
+        // Resolving a Knowledge offer can itself require the Flow submission gateway.
+        services.AddSingleton(provider => new Lazy<RuntimeExecutionMaterialResolver>(
+            provider.GetRequiredService<RuntimeExecutionMaterialResolver>));
         services.AddSingleton<IRuntimeExecutionMaterialResolver>(provider => provider.GetRequiredService<RuntimeExecutionMaterialResolver>());
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();

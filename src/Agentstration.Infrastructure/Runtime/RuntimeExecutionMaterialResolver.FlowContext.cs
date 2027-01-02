@@ -17,9 +17,68 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 "This Flow cannot resume a context preparation without replaying work or losing staged artifacts.");
     }
 
+    private RuntimeDeferredToolResume? GraphResume(RuntimeWorkerAssignment assignment, FlowRun run)
+    {
+        if (assignment.DeferredBatch is not { Next: null, PreparationKey: null } batch) return null;
+        var active = ActiveGraphStep(run);
+        if (!assignment.StepExecutions.Any(step => step.Id == batch.Calls[0].StepExecutionId && step.StepDefinitionId == active))
+            return null; // The selected transition has already consumed this batch.
+        return ReadDeferredToolResume(assignment);
+    }
+
+    private static string ActiveGraphStep(FlowRun run, List<FlowStepRun>? path = null)
+    {
+        var graph = run.DefinitionSnapshot.Graph!;
+        var current = graph.EntryStep;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (seen.Add(current))
+        {
+            var step = run.Steps.SingleOrDefault(value => value.StepName == current);
+            if (step is null) break;
+            if (step.Status is not (FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed)
+                || graph.Steps.Any(value => value.Name == current && value is OutputFlowStepDefinition))
+            {
+                if (run.Steps.Any(item => !seen.Contains(item.StepName)
+                    && item.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Running)) break;
+                return current;
+            }
+            var edge = graph.Transitions.SingleOrDefault(value => value.FromStep == current && value.Id == step.SelectedTransition);
+            if (edge is null) break;
+            path?.Add(ResumeStep(step));
+            current = edge.ToStep;
+        }
+        throw new RuntimeExecutionMaterialException("flow_checkpoint_invalid", "The graph has no valid continuation.");
+    }
+
+    private static FlowStepRun ResumeStep(FlowStepRun step) => new()
+    {
+        StepName = step.StepName,
+        StepType = step.StepType,
+        Status = step.Status,
+        Output = step.Output,
+        Error = step.Error,
+        SelectedTransition = step.SelectedTransition
+    };
+
     internal static JsonElement? CompletedGraphSteps(RuntimeWorkerAssignment assignment, FlowRun run)
     {
         if (run.DefinitionSnapshot.Graph is not { } graph) return null;
+        if (RuntimeExecutionMaterialVersions.IsDeferredGraph(assignment.ExecutionMaterialVersion))
+        {
+            var path = new List<FlowStepRun>();
+            var currentStep = ActiveGraphStep(run, path);
+            if (assignment.DeferredBatch is { Next: null } ready)
+            {
+                var executing = assignment.StepExecutions.SingleOrDefault(step => step.Id == ready.Calls[0].StepExecutionId);
+                if (executing is null || executing.FlowRunId != run.Id || executing.FlowVersion != run.FlowVersion
+                    || executing.FlowDefinitionHash != DefinitionHash(run)
+                    || ready.Calls.Any(call => call.StepExecutionId != executing.Id
+                        || call.PreparationRunId is { } preparation && preparation != run.Id)
+                    || executing.StepDefinitionId != currentStep && !path.Any(value => value.StepName == executing.StepDefinitionId))
+                    throw InvalidCheckpoint();
+            }
+            return JsonSerializer.SerializeToElement(path, JsonOptions);
+        }
         if (assignment.DeferredBatch is not { PreparationKey: not null, Next: null } batch || run.Id != assignment.TargetRunId)
             return RuntimeExecutionMaterialVersions.SupportsGraphRecovery(assignment.ExecutionMaterialVersion)
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null;
@@ -50,15 +109,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
             if (completed.Count >= graph.Steps.Count) throw InvalidCheckpoint();
             var transition = graph.Transitions.SingleOrDefault(item => item.FromStep == current && item.Id == step.SelectedTransition)
                 ?? throw InvalidCheckpoint();
-            completed.Add(new()
-            {
-                StepName = step.StepName,
-                StepType = step.StepType,
-                Status = step.Status,
-                Output = step.Output,
-                Error = step.Error,
-                SelectedTransition = step.SelectedTransition
-            });
+            completed.Add(ResumeStep(step));
             current = transition.ToStep;
         }
         return JsonSerializer.SerializeToElement(completed, JsonOptions);

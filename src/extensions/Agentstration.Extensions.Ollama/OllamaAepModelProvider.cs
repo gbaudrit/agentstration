@@ -31,15 +31,19 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         using var deadline = CreateDeadline(cancellationToken);
         try
         {
-            var response = await chatClient.GetResponseAsync(MapMessages(request.Messages), MapOptions(request), deadline.Token);
+            var options = MapOptions(request);
+            var response = await chatClient.GetResponseAsync(MapMessages(request.Messages), options, deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
             var result = new AepChatResponse(
                 response.Messages.Select(MapMessage).ToArray(),
                 response.ModelId ?? request.Model,
                 MapFinishReason(response.FinishReason),
-                response.Usage is null ? null : new AepUsage(response.Usage.InputTokenCount, response.Usage.OutputTokenCount, response.Usage.TotalTokenCount));
+                trace?.NativeUsage ?? MapUsage(response.Usage));
             trace?.Mapped(response.Messages.SelectMany(message => message.Contents),
                 result.Messages.SelectMany(message => message.Contents), result.FinishReason);
+            if (RequiresToolContinuation(options) && result.Messages.Any(message =>
+                HasToolCalls(message.Contents) && !HasContinuation(message.Contents)))
+                throw MissingToolContinuation(trace);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -58,6 +62,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
             cancellationToken.ThrowIfCancellationRequested();
             throw TimedOut(exception);
         }
+        catch (AepServerException) { throw; }
         catch (HttpRequestException exception)
         {
             trace?.Status = "provider_unavailable";
@@ -77,8 +82,12 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         Validate(request);
         using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: true);
         using var deadline = CreateDeadline(cancellationToken);
-        await using var updates = chatClient.GetStreamingResponseAsync(MapMessages(request.Messages), MapOptions(request), deadline.Token)
+        var options = MapOptions(request);
+        var requiresContinuation = RequiresToolContinuation(options);
+        await using var updates = chatClient.GetStreamingResponseAsync(MapMessages(request.Messages), options, deadline.Token)
             .GetAsyncEnumerator(deadline.Token);
+        var hasToolCalls = false;
+        var hasContinuation = false;
         while (true)
         {
             bool hasNext;
@@ -103,12 +112,18 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 cancellationToken.ThrowIfCancellationRequested();
                 throw TimedOut(exception);
             }
+            catch (AepServerException) { throw; }
             catch (Exception exception)
             {
                 trace?.Status = "request_failed";
                 throw new AepServerException("request_failed", "Ollama rejected the streaming request.", innerException: exception);
             }
-            if (!hasNext) yield break;
+            if (!hasNext)
+            {
+                if (requiresContinuation && hasToolCalls && !hasContinuation)
+                    throw MissingToolContinuation(trace);
+                yield break;
+            }
             var update = updates.Current;
             UsageDetails? usage = null;
             foreach (var content in update.Contents.OfType<UsageContent>())
@@ -118,10 +133,36 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 MapRole(update.Role),
                 update.ModelId ?? request.Model,
                 MapFinishReason(update.FinishReason),
-                usage is null ? null : new AepUsage(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount));
+                usage is null ? null : trace?.NativeUsage ?? MapUsage(usage));
             trace?.Mapped(update.Contents, result.Contents, result.FinishReason);
+            if (requiresContinuation)
+            {
+                hasToolCalls |= HasToolCalls(result.Contents);
+                hasContinuation |= HasContinuation(result.Contents);
+                // The worker dispatches Tools only from a successfully completed model stream.
+                if (result.FinishReason is not null && hasToolCalls && !hasContinuation)
+                    throw MissingToolContinuation(trace);
+            }
             yield return result;
         }
+    }
+
+    private static bool RequiresToolContinuation(ChatOptions options) =>
+        options.AdditionalProperties?.TryGetValue("think", out var think) == true
+        && think is true or "low" or "medium" or "high";
+
+    private static bool HasToolCalls(IReadOnlyList<AepContent> contents) =>
+        contents.Any(content => content.Kind == AepContentKind.ToolCall);
+
+    private static bool HasContinuation(IReadOnlyList<AepContent> contents) =>
+        contents.Any(content => content.Kind == AepContentKind.Reasoning
+            && !string.IsNullOrWhiteSpace(content.Reasoning?.Text));
+
+    private static AepServerException MissingToolContinuation(OllamaToolTrace? trace)
+    {
+        trace?.Status = AepProtocol.ModelContinuationMissing;
+        return new(AepProtocol.ModelContinuationMissing,
+            "Ollama requested a Tool without returning its required continuation.");
     }
 
     public async Task<IReadOnlyList<AepModelDescriptor>> ListModelsAsync(CancellationToken cancellationToken = default)
@@ -205,6 +246,9 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         catch (Exception exception) { return new AepProviderHealth("unavailable", exception.Message); }
     }
 
+    private static AepUsage? MapUsage(UsageDetails? usage) => usage is null ? null
+        : new AepUsage(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount);
+
     private CancellationTokenSource CreateDeadline(CancellationToken cancellationToken)
     {
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -230,6 +274,8 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         foreach (var content in message.Contents)
         {
             if (content.Kind == AepContentKind.Text && content.Text is not null) contents.Add(new TextContent(content.Text));
+            else if (content is { Kind: AepContentKind.Reasoning, Reasoning: { } reasoning })
+                contents.Add(new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData });
             else if (content.ToolCall is { } call)
             {
                 var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments, AepProtocol.JsonOptions) ?? [];
@@ -314,6 +360,8 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         foreach (var content in contents)
         {
             if (content is TextContent text) mapped.Add(AepContent.FromText(text.Text));
+            else if (content is TextReasoningContent reasoning)
+                mapped.Add(AepContent.FromReasoning(reasoning.Text, reasoning.ProtectedData));
             else if (content is FunctionCallContent call)
                 mapped.Add(new AepContent { Kind = AepContentKind.ToolCall, ToolCall = new(call.CallId, call.Name, JsonSerializer.SerializeToElement(call.Arguments, AepProtocol.JsonOptions)) });
             else if (content is FunctionResultContent result)

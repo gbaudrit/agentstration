@@ -200,6 +200,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             _ = await stores.PreviewAsync(use.Requirement.Target, consumer, agent.AgentNamespace,
                 Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), null, ct);
         if (assignment.ExecutionMaterialVersion is not (RuntimeDeferredToolProtocol.MaterialVersion or RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+            && !RuntimeExecutionMaterialVersions.IsDeferredGraph(assignment.ExecutionMaterialVersion)
             && (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
                 || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval)))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");

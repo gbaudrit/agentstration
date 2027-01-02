@@ -357,7 +357,9 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         assignment = assignment with
         {
             UpdatedAt = observedAt,
-            StepExecutions = assignment.StepExecutions.Append(step).ToArray()
+            StepExecutions = assignment.StepExecutions.Append(step).ToArray(),
+            Checkpoints = assignment.Checkpoints.Where(value =>
+                value.SchemaVersion != RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema).ToArray()
         };
         Apply(document, assignment, document.OwnershipTokenDigest, assignment.CurrentAttempt!.LeaseExpiresAt);
         await SaveAsync(context, cancellationToken);
@@ -419,6 +421,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
+        if (assignment.GraphAdmission is not null && assignment.CancellationRequestedAt is not null)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.CancellationRequested, "Graph cancellation was requested.");
         var accepted = assignment.ExecutionEvents.ToList();
         var duplicates = new List<Guid>();
         var nextSequence = accepted.Count == 0 ? 1 : checked(accepted[^1].AttemptEventSequence + 1);
@@ -460,6 +464,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         if (existing is not null && (!string.Equals(existing.SchemaVersion, checkpoint.SchemaVersion, StringComparison.Ordinal)
             || !string.Equals(existing.CompatibilityKey, checkpoint.CompatibilityKey, StringComparison.Ordinal)))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.ReplayConflict, "A checkpoint cannot be replaced with a different schema or compatibility key.");
+        if (checkpoint.SchemaVersion == RuntimeDeferredToolProtocol.GraphCorrectionCheckpointSchema)
+        {
+            assignment.ValidateGraphCorrectionCheckpoint(checkpoint);
+            if (existing is not null) return;
+        }
         var checkpoints = assignment.Checkpoints.Where(value => value.CheckpointId != checkpoint.CheckpointId).Append(checkpoint).ToArray();
         if (checkpoints.Length > 100)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LimitExceeded, "The assignment checkpoint limit was reached.");
@@ -489,6 +498,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
         if (assignment.CancellationRequestedAt is not null || assignment.TransientPayloads || assignment.DeferredBatch?.Next is not null
+            || assignment.HasGraphCorrectionCheckpoint(batch.Calls.FirstOrDefault()?.StepExecutionId)
             || assignment.Checkpoints.Count >= 100 || assignment.Checkpoints.Any(item => item.CheckpointId == checkpoint.CheckpointId))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot suspend for this Tool.");
         var attempt = assignment.CurrentAttempt! with { State = RuntimeAssignmentAttemptState.Suspended, CompletedAt = observedAt };
@@ -532,12 +542,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 || (!publishingResult && !rescheduling && !current.IsEligibleForAttempt(now))
                 || assignment.CancellationRequestedAt is not null || assignment.GetRunDeadline(now) <= now)
                 return false;
-            var updated = batch.Replace(work);
-            Apply(document, assignment.WithDeferredToolBatch(updated, now) with
-            {
-                State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
-                UpdatedAt = now
-            }, null, null);
+            Apply(document, assignment.WithDeferredToolProgress(batch.Replace(work), now), null, null);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && nextState == RuntimeAssignmentState.Pending)
             {
                 var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
@@ -765,6 +770,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 var ended = current with { State = RuntimeAssignmentAttemptState.Interrupted, CompletedAt = observedAt, ErrorCode = errorCode };
                 assignment = assignment with { Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(ended).ToArray() };
             }
+            if (!cancelled && !timedOut && assignment.CanRecoverGraphContinuation(observedAt))
+            {
+                Apply(document, assignment with { State = RuntimeAssignmentState.Pending, UpdatedAt = observedAt }, null, null);
+                continue;
+            }
             assignment = Apply(document, assignment with
             {
                 State = cancelled ? RuntimeAssignmentState.Cancelled : RuntimeAssignmentState.Failed,
@@ -815,6 +825,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 UpdatedAt = observedAt,
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(interrupted).ToArray()
             };
+            if (assignment.CanRecoverGraphContinuation(observedAt))
+            {
+                Apply(document, assignment with { State = RuntimeAssignmentState.Pending }, null, null);
+                continue;
+            }
             assignment = Apply(document, assignment, null, null);
             var runState = cancelled ? RuntimeRunState.Cancelled : RuntimeRunState.Failed;
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)

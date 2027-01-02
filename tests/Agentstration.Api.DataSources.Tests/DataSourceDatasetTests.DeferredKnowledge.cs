@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Awp.Abstractions;
@@ -461,7 +460,7 @@ public sealed partial class DataSourceDatasetTests
     private static async Task<IAsyncDisposable> StartDeferredKnowledgeWorkerAsync(WebApplicationFactory<Program> factory,
         bool separateProcess, Func<HttpMessageHandler, HttpMessageHandler> configureTransport, CancellationToken ct) => separateProcess
         ? await DeferredKnowledgeProcessWorker.StartAsync(factory, ct)
-        : await AwpTestWorker.StartAsync(factory, configureTransport);
+        : await AwpTestWorker.StartAsync(factory, configureTransport, scenarioDeadline: ct);
 
     private sealed class AwpOriginProbe
     {
@@ -498,23 +497,44 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
-        Fixture input, StructuredStorageFixture storage, CancellationToken ct)
+        Fixture input, StructuredStorageFixture storage, CancellationToken ct, bool paginated = false)
+    {
+        var id = await CreateUnpreparedKnowledgeSourceAsync(services, input, storage, ct, paginated);
+        var access = services.GetRequiredService<KnowledgeAccessService>();
+        var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
+        var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
+        var first = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, ct),
+            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, ct));
+        Assert.AreEqual("ready", first.State);
+        if (paginated) Assert.AreEqual(2, first.DocumentPage?.Documents.Count);
+        return (id, first.SnapshotId!);
+    }
+
+    private static async Task<ProjectionId> CreateUnpreparedKnowledgeSourceAsync(IServiceProvider services,
+        Fixture input, StructuredStorageFixture storage, CancellationToken ct, bool paginated = false)
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
         var dataSource = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(draft, ct);
+        var record = StructuredStorageFixture.Json("""
+            {"type":"object","properties":{"status":{"type":"string"},"value":{"type":"integer"}},"required":["status","value"],"additionalProperties":false}
+            """);
+        var schema = paginated ? JsonSerializer.SerializeToElement(new { type = "array", items = record }) : StructuredStorageFixture.Schema;
         var design = await storage.AdoptAsync(services, Owner, "deferred-knowledge-space",
-            StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Schema), ["status", "value"]);
+            StructuredStorageFixture.InlineSchema(schema), ["status", "value"]);
         var normalize = await PublishAsync(services, "deferred-structured-normalize", KnowledgeFlowContracts.ArtifactTransformation,
             JsonSerializer.SerializeToElement(new
             {
-                artifacts = new[]
+                artifacts = new[] { new
                 {
-                    new
-                    {
-                        artifactId = "answer", kind = "inline", disposition = "publishable", mediaType = "application/json",
-                        contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"status":"ready","value":42}"""))
-                    }
-                }
+                    artifactId = "answer",
+                    kind = "inline",
+                    disposition = "publishable",
+                    mediaType = "application/json",
+                    recordContract = paginated ? Agentstration.Schemas.DataContracts.Declared(record, "answer-records", "application/json") : null,
+                    contentBase64 = Convert.ToBase64String(paginated
+                        ? JsonSerializer.SerializeToUtf8Bytes(new[] { 42, 43 }.Select(value => new { status = "ready", value }))
+                        : JsonSerializer.SerializeToUtf8Bytes(new { status = "ready", value = 42 }))
+                } }
             }));
         var source = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
@@ -534,18 +554,11 @@ public sealed partial class DataSourceDatasetTests
                     } }]
             }
         }, ct);
-        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
-        var access = services.GetRequiredService<KnowledgeAccessService>();
-        var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
-        var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
-        var first = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, ct),
-            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, ct));
-        Assert.AreEqual("ready", first.State);
-        return (id, first.SnapshotId!);
+        return new ProjectionId(source.Value.Name, ScopeRef: Owner);
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null, JsonElement? outputSchema = null)
     {
         var scope = owner ?? Owner;
         var agents = services.GetRequiredService<AgentManagementService>();
@@ -561,7 +574,8 @@ public sealed partial class DataSourceDatasetTests
                 Instructions = "Use the assigned structured Knowledge tool and report its result.",
                 ModelProfile = new(useOllama ? "deferred-ollama" : "reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
-                Tools = queryTools
+                Tools = queryTools,
+                OutputSchema = outputSchema
             }
         }, null, true, ct);
         await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, scope, agent.Value.Generation, ct);

@@ -25,13 +25,20 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("approved")]
     [DataRow("denied")]
     public Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario) =>
-        RunSequentialWorkflowAsync(scenario, cancel: false);
+        RunDeferredWorkflowAsync(scenario, cancel: false);
 
     [TestMethod]
     public Task CancelledSequentialWorkflowDiscardsTheCheckpointAndCannotResumeAfterRestart() =>
-        RunSequentialWorkflowAsync("unprotected", cancel: true);
+        RunDeferredWorkflowAsync("unprotected", cancel: true);
 
-    private async Task RunSequentialWorkflowAsync(string scenario, bool cancel)
+    [TestMethod]
+    [DataRow("unprotected", false)]
+    [DataRow("unprotected", true)]
+    [DataRow("denied", false)]
+    public Task DeferredGraphRestoresOneAgentAfterRestartUnlessCancelled(string scenario, bool cancel) =>
+        RunDeferredWorkflowAsync(scenario, cancel, graph: true);
+
+    private async Task RunDeferredWorkflowAsync(string scenario, bool cancel, bool graph = false)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
@@ -46,7 +53,7 @@ public sealed partial class DataSourceDatasetTests
         var resumedOrigin = new AwpOriginProbe();
         try
         {
-            var flowId = new FlowId("deferred-sequence");
+            var flowId = new FlowId(graph ? "review-graph" : "deferred-sequence");
             FlowRun run;
             string capacityRunId;
             RuntimeWorkerAssignment waiting;
@@ -64,17 +71,31 @@ public sealed partial class DataSourceDatasetTests
                     : new[] { deferredTool };
                 var first = await CreateDeferredKnowledgeAgentAsync(factory.Services, "prepare-draft", [], ct);
                 var second = await CreateDeferredKnowledgeAgentAsync(factory.Services, "verify-draft", tools, ct);
-                var flow = await flows.CreateExactAsync(Owner, new(flowId.Value, null, "1.0.0", true,
+                var command = graph ? new CreateFlowCommand(flowId.Value, null, "1.0.0", true,
+                    new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
+                    Graph: new FlowGraphDefinition
+                    {
+                        EntryStep = "input",
+                        Steps = [new InputFlowStepDefinition { Name = "input" },
+                            new AgentFlowStepDefinition { Name = "write", Agent = new(first.Name, ScopeRef: Owner) },
+                            new AgentFlowStepDefinition { Name = "inspect", Agent = new(second.Name, ScopeRef: Owner) },
+                            new OutputFlowStepDefinition { Name = "done" }],
+                        Transitions = [new("input-write", "input", "completed", "write"),
+                            new("write-inspect", "write", "success", "inspect"),
+                            new("inspect-done", "inspect", "success", "done")]
+                    }) : new CreateFlowCommand(flowId.Value, null, "1.0.0", true,
                     new OrchestrationFlowDefinition([
                         new(FlowTargetKind.Agent, first.Name, first.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), ScopeRef: Owner),
                         new(FlowTargetKind.Agent, second.Name, second.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), ScopeRef: Owner)],
                         new SequentialOrchestrationPattern(IncludeFullHistory: false)),
-                    new Dictionary<string, string> { [FlowMetadataKeys.DeferredTools] = "true" }), ResourceNamespace.Default, ct);
+                    new Dictionary<string, string> { [FlowMetadataKeys.DeferredTools] = "true" });
+                var flow = await flows.CreateExactAsync(Owner, command, ResourceNamespace.Default, ct);
                 var publication = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
                 using var client = factory.CreateClient();
                 SelectConsoleContext(client, Owner);
                 using var started = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/runs", new CreateFlowRunRequest(
-                    JsonSerializer.SerializeToElement("Create a draft"), publication.Value.Version)
+                    graph ? JsonSerializer.SerializeToElement(new { message = "Create a draft" })
+                        : JsonSerializer.SerializeToElement("Create a draft"), publication.Value.Version)
                 {
                     PersistToolArguments = true,
                     PersistToolResponses = false
@@ -97,7 +118,12 @@ public sealed partial class DataSourceDatasetTests
                 }
                 Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
                 Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt?.State);
-                Assert.AreEqual("verify-draft", waiting.DeferredBatch?.Next?.ParticipantId);
+                Assert.AreEqual(graph ? "inspect" : "verify-draft", waiting.DeferredBatch?.Next?.ParticipantId);
+                if (graph)
+                {
+                    Assert.AreEqual(RuntimeExecutionMaterialVersions.DeferredGraph, waiting.ExecutionMaterialVersion);
+                    Assert.AreEqual(RuntimeDeferredToolProtocol.GraphCheckpointSchema, waiting.Checkpoints.Single().SchemaVersion);
+                }
                 Assert.AreEqual(1, model.FirstParticipantCalls);
                 Assert.AreEqual(1, model.DecisionsToUseTool);
                 Assert.IsNull(model.ToolOutput);
@@ -203,6 +229,11 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(1, model.Results);
             Assert.AreEqual(denied ? "deferred_tool_approval_denied" : "retained draft", model.ToolOutput);
             Assert.AreEqual(denied ? "Handled declined tool" : "Verified retained draft", run.Output?.GetString());
+            if (graph)
+            {
+                Assert.AreEqual("write-inspect", run.Steps.Single(step => step.StepName == "write").SelectedTransition);
+                Assert.AreEqual("inspect-done", run.Steps.Single(step => step.StepName == "inspect").SelectedTransition);
+            }
             var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items
                 .Where(child => child.Value.Id != capacityRunId).ToArray();
             Assert.HasCount(denied ? 0 : 1, children);
@@ -270,7 +301,7 @@ public sealed partial class DataSourceDatasetTests
         return new(AgentstrationToolProvider.ToolResourceName(published.Name), Owner);
     }
 
-    private sealed class DeferredWorkflowModel : IChatClientResolver, IChatClient
+    private sealed class DeferredWorkflowModel(string? scenario = null) : IChatClientResolver, IChatClient
     {
         private int firstParticipantCalls;
         private int decisionsToUseTool;
@@ -278,6 +309,7 @@ public sealed partial class DataSourceDatasetTests
         public int DecisionsToUseTool => Volatile.Read(ref decisionsToUseTool);
         public string? ToolOutput { get; private set; }
         public int Results { get; private set; }
+        private int firstPageValue;
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) => ValueTask.FromResult<IChatClient>(this);
 
@@ -289,25 +321,44 @@ public sealed partial class DataSourceDatasetTests
                 Interlocked.Increment(ref firstParticipantCalls);
                 return Final("retained draft");
             }
+            if (scenario == "agent-error") throw new InvalidOperationException("The model failed.");
+            if (scenario is "unused" or "rejected" or "uncertain") return Final("Summary without lookup");
             var history = messages.ToArray();
             Assert.Contains("retained draft", history.First(message => message.Role == ChatRole.User).Text);
-            var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+            var responses = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>();
+            var result = scenario == "pages" ? responses.LastOrDefault() : responses.SingleOrDefault();
             if (result is not null)
             {
-                Assert.AreEqual("verify-draft-call", result.CallId);
+                Assert.AreEqual(Results == 0 ? "verify-draft-call" : "read-next", result.CallId);
                 Results++;
                 var value = JsonSerializer.SerializeToElement(result.Result);
                 if (value.TryGetProperty("code", out var error))
                 {
                     ToolOutput = error.GetString();
                     Assert.AreEqual("error", value.GetProperty("state").GetString());
-                    return Final("Handled declined tool");
+                    return Final(scenario == "partial" ? "Partial summary" : "Handled declined tool");
                 }
+                if (scenario == "pages")
+                {
+                    Assert.AreEqual("ready", value.GetProperty("state").GetString());
+                    if (Results == 2) return Final($"Sum {firstPageValue + DocumentValue(value)}");
+                    firstPageValue = DocumentValue(value);
+                    var cursor = value.GetProperty("nextCursor").GetString();
+                    Assert.IsFalse(string.IsNullOrWhiteSpace(cursor));
+                    Interlocked.Increment(ref decisionsToUseTool);
+                    var next = new FunctionCallContent("read-next", calls.Single().Name, new Dictionary<string, object?> { ["cursor"] = cursor });
+                    return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [next])) { FinishReason = ChatFinishReason.ToolCalls });
+                }
+                if (scenario == "knowledge") return Final($"Value {DocumentValue(value)}");
                 ToolOutput = value.GetProperty("message").GetString();
                 return Final("Verified " + ToolOutput);
             }
             Interlocked.Increment(ref decisionsToUseTool);
-            var call = new FunctionCallContent("verify-draft-call", calls.Single().Name, new Dictionary<string, object?> { ["message"] = "retained draft" });
+            var arguments = scenario is "knowledge" or "partial" or "pages"
+                ? new Dictionary<string, object?> { ["query"] = new { }, ["pageSize"] = scenario == "pages" ? 1 : 10 }
+                : new Dictionary<string, object?> { ["message"] = "retained draft" };
+            if (scenario == "partial") arguments.Add("snapshotId", "missing-snapshot");
+            var call = new FunctionCallContent("verify-draft-call", calls.Single().Name, arguments);
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call])) { FinishReason = ChatFinishReason.ToolCalls });
         }
 

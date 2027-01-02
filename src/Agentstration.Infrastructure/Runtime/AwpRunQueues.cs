@@ -55,7 +55,8 @@ public sealed class AwpFlowRunQueue(
     IFlowRepository runs,
     RuntimeWorkerAssignmentService assignments,
     IRuntimeAssignmentProjection projection,
-    Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions> executionOptions) : IFlowRunQueue
+    Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions> executionOptions,
+    Lazy<RuntimeExecutionMaterialResolver> graphMaterials) : IFlowRunQueue
 {
     private const string MicrosoftAgentFramework = "microsoft-agent-framework";
     public async ValueTask EnqueueAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
@@ -88,16 +89,24 @@ public sealed class AwpFlowRunQueue(
             return;
         }
 
-        var materialVersion = await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
-            ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
-                ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
-                : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
-                    ? RuntimeExecutionMaterialVersions.DurableGraph
-                    : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
-                        || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
-                        ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1);
+        var admission = run.Value.DefinitionSnapshot.Graph is null ? null
+            : await graphMaterials.Value.PlanDeferredGraphAsync(run.Value, cancellationToken);
+        var materialVersion = admission switch
+        {
+            { UnsupportedStep: null, OutputCorrectionSteps.Count: > 0 } => RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection,
+            not null => RuntimeExecutionMaterialVersions.DeferredGraph,
+            _ => await ExtendedGraphMaterialAsync(run.Value.DefinitionSnapshot, cancellationToken)
+                ?? (run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                    ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+                    : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+                        ? RuntimeExecutionMaterialVersions.DurableGraph
+                        : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
+                            || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
+                            ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1)
+        };
         var deadline = run.Value.ToolExecutionDeadline;
-        if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+        if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+            || RuntimeExecutionMaterialVersions.IsDeferredGraph(materialVersion))
         {
             var orchestrationDeadline = run.Value.CreatedAt + executionOptions.Value.OrchestrationTimeout;
             if (deadline is null || orchestrationDeadline < deadline) deadline = orchestrationDeadline;
@@ -107,7 +116,7 @@ public sealed class AwpFlowRunQueue(
             RuntimeAssignmentTargetKind.FlowRun, item.RunId,
             MicrosoftAgentFramework, "1.0", materialVersion,
             $"flow-run:{item.RunId}", AwpRunIdentityProof.Flow(run.Value),
-            cancellationToken, deadline, run.Value.ToolInvocationOwner);
+            cancellationToken, deadline, run.Value.ToolInvocationOwner, admission);
     }
 
     private async Task<string?> ExtendedGraphMaterialAsync(FlowVersion root, CancellationToken ct)
@@ -155,15 +164,30 @@ public sealed class AwpFlowRunQueue(
         }
     }
 
-    public async ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
+    public async ValueTask<FlowRunError?> RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
     {
         var run = await runs.GetRunExactAsync(item.Scope.ScopeRef, item.RunId, cancellationToken);
-        if (run is null) return;
+        if (run is null) return null;
         var rootRunId = run.Value.RootFlowRunId ?? run.Value.Id;
         var assignment = await assignments.GetByTargetExactAsync(item.Scope.ScopeRef,
             RuntimeAssignmentTargetKind.FlowRun, rootRunId, cancellationToken);
-        if (assignment is not null)
-            await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
+        if (assignment is null) return null;
+
+        var fenced = await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
+        if (item.RunId != fenced.Value.TargetRunId
+            || fenced.Value.DeferredBatch?.Calls is not [
+            {
+                GraphToolStep: { } step, ExecutionId: { } attempt,
+                OutcomeCode: "deferred_tool_outcome_uncertain"
+            } effect])
+            return null;
+
+        return new FlowRunError("deferred_tool_outcome_uncertain", "The Tool outcome could not be confirmed.")
+        {
+            Origin = new(item.RunId, step),
+            InvocationId = effect.Id,
+            AttemptId = attempt
+        };
     }
 
 }

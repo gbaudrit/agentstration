@@ -83,12 +83,12 @@ public sealed partial class RuntimeWorkerAssignmentService(
         string executionMaterialDigest,
         CancellationToken cancellationToken,
         DateTimeOffset? runDeadline = null,
-        ToolInvocationOwner? invocationOwner = null) =>
+        ToolInvocationOwner? invocationOwner = null, RuntimeGraphAdmission? graphAdmission = null) =>
         CreateAsync(scopeRef,
             scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId ? new WorkspaceId(workspaceId) : default,
             tenantId ?? Guid.Empty,
             targetKind, runId, runtimeCapability, runtimeCapabilityVersion, executionMaterialVersion,
-            executionMaterialId, executionMaterialDigest, cancellationToken, runDeadline, invocationOwner);
+            executionMaterialId, executionMaterialDigest, cancellationToken, runDeadline, invocationOwner, graphAdmission);
 
     private Task<StoredRuntimeWorkerAssignment> CreateAsync(
         ResourceScopeRef scopeRef,
@@ -103,7 +103,7 @@ public sealed partial class RuntimeWorkerAssignmentService(
         string executionMaterialDigest,
         CancellationToken cancellationToken,
         DateTimeOffset? runDeadline = null,
-        ToolInvocationOwner? invocationOwner = null)
+        ToolInvocationOwner? invocationOwner = null, RuntimeGraphAdmission? graphAdmission = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeCapability);
@@ -129,6 +129,7 @@ public sealed partial class RuntimeWorkerAssignmentService(
             RunDeadline = invocationOwner is { } owner && (runDeadline is null || owner.ExpiresAt < runDeadline)
                 ? owner.ExpiresAt : runDeadline,
             InvocationOwner = invocationOwner,
+            GraphAdmission = graphAdmission,
             CreatedAt = now,
             UpdatedAt = now
         }, cancellationToken);

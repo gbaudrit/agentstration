@@ -288,7 +288,10 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The checkpoint is required.");
         ValidateCommand(identity, request.Context, dispatch);
         var proof = ToProof(request.Context);
-        var checkpoint = request.DeferredTools is { Count: > 0 } calls
+        var checkpoint = request.GraphToolStep is { } graphStep
+            ? await execution.SuspendGraphToolAsync(proof, graphStep.Value, request.CheckpointId, request.SchemaVersion,
+                request.CompatibilityKey, request.Payload, cancellationToken)
+            : request.DeferredTools is { Count: > 0 } calls
             ? await execution.SuspendForToolAsync(proof, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
                 request.Payload, calls.Select(call => new RuntimeDeferredToolCall(
                     call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments)).ToArray(), cancellationToken)
@@ -380,7 +383,10 @@ public static class AwpRuntimeWorkerEndpoints
         return Envelope(envelope.MessageId, now, new AwpInvokeModelResponse(now,
             response.Contents.Select(ToContract).ToArray(), response.ModelId,
             response.FinishReason, response.InputTokens, response.OutputTokens, response.ProviderType,
-            response.TotalTokens));
+            response.TotalTokens)
+        {
+            InferenceMetrics = AwpModelStreamResult.ToContract(response.InferenceMetrics)
+        });
     }, principal);
 
     private static async Task<IResult> StreamModelAsync(
@@ -896,7 +902,7 @@ public static class AwpRuntimeWorkerEndpoints
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
             RunDeadline = flow.RunDeadline,
             DeferredResume = flow.DeferredResume is { } workflowResume
-                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result) { OutcomeCode = result.OutcomeCode }).ToArray())
                 : null,
             ProcessOrigin = flow.ProcessOrigin,
             ContractContext = flow.ContractContext is null ? null : JsonSerializer.SerializeToElement(flow.ContractContext, ContractJson)
@@ -967,6 +973,7 @@ public static class AwpRuntimeWorkerEndpoints
     private static RuntimeGovernedModelContent ToRuntimeContent(AwpModelContent content) => content switch
     {
         AwpModelTextContent text => new RuntimeGovernedModelText(text.Text),
+        AwpModelReasoningContent reasoning => new RuntimeGovernedModelReasoning(reasoning.Text, reasoning.ProtectedData),
         AwpModelToolCallContent call => new RuntimeGovernedModelToolCall(call.CallId, call.Name, call.Arguments.Clone()),
         AwpModelToolResultContent result => new RuntimeGovernedModelToolResult(result.CallId, result.Result.Clone()),
         _ => throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "Unsupported model content kind.")
@@ -975,6 +982,7 @@ public static class AwpRuntimeWorkerEndpoints
     private static AwpModelContent ToContract(RuntimeGovernedModelContent content) => content switch
     {
         RuntimeGovernedModelText text => new AwpModelTextContent(text.Text),
+        RuntimeGovernedModelReasoning reasoning => new AwpModelReasoningContent(reasoning.Text, reasoning.ProtectedData),
         RuntimeGovernedModelToolCall call => new AwpModelToolCallContent(call.CallId, call.Name, call.Arguments),
         RuntimeGovernedModelToolResult result => new AwpModelToolResultContent(result.CallId, result.Result),
         _ => throw new ArgumentOutOfRangeException(nameof(content))

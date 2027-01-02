@@ -27,7 +27,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
     IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
-    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null) : IRuntimeExecutionMaterialResolver
+    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null,
+    IRequestContextScopeFactory? graphRequestScopes = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -101,6 +102,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         if (!string.Equals(run.FlowVersion, flowVersion, StringComparison.Ordinal)
             || !string.Equals(DefinitionHash(run), flowDefinitionHash, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The step does not reference the pinned Flow version and hash.");
+        if (assignment.GraphAdmission is not null && ActiveGraphStep(run) != stepDefinitionId)
+            throw new RuntimeExecutionMaterialException("flow_checkpoint_invalid", "The requested step is outside the selected Graph path.");
         var steps = ExecutionSteps(run.DefinitionSnapshot);
         var position = -1;
         for (var index = 0; index < steps.Count; index++)
@@ -268,9 +271,14 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
+        var deferredGraph = RuntimeExecutionMaterialVersions.IsDeferredGraph(assignment.ExecutionMaterialVersion);
+        if (deferredGraph && assignment.GraphAdmission?.UnsupportedStep is not null)
+            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
+                "The graph contains a step that cannot resume a deferred invocation.");
         if (run.DefinitionSnapshot.Graph.HasAgentConstraints()
             && (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(assignment.ExecutionMaterialVersion)
-                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint() && assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.OutputContractConstraints
+                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint()
+                    && !RuntimeExecutionMaterialVersions.SupportsOutputCorrection(assignment.ExecutionMaterialVersion)
                 || run.TransientPayloads || run.SecretInputs.Count > 0))
             throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
                 "Agent constraints require compatible Worker material and durable invocation state.");
@@ -309,6 +317,13 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                     throw new RuntimeExecutionMaterialException("artifact_processing_tool_collision", "An Agent Tool conflicts with an execution-bound content Tool.");
                 material = material with { Tools = [.. material.Tools, .. scopedTools] };
             }
+            if (deferredGraph && (assignment.GraphAdmission is not { } graphPlan
+                || !graphPlan.AgentPublications.TryGetValue(reference.ParticipantId, out var offers)
+                || material.Tools.Count != offers.Count
+                || offers.Any(pin => !material.Tools.Any(tool => tool.Uid == pin.ToolUid && tool.Generation == pin.ToolGeneration
+                    && tool.ProviderScopeRef == pin.ProviderScope && tool.ProviderUid == pin.ProviderUid
+                    && tool.ProviderGeneration == pin.ProviderGeneration))))
+                throw InvalidSelection();
             resolvedAgents.Add(material);
         }
 
@@ -326,7 +341,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval))))
             throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
                 "A deferred sequential workflow requires a deferred Tool or bound Tool approval and does not accept independent immediate Tool approvals.");
-        if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
+        if (deferredGraph) await ValidateGraphAsync(assignment, run, resolvedAgents, cancellationToken);
+        else if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
         else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
                 "The assigned Flow includes an Agent with a deferred Tool. Use a supported durable sequential orchestration.");
@@ -370,7 +386,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             CompletedGraphSteps = CompletedGraphSteps(assignment, run),
             ContextParticipants = participants,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
-            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
+            ActiveGraphStep = deferredGraph ? ActiveGraphStep(run) : null,
+            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment)
+                : deferredGraph ? GraphResume(assignment, run) : null,
             DeferredWorkflowDeadline = deferredWorkflow
                 ? assignment.GetRunDeadline(DateTimeOffset.MaxValue) ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
             RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue),

@@ -56,7 +56,8 @@ public sealed partial class DataSourceDatasetTests
     private static async Task RunNantesProfileAsync(bool postgres, bool publishCorpus, bool withTool = false)
     {
         if (postgres) StructuredStorageFixture.RequirePostgreSql();
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var phaseBudget = TimeSpan.FromMinutes(3);
+        using var limit = new CancellationTokenSource(phaseBudget);
         var ct = limit.Token;
         const string profileName = "rss-2-0-complete";
         using var catalog = new NantesBootstrapCatalog(profileName);
@@ -87,7 +88,7 @@ public sealed partial class DataSourceDatasetTests
         var services = factory.Services;
         var pause = !publishCorpus && !withTool ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         await using var worker = await AwpTestWorker.StartAsync(factory, pause is null ? null : inner => new HoldCollectionPage(inner, pause),
-            clock: publishCorpus ? clock : null);
+            clock: publishCorpus ? clock : null, scenarioDeadline: ct);
         var profile = RssTransformationTestData.Read(profileName)
             .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;
@@ -177,6 +178,10 @@ public sealed partial class DataSourceDatasetTests
 
         var newsAcquisition = await AcquireAsync(client, "rss-2-0-actualites");
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
+
+        // Give classification and recovery their own budget after cold bootstrap and source acquisition.
+        ct.ThrowIfCancellationRequested();
+        limit.CancelAfter(phaseBudget);
         if (publishCorpus)
         {
             await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount, alertCount, clock, ct);
@@ -196,7 +201,7 @@ public sealed partial class DataSourceDatasetTests
             {
                 var active = (await runs.GetAsync(id, execution, ct))!.Value;
                 Assert.IsFalse(active.Status.IsTerminal(), JsonSerializer.Serialize(active.Error));
-                await Task.WhenAny(pause.Task, Task.Delay(25, ct));
+                await Task.WhenAny(pause.Task, Task.Delay(200, ct));
             }
             Assert.HasCount(5, model.Inputs);
             var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
@@ -206,11 +211,11 @@ public sealed partial class DataSourceDatasetTests
             using var resumed = await client.PostAsync($"/api/flowRuns/{id}/resume?scopeRef=%2Finstance", null, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
         }
-        await using var replacement = pause is not null ? await AwpTestWorker.StartAsync(factory) : null;
+        await using var replacement = pause is not null ? await AwpTestWorker.StartAsync(factory, scenarioDeadline: ct) : null;
         FlowRun result;
         do
         {
-            await Task.Delay(30, ct);
+            await Task.Delay(200, ct);
             result = (await runs.GetAsync(id, execution, ct))!.Value;
         }
         while (!result.Status.IsTerminal());
@@ -266,7 +271,7 @@ public sealed partial class DataSourceDatasetTests
             BootstrapApplicationResource application;
             do
             {
-                await Task.Delay(50, ct);
+                await Task.Delay(200, ct);
                 application = (await client.GetFromJsonAsync<BootstrapApplicationResource>(started.Headers.Location!, ct))!;
             }
             while (application.Definition.Status == BootstrapApplicationStatus.Running);
@@ -457,7 +462,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(needsCorrection);
                 Assert.HasCount(2, prompts);
                 StringAssert.Contains(prompts[1].Text, "json_schema_instance_additional_property");
-                StringAssert.Contains(prompts[1].Text, "categorie et attentionImmediate");
+                StringAssert.Contains(prompts[1].Text, "Correct the previous answer.");
                 Corrections++;
             }
             else Inputs.Enqueue(input);

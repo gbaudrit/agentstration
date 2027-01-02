@@ -56,6 +56,12 @@
   <data name="ModelAfterAndRequestsTool" xml:space="preserve"><value>Appel au modèle après un résultat avec demande d’outil</value></data>
   <data name="ModelRequestsTool" xml:space="preserve"><value>Appel au modèle · demande d’outil</value></data>
   <data name="ModelAfterTool" xml:space="preserve"><value>Appel au modèle · après le résultat de l’outil</value></data>
+  <data name="ShowCorrection" xml:space="preserve"><value>Voir la correction</value></data>
+  <data name="ModelCorrection" xml:space="preserve"><value>Correction du modèle</value></data>
+  <data name="CorrectionInstruction" xml:space="preserve"><value>Consigne envoyée au modèle</value></data>
+  <data name="CorrectionResponse" xml:space="preserve"><value>Réponse du modèle</value></data>
+  <data name="CorrectionResponseUnavailable" xml:space="preserve"><value>Aucune réponse du modèle n’a été conservée pour cette correction.</value></data>
+  <data name="ModelCorrectionRequest" xml:space="preserve"><value>Appel au modèle · demande de correction</value></data>
   <data name="ModelCall" xml:space="preserve"><value>Appel au modèle</value></data>
   <data name="SavedStepUsage" xml:space="preserve"><value>Consommation enregistrée pour l’étape</value></data>
   <data name="Unassigned" xml:space="preserve"><value>Appels sans étape identifiée</value></data>

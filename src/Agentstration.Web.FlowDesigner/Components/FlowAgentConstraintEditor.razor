@@ -72,13 +72,8 @@
     {
         <fieldset @key="output.Id" disabled="@ReadOnly" data-testid="flow-agent-output-constraint">
             <legend>@T("AgentConstraint.OutputContract")</legend>
-            <FormField Label="@T("AgentConstraint.Correction")">
-                <ClearableText Multiline="true" maxlength="2000" Disabled="@ReadOnly" UpdateOnInput="false" Value="@output.Correction"
-                               ValueChanged="value => SaveAsync(output with { Correction = string.IsNullOrWhiteSpace(value) ? null : value })"
-                               data-testid="flow-agent-output-correction" />
-            </FormField>
             <FlowInspectorDraftField Step="@Step.Name" Field="@NumberField(output, true)" Label="@T("AgentConstraint.Retries")"
-                InvalidMessage="@T("AgentConstraint.NumberInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 0, 10)"
+                InvalidMessage="@T("AgentConstraint.OutputRetriesInvalid")" IsValid="text => FlowInspectorDrafts.WholeNumber(text, 0, 10)"
                 Numeric ReadOnly="ReadOnly" Value="@output.Retries.ToString(CultureInfo.InvariantCulture)"
                 ValueChanged="value => UpdateNumberAsync(output, value, true)" TestId="flow-agent-output-retries" />
             @if (!ReadOnly)
@@ -154,7 +149,7 @@
         var rules = Step.Constraints ?? [];
         if (rules.Count >= 16 || rules.Any(rule => rule is FlowOutputContractConstraint)) return Task.CompletedTask;
         var id = Enumerable.Range(1, 16).Select(number => $"output-contract-{number}").First(candidate => rules.All(rule => rule.Id != candidate));
-        return Changed.InvokeAsync(Step with { Constraints = [.. rules, new FlowOutputContractConstraint { Id = id, Retries = 1 }] });
+        return Changed.InvokeAsync(Step with { Constraints = [.. rules, new FlowOutputContractConstraint { Id = id }] });
     }
 
     private Task RemoveAsync(FlowAgentConstraint rule)

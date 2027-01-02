@@ -43,7 +43,20 @@
     overflow-wrap: anywhere;
     font: .85rem/1.6 var(--font-mono);
 }
+.response-correction-details {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-4);
+}
+.response-correction-details section { min-width: 0; }
+.response-correction-details h3, .response-correction-details p { margin: 0 0 var(--space-2); }
+.response-correction-details pre { min-block-size: 0; overflow: visible; border-radius: var(--radius-md); }
 @media (max-width: 630px) {
+    .response-correction-details { padding-inline: var(--space-3); }
     .response-header, .response-toolbar, .response-window pre, .response-feedback { padding-inline: var(--space-3); }
     .response-actions { gap: var(--space-1); }
 }

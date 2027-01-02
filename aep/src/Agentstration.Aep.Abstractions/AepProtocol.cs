@@ -22,6 +22,7 @@ public static class AepProtocol
     public const string ConnectedServiceTypesCapabilityVersion = "1.0";
     public const string ConnectedServiceOperationTypesCapabilityVersion = "1.0";
     public const string SecretAccessPath = "/api/aep/secrets/redeem";
+    public const string ModelContinuationMissing = "model_continuation_missing";
 
     public static JsonSerializerOptions JsonOptions { get; } = CreateJsonOptions();
 
@@ -1151,7 +1152,7 @@ public static class AepModelObservationValidator
 public sealed record AepProviderHealth(string Status, string? Details = null);
 
 public enum AepRole { System, User, Assistant, Tool }
-public enum AepContentKind { Text, Image, File, Structured, ToolCall, ToolResult }
+public enum AepContentKind { Text, Image, File, Structured, ToolCall, ToolResult, Reasoning }
 public enum AepFinishReason { Stop, Length, ToolCalls, ContentFilter, Error, Other }
 
 public sealed record AepContent
@@ -1163,6 +1164,11 @@ public sealed record AepContent
     public JsonElement? Data { get; init; }
     public AepToolCall? ToolCall { get; init; }
     public AepToolResult? ToolResult { get; init; }
+
+    public AepReasoning? Reasoning { get; init; }
+
+    public static AepContent FromReasoning(string? text, string? protectedData) =>
+        new() { Kind = AepContentKind.Reasoning, Reasoning = new(text, protectedData) };
 
     public static AepContent FromText(string text) => new() { Kind = AepContentKind.Text, Text = text };
 }
@@ -1195,7 +1201,25 @@ public sealed record AepChatRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AepBoundValue>? BoundValues = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AepModelSpecification? EffectiveSpecification = null);
 
-public sealed record AepUsage(long? InputTokens = null, long? OutputTokens = null, long? TotalTokens = null);
+public sealed record AepReasoning(string? Text, string? ProtectedData)
+{
+    public override string ToString() => nameof(AepReasoning);
+}
+
+public sealed record AepUsage(long? InputTokens = null, long? OutputTokens = null, long? TotalTokens = null)
+{
+    public AepInferenceMetrics? InferenceMetrics { get; init; }
+}
+
+/// <summary>Optional measurements for one provider inference. Durations use nanoseconds.</summary>
+public sealed record AepInferenceMetrics(
+    long? CachedInputTokens = null,
+    long? EvaluatedInputTokens = null,
+    long? InputEvaluationNanoseconds = null,
+    long? GenerationNanoseconds = null,
+    long? ModelLoadNanoseconds = null,
+    long? TotalNanoseconds = null,
+    long? FirstUsefulContentNanoseconds = null);
 
 public sealed record AepChatResponse(
     IReadOnlyList<AepMessage> Messages,

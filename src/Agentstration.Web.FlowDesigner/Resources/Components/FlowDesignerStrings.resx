@@ -322,6 +322,7 @@
   <data name="AgentConstraint.Count" xml:space="preserve"><value>Number of calls</value></data>
   <data name="AgentConstraint.Correction" xml:space="preserve"><value>Correction message</value></data>
   <data name="AgentConstraint.Retries" xml:space="preserve"><value>Correction attempts</value></data>
+  <data name="AgentConstraint.OutputRetriesInvalid" xml:space="preserve"><value>Enter a whole number from 0 to 10.</value></data>
   <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Enter a whole number within the allowed range.</value></data>
   <data name="AgentConstraint.Remove" xml:space="preserve"><value>Remove constraint</value></data>
   <data name="AgentConstraint.Add" xml:space="preserve"><value>Add a Tool call constraint</value></data>

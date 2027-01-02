@@ -9,6 +9,8 @@ namespace Agentstration.Flows;
 public sealed record FlowRunError(string Code, string Message, string? Details = null)
 {
     public FlowFailureOrigin? Origin { get; init; }
+    public Guid? InvocationId { get; init; }
+    public Guid? AttemptId { get; init; }
 }
 public sealed record FlowRunScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid TenantId,
@@ -97,6 +99,7 @@ public sealed record FlowModelCall(
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
     public JsonElement? OutputFormat { get; init; }
+    public bool IsOutputCorrection { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
 

@@ -167,6 +167,28 @@ The polymorphic `WorkflowFlowDefinition` contract also exposes generic nodes and
 
 Choose Workflow when ordering, branching, transformations, and failure paths must be deterministic and reviewable before execution.
 
+### Correcting an Agent's output
+
+On an Agent step with an output schema, add **Output contract** and set
+**Correction attempts**. The first response is separate from the budget.
+The default allows four corrections. Choose a whole number from 0 to 10.
+With 0, the first invalid response takes the error transition.
+
+The same rule in a Flow definition can omit `retries` to use the default.
+
+```yaml
+constraints:
+  - type: outputContract
+    id: format
+    retries: 4
+```
+
+The Runtime supplies the validation diagnostic and asks the model to repair
+its response using the existing session and Tool results. Tool calls are
+disabled during repair. Only a valid result can take the success transition.
+Remove any old `correction` text from `outputContract` rules. The Runtime
+ignores that field and exports omit it.
+
 ## Orchestration
 
 An Orchestration declares at least two distinct Agent participants and one typed strategy. Participants are provider-neutral references. Microsoft Agent Framework objects, executor identifiers, manager traffic, and internal handoff tools stay inside `Agentstration.Runtime.MicrosoftAgentFramework`.

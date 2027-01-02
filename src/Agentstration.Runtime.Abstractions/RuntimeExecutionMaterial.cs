@@ -11,14 +11,18 @@ public static class RuntimeExecutionMaterialVersions
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
     public const string DeferredSequentialFlow = "1.5";
+    public const string DeferredGraph = "1.9";
+    public const string DeferredGraphOutputCorrection = "1.10";
     public const string CollectionSources = "1.6";
 
     public const string AgentConstraints = "1.7";
     public const string OutputContractConstraints = "1.8";
 
-    public static bool SupportsCollections(string version) => version == CollectionSources || SupportsAgentConstraints(version);
-    public static bool SupportsAgentConstraints(string version) => version is AgentConstraints or OutputContractConstraints;
-    public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
+    public static bool IsDeferredGraph(string version) => version is DeferredGraph or DeferredGraphOutputCorrection;
+    public static bool SupportsCollections(string version) => version is CollectionSources or AgentConstraints or OutputContractConstraints;
+    public static bool SupportsAgentConstraints(string version) => version == AgentConstraints || SupportsOutputCorrection(version);
+    public static bool SupportsOutputCorrection(string version) => version is OutputContractConstraints or DeferredGraphOutputCorrection;
+    public static bool SupportsGraphRecovery(string version) => version == DurableGraph || IsDeferredGraph(version) || SupportsCollections(version);
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout)
@@ -179,6 +183,7 @@ public sealed record RuntimeRootFlowExecutionMaterial(
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
+    public string? ActiveGraphStep { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }

@@ -41,6 +41,7 @@
     <ProjectReference Include="../../src/Agentstration.Sources.Contracts/Agentstration.Sources.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Tools.SourceRegistry/Agentstration.Tools.SourceRegistry.csproj" />
     <ProjectReference Include="../../src/Agentstration.Web/Agentstration.Web.csproj" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj" Aliases="OllamaExtension" />
     <ProjectReference Include="../../src/Agentstration.Work/Agentstration.Work.csproj" />
     <ProjectReference Include="../../src/Agentstration.Work.Contracts/Agentstration.Work.Contracts.csproj" />
   </ItemGroup>

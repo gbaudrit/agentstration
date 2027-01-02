@@ -33,16 +33,17 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
-    public void ProviderFailureResolvesShellPlatformStatusAsUnavailable()
+    public async Task ProviderFailureResolvesShellPlatformStatusAsUnavailable()
     {
         using var culture = new CultureScope("en-US");
         using var context = CreateContext(out var provider);
         var rendered = RenderAgentsRoute(context);
 
+        await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         provider.Fail(new HttpRequestException("Authoritative API unavailable"));
 
-        rendered.WaitForAssertion(() =>
-            Assert.AreEqual("Unavailable", rendered.Find(".health-indicator small").TextContent));
+        await rendered.WaitForAssertionAsync(() =>
+            Assert.AreEqual("Unavailable", rendered.Find(".health-indicator small").TextContent), TimeSpan.FromSeconds(10));
     }
 
     [TestMethod]
@@ -387,10 +388,12 @@ public sealed class MainLayoutPlatformStatusTests
         private readonly TaskCompletionSource<PlatformStatusResult> completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Calls { get; private set; }
         public Task<PlatformStatusResult> GetStatusAsync(CancellationToken cancellationToken)
         {
             Calls++;
+            Started.TrySetResult();
             return completion.Task.WaitAsync(cancellationToken);
         }
 

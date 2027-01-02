@@ -19,6 +19,8 @@ public sealed record FlowToolExecutionRequest(
     JsonElement Arguments,
     ResolvedFlowToolRoute? Route = null)
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public (Guid ToolUid, long ToolGeneration, Guid ProviderUid, long ProviderGeneration)? Publication { get; init; }
     public bool TransientPayloads { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
@@ -115,7 +117,9 @@ public sealed class UnsupportedFlowToolExecutor : IFlowToolExecutor
 public interface IFlowRunQueue
 {
     ValueTask EnqueueAsync(FlowRunQueueItem item, CancellationToken cancellationToken);
-    ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    // A queue can return safe diagnostics captured atomically with the cancellation fence.
+    ValueTask<FlowRunError?> RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<FlowRunError?>(null);
 }
 
 public sealed record FlowRunQueueItem(string RunId, FlowRunScope Scope);

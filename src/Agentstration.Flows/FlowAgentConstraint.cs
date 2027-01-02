@@ -8,12 +8,11 @@ namespace Agentstration.Flows;
 public abstract record FlowAgentConstraint
 {
     public required string Id { get; init; }
-    public string? Correction { get; init; }
-    public int Retries { get; init; }
+    [JsonPropertyOrder(2)] public int Retries { get; init; }
 
     internal virtual bool IsValid() =>
         !string.IsNullOrWhiteSpace(Id) && Id.Length <= 128 && !Id.Any(char.IsControl)
-        && Correction is null or { Length: > 0 and <= 2000 } && Retries is >= 0 and <= 10;
+        && Retries is >= 0 and <= 10;
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<FlowToolCallOperator>))]
@@ -40,7 +39,11 @@ public sealed record FlowToolCallsConstraint : FlowAgentConstraint
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ToolUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? ToolGeneration { get; init; }
 
+    // Keep the published toolCalls property order (id, correction, retries) for definition hashes.
+    [JsonPropertyOrder(1)] public string? Correction { get; init; }
+
     internal override bool IsValid() => base.IsValid() && !string.IsNullOrWhiteSpace(Tool)
+        && Correction is null or { Length: > 0 and <= 2000 }
         && Tool.Length <= 512 && !Tool.Any(char.IsControl)
         && Enum.IsDefined(Operator) && Enum.IsDefined(CountMode) && Count is >= 0 and <= 128;
 
@@ -62,7 +65,10 @@ public sealed record FlowToolCallsConstraint : FlowAgentConstraint
     [JsonIgnore] public bool HasMinimum => Operator is FlowToolCallOperator.Exactly or FlowToolCallOperator.AtLeast;
 }
 
-public sealed record FlowOutputContractConstraint : FlowAgentConstraint;
+public sealed record FlowOutputContractConstraint : FlowAgentConstraint
+{
+    public FlowOutputContractConstraint() => Retries = 4;
+}
 
 public sealed record FlowAgentConstraintTool(string Id, string Label, Guid Uid, long Generation);
 public sealed record FlowAgentConstraintChoicesRequest(FlowResourceReference Agent, Agentstration.Resources.ResourceNamespace Namespace);

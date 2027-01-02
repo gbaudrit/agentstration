@@ -34,7 +34,17 @@
         </div>
     @if (run.Error is not null)
     {
-        <article class="panel run-error"><strong>@run.Error.Code</strong><p>@RunErrorMessage(run.Error)</p>@if (RunErrorDetail(run.Error) is { } detail) { <code>@detail</code> }</article>
+        <article class="panel run-error">
+            @if (DeferredFlowFailurePanel.Supports(run.Error))
+            {
+                <DeferredFlowFailurePanel Run="run" Error="run.Error" />
+            }
+            else
+            {
+                <strong>@run.Error.Code</strong><p>@RunErrorMessage(run.Error)</p>
+                @if (RunErrorDetail(run.Error) is { } detail) { <code>@detail</code> }
+            }
+        </article>
     }
     @if (sectionState.HasVisited("execution"))
     {
@@ -51,6 +61,10 @@
         <article class="panel inspector step-inspector">
             <div class="panel-header"><h2>@T("StepDiagnostic")</h2></div>
             @if (selected is null) { <p class="muted">@T("SelectStep")</p> }
+            else if (DeferredFlowFailurePanel.ForStep(run, selected) is { } deferred)
+            {
+                <DeferredFlowFailurePanel Run="run" Error="deferred" StepName="@selected.StepName" />
+            }
             else
             {
                 <dl class="details-list"><dt>@T("Status")</dt><dd>@Label("Status", selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@(selected.Usage is null ? "—" : $"{selected.Usage.InputTokens ?? 0} {T("In")} / {selected.Usage.OutputTokens ?? 0} {T("Out")}")</dd></dl>

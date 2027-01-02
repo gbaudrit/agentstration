@@ -13,6 +13,22 @@ namespace Agentstration.Web.Tests;
 public sealed class FlowRunTimelineTests
 {
     [TestMethod]
+    [DataRow(FlowRunTimeline.TimelineView.Activity)]
+    [DataRow(FlowRunTimeline.TimelineView.Raw)]
+    public void DeferredFailureEventsExposeTheCodeWithoutArbitraryPayloads(FlowRunTimeline.TimelineView view)
+    {
+        using var context = CreateContext();
+        var error = new FlowRunError("deferred_tool_outcome_uncertain", "protected-message", "private-arguments");
+        var cut = context.Render<FlowRunTimeline>(parameters => parameters
+            .Add(value => value.Events, new[] { Event(1, FlowRunEventType.FlowRunFailed, null, error, DateTimeOffset.UnixEpoch) })
+            .Add(value => value.View, view));
+
+        Assert.Contains(error.Code, cut.Markup);
+        Assert.DoesNotContain("private-arguments", cut.Markup);
+        Assert.DoesNotContain("protected-message", cut.Markup);
+    }
+
+    [TestMethod]
     public void ConsecutiveStreamingDeltasRenderAsOneSemanticTimelineEntry()
     {
         using var context = CreateContext();

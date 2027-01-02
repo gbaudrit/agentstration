@@ -5,7 +5,9 @@ using Agentstration.Infrastructure.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Tools;
+using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -46,6 +48,27 @@ public sealed class FlowToolExecutorTests
         Assert.AreEqual(Scope.PrincipalId, first.PrincipalId);
         Assert.AreEqual("notify", first.FlowStepId);
         Assert.AreEqual("hello", first.Arguments?.GetProperty("message").GetString());
+    }
+
+    [TestMethod]
+    public async Task DispatchedToolRedactsProviderFailuresFromLifecycleEvents()
+    {
+        var invoker = new Mock<IToolInvoker>(MockBehavior.Strict);
+        invoker.Setup(value => value.InvokeDetailedAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("sensitive-provider-detail"));
+        var sink = new Mock<IToolExecutionEventSink>();
+        var pipeline = new ToolExecutionPipeline(invoker.Object, [sink.Object], TimeProvider.System);
+        var executor = new ManagedFlowToolExecutor(await StoreAsync(), pipeline);
+        var pin = Route();
+        var request = Request(JsonSerializer.SerializeToElement(new { message = "hello" }), 1) with
+        {
+            Publication = (pin.ToolUid, pin.ToolGeneration, pin.ProviderUid, pin.ProviderGeneration),
+            InvocationOwner = new(WorkspaceScope, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.MaxValue)
+        };
+
+        await Assert.ThrowsExactlyAsync<IOException>(() => executor.ExecuteAsync(request, default));
+        sink.Verify(value => value.PublishAsync(It.Is<ToolExecutionFailed>(failure =>
+            failure.ErrorMessage == "Tool execution failed."), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [TestMethod]

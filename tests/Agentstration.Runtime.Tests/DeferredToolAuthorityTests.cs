@@ -267,6 +267,82 @@ public sealed class DeferredToolAuthorityTests
         Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
     }
 
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task GraphStepConsumesOneDurableResultEvenWhenConfirmationIsLost(bool deferred, bool lost)
+    {
+        using var fixture = new Fixture();
+        var step = fixture.ConfigureGraph(deferred);
+        fixture.LoseConfirmation = lost;
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            runId = step.FlowRunId,
+            definitionHash = step.FlowDefinitionHash,
+            step = step.StepDefinitionId,
+            revisionId = (string?)null,
+            agentSession = (object?)null,
+            arguments = new { text = "fixture" }
+        });
+        Task<RuntimeAssignmentCheckpoint> Suspend(Guid id) => fixture.Execution.SuspendGraphToolAsync(
+            fixture.Proof, id, fixture.CheckpointId, RuntimeDeferredToolProtocol.GraphCheckpointSchema,
+            fixture.Material.Digest, payload, default);
+
+        await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => Suspend(Guid.NewGuid()));
+        Assert.IsNull(fixture.Assignment.DeferredBatch);
+        await Suspend(step.Id);
+        await Suspend(step.Id);
+        Assert.IsFalse(fixture.Assignment.CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
+        await fixture.Executor.DrainAsync(default);
+        await fixture.Executor.DrainAsync(default);
+
+        var settled = fixture.Assignment.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(step.Id, settled.StepExecutionId);
+        Assert.AreEqual(step.StepDefinitionId, settled.GraphToolStep);
+        Assert.AreEqual(deferred, settled.Deferred);
+        Assert.IsEmpty(fixture.Assignment.Turns);
+        var owner = fixture.GraphEffects.Single();
+        Assert.AreEqual(settled.Id, owner.ToolCallId);
+        Assert.AreEqual(settled.ExecutionId, owner.AttemptId);
+        Assert.AreEqual(lost ? "deferred_tool_outcome_uncertain" : null, settled.OutcomeCode);
+        Assert.AreEqual(lost ? RuntimeAssignmentState.Failed : RuntimeAssignmentState.Pending, fixture.Assignment.State);
+        Assert.AreEqual(settled.OutcomeCode, fixture.Assignment.TerminationErrorCode);
+        Assert.AreEqual(!lost, fixture.Assignment.CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
+        Assert.IsFalse((fixture.Assignment with { CancellationRequestedAt = fixture.Clock.GetUtcNow() })
+            .CanRecoverGraphContinuation(fixture.Clock.GetUtcNow()));
+        Assert.IsFalse(fixture.Assignment.CanRecoverGraphContinuation(fixture.Assignment.RunDeadline!.Value));
+
+        var inFlight = settled with { ProtectedResult = null, OutcomeCode = null, LeaseExpiresAt = fixture.Assignment.RunDeadline };
+        var expired = (fixture.Assignment with
+        {
+            State = RuntimeAssignmentState.Failed,
+            TerminationErrorCode = "flow_run_timed_out",
+            DeferredBatch = fixture.Assignment.DeferredBatch.Replace(inFlight)
+        }).WithoutTerminalDeferredToolPayloads();
+        Assert.AreEqual("deferred_tool_outcome_uncertain", expired.TerminationErrorCode);
+        Assert.AreEqual(owner.AttemptId, expired.DeferredBatch!.Calls.Single().ExecutionId);
+        Assert.IsNull(expired.DeferredBatch.Calls.Single().ProtectedArguments);
+    }
+
+    [TestMethod]
+    public void GraphOutputCorrectionRecoversOnlyThePinnedActiveStepWithinItsRunBudget()
+    {
+        using var fixture = new Fixture();
+        var step = fixture.ConfigureGraph(deferred: true) with { StepType = "agent" };
+        var current = fixture.Assignment with
+        {
+            ExecutionMaterialVersion = RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection,
+            StepExecutions = [step],
+            GraphAdmission = fixture.Assignment.GraphAdmission! with { OutputCorrectionSteps = [step.StepDefinitionId] }
+        };
+        var now = fixture.Clock.GetUtcNow();
+        Assert.IsTrue(current.CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { StepExecutions = [step with { FlowRunId = "child" }] }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { StepExecutions = [step with { StepDefinitionId = "another-step" }] }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse((current with { CancellationRequestedAt = now }).CanRecoverGraphContinuation(now));
+        Assert.IsFalse(current.CanRecoverGraphContinuation(current.RunDeadline!.Value));
+    }
+
     private sealed class Fixture : IDisposable
     {
         private StoredRuntimeWorkerAssignment stored;
@@ -274,6 +350,41 @@ public sealed class DeferredToolAuthorityTests
         private readonly RuntimeAssignmentLeaseGuardRegistry leases;
         public RuntimeWorkerAssignment Assignment => stored.Value;
         public RuntimeDirectAgentExecutionMaterial Material { get; set; }
+        private RuntimeRootFlowExecutionMaterial? graph;
+        public List<ToolInvocationOwner> GraphEffects { get; } = [];
+        public bool LoseConfirmation { get; set; }
+
+        public RuntimeAssignmentStepExecution ConfigureGraph(bool deferred)
+        {
+            var step = new RuntimeAssignmentStepExecution
+            {
+                Id = Guid.NewGuid(),
+                CommandId = Guid.NewGuid(),
+                StepDefinitionId = "deliver",
+                StepName = "deliver",
+                StepType = "tool",
+                FlowRunId = Assignment.TargetRunId,
+                FlowDefinitionHash = "graph-hash",
+                FlowVersion = "1",
+                DefinitionPosition = 1,
+                OpenedAt = Clock.GetUtcNow()
+            };
+            var pin = new RuntimeGraphToolPin(step.StepName, "send", Guid.NewGuid(), 2, Guid.NewGuid(), 3,
+                new(deferred, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)), false);
+            Revise(Assignment with
+            {
+                TargetKind = RuntimeAssignmentTargetKind.FlowRun,
+                ExecutionMaterialVersion = RuntimeExecutionMaterialVersions.DeferredGraph,
+                Turns = [],
+                StepExecutions = [step],
+                GraphAdmission = new(new Dictionary<string, Guid>(), [pin])
+            });
+            graph = new(Assignment.ExecutionMaterialId, Assignment.ExecutionMaterialVersion, Assignment.ExecutionMaterialDigest,
+                Assignment.WorkspaceId, Assignment.TenantId, Material.PrincipalId, step.FlowRunId, "sample", "default",
+                step.FlowVersion, step.FlowDefinitionHash, Payload, Payload, [])
+            { ActiveGraphStep = step.StepName };
+            return step;
+        }
         public RuntimeAssignmentOwnershipProof Proof { get; }
         public RuntimeDeferredToolCall Call { get; }
         public RuntimeDeferredToolCall? Sibling { get; }
@@ -376,9 +487,18 @@ public sealed class DeferredToolAuthorityTests
                 .ReturnsAsync(() =>
                 {
                     OnMaterialResolution?.Invoke();
-                    return Material;
+                    return (RuntimeExecutionMaterial?)graph ?? Material;
                 });
             var operations = new Mock<IRuntimeWorkerOperationGateway>(MockBehavior.Strict);
+            operations.Setup(port => port.DispatchGraphToolAsync(It.IsAny<RuntimeRootFlowExecutionMaterial>(), It.IsAny<RuntimeGraphToolPin>(),
+                    It.IsAny<ToolInvocationOwner>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+                .Returns((RuntimeRootFlowExecutionMaterial _, RuntimeGraphToolPin pin, ToolInvocationOwner owner, JsonElement input, CancellationToken _) =>
+                {
+                    GraphEffects.Add(owner);
+                    if (LoseConfirmation) throw new IOException("Confirmation unavailable");
+                    return Task.FromResult(new RuntimeGovernedFlowToolResult(input, pin.ToolName, default, pin.ToolUid,
+                        pin.ToolGeneration, "provider", default, "internal", "dispatch", null));
+                });
             operations.Setup(port => port.ValidateDeferredToolArguments(It.IsAny<RuntimeExecutionToolMaterial>(), arguments, false))
                 .Callback(() => ValidationCalls++);
             operations.Setup(port => port.CanReplayDeferredToolAsync(It.IsAny<RuntimeExecutionMaterial>(), It.IsAny<RuntimeExecutionToolMaterial>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
@@ -453,10 +573,7 @@ public sealed class DeferredToolAuthorityTests
                     var batch = Assignment.DeferredBatch!;
                     Assert.IsTrue(batch.Next!.CanUpdate(call, state, now));
                     var updated = batch.Replace(call);
-                    Revise(Assignment.WithDeferredToolBatch(updated, now) with
-                    {
-                        State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool
-                    });
+                    Revise(Assignment.WithDeferredToolProgress(updated, now).WithoutTerminalDeferredToolPayloads());
                     return true;
                 });
             return store.Object;

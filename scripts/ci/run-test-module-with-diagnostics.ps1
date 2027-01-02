@@ -14,7 +14,9 @@ param(
     [int] $WarningWorkingSetMiB = 0,
 
     [ValidateRange(0, [int]::MaxValue)]
-    [int] $FailureWorkingSetMiB = 0
+    [int] $FailureWorkingSetMiB = 0,
+
+    [string] $TestFilter
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,10 @@ $startInfo.ArgumentList.Add('--report-trx-filename')
 $startInfo.ArgumentList.Add($trxFileName)
 $startInfo.ArgumentList.Add('--results-directory')
 $startInfo.ArgumentList.Add($reportDirectory)
+if (-not [string]::IsNullOrWhiteSpace($TestFilter)) {
+    $startInfo.ArgumentList.Add('--filter')
+    $startInfo.ArgumentList.Add($TestFilter)
+}
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
 $startInfo.RedirectStandardOutput = $true
@@ -115,6 +121,7 @@ $workingSetMiB = [Math]::Round($peakWorkingSetBytes / 1MB, 1)
 $privateMiB = [Math]::Round($peakPrivateBytes / 1MB, 1)
 $aggregateDotnetWorkingSetMiB = [Math]::Round($peakAggregateDotnetWorkingSetBytes / 1MB, 1)
 $moduleName = [System.IO.Path]::GetFileNameWithoutExtension($resolvedAssembly)
+$displayName = if ($TestFilter) { [System.IO.Path]::GetFileNameWithoutExtension($resolvedReport) } else { $moduleName }
 $failureReasons = @(
     if ($process.ExitCode -ne 0) { 'test-process-exit' }
     if ($testReportStatus -ne 'available') { "test-report-$testReportStatus" }
@@ -135,6 +142,7 @@ else {
 
 [ordered]@{
     module = $moduleName
+    testFilter = $TestFilter
     status = $status
     failureReasons = @($failureReasons)
     testReportStatus = $testReportStatus
@@ -158,16 +166,16 @@ else {
 } | ConvertTo-Json | Set-Content -LiteralPath $resolvedReport -Encoding utf8
 
 $reasonSummary = if ($failureReasons.Count -gt 0) { $failureReasons -join ', ' } else { '-' }
-$summary = "${moduleName}: $testCount tests ($passedTestCount passed, $failedTestCount failed), $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) s, $workingSetMiB MiB working set, $privateMiB MiB private, $aggregateDotnetWorkingSetMiB MiB aggregate dotnet, status $status, reasons $reasonSummary"
+$summary = "${displayName}: $testCount tests ($passedTestCount passed, $failedTestCount failed), $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) s, $workingSetMiB MiB working set, $privateMiB MiB private, $aggregateDotnetWorkingSetMiB MiB aggregate dotnet, status $status, reasons $reasonSummary"
 Write-Host $summary
 if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
-    "| $moduleName | $testCount ($passedTestCount passed, $failedTestCount failed) | $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) | $workingSetMiB | $privateMiB | $aggregateDotnetWorkingSetMiB | $status | $reasonSummary |" |
+    "| $displayName | $testCount ($passedTestCount passed, $failedTestCount failed) | $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) | $workingSetMiB | $privateMiB | $aggregateDotnetWorkingSetMiB | $status | $reasonSummary |" |
         Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 }
 
 if ($status -eq 'failed') {
-    throw "Test module '$moduleName' failed: $reasonSummary. See '$resolvedReport' for counts, exit code and budgets; rerun directly for test failure details."
+    throw "Test module '$displayName' failed: $reasonSummary. See '$resolvedReport' for counts, exit code and budgets; rerun directly for test failure details."
 }
 if ($status -eq 'warning') {
-    Write-Warning "Test module '$moduleName' peaked at $workingSetMiB MiB working set; warning budget is $WarningWorkingSetMiB MiB."
+    Write-Warning "Test module '$displayName' peaked at $workingSetMiB MiB working set; warning budget is $WarningWorkingSetMiB MiB."
 }

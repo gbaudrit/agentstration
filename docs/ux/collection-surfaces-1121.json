@@ -18845,6 +18845,11 @@
   ],
   "sourceAudit": [
     {
+      "source": "src/Agentstration.Console.Components/Components/ContractFailurePanel.razor",
+      "classification": "non-collection-control",
+      "reason": "The definition list shows the code and recorded correlation references for a single Run failure."
+    },
+    {
       "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
       "classification": "inventoried",
       "reason": "The scoped picker and comparison matrix include the selected runs, their model summaries and Tool attempts."

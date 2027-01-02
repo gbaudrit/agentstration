@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Microsoft.Extensions.AI;
@@ -9,7 +10,11 @@ internal sealed class OllamaToolTrace : IDisposable
 {
     private const int ListLimit = 128;
     private const int RequestLimit = 2 * 1024 * 1024;
-    private readonly OllamaToolLog log;
+    private readonly AsyncLocal<OllamaToolTrace?> current;
+    private readonly OllamaToolLog? log;
+    private readonly long startedTimestamp = Stopwatch.GetTimestamp();
+    private long? firstUsefulContent;
+    internal AepUsage? NativeUsage { get; private set; }
     private readonly OllamaToolTrace? previous;
     private readonly DateTimeOffset started = DateTimeOffset.UtcNow;
     private readonly string? traceId = Activity.Current?.TraceId.ToString();
@@ -19,6 +24,8 @@ internal sealed class OllamaToolTrace : IDisposable
     private readonly string[] resultIds;
     private readonly string[] priorCallIds;
     private readonly List<string> nativeNames = [];
+    private readonly List<object> nativeCallDetails = [];
+    private int nativeArgumentBytes;
     private readonly List<string> mappedNames = [];
     private readonly List<string> aepIds = [];
     private object? nativeRequest;
@@ -40,19 +47,20 @@ internal sealed class OllamaToolTrace : IDisposable
     internal bool Incomplete { get; set; }
     internal string Status { get; set; } = "interrupted";
 
-    internal OllamaToolTrace(OllamaToolLog log, AepChatRequest request, bool streaming)
+    internal OllamaToolTrace(AsyncLocal<OllamaToolTrace?> current, OllamaToolLog? log, AepChatRequest request, bool streaming)
     {
+        this.current = current;
         this.log = log;
         this.streaming = streaming;
         model = Label(request.Model);
-        offered = (request.Tools ?? []).Take(ListLimit).Select(t => t.Name).ToArray();
+        previous = current.Value;
+        current.Value = this;
+        offered = log is null ? [] : (request.Tools ?? []).Take(ListLimit).Select(t => t.Name).ToArray();
         var history = request.Messages.SelectMany(m => m.Contents);
-        priorCallIds = history.Select(c => c.ToolCall).OfType<AepToolCall>()
+        priorCallIds = log is null ? [] : history.Select(c => c.ToolCall).OfType<AepToolCall>()
             .TakeLast(ListLimit).Select(c => Label(c.Id)).ToArray();
-        resultIds = history.Select(c => c.ToolResult)
+        resultIds = log is null ? [] : history.Select(c => c.ToolResult)
             .OfType<AepToolResult>().TakeLast(ListLimit).Select(r => Label(r.CallId)).ToArray();
-        previous = log.Current.Value;
-        log.Current.Value = this;
     }
 
     private static string Label(string? value) => value is null ? "<missing>" : value.Length > 256 ? value[..256] : value;
@@ -65,12 +73,14 @@ internal sealed class OllamaToolTrace : IDisposable
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var item) ? item : default;
 
     private static string? Text(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static JsonElement? Capture(JsonElement value) => value.ValueKind == JsonValueKind.Undefined ? null : value.Clone();
     private static long? Number(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : null;
 
     internal async Task ReadRequestAsync(HttpContent? content, CancellationToken token)
     {
         // OllamaSharp sends a buffered StringContent. Never consume a one-shot request body.
+        if (log is null) return;
         if (content is not StringContent || content.Headers.ContentLength is not (<= RequestLimit))
         {
             Incomplete = true;
@@ -86,6 +96,11 @@ internal sealed class OllamaToolTrace : IDisposable
             var roles = new List<string?>();
             var messageLengths = new List<int>();
             var system = new List<string?>();
+            List<object>? messages = log.Options.IncludeMessages ? [] : null;
+            var toolCalls = new List<object>();
+            var toolResults = new List<object>();
+            var argumentSets = new List<(string? Name, JsonElement Arguments)>();
+            var resultSets = new Dictionary<string, int>(StringComparer.Ordinal);
             var definitions = Field(body, "tools");
             if (definitions.ValueKind == JsonValueKind.Array)
             {
@@ -108,8 +123,45 @@ internal sealed class OllamaToolTrace : IDisposable
                 var role = Text(Field(message, "role"));
                 if (roles.Count < ListLimit)
                 {
+                    var messageIndex = roles.Count;
+                    var text = Text(Field(message, "content"));
                     roles.Add(role);
-                    messageLengths.Add(Text(Field(message, "content"))?.Length ?? 0);
+                    messageLengths.Add(text?.Length ?? 0);
+                    var toolCallId = Text(Field(message, "tool_call_id"));
+                    var toolName = Text(Field(message, "tool_name"));
+                    messages?.Add(new { role, content = text, tool_call_id = toolCallId, tool_name = toolName });
+                    var calls = Field(message, "tool_calls");
+                    if (calls.ValueKind == JsonValueKind.Array)
+                    {
+                        var remaining = ListLimit - toolCalls.Count;
+                        if (calls.GetArrayLength() > remaining) Incomplete = true;
+                        foreach (var call in calls.EnumerateArray().Take(remaining))
+                        {
+                            var function = Field(call, "function");
+                            var name = Text(Field(function, "name"));
+                            var arguments = Field(function, "arguments");
+                            toolCalls.Add(new
+                            {
+                                messageIndex,
+                                callId = Label(Text(Field(call, "id"))),
+                                name = log.Options.IncludeToolArguments ? Label(name) : ResponseName(name),
+                                argumentSet = ArgumentSet(argumentSets, name, arguments),
+                                arguments = log.Options.IncludeToolArguments ? Capture(arguments) : null
+                            });
+                        }
+                    }
+                    if (role == "tool")
+                    {
+                        if (text is not null) resultSets.TryAdd(text, resultSets.Count + 1);
+                        toolResults.Add(new
+                        {
+                            messageIndex,
+                            callId = Label(toolCallId),
+                            name = ResponseName(toolName),
+                            resultSet = text is null ? (int?)null : resultSets[text],
+                            contentLength = text?.Length
+                        });
+                    }
                 }
                 else Incomplete = true;
                 if (role == "system" && log.Options.IncludeSystemPrompt) system.Add(Text(Field(message, "content")));
@@ -120,6 +172,11 @@ internal sealed class OllamaToolTrace : IDisposable
                 stream = Field(body, "stream").ValueKind == JsonValueKind.True,
                 roles,
                 messageLengths,
+                messages,
+                format = messages is null ? null : Capture(Field(body, "format")),
+                options = messages is null ? null : Capture(options),
+                toolCalls,
+                toolResults,
                 systemPrompts = log.Options.IncludeSystemPrompt ? system : null,
                 tools,
                 think = think.ValueKind is JsonValueKind.False or JsonValueKind.True || Text(think) is "low" or "medium" or "high"
@@ -133,12 +190,23 @@ internal sealed class OllamaToolTrace : IDisposable
         catch (Exception) { Incomplete = true; }
     }
 
+    private static int? ArgumentSet(List<(string? Name, JsonElement Arguments)> sets, string? name, JsonElement arguments)
+    {
+        if (arguments.ValueKind != JsonValueKind.Object) return null;
+        var prior = sets.FindIndex(set => set.Name == name && JsonElement.DeepEquals(set.Arguments, arguments));
+        if (prior >= 0) return prior + 1;
+        sets.Add((name, arguments));
+        return sets.Count;
+    }
+
     internal void ReadNativeLine(ReadOnlyMemory<byte> bytes)
     {
         try
         {
             using var json = JsonDocument.Parse(bytes);
             var frame = json.RootElement;
+            ObserveMeasurements(frame);
+            if (log is null) return;
             providerError |= Field(frame, "error").ValueKind == JsonValueKind.String;
             nativeDone |= Field(frame, "done").ValueKind == JsonValueKind.True;
             nativeFinish = Text(Field(frame, "done_reason")) switch
@@ -166,10 +234,12 @@ internal sealed class OllamaToolTrace : IDisposable
             foreach (var call in calls.EnumerateArray())
             {
                 nativeCalls++;
-                if (Field(Field(call, "function"), "arguments").ValueKind != JsonValueKind.Object)
-                    nonObjectArguments++;
-                if (nativeNames.Count < ListLimit)
-                    nativeNames.Add(ResponseName(Text(Field(Field(call, "function"), "name"))));
+                var function = Field(call, "function");
+                var arguments = Field(function, "arguments");
+                var name = Text(Field(function, "name"));
+                if (arguments.ValueKind != JsonValueKind.Object) nonObjectArguments++;
+                if (nativeNames.Count < ListLimit) nativeNames.Add(ResponseName(name));
+                if (log.Options.IncludeToolArguments) ReadNativeCall(call, function, name, arguments);
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
@@ -178,8 +248,49 @@ internal sealed class OllamaToolTrace : IDisposable
         }
     }
 
+    private void ReadNativeCall(JsonElement call, JsonElement function, string? name, JsonElement arguments)
+    {
+        var bytes = arguments.ValueKind == JsonValueKind.Undefined ? 0 : Encoding.UTF8.GetByteCount(arguments.GetRawText());
+        if (nativeCallDetails.Count >= ListLimit || bytes > RequestLimit - nativeArgumentBytes)
+        {
+            Incomplete = true;
+            return;
+        }
+        nativeArgumentBytes += bytes;
+        nativeCallDetails.Add(new
+        {
+            callId = Label(Text(Field(call, "id"))),
+            index = Number(Field(function, "index")),
+            name = Label(name),
+            arguments = Capture(arguments)
+        });
+    }
+
+    private void ObserveMeasurements(JsonElement frame)
+    {
+        var message = Field(frame, "message");
+        var calls = Field(message, "tool_calls");
+        if (firstUsefulContent is null && (Text(Field(message, "content")) is { Length: > 0 }
+            || calls.ValueKind == JsonValueKind.Array && calls.GetArrayLength() > 0))
+            firstUsefulContent = Stopwatch.GetElapsedTime(startedTimestamp).Ticks * 100;
+        if (Field(frame, "done").ValueKind != JsonValueKind.True) return;
+
+        long? ReadMetric(string name) => Number(Field(frame, name)) is >= 0 and { } value ? value : null;
+        var input = ReadMetric("prompt_eval_count");
+        var cached = ReadMetric("prompt_eval_cached_count");
+        var output = ReadMetric("eval_count");
+        long? uncached = input is { } total && cached is >= 0 && cached <= total ? total - cached : null;
+        NativeUsage = new(input, output, input <= long.MaxValue - output ? input + output : null)
+        {
+            InferenceMetrics = new(cached, uncached,
+                ReadMetric("prompt_eval_duration"), ReadMetric("eval_duration"),
+                ReadMetric("load_duration"), ReadMetric("total_duration"), firstUsefulContent)
+        };
+    }
+
     internal void Mapped(IEnumerable<AIContent> contents, IEnumerable<AepContent> exported, AepFinishReason? reason)
     {
+        if (log is null) return;
         foreach (var call in contents.OfType<FunctionCallContent>())
         {
             mappedCalls++;
@@ -200,8 +311,8 @@ internal sealed class OllamaToolTrace : IDisposable
 
     public void Dispose()
     {
-        log.Current.Value = previous;
-        log.Enqueue(new
+        current.Value = previous;
+        log?.Enqueue(new
         {
             started,
             traceId,
@@ -216,6 +327,7 @@ internal sealed class OllamaToolTrace : IDisposable
             {
                 toolCalls = nativeCalls,
                 names = nativeNames.ToArray(),
+                toolCallDetails = log.Options.IncludeToolArguments ? nativeCallDetails : null,
                 toolCallsField,
                 nonObjectArguments,
                 done = nativeDone,
@@ -225,7 +337,8 @@ internal sealed class OllamaToolTrace : IDisposable
                 textToolTag,
                 providerError,
                 inputTokens,
-                outputTokens
+                outputTokens,
+                metrics = NativeUsage?.InferenceMetrics
             },
             ollamaSharp = new { toolCalls = mappedCalls, names = mappedNames.ToArray() },
             aepResponse = new { toolCalls = aepCalls, callIds = aepIds.ToArray(), finishReason = finish }

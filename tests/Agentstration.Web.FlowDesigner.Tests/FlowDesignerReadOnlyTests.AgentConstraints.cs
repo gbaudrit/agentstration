@@ -9,9 +9,9 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
-    [DataRow("en-US", "Output contract")]
-    [DataRow("fr-FR", "Contrat de sortie")]
-    public async Task OutputCorrectionCanBeConfiguredWithoutToolExposures(string locale, string heading)
+    [DataRow("en-US", "Output contract", "Enter a whole number from 0 to 10.")]
+    [DataRow("fr-FR", "Contrat de sortie", "Saisissez un nombre entier de 0 à 10.")]
+    public async Task OutputCorrectionCanBeConfiguredWithoutToolExposures(string locale, string heading, string invalid)
     {
         using var culture = new CultureScope(locale);
         using var context = CreateContext();
@@ -24,15 +24,16 @@ public sealed partial class FlowDesignerReadOnlyTests
         await editor.Find("[data-testid=flow-agent-output-constraint-add]").ClickAsync(new());
         editor.Render(parameters => parameters.Add(component => component.Step, step));
         Assert.AreEqual(heading, editor.Find("[data-testid=flow-agent-output-constraint] legend").TextContent);
+        Assert.IsEmpty(editor.FindAll("[data-testid=flow-agent-output-constraint] textarea"));
+        Assert.AreEqual("4", editor.Find("[data-testid=flow-agent-output-retries]").GetAttribute("value"));
         editor.Find("[data-testid=flow-agent-output-retries]").Change("11");
-        Assert.AreEqual(1, step.Constraints!.Single().Retries);
-        Assert.IsNotNull(editor.Find("[role=alert]"));
+        Assert.AreEqual(4, step.Constraints!.Single().Retries);
+        StringAssert.Contains(editor.Find("[role=alert]").TextContent, invalid);
         editor.Find("[data-testid=flow-agent-output-retries]").Change("2");
         editor.Render(parameters => parameters.Add(component => component.Step, step));
-        editor.Find("[data-testid=flow-agent-output-correction]").Change("Correct only the answer.");
+        Assert.IsEmpty(editor.FindAll("[role=alert]"));
         var output = Assert.IsInstanceOfType<FlowOutputContractConstraint>(step.Constraints!.Single());
         Assert.AreEqual(2, output.Retries);
-        Assert.AreEqual("Correct only the answer.", output.Correction);
         editor.Render(parameters => parameters.Add(component => component.Step, step).Add(component => component.ReadOnly, true));
         Assert.IsTrue(editor.Find("[data-testid=flow-agent-output-retries]").HasAttribute("disabled"));
     }

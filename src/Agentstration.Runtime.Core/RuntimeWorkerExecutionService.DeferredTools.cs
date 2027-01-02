@@ -49,11 +49,13 @@ public sealed partial class RuntimeWorkerExecutionService
     {
         var ownership = await assignments.AuthorizeAsync(proof, cancellationToken);
         var assigned = ownership.Assignment;
+        var graph = RuntimeExecutionMaterialVersions.IsDeferredGraph(assigned.ExecutionMaterialVersion);
         var workflow = assigned.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-            && assigned.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
+            && (graph || assigned.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow);
         var direct = assigned.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
             && assigned.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion;
-        var expectedSchema = workflow ? RuntimeDeferredToolProtocol.WorkflowCheckpointSchema : RuntimeDeferredToolProtocol.CheckpointSchema;
+        var expectedSchema = graph ? RuntimeDeferredToolProtocol.GraphCheckpointSchema
+            : workflow ? RuntimeDeferredToolProtocol.WorkflowCheckpointSchema : RuntimeDeferredToolProtocol.CheckpointSchema;
         if ((!direct && !workflow) || assigned.TransientPayloads || assigned.DeferredBatch?.Next is not null || ownership.CancellationRequested
             || schemaVersion != expectedSchema || compatibilityKey != assigned.ExecutionMaterialDigest
             || !Guid.TryParseExact(checkpointId, "N", out var batchId))
@@ -69,11 +71,22 @@ public sealed partial class RuntimeWorkerExecutionService
         };
         if (turn is null || agent is null || turn.ParticipantId != agent.ParticipantId || turn.RunId != material.RunId
             || (workflow && turn.StepExecutionId is null)
+            || graph && (material is not RuntimeRootFlowExecutionMaterial graphFlow || graphFlow.ActiveGraphStep != agent.ParticipantId
+                || !MatchesGraphCheckpoint(payload, graphFlow, agent.ParticipantId, agent.RevisionId)
+                || assigned.StepExecutions.LastOrDefault()?.Id != turn.StepExecutionId
+                || assigned.DeferredBatch?.Calls.Any(call => call.TurnId == turn.Id) == true)
             || !calls.Any(call => agent.Tools.Any(tool => tool.Id == call.ToolId && (tool.RequiresApproval
                 || (material is RuntimeDirectAgentExecutionMaterial materialRun ? materialRun.DeferredToolIds.Contains(tool.Id, StringComparer.Ordinal)
                     : tool.Execution?.Deferred == true))))
             || calls.Select(call => call.CallId).Distinct(StringComparer.Ordinal).Count() != calls.Count)
             throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "The Tool batch or Turn is not authorized for this suspension.");
+
+        if (graph && assigned.GraphAdmission?.OutputCorrectionSteps.Contains(agent.ParticipantId, StringComparer.Ordinal) == true
+            && await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, turn.RunId, agent.ParticipantId,
+                Guid.Empty, null, null, cancellationToken) is { } review
+            && (review.Correction is not null || review.Accepted || review.ErrorCode is not null))
+            throw new RuntimeExecutionMaterialException("agent_constraint_output_correction_tool_call",
+                "Output correction uses the Tool results already available for this Agent step.");
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);

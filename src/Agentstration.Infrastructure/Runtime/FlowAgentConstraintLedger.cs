@@ -11,7 +11,8 @@ using Agentstration.Tools;
 namespace Agentstration.Infrastructure.Runtime;
 
 /// <summary>Changes to an occurrence are admitted as immutable, consecutive versions.</summary>
-public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states, TimeProvider clock)
+public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states, TimeProvider clock,
+    IRuntimeDeferredPayloadProtector? protection = null, bool preserveToolDefinitionsDuringOutputCorrection = false)
 {
     internal const string RuntimeType = "flow-agent-constraints";
     private const int MaximumCalls = 128;
@@ -19,12 +20,18 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal async Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request,
-        string run, string step, Func<Task<RuntimeGovernedModelResponse>> invoke, CancellationToken ct)
+        string run, string step, Func<RuntimeGovernedModelRequest, Task<RuntimeGovernedModelResponse>> invoke, CancellationToken ct)
     {
         var scope = request.ExecutionScopeRef;
         var (_, state) = await LoadAsync(scope, run, step, ct);
         if (state.Review is { Accepted: true } || state.Review?.ErrorCode is not null)
             throw Error("agent_constraint_occurrence_closed");
+
+        var isOutputCorrection = state.Review?.ContractFailure is not null;
+        var correctingOutput = request.UsesDeferredGraphOutputCorrection && isOutputCorrection;
+        if (isOutputCorrection) request = request with { IsOutputCorrection = true };
+        if (correctingOutput && !state.PreserveToolDefinitionsDuringOutputCorrection)
+            request = request with { Agent = request.Agent with { Tools = [] }, Tools = [] };
 
         // A constrained MAF turn begins with a user message. Each subsequent model request
         // contains the full Tool results received since that message, including parallel batches.
@@ -32,20 +39,42 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             .SelectMany(message => message.Contents).Count(content => content is RuntimeGovernedModelToolResult);
         var round = state.Corrections.Values.Sum();
         var key = FormattableString.Invariant($"{step}/model/{round}/{position}");
+        // A required-Tool correction may add a user message before output review starts.
+        // Keep the normal coordinate for sessions that never need that correction.
+        if (request.UsesDeferredGraphOutputCorrection)
+        {
+            var toolRound = request.Messages.Count(message => message.Role == RuntimeMessageRole.User) - round - 1;
+            if (toolRound > 0) key += FormattableString.Invariant($"/required/{toolRound}");
+        }
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { request.Messages, request.Tools, request.PreparedContext }, Json)));
 
         var previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
         if (previous is null)
         {
-            var response = await invoke();
+            var response = await invoke(request);
+            if (correctingOutput && response.Contents.Any(content => content is RuntimeGovernedModelToolCall))
+                throw Error("agent_constraint_output_correction_tool_call");
             var payload = JsonSerializer.SerializeToElement(new ModelResponse(digest, response), Json);
             DemandBounded(payload.GetRawText());
+            if (response.Contents.Any(content => content is RuntimeGovernedModelReasoning))
+            {
+                if (protection is null || request.AssignmentId is not { } assignment)
+                    throw Error("agent_constraint_model_continuation_unavailable");
+                payload = JsonSerializer.SerializeToElement(protection.Protect(scope, assignment, key, payload));
+            }
             if (await states.TryCreateAsync(new(scope, run, RuntimeType, key, payload, clock.GetUtcNow(), step), ct))
                 return response;
             previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
         }
-        var recorded = previous?.Payload.Deserialize<ModelResponse>(Json);
+        var recordedPayload = previous?.Payload;
+        if (recordedPayload is { ValueKind: JsonValueKind.String } protectedPayload)
+        {
+            if (protection is null || request.AssignmentId is not { } assignment)
+                throw Error("agent_constraint_model_continuation_unavailable");
+            recordedPayload = protection.Unprotect(scope, assignment, key, protectedPayload.GetString()!);
+        }
+        var recorded = recordedPayload?.Deserialize<ModelResponse>(Json);
         if (recorded is null || recorded.RequestDigest != digest)
             throw Error("agent_constraint_model_request_changed");
         return recorded.Response;
@@ -167,7 +196,17 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
                     ?? $"Complete the required Tool calls for '{missing.Tool}': {count} of {missing.Count} recorded. Then return your answer.";
                 review = new(false, message, null, null, session.Clone());
             }
-            return (state with { ReviewId = reviewId, Review = review, Corrections = budgets }, review);
+            // Keep the first repair's Tool declaration policy across authority restarts and later repairs.
+            var preserveToolDefinitions = state.Review?.ContractFailure is not null
+                ? state.PreserveToolDefinitionsDuringOutputCorrection
+                : review is { ContractFailure: not null, ErrorCode: null } && preserveToolDefinitionsDuringOutputCorrection;
+            return (state with
+            {
+                ReviewId = reviewId,
+                Review = review,
+                Corrections = budgets,
+                PreserveToolDefinitionsDuringOutputCorrection = preserveToolDefinitions
+            }, review);
         }, ct);
     }
 
@@ -186,7 +225,7 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             if (budgets.GetValueOrDefault(rule.Id) >= rule.Retries)
                 return new(false, null, error.Code, null, null) { ContractFailure = error.Failure };
             budgets[rule.Id] = budgets.GetValueOrDefault(rule.Id) + 1;
-            var instruction = rule.Correction ?? "Correct the previous answer. Return only the result required by the output contract.";
+            const string instruction = "Correct the previous answer. Return only the result required by the output contract.";
             var correction = $"{instruction} Use the input and results already available. Do not call Tools again.\n{error.Message}";
             return new(false, correction, null, null, session.Clone()) { ContractFailure = error.Failure };
         }
@@ -244,6 +283,6 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
     private sealed record ModelResponse(string RequestDigest, RuntimeGovernedModelResponse Response);
     private sealed record Call(string Tool, string ArgumentDigest, bool Finished, bool Refused, string? Failure);
     private sealed record Ledger(Dictionary<string, Call> Calls, Dictionary<string, int> Corrections,
-        Guid? ReviewId, FlowAgentConstraintReview? Review);
+        Guid? ReviewId, FlowAgentConstraintReview? Review, bool PreserveToolDefinitionsDuringOutputCorrection = false);
     private sealed record Entry(int Revision, Ledger State);
 }

@@ -81,7 +81,10 @@ public sealed record AwpDirectAgentExecutionMaterial(
     public AwpDeferredToolResume? DeferredResume { get; init; }
 }
 
-public sealed record AwpDeferredToolResult(string CallId, JsonElement Result);
+public sealed record AwpDeferredToolResult(string CallId, JsonElement Result)
+{
+    public string? OutcomeCode { get; init; }
+}
 
 public sealed record AwpDeferredToolResume(string CheckpointId, IReadOnlyList<AwpDeferredToolResult> Results);
 
@@ -133,11 +136,16 @@ public sealed record AwpExecutionMessage(string Role, string Content);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(AwpModelTextContent), "text")]
+[JsonDerivedType(typeof(AwpModelReasoningContent), "reasoning")]
 [JsonDerivedType(typeof(AwpModelToolCallContent), "toolCall")]
 [JsonDerivedType(typeof(AwpModelToolResultContent), "toolResult")]
 public abstract record AwpModelContent;
 
 public sealed record AwpModelTextContent(string Text) : AwpModelContent;
+public sealed record AwpModelReasoningContent(string? Text, string? ProtectedData) : AwpModelContent
+{
+    public override string ToString() => nameof(AwpModelReasoningContent);
+}
 public sealed record AwpModelToolCallContent(string CallId, string Name, JsonElement Arguments) : AwpModelContent;
 public sealed record AwpModelToolResultContent(string CallId, JsonElement Result) : AwpModelContent;
 public sealed record AwpModelMessage(string Role, IReadOnlyList<AwpModelContent> Contents);
@@ -160,6 +168,7 @@ public sealed record AwpStoreCheckpointRequest(
     string CompatibilityKey,
     JsonElement Payload)
 {
+    public AwpStepExecutionId? GraphToolStep { get; init; }
     public IReadOnlyList<AwpDeferredToolCall> DeferredTools { get; init; } = [];
 }
 
@@ -184,6 +193,15 @@ public sealed record AwpInvokeModelRequest(
     IReadOnlyList<AwpModelMessage> Messages,
     IReadOnlyList<AwpModelTool>? Tools = null);
 
+public sealed record AwpModelInferenceMetrics(
+    long? CachedInputTokens,
+    long? EvaluatedInputTokens,
+    long? InputEvaluationNanoseconds,
+    long? GenerationNanoseconds,
+    long? ModelLoadNanoseconds,
+    long? TotalNanoseconds,
+    long? FirstUsefulContentNanoseconds);
+
 public sealed record AwpInvokeModelResponse(
     DateTimeOffset ServerTime,
     IReadOnlyList<AwpModelContent> Contents,
@@ -192,11 +210,15 @@ public sealed record AwpInvokeModelResponse(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public AwpModelInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(AwpModelStreamStarted), "model.response.started")]
 [JsonDerivedType(typeof(AwpModelTextDelta), "model.output_text.delta")]
+[JsonDerivedType(typeof(AwpModelReasoningDelta), "model.reasoning.delta")]
 [JsonDerivedType(typeof(AwpModelToolCallStarted), "model.tool_call.started")]
 [JsonDerivedType(typeof(AwpModelToolCallArgumentsDelta), "model.tool_call.arguments.delta")]
 [JsonDerivedType(typeof(AwpModelToolCallDone), "model.tool_call.done")]
@@ -214,6 +236,18 @@ public sealed record AwpModelStreamStarted(
     long SequenceNumber,
     DateTimeOffset SentAt)
     : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt);
+
+public sealed record AwpModelReasoningDelta(
+    Guid StreamId,
+    long SequenceNumber,
+    DateTimeOffset SentAt,
+    string? Text,
+    string? ProtectedData,
+    string? ModelId = null)
+    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt)
+{
+    public override string ToString() => nameof(AwpModelReasoningDelta);
+}
 
 public sealed record AwpModelTextDelta(
     Guid StreamId,
@@ -262,7 +296,10 @@ public sealed record AwpModelUsage(
     int? InputTokens,
     int? OutputTokens,
     int? TotalTokens = null)
-    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt);
+    : AwpModelStreamEvent(StreamId, SequenceNumber, SentAt)
+{
+    public AwpModelInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record AwpModelStreamCompleted(
     Guid StreamId,

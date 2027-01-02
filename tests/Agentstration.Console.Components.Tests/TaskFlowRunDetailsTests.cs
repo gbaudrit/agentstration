@@ -17,6 +17,34 @@ namespace Agentstration.Web.Tests;
 public sealed partial class TaskFlowRunDetailsTests
 {
     [TestMethod]
+    [DataRow("en-US", "Before resending manually")]
+    [DataRow("fr-FR", "Avant tout renvoi manuel")]
+    public void TaskRunPreservesSafeToolReferencesAcrossTheHttpBoundary(string language, string action)
+    {
+        using var culture = new TestCultureScope(language);
+        using var handler = new RunHandler();
+        var error = new FlowRunError("deferred_tool_outcome_uncertain", "protected-message", "private-arguments")
+        {
+            Origin = new(handler.Run.Id, "notify"),
+            InvocationId = Guid.NewGuid(),
+            AttemptId = Guid.NewGuid()
+        };
+        handler.Run = handler.Run with { Status = FlowRunStatus.Failed, Error = error };
+        using var http = Http(handler);
+        using var context = Context(http);
+        var cut = RenderRun(context, handler, Guid.NewGuid());
+
+        cut.WaitForAssertion(() => Assert.Contains(action, cut.Find(".run-error").TextContent));
+        cut.Find(".run-error .contract-failure-toggle").Click();
+        var diagnostic = cut.Find(".run-error").TextContent;
+        Assert.Contains("notify", diagnostic);
+        Assert.Contains(error.InvocationId.Value.ToString("D"), diagnostic);
+        Assert.Contains(error.AttemptId.Value.ToString("D"), diagnostic);
+        Assert.DoesNotContain("private-arguments", diagnostic);
+        Assert.DoesNotContain("protected-message", diagnostic);
+    }
+
+    [TestMethod]
     public void SavedRunUsesRealIdentityAndRetainsExecutionAcrossFragmentsWithoutReloading()
     {
         using var culture = new TestCultureScope("en-US");

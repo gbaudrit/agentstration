@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Flows;
 
 public sealed record FlowRunCausalityPage(
@@ -36,7 +38,18 @@ public sealed record FlowRunCausalityNode(
     public FlowFailureOrigin? ErrorOrigin { get; init; }
     public string? ActiveStepName { get; init; }
     public FlowRunTokenUsage? TokenUsage { get; init; }
+    public IReadOnlyList<FlowRunOutputCorrectionCall> OutputCorrectionCalls { get; init; } = [];
     public IReadOnlyDictionary<string, FlowProcessAdmission> Processes { get; init; } = new Dictionary<string, FlowProcessAdmission>();
+}
+
+public sealed record FlowRunOutputCorrectionCall(
+    Guid ModelCallId,
+    string StepName,
+    DateTimeOffset StartedAt,
+    DateTimeOffset CompletedAt,
+    bool Succeeded)
+{
+    public bool HasPrompt { get; init; }
 }
 
 public sealed record FlowRunAgentExecution(
@@ -48,7 +61,10 @@ public sealed record FlowRunAgentExecution(
     string? Provider,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
-    string? ErrorCode);
+    string? ErrorCode)
+{
+    public ScopedResourceAddress? AgentAddress { get; init; }
+}
 
 public sealed record FlowRunToolCall(
     string LogicalCallId,

@@ -13,6 +13,8 @@ public sealed class AepChatClient(
     Func<CancellationToken, Task<AepBoundValuesLease>>? boundValues = null,
     AepModelSpecification? effectiveSpecification = null) : IChatClient
 {
+    public const string InferenceMetricsProperty = "aep.inference_metrics";
+
     public async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
@@ -32,8 +34,10 @@ public sealed class AepChatClient(
             {
                 InputTokenCount = usage.InputTokens,
                 OutputTokenCount = usage.OutputTokens,
-                TotalTokenCount = usage.TotalTokens
+                TotalTokenCount = usage.TotalTokens,
+                CachedInputTokenCount = usage.InferenceMetrics?.CachedInputTokens
             };
+            result.AdditionalProperties = MapInferenceMetrics(usage);
         }
         return result;
     }
@@ -53,16 +57,21 @@ public sealed class AepChatClient(
                 {
                     InputTokenCount = usage.InputTokens,
                     OutputTokenCount = usage.OutputTokens,
-                    TotalTokenCount = usage.TotalTokens
+                    TotalTokenCount = usage.TotalTokens,
+                    CachedInputTokenCount = usage.InferenceMetrics?.CachedInputTokens
                 }));
             var mapped = new ChatResponseUpdate(MapRole(update.Role), contents)
             {
                 ModelId = update.Model ?? model,
-                FinishReason = MapFinishReason(update.FinishReason)
+                FinishReason = MapFinishReason(update.FinishReason),
+                AdditionalProperties = MapInferenceMetrics(update.Usage)
             };
             yield return mapped;
         }
     }
+
+    private static AdditionalPropertiesDictionary? MapInferenceMetrics(AepUsage? usage) =>
+        usage?.InferenceMetrics is { } metrics ? new() { [InferenceMetricsProperty] = metrics } : null;
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
         serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
@@ -132,6 +141,8 @@ public sealed class AepChatClient(
         foreach (var content in message.Contents)
         {
             if (content is TextContent text) contents.Add(AepContent.FromText(text.Text));
+            else if (content is TextReasoningContent reasoning)
+                contents.Add(AepContent.FromReasoning(reasoning.Text, reasoning.ProtectedData));
             else if (content is FunctionCallContent call)
             {
                 contents.Add(new AepContent
@@ -163,6 +174,8 @@ public sealed class AepChatClient(
         foreach (var content in source)
         {
             if (content.Kind == AepContentKind.Text && content.Text is not null) contents.Add(new TextContent(content.Text));
+            else if (content is { Kind: AepContentKind.Reasoning, Reasoning: { } reasoning })
+                contents.Add(new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData });
             else if (content.ToolCall is { } call)
             {
                 var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments, AepProtocol.JsonOptions) ?? [];

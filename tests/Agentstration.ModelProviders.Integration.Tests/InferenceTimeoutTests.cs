@@ -7,6 +7,7 @@ using Agentstration.Resources;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Agentstration.ModelProviders.Tests;
 
@@ -93,9 +94,16 @@ public sealed class InferenceTimeoutTests
     public async Task AepTimeoutCancelsBothHopsIncludingStreamingBody(bool streaming)
     {
         await using var extension = new OllamaFactory("00:00:03", TimeSpan.FromSeconds(5), delayBody: streaming);
-        using var services = Services(extension, "00:00:00.200");
+        var clock = new FakeTimeProvider();
+        using var services = Services(extension, "00:00:00.200", clock);
         using var client = ChatClient(services);
-        var error = await Assert.ThrowsAsync<AepProtocolException>(() => ReadAsync(client, streaming));
+        var response = ReadAsync(client, streaming);
+        await extension.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        if (streaming) await extension.BodyReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        clock.Advance(TimeSpan.FromMilliseconds(199));
+        Assert.IsFalse(response.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        var error = await Assert.ThrowsAsync<AepProtocolException>(() => response.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.AreEqual("extension_timeout", error.Code);
         Assert.AreEqual(HttpStatusCode.GatewayTimeout, error.StatusCode);
         StringAssert.Contains(error.Message, "Agentstration:Aep:Inference:Timeout");
@@ -123,12 +131,16 @@ public sealed class InferenceTimeoutTests
     public async Task AepStreamingDeadlineRemainsActiveAfterFirstUpdate()
     {
         await using var extension = new OllamaFactory("00:00:03", TimeSpan.FromSeconds(5), delayBody: true);
-        using var services = Services(extension, "00:00:00.500");
+        var clock = new FakeTimeProvider();
+        using var services = Services(extension, "00:00:00.500", clock);
         using var client = ChatClient(services);
         await using var updates = client.GetStreamingResponseAsync([new(ChatRole.User, "ping")]).GetAsyncEnumerator();
         Assert.IsTrue(await updates.MoveNextAsync());
         Assert.AreEqual("partial", updates.Current.Text);
-        var error = await Assert.ThrowsAsync<AepProtocolException>(() => updates.MoveNextAsync().AsTask());
+        var next = updates.MoveNextAsync().AsTask();
+        await extension.BodyReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        clock.Advance(TimeSpan.FromMilliseconds(500));
+        var error = await Assert.ThrowsAsync<AepProtocolException>(() => next.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.AreEqual("extension_timeout", error.Code);
         await extension.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
     }
@@ -136,11 +148,18 @@ public sealed class InferenceTimeoutTests
     private static IConfiguration Configuration(string section, string timeout) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { [$"{section}:Timeout"] = timeout }).Build();
 
-    private static ServiceProvider Services(OllamaFactory extension, string timeout)
+    private static ServiceProvider Services(OllamaFactory extension, string timeout, TimeProvider? clock = null)
     {
         var services = new ServiceCollection();
         services.AddAgentstrationModelProviders(Configuration(AepInferenceOptions.SectionName, timeout));
-        services.AddHttpClient(AepInferenceOptions.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
+        var inference = services.AddHttpClient(AepInferenceOptions.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
+        if (clock is not null)
+        {
+            // HttpClient has its own wall clock. Only the inference budget should fire in virtual time.
+            services.AddSingleton(clock);
+            inference.ConfigureHttpClient(client => client.Timeout = Timeout.InfiniteTimeSpan);
+        }
         services.AddHttpClient("agentstration-aep").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
         return services.BuildServiceProvider();
     }

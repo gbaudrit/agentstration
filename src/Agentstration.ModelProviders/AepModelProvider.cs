@@ -21,7 +21,7 @@ public sealed class AepModelProvider(
     IConfiguration? configuration = null,
     AepInferenceOptions? inferenceOptions = null,
     IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
-    AepDescriptorDiscovery? descriptorDiscovery = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
+    AepDescriptorDiscovery? descriptorDiscovery = null, TimeProvider? clock = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
 {
     public const string AdapterType = "aep";
     public string ProviderType => AdapterType;
@@ -44,7 +44,7 @@ public sealed class AepModelProvider(
             nativeOptions is null ? null : Map(nativeOptions),
             token => IssueBoundValuesAsync(provider, deployment, client, null, token),
             deployment.EffectiveSpecification is null ? null : Map(deployment.EffectiveSpecification)),
-            (inferenceOptions ?? new()).Timeout);
+            (inferenceOptions ?? new()).Timeout, clock ?? TimeProvider.System);
     }
 
     private async Task<AepBoundValuesLease> IssueBoundValuesAsync(

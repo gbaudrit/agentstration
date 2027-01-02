@@ -513,3 +513,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 364. [ADR-0364 — Required Tool calls use governed execution evidence](0364-required-tool-calls-use-governed-execution-evidence.md)
 
 365. [ADR-0365 — Model response format follows the invocation contract](0365-model-response-format-follows-the-invocation-contract.md)
+
+366. [ADR-0366 — Graph Flows resume at the suspended step](0366-graph-flows-resume-at-the-suspended-step.md)
+
+367. [ADR-0367 — Preserve output correction after Deferred Graph resumption](0367-preserve-output-correction-after-deferred-graph-resumption.md)

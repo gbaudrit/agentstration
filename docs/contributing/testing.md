@@ -133,7 +133,7 @@ dotnet tool restore
 
 The script merges every module result into `artifacts/coverage/report/Cobertura.xml`, writes the line and branch totals to `artifacts/coverage/report/summary.md`, and generates the browsable report at `artifacts/coverage/report/index.html`. The same summary appears in the GitHub Actions run, and the complete raw and consolidated output is retained as the `functional-code-coverage` artifact.
 
-The Fast and Integration jobs each have a 30-minute budget. Coverage shard A also collects the Fast lane and has 45 minutes. Coverage shard B has 30 minutes, matching Integration-B. The [instrumented run on `d56b962f`](https://github.com/gbaudrit/agentstration/actions/runs/52566178837/job/162651141017) reached the former 20-minute limit with 19 of 21 modules complete and the Tools and Web modules still running. The [same suite without coverage](https://github.com/gbaudrit/agentstration/actions/runs/52566178837/job/162651141137) passed. The job budget change preserves module inventories, parallelism and minimum test counts.
+Fast and Integration-B each have a 30-minute budget. Integration-A has 35 minutes to accommodate the Deferred Graph output correction tests. Coverage shard A also collects the Fast lane and has 45 minutes. Coverage shard B has 30 minutes, matching Integration-B. The [instrumented run on `d56b962f`](https://github.com/gbaudrit/agentstration/actions/runs/52566178837/job/162651141017) reached the former 20-minute limit with 19 of 21 modules complete and the Tools and Web modules still running. The [same suite without coverage](https://github.com/gbaudrit/agentstration/actions/runs/52566178837/job/162651141137) passed. The job budget change preserves module inventories, parallelism and minimum test counts.
 
 ## Performance lane
 
@@ -170,6 +170,16 @@ Both exceeded the former 2432 MiB ceiling. The 3072 MiB ceiling keeps about
 570 MiB of headroom above the larger measurement. The warning still exposes
 memory growth. Exit codes, missing reports and test failures remain separate
 failure signals. A working-set warning alone does not establish an OOM.
+
+On [PR #3041](https://github.com/gbaudrit/agentstration/pull/3041), the full Data Sources
+diagnostic process peaked at [3269.6 MiB](https://github.com/gbaudrit/agentstration/actions/runs/53168926295/job/164650313402)
+and [3402 MiB](https://github.com/gbaudrit/agentstration/actions/runs/53314279273/job/165111842011).
+Both runs had zero test failures. The diagnostic job now runs the same assembly in
+two separate processes, selecting deferred execution, workflows and recovery in
+one and all remaining tests in the other. The filters are complementary. Each
+process retains the 2048/3072 MiB limits and writes its own report. The execution
+floors of 30 and 45 retain the former total of 75. The Integration and coverage
+lanes continue to run the full assembly.
 
 Bootstrap retains its original 500/700 MiB warning/failure limits in both the framework and scenario processes. The [PR #1224 investigation](ci-memory-1224.md) records the cumulative working-set breach and the unchanged 60-case inventory. Both modules remain in Integration and coverage shard A; module concurrency is unchanged.
 

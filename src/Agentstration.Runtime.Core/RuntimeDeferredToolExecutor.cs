@@ -14,7 +14,8 @@ public sealed class RuntimeDeferredToolExecutor(
     RuntimeAssignmentLeaseGuardRegistry leases,
     IRuntimeRunExecutionScope executionScopes,
     TimeProvider clock,
-    ILogger<RuntimeDeferredToolExecutor> logger)
+    ILogger<RuntimeDeferredToolExecutor> logger,
+    IRuntimeAssignmentProjection? projection = null)
 {
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
@@ -106,6 +107,13 @@ public sealed class RuntimeDeferredToolExecutor(
         if (await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending,
             clock.GetUtcNow(), cancellationToken))
         {
+            if (completed.GraphToolStep is not null && code == "deferred_tool_outcome_uncertain" && projection is not null)
+            {
+                var terminal = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
+                if (terminal?.Value is { State: RuntimeAssignmentState.Failed } failed)
+                    await projection.ProjectTerminalAsync(new(failed, RuntimeRunState.Failed, false), cancellationToken);
+                return;
+            }
             availability.Pulse();
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("Recorded deferred Tool result and readmitted Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
@@ -117,16 +125,50 @@ public sealed class RuntimeDeferredToolExecutor(
         DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
         var exposeQueryDiagnostic = false;
+        var dispatchStarted = false;
         try
         {
             var material = claim.PreparationRunId is { } preparationRun && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
                 ? await materials.ResolveFlowRunAsync(assignment, preparationRun, executionToken)
                 : await materials.ResolveAsync(assignment, executionToken);
+            if (claim.GraphToolStep is { } stepName)
+            {
+                if (material is not RuntimeRootFlowExecutionMaterial graph || graph.ActiveGraphStep != stepName
+                    || assignment.GraphAdmission?.Tools.SingleOrDefault(value => value.StepName == stepName) is not { } pin
+                    || pin.ToolUid != claim.ToolUid || pin.ToolGeneration != claim.ToolGeneration
+                    || assignment.StepExecutions.LastOrDefault()?.Id != claim.StepExecutionId
+                    || pin.RequiresApproval != (claim.Approval is not null))
+                    throw new RuntimeExecutionMaterialException("deferred_tool_target_changed", "The graph Tool changed.");
+                if (pin.RequiresApproval) await ValidateApprovalAsync(material);
+                var input = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
+                    claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
+                if (assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection)
+                    await operations.ValidateGraphToolInputAsync(assignment, graph, stepName, input, executionToken);
+                EnsureAttemptActive();
+                dispatchStarted = true;
+                var response = await operations.DispatchGraphToolAsync(graph, pin,
+                    new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline),
+                    input, executionToken);
+                EnsureAttemptActive();
+                return (JsonSerializer.SerializeToElement(new
+                {
+                    result = response.Output,
+                    toolName = response.ToolName,
+                    toolNamespace = response.ToolNamespace.ToString(),
+                    toolUid = response.ToolUid,
+                    toolGeneration = response.ToolGeneration,
+                    providerName = response.ProviderName,
+                    providerNamespace = response.ProviderNamespace.ToString(),
+                    providerType = response.ProviderType,
+                    externalToolId = response.ExternalToolId
+                }), null, false);
+            }
             var agent = material switch
             {
                 RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
                 RuntimeRootFlowExecutionMaterial flow when claim.ContextProviderDigest is not null
-                    || flow.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow =>
+                    || flow.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+                    || RuntimeExecutionMaterialVersions.IsDeferredGraph(flow.SchemaVersion) =>
                     RuntimeWorkerExecutionService.RequireFlowParticipant(flow, assignment, claim.StepExecutionId, claim.ParticipantId),
                 _ => throw new RuntimeExecutionMaterialException("deferred_tool_target_unsupported", "The deferred execution target is unavailable.")
             };
@@ -141,15 +183,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 || policy.AttemptTimeout != claim.AttemptTimeout || policy.TotalTimeout != claim.TotalTimeout
                 || tool.RequiresApproval != (claim.Approval is not null)))
                 throw new RuntimeExecutionMaterialException("deferred_tool_policy_changed", "The suspended Tool execution policy has changed.");
-            if (tool.RequiresApproval)
-            {
-                if (claim.Approval?.Decision is not { Approved: true } decision)
-                    throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
-                var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-                { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation };
-                await executionScopes.ValidateAsync(scope, executionToken);
-                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId, Delegation = null }, executionToken);
-            }
+            if (tool.RequiresApproval) await ValidateApprovalAsync(material);
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
             var toolCallId = tool.KnowledgeDataSource is null ? claim.Id : RuntimeToolCallIdentity.FromModelCallId(claim.CallId);
@@ -183,9 +217,11 @@ public sealed class RuntimeDeferredToolExecutor(
                     diagnostic.Code, RuntimeToolExecutionPolicy.IsTransientToolFailure(diagnostic.Code));
             var code = exception switch
             {
+                _ when claim.GraphToolStep is not null && !dispatchStarted => "deferred_tool_execution_denied_or_unavailable",
                 OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
                 RuntimeRunValidationException => "deferred_tool_approval_unauthorized",
                 RuntimeGovernedOperationException => "deferred_tool_failed",
+                _ when claim.GraphToolStep is not null => "deferred_tool_outcome_uncertain",
                 _ => "deferred_tool_execution_denied_or_unavailable"
             };
             if (logger.IsEnabled(LogLevel.Warning))
@@ -194,6 +230,16 @@ public sealed class RuntimeDeferredToolExecutor(
             var transient = exception is OperationCanceledException && claim.ReplaySafe
                 || exception is RuntimeGovernedOperationException governed && RuntimeToolExecutionPolicy.IsTransientToolFailure(governed.Code);
             return (Error(code), code, transient);
+        }
+
+        async Task ValidateApprovalAsync(RuntimeExecutionMaterial material)
+        {
+            if (claim.Approval?.Decision is not { Approved: true } decision)
+                throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
+            var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+            { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation };
+            await executionScopes.ValidateAsync(scope, executionToken);
+            await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId, Delegation = null }, executionToken);
         }
 
         void EnsureAttemptActive()
