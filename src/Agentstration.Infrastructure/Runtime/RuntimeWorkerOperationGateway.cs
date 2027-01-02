@@ -201,6 +201,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             ParticipantId = request.Agent.ParticipantId,
             AgentRevisionUid = request.Agent.RevisionUid != Guid.Empty ? request.Agent.RevisionUid : null,
             ModelProfile = request.Agent.ModelProfileName,
+            IsOutputCorrection = request.IsOutputCorrection,
             ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
                 .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
                 .Distinct().ToArray()

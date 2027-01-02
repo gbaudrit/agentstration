@@ -44,6 +44,7 @@ public sealed record RuntimeGovernedModelRequest(
     public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
     public bool SuppressToolsDuringOutputCorrection { get; init; }
+    public bool IsOutputCorrection { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
@@ -71,6 +72,8 @@ public sealed record RuntimeModelCall(
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
     public ModelOutputSelection? OutputFormat { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOutputCorrection { get; init; }
     public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }

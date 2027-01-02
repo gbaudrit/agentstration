@@ -114,10 +114,21 @@ public sealed partial class FlowRunService
             ProcessOrigin = run.ProcessOrigin,
             ErrorOrigin = run.Error?.Origin,
             TokenUsage = run.TokenUsage,
+            OutputCorrectionCalls = ProjectOutputCorrectionCalls(events),
             ActiveStepName = run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Running)?.StepName,
             Processes = run.Steps.Where(step => step.Process is not null).ToDictionary(step => step.StepName, step => step.Process!, StringComparer.Ordinal)
         };
     }
+
+    private static IReadOnlyList<FlowRunOutputCorrectionCall> ProjectOutputCorrectionCalls(IReadOnlyList<FlowRunEvent> events) =>
+        events.Where(entry => entry.StepId is not null)
+            .Select(entry => (Entry: entry, Call: FlowModelCall.Read(entry)))
+            .Where(item => item.Call is { IsOutputCorrection: true })
+            .OrderBy(item => item.Entry.Sequence)
+            .DistinctBy(item => item.Call!.Id)
+            .Select(item => new FlowRunOutputCorrectionCall(
+                item.Call!.Id, item.Entry.StepId!, item.Call.StartedAt, item.Entry.Timestamp, item.Call.Succeeded))
+            .ToArray();
 
     private static IReadOnlyList<FlowRunToolCall> ProjectToolCalls(IReadOnlyList<FlowRunEvent> events)
     {

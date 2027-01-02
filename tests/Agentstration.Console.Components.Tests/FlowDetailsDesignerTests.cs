@@ -659,7 +659,10 @@ public sealed partial class FlowDetailsDesignerTests
             run.CreatedAt, run.StartedAt, run.CompletedAt, null, [],
             [new(logicalCallId, "notify", "notification.send", "agentstration", "notification.send", "agentstration.internal", "agentstration", "work.notification.create", "succeeded", run.CorrelationId,
                 [new(invocationId, 1, "succeeded", run.CreatedAt, run.CreatedAt.AddMilliseconds(12), 12, null, null, 1)])])
-        { Processes = new Dictionary<string, FlowProcessAdmission> { ["notify"] = new(1, "process", true, []) } };
+        {
+            Processes = new Dictionary<string, FlowProcessAdmission> { ["notify"] = new(1, "process", true, []) },
+            OutputCorrectionCalls = [new(Guid.NewGuid(), "compose", run.CreatedAt, run.CreatedAt.AddSeconds(1), true)]
+        };
         var causality = new FlowRunCausalityPageResponse(
             new(run.Id, FlowInvocationOrigin.Trigger, FlowRunTrigger.Event, "news-watcher", "news-item-42", "news-42", Guid.NewGuid().ToString("D")),
             [node], 1, null);
@@ -681,6 +684,10 @@ public sealed partial class FlowDetailsDesignerTests
         {
             StringAssert.Contains(rendered.Markup, "news-analysis · 2.0.0");
             StringAssert.Contains(rendered.Markup, strings["ResolvedFromActive"].Value);
+            var correction = rendered.Find("[data-testid=flow-output-correction-calls]");
+            Assert.Contains(strings["CorrectionCallResponded"].Value, correction.TextContent);
+            Assert.Contains("step=compose", correction.QuerySelector("a")!.GetAttribute("href")!);
+            Assert.AreEqual(run.CreatedAt.ToString("O"), correction.QuerySelector("time")!.GetAttribute("datetime"));
             StringAssert.Contains(rendered.Markup, "notification.send");
             var causalOwner = rendered.Find(".process-summary summary a").GetAttribute("href")!;
             Assert.Contains(run.Id, causalOwner);

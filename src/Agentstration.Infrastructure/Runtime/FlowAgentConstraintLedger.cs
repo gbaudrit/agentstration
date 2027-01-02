@@ -27,7 +27,9 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
         if (state.Review is { Accepted: true } || state.Review?.ErrorCode is not null)
             throw Error("agent_constraint_occurrence_closed");
 
-        var correctingOutput = request.SuppressToolsDuringOutputCorrection && state.Review?.ContractFailure is not null;
+        var isOutputCorrection = state.Review?.ContractFailure is not null;
+        var correctingOutput = request.SuppressToolsDuringOutputCorrection && isOutputCorrection;
+        if (isOutputCorrection) request = request with { IsOutputCorrection = true };
         if (correctingOutput) request = request with { Agent = request.Agent with { Tools = [] }, Tools = [] };
 
         // A constrained MAF turn begins with a user message. Each subsequent model request

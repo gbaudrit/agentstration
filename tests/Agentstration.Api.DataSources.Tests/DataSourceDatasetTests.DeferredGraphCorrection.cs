@@ -127,6 +127,17 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(knowledge ? 1 : 2, model.ToolRequests);
         Assert.AreEqual(1, model.FirstCandidates);
         Assert.AreEqual(expectedCorrections, model.Corrections);
+        var causality = await client.GetFromJsonAsync<FlowRunCausalityPageResponse>(
+            $"/api/flowRuns/{run.Id}/causality?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}", ct);
+        Assert.IsNotNull(causality);
+        var correctionCalls = causality.Value.Single(node => node.FlowRunId == run.Id).OutputCorrectionCalls;
+        Assert.HasCount(expectedCorrections, correctionCalls);
+        foreach (var call in correctionCalls)
+        {
+            Assert.AreEqual("compose", call.StepName);
+            Assert.AreNotEqual(Guid.Empty, call.ModelCallId);
+            Assert.IsTrue(call.CompletedAt >= call.StartedAt);
+        }
         if (ollama is not null) Assert.AreEqual(4, ollama.RequestCount);
         Assert.AreEqual(required, model.ReceivedRequiredToolCorrection);
         if (!knowledge)

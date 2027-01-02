@@ -36,8 +36,16 @@ public sealed record FlowRunCausalityNode(
     public FlowFailureOrigin? ErrorOrigin { get; init; }
     public string? ActiveStepName { get; init; }
     public FlowRunTokenUsage? TokenUsage { get; init; }
+    public IReadOnlyList<FlowRunOutputCorrectionCall> OutputCorrectionCalls { get; init; } = [];
     public IReadOnlyDictionary<string, FlowProcessAdmission> Processes { get; init; } = new Dictionary<string, FlowProcessAdmission>();
 }
+
+public sealed record FlowRunOutputCorrectionCall(
+    Guid ModelCallId,
+    string StepName,
+    DateTimeOffset StartedAt,
+    DateTimeOffset CompletedAt,
+    bool Succeeded);
 
 public sealed record FlowRunAgentExecution(
     string StepName,

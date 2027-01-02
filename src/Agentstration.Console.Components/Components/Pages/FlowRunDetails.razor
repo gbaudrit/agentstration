@@ -263,6 +263,25 @@
                                             </ul>
                                         </section>
                                     }
+                                    @if (node.OutputCorrectionCalls.Count > 0)
+                                    {
+                                        <section class="causality-agents" aria-label="@T("OutputCorrectionCalls")">
+                                            <h3>@T("OutputCorrectionCalls")</h3>
+                                            <ul class="causality-details" data-testid="flow-output-correction-calls">
+                                                @foreach (var call in node.OutputCorrectionCalls)
+                                                {
+                                                    <li @key="call.ModelCallId">
+                                                        <div class="causality-agent-heading">
+                                                            <a class="resource-name-link" href="@CausalRunUrl(node.FlowRunId, call.StepName)">@call.StepName</a>
+                                                            <time datetime="@call.StartedAt.ToString("O")">@call.StartedAt.ToLocalTime().ToString("T")</time>
+                                                            <StatusBadge Text="@T(call.Succeeded ? "CorrectionCallResponded" : "CorrectionCallFailed")"
+                                                                Status="@PlatformDashboardService.ToStatus(call.Succeeded ? "Succeeded" : "Failed")" />
+                                                        </div>
+                                                    </li>
+                                                }
+                                            </ul>
+                                        </section>
+                                    }
                                     @if (node.ToolCalls.Count > 0)
                                     {
                                         <ExecutionToolCalls @key="node.FlowRunId" Calls="@ExecutionInspectionProjection.CausalTools(node)"
