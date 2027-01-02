@@ -69,8 +69,8 @@ public sealed partial class BootstrapProgressComponentTests
         page.Find("[data-profile-name='workspace']").Change(true);
         page.Find("[data-target-profile='workspace']").Change(StubClient.WorkspaceId.ToString("D"));
         page.Find("[data-wizard-step='infrastructure']").Click();
+        Assert.IsTrue(page.WaitForElement("[data-testid='bootstrap-profile-preview']").HasAttribute("disabled"));
         Assert.IsEmpty(provider.Requests);
-        Assert.IsTrue(page.Find("[data-testid='bootstrap-profile-preview']").HasAttribute("disabled"));
 
         page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("foundry");
         var tool = Configuration(page, FoundryChat);
@@ -156,7 +156,7 @@ public sealed partial class BootstrapProgressComponentTests
         }
         else page.Find("[data-target-profile='rss-2-0-complete']").Change(StubClient.WorkspaceId.ToString("D"));
         page.Find("[data-wizard-step='infrastructure']").Click();
-        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change(prospective ? "foundry" : "ollama");
+        page.WaitForElement("[data-testid='bootstrap-infrastructure-variant']").Change(prospective ? "foundry" : "ollama");
         Assert.IsEmpty(provider.Requests);
         var dropdown = page.Find("[data-testid='bootstrap-infrastructure-provider']");
         var option = dropdown.QuerySelectorAll("option").Single(item => item.GetAttribute("value")?.StartsWith("/instance", StringComparison.Ordinal) == true);
