@@ -11,6 +11,8 @@ internal sealed class OllamaToolLogOptions
     public string FilePath { get; init; } = "logs/ollama-tools.log";
     public bool IncludeSystemPrompt { get; init; }
     public bool IncludeToolSchemas { get; init; }
+    public bool IncludeMessages { get; init; }
+    public bool IncludeToolArguments { get; init; }
 }
 
 // The extension owns the file. No diagnostic payload is forwarded to the application logger.

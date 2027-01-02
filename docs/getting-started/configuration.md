@@ -67,7 +67,9 @@ The same settings work in the published extension's own configuration.
   "Enabled": true,
   "FilePath": "logs/ollama-tools.log",
   "IncludeSystemPrompt": false,
-  "IncludeToolSchemas": false
+  "IncludeToolSchemas": false,
+  "IncludeMessages": false,
+  "IncludeToolArguments": false
 }
 ```
 
@@ -111,12 +113,22 @@ Each extension instance can serve multiple agents and workspaces.
    Lists show at most 128 entries. A missing native terminal frame also marks
    the observation incomplete.
 
-The file excludes request headers, user messages, model text, reasoning text,
-call arguments and result bodies. `IncludeSystemPrompt` adds the final system
-instructions. `IncludeToolSchemas` adds tool descriptions and parameter
-schemas. These may contain sensitive data. Use the switches only on an
-isolated test instance, review both files before sharing, and turn off
-`Enabled` and restart the extension after testing.
+`IncludeSystemPrompt` adds the final system instructions. `IncludeToolSchemas`
+adds tool descriptions and parameter schemas. `IncludeMessages` records the
+ordered role and text of every observed native request message, including Tool
+results and previous assistant messages. It also records the native `format`
+and `options` fields. `IncludeToolArguments` adds the JSON argument value to
+`nativeRequest.toolCalls` and records argument values as received from the
+native response in `nativeResponse.toolCallDetails`. For streaming, the latter
+entries follow the order of the native frames. Match request entries to
+`nativeRequest.messages` by the zero-based `messageIndex`.
+
+Each detail switch is off by default. For local debugging, set
+`Ollama__ToolDiagnostics__IncludeMessages=true` and
+`Ollama__ToolDiagnostics__IncludeToolArguments=true`, keep `Enabled` on, and
+restart the extension. The local file excludes request headers and reasoning
+text. Response argument details share a 2 MiB limit within each inference.
+Check `incomplete` when a capture reaches its limits.
 
 ## Inference HTTP timeouts
 

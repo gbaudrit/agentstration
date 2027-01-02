@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Microsoft.Extensions.AI;
@@ -23,6 +24,8 @@ internal sealed class OllamaToolTrace : IDisposable
     private readonly string[] resultIds;
     private readonly string[] priorCallIds;
     private readonly List<string> nativeNames = [];
+    private readonly List<object> nativeCallDetails = [];
+    private int nativeArgumentBytes;
     private readonly List<string> mappedNames = [];
     private readonly List<string> aepIds = [];
     private object? nativeRequest;
@@ -70,6 +73,7 @@ internal sealed class OllamaToolTrace : IDisposable
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var item) ? item : default;
 
     private static string? Text(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static JsonElement? Capture(JsonElement value) => value.ValueKind == JsonValueKind.Undefined ? null : value.Clone();
     private static long? Number(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : null;
 
@@ -92,6 +96,7 @@ internal sealed class OllamaToolTrace : IDisposable
             var roles = new List<string?>();
             var messageLengths = new List<int>();
             var system = new List<string?>();
+            List<object>? messages = log.Options.IncludeMessages ? [] : null;
             var toolCalls = new List<object>();
             var toolResults = new List<object>();
             var argumentSets = new List<(string? Name, JsonElement Arguments)>();
@@ -122,6 +127,9 @@ internal sealed class OllamaToolTrace : IDisposable
                     var text = Text(Field(message, "content"));
                     roles.Add(role);
                     messageLengths.Add(text?.Length ?? 0);
+                    var toolCallId = Text(Field(message, "tool_call_id"));
+                    var toolName = Text(Field(message, "tool_name"));
+                    messages?.Add(new { role, content = text, tool_call_id = toolCallId, tool_name = toolName });
                     var calls = Field(message, "tool_calls");
                     if (calls.ValueKind == JsonValueKind.Array)
                     {
@@ -131,12 +139,14 @@ internal sealed class OllamaToolTrace : IDisposable
                         {
                             var function = Field(call, "function");
                             var name = Text(Field(function, "name"));
+                            var arguments = Field(function, "arguments");
                             toolCalls.Add(new
                             {
                                 messageIndex,
                                 callId = Label(Text(Field(call, "id"))),
-                                name = ResponseName(name),
-                                argumentSet = ArgumentSet(argumentSets, name, Field(function, "arguments"))
+                                name = log.Options.IncludeToolArguments ? Label(name) : ResponseName(name),
+                                argumentSet = ArgumentSet(argumentSets, name, arguments),
+                                arguments = log.Options.IncludeToolArguments ? Capture(arguments) : null
                             });
                         }
                     }
@@ -146,8 +156,8 @@ internal sealed class OllamaToolTrace : IDisposable
                         toolResults.Add(new
                         {
                             messageIndex,
-                            callId = Label(Text(Field(message, "tool_call_id"))),
-                            name = ResponseName(Text(Field(message, "tool_name"))),
+                            callId = Label(toolCallId),
+                            name = ResponseName(toolName),
                             resultSet = text is null ? (int?)null : resultSets[text],
                             contentLength = text?.Length
                         });
@@ -162,6 +172,9 @@ internal sealed class OllamaToolTrace : IDisposable
                 stream = Field(body, "stream").ValueKind == JsonValueKind.True,
                 roles,
                 messageLengths,
+                messages,
+                format = messages is null ? null : Capture(Field(body, "format")),
+                options = messages is null ? null : Capture(options),
                 toolCalls,
                 toolResults,
                 systemPrompts = log.Options.IncludeSystemPrompt ? system : null,
@@ -221,16 +234,36 @@ internal sealed class OllamaToolTrace : IDisposable
             foreach (var call in calls.EnumerateArray())
             {
                 nativeCalls++;
-                if (Field(Field(call, "function"), "arguments").ValueKind != JsonValueKind.Object)
-                    nonObjectArguments++;
-                if (nativeNames.Count < ListLimit)
-                    nativeNames.Add(ResponseName(Text(Field(Field(call, "function"), "name"))));
+                var function = Field(call, "function");
+                var arguments = Field(function, "arguments");
+                var name = Text(Field(function, "name"));
+                if (arguments.ValueKind != JsonValueKind.Object) nonObjectArguments++;
+                if (nativeNames.Count < ListLimit) nativeNames.Add(ResponseName(name));
+                if (log.Options.IncludeToolArguments) ReadNativeCall(call, function, name, arguments);
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             Incomplete = true;
         }
+    }
+
+    private void ReadNativeCall(JsonElement call, JsonElement function, string? name, JsonElement arguments)
+    {
+        var bytes = arguments.ValueKind == JsonValueKind.Undefined ? 0 : Encoding.UTF8.GetByteCount(arguments.GetRawText());
+        if (nativeCallDetails.Count >= ListLimit || bytes > RequestLimit - nativeArgumentBytes)
+        {
+            Incomplete = true;
+            return;
+        }
+        nativeArgumentBytes += bytes;
+        nativeCallDetails.Add(new
+        {
+            callId = Label(Text(Field(call, "id"))),
+            index = Number(Field(function, "index")),
+            name = Label(name),
+            arguments = Capture(arguments)
+        });
     }
 
     private void ObserveMeasurements(JsonElement frame)
@@ -294,6 +327,7 @@ internal sealed class OllamaToolTrace : IDisposable
             {
                 toolCalls = nativeCalls,
                 names = nativeNames.ToArray(),
+                toolCallDetails = log.Options.IncludeToolArguments ? nativeCallDetails : null,
                 toolCallsField,
                 nonObjectArguments,
                 done = nativeDone,
