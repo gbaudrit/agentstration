@@ -198,6 +198,7 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 35 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 17 |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 9 |
+| `Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests` | Pending CI baseline after split | 500 | 700 | 6 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 12 |
 | `Agentstration.Management.Bootstrap.History.Integration.Tests` | Pending | 500 | 700 | 8 |
 | `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Pending | 500 | 700 | 10 |
@@ -255,6 +256,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Startup completion and versioned Assistant/documentation profiles |
+| `Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests` | Integration | OpenAPI and Crawl4AI native provisioning, startup selections and retained publication references |
 | `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Integration | Enrollment policies, additional settings, extension selectors and configuration |
 | `Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests` | Integration | Catalog drift, target order and collisions, cancellation, Workspace isolation and deferred validation, and Workspace destination preview |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Integration | Instance initialization, profile discovery and connected service startup |

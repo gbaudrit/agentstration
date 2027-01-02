@@ -210,7 +210,7 @@ public sealed partial class DataSourceDatasetTests
     private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context)> PublishNantesNewsAsync(
         IServiceProvider services, Guid actor, StructuredStorageFixture storage, CancellationToken ct)
     {
-        Assert.AreEqual("1.1.0", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
+        Assert.AreEqual("1.1.1", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
         var handlers = services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
         var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = actor };
         await ApplyAsync(NantesManifest("01-rss-2-0-xml.yaml"));

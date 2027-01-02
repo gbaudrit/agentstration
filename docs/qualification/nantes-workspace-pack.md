@@ -4,6 +4,8 @@ The fixture builds one reproducible agentstration/nantes distribution at version
 
 The archive uses the publisher namespace agentstration.nantes. Workspace references between packaged resources use that namespace and resolve in the application target. The separate nantes-postgresql Instance profile provides the borrowed connection, Vault and Secret. The provider and runtime are authorized at their owning scopes. The Workspace model documents select them by exact reference. The Secret value is supplied by the owning deployment.
 
+The Instance profile `rss-2-0-complete@1.1.1` declares the exact AEP catalogue prerequisites for startup. The qualification fixture takes its business roots from that version and verifies their continuity with the historical distribution described below.
+
 | Historical declaration in rss-2-0-complete@1.1.0 | Target and authority | Reference or capability |
 | --- | --- | --- |
 | Schema rss-2-0-xml | Workspace, Pack | RSS 2.0 XML representation |

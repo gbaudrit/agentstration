@@ -57,7 +57,7 @@ public sealed class NantesPackQualificationTests
         var fixtures = Path.Combine(AppContext.BaseDirectory, "NantesPack");
         var historicalDirectory = Path.Combine(fixtures, "rss-2-0-complete");
         var historicalProfile = ReadFile(Path.Combine(historicalDirectory, "profile.yaml")).Single();
-        Assert.AreEqual("1.1.0", historicalProfile.Definition.GetProperty("version").GetString());
+        Assert.AreEqual("1.1.1", historicalProfile.Definition.GetProperty("version").GetString());
         var historical = ReadDirectory(historicalDirectory);
         Assert.HasCount(37, historical);
         var shared = historical.Where(resource => !External.ContainsKey((resource.Kind, resource.Metadata.Name))

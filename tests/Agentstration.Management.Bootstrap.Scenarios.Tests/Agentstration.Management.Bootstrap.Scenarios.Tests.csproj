@@ -9,7 +9,6 @@
     <ProjectReference Include="../../src/Agentstration.ResourceManagement.Contracts/Agentstration.ResourceManagement.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.Extensions/Agentstration.Extensions.csproj" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" Aliases="crawl4ai" />
-    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj" Aliases="openapi" />
     <ProjectReference Include="../../src/Agentstration.Models.Application/Agentstration.Models.Application.csproj" />
     <ProjectReference Include="../../src/Agentstration.Packs.Contracts/Agentstration.Packs.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.ResourceManagement.Storage.Sqlite/Agentstration.ResourceManagement.Storage.Sqlite.csproj" />
@@ -24,10 +23,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
-    <Content Include="../../deploy/bootstrap/profiles/bootstrap-openapi/profile.yaml" Link="NativeStartup/bootstrap-openapi/profile.yaml"
-             CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../deploy/bootstrap/profiles/agentstration-documentation/profile.yaml" Link="NativeStartup/agentstration-documentation/profile.yaml"
-             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

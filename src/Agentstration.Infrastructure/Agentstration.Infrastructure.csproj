@@ -68,6 +68,7 @@
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Startup.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Scenarios.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Progress.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Plans.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Composition.Integration.Tests" />
