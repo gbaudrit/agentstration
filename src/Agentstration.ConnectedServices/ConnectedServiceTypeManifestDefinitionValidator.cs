@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Agentstration.ConnectedServices.Contracts;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Agentstration.ConnectedServices.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 
 namespace Agentstration.ConnectedServices;

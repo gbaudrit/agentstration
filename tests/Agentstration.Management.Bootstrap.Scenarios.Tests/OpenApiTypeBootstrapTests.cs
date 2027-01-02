@@ -28,8 +28,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using static Agentstration.Management.Tests.BootstrapApplicationTestFixture;
-using OpenApiProgram = openapi::Program;
 using OpenApiConnectedService = openapi::Agentstration.Extensions.OpenApi.OpenApiConnectedService;
+using OpenApiProgram = openapi::Program;
 
 namespace Agentstration.Management.Tests;
 
