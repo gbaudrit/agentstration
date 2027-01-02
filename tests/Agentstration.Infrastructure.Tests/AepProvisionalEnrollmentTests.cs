@@ -14,6 +14,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Security.Contracts;
+using Agentstration.Web.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -295,6 +296,67 @@ public sealed class AepProvisionalEnrollmentTests
         Assert.AreEqual(2, handler.ProfileReads);
     }
 
+    [TestMethod]
+    public async Task ExpiredStageRejectsACompositionWithAVerifiedPackWithoutWrites()
+    {
+        var clock = new ProvisionalTestClock();
+        using var handler = new ProvisionalExtensionHandler();
+        var fixture = new Fixture(clock, handler);
+        var context = fixture.Context;
+        var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var target = new BootstrapApplicationTarget(context.TenantId, context.WorkspaceId);
+        var service = fixture.CreateService();
+        var instanceId = Guid.NewGuid();
+        handler.ExpectedBearer = fixture.SharedKey;
+        await AnnounceAsync(service, fixture.SharedKey, instanceId, AepEnrollmentMode.SharedKeyFile, clock.GetUtcNow());
+        using var owner = fixture.Current.Push(context);
+        var stage = await service.StageCatalogueAsync(context, instanceId, scope, default);
+        var manifests = new ResourceManifestCatalogReader([]);
+        var catalogue = new AepDeclarativeCatalogueReader(new(fixture.Store, []), Mock.Of<IResourceScopeOperations>(), new HttpClients(handler),
+            Mock.Of<ISecretResolver>(), new(), manifests, service);
+        var catalogueReader = new BootstrapAepCompositionReader(catalogue, fixture.Current,
+            new DescendantResourceUseAuthorizer(Mock.Of<IResourceScopeResolver>()));
+        var request = new BootstrapAepCatalogueBrowseRequest(target, ProvisionalExtensionHandler.ExtensionId, StageId: stage.StageId);
+        var provisional = (await catalogue.BrowseSelectionAsync(request, scope, context, default)).Profiles.Single().Provisional!;
+        var (provisionalProfile, _, _) = await catalogueReader.ReadProfileAsync(provisional, scope, 16_384, default);
+
+        using var pack = new BootstrapBundledPackTests.Fixture(context.TenantId, context.WorkspaceId);
+        await pack.WritePackAsync("Parameter", "pack-caption");
+        var wrapper = await pack.ReadProfileAsync();
+        var local = new BootstrapPinnedProfile(wrapper.Summary.Version, wrapper.Summary.Digest, LocalProfile: pack.Profile);
+        await using var bundled = await pack.Loader.LoadAsync(
+            new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, [local], []), target, default);
+        var verifiedPack = bundled.Composition!.Profiles.Single(profile => profile.Pack is not null);
+        var selection = new BootstrapVersionedComposition(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace,
+            [
+                new(verifiedPack.Version, verifiedPack.ContentDigest) { Pack = verifiedPack.Pack },
+                new(provisional.Version, provisionalProfile.Summary.Digest) { ProvisionalAep = provisional }
+            ], []);
+        var loader = new BootstrapCompositionLoader(pack.Catalog,
+            (_, _, _) => throw new AssertFailedException("This composition has no Source."),
+            (_, _, _) => throw new AssertFailedException("This composition has no unit roots."),
+            new(manifests), pack.Reader.ReadAsync, aepReader: catalogueReader);
+
+        var writesBeforePreview = fixture.Store.Writes;
+        await using (var preview = await loader.LoadAsync(selection, target, default))
+        {
+            Assert.HasCount(2, preview.Composition!.Profiles);
+            Assert.AreEqual(verifiedPack.Pack, preview.Composition.Profiles[0].Pack);
+            Assert.AreEqual(provisional, preview.Composition.Profiles[1].ProvisionalAep!.Pin);
+            CollectionAssert.IsSubsetOf(new[] { "pack-caption", "fixture-caption" },
+                preview.Composition.Roots.Select(root => root.Target.Name).ToArray());
+        }
+
+        var readsBeforeExpiry = handler.ProfileReads;
+        clock.Now = stage.ExpiresAt;
+        var refused = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+            () => loader.LoadAsync(selection, target, default));
+        Assert.AreEqual("provisional_catalogue_unavailable", refused.Message);
+        Assert.AreEqual(readsBeforeExpiry, handler.ProfileReads);
+        Assert.AreEqual(writesBeforePreview, fixture.Store.Writes);
+        Assert.AreEqual(0, fixture.ContributionCalls);
+    }
+
     private static Task<AepEnrollmentAnnouncementResponse> AnnounceAsync(AepEnrollmentService service, string sharedKey,
         Guid instanceId, AepEnrollmentMode mode, DateTimeOffset now)
     {
@@ -432,7 +494,7 @@ public sealed class AepProvisionalEnrollmentTests
                 metadata:
                   name: choice
                 definition:
-                  scope: workspace
+                  targetScope: workspace
                   version: 1.0.0
                 """u8.ToArray(),
             ["resource.yaml"] = """

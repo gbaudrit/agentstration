@@ -67,7 +67,7 @@ public sealed class BootstrapBundledPackTests
     internal sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("bundled-pack-");
-        private readonly BootstrapProfileCatalog catalog;
+        internal BootstrapProfileCatalog Catalog { get; }
         private readonly string path;
         internal string Profile => "workspace-tools";
         internal Guid Tenant { get; }
@@ -96,16 +96,16 @@ public sealed class BootstrapBundledPackTests
             {
                 ["Agentstration:Bootstrap:Path"] = root.FullName
             }).Build();
-            catalog = new(configuration, Mock.Of<IHostEnvironment>());
+            Catalog = new(configuration, Mock.Of<IHostEnvironment>());
             var archive = new ZipPackArchiveReader();
             var packs = new PackProfileCatalog(archive, Mock.Of<ISourceCatalogContentResolver>(), new PackSourceCatalogHandler());
-            Reader = new(packs, null!, null!, null!, bundledProfiles: catalog, bundledArchiveReader: archive);
-            Loader = new(catalog, (_, _, _) => throw new InvalidOperationException("The selected fixture has no Source."),
+            Reader = new(packs, null!, null!, null!, bundledProfiles: Catalog, bundledArchiveReader: archive);
+            Loader = new(Catalog, (_, _, _) => throw new InvalidOperationException("The selected fixture has no Source."),
                 (_, _, _) => throw new InvalidOperationException("The selected fixture has no catalogue units."),
                 new(new ResourceManifestCatalogReader([])), Reader.ReadAsync, bundledPacks: Reader);
         }
 
-        internal Task<LoadedBootstrapProfile> ReadProfileAsync() => catalog.LoadPinnedAsync(Profile, 1024 * 1024, default);
+        internal Task<LoadedBootstrapProfile> ReadProfileAsync() => Catalog.LoadPinnedAsync(Profile, 1024 * 1024, default);
 
         internal Task WritePackAsync(string kind, string name) => WritePackAsync(Resource(kind, name));
 
