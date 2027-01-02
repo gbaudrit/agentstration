@@ -8,7 +8,7 @@
     "annotations": {}
   },
   "definition": {
-    "version": "2.0.0",
+    "version": "2.0.1",
     "displayName": "Nantes",
     "targetScope": "workspace",
     "infrastructure": {
@@ -37,7 +37,8 @@
               }
             }
           ],
-          "unitRoots": null
+          "unitRoots": null,
+          "providerContributionId": "ollama"
         },
         {
           "name": "foundry",
@@ -63,10 +64,19 @@
               }
             }
           ],
-          "unitRoots": null
+          "unitRoots": null,
+          "providerContributionId": "microsoft-foundry"
         }
       ],
       "defaultVariant": null
-    }
+    },
+    "bindings": [
+      {
+        "name": "model-provider",
+        "targetKind": "modelProvider",
+        "displayName": "Model Provider",
+        "required": true
+      }
+    ]
   }
 }

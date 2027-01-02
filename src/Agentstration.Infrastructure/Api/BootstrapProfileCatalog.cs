@@ -416,7 +416,7 @@ public sealed class BootstrapProfileCatalog(
                 Version = version,
                 UnitRoots = unitRoots,
                 Infrastructure = infrastructure,
-                InfrastructureModelInputs = BootstrapInfrastructureInputs.Read(infrastructure, resources),
+                InfrastructureModelInputs = BootstrapInfrastructureInputs.Read(infrastructure, resources, bindings),
                 Topology = ReadTopology(resources)
             },
             profilePath,

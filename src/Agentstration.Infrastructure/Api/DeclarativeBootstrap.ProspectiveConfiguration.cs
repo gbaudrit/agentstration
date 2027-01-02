@@ -47,7 +47,7 @@ public sealed partial class DeclarativeBootstrapService
         if (value is null) return (resource, input, null);
         BootstrapResourcePreparation.ValidateValue(value, "string");
         model["name"] = value;
-        var digest = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { profile, key, value }, JsonOptions));
+        var digest = ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { profile, key, value, provider = definition["provider"] }, JsonOptions));
         return (resource with { Definition = JsonSerializer.SerializeToElement(definition, JsonOptions) }, input, digest);
     }
 }

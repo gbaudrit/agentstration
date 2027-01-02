@@ -23,10 +23,14 @@ public sealed partial class DeclarativeBootstrapTests
         var summary = snapshot.Profiles.Single(profile => profile.Name == "rss-2-0-complete");
         Assert.IsTrue(summary.Valid, summary.Error);
         Assert.AreEqual(BootstrapProfileScope.Workspace, summary.Scope);
-        Assert.AreEqual("2.0.0", summary.Version);
+        Assert.AreEqual("2.0.1", summary.Version);
         Assert.AreEqual("nantes", summary.BundledPackProfile);
         CollectionAssert.AreEquivalent(new[] { "ollama", "foundry" }, summary.Infrastructure!.Variants.Select(item => item.Name).ToArray());
         Assert.HasCount(4, summary.InfrastructureModelInputs!);
+        var providerBinding = summary.Bindings.Single();
+        Assert.AreEqual(BootstrapBindingTargetKind.ModelProvider, providerBinding.TargetKind);
+        Assert.IsTrue(providerBinding.Required);
+        Assert.IsTrue(summary.InfrastructureModelInputs!.All(input => input.ProviderBinding == providerBinding.Name && input.Provider is null));
         var loaded = (await catalog.LoadAsync([summary.Name], default)).Single();
         Assert.AreEqual(PackBootstrapKinds.PackInstallation, loaded.Resources.Single().Resource.Kind);
         await using var bytes = File.OpenRead(Path.Combine(loaded.DirectoryPath, "nantes.pack.zip"));
@@ -42,8 +46,7 @@ public sealed partial class DeclarativeBootstrapTests
         var knowledgeBinding = Named("KnowledgeBinding", "nantes-metropole-knowledge-local");
         var agent = Named("Agent", "nantes-veille-memoire");
         var model = Named("ModelProfile", "nantes-tool-chat");
-        Assert.AreEqual("bootstrap-ollama", model.Definition.GetProperty("provider").GetProperty("name").GetString());
-        Assert.AreEqual("/instance", model.Definition.GetProperty("provider").GetProperty("scopeRef").GetString());
+        Assert.AreEqual(providerBinding.Name, model.Definition.GetProperty("provider").GetProperty("binding").GetString());
         Assert.AreEqual("qwen3:1.7b", model.Definition.GetProperty("model").GetProperty("name").GetProperty("valueFrom").GetProperty("default").GetString());
         Assert.AreEqual("nantes-tool-chat", agent.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
         var shared = agent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();

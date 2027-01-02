@@ -52,17 +52,20 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
         }) : document.Definition;
 
     public async Task<BootstrapCompositionDependencyEvidence> ResolveAsync(ResourceScopeRef target,
-        IReadOnlyList<LoadedBootstrapProfile> profiles, BootstrapPinnedDependencyCatalog catalogue, CancellationToken cancellationToken)
+        IReadOnlyList<LoadedBootstrapProfile> profiles, BootstrapPinnedDependencyCatalog catalogue, CancellationToken cancellationToken,
+        IReadOnlyList<BootstrapBindingSelection>? profileBindings = null)
     {
         var scope = await scopes.ResolveAsync(target, cancellationToken)
             ?? throw new DeclarativeBootstrapException("Dependency resolution requires an existing exact Bootstrap target.");
         var allowed = new[] { scope.Scope.Ref }.Concat(scope.Ancestors.Select(ancestor => ancestor.Ref)).ToArray();
         var graph = new NativeGraph(Families, _ => allowed, existing);
-        foreach (var source in profiles.SelectMany(profile => profile.Resources))
-        {
-            var resource = await PrepareAsync(source.Resource, target, extensionReferences, cancellationToken, existing);
-            graph.Add(new(target, resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name), GraphDefinition(resource));
-        }
+        foreach (var profile in profiles)
+            foreach (var source in profile.Resources)
+            {
+                var bound = DeclarativeBootstrapService.ResolveModelProviderBinding(source.Resource, profile.Summary, profileBindings);
+                var resource = await PrepareAsync(bound, target, extensionReferences, cancellationToken, existing);
+                graph.Add(new(target, resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name), GraphDefinition(resource));
+            }
         var plan = await graph.ResolveDependencyClosureAsync(catalogue, cancellationToken);
         var issues = plan.Validation.Issues.Select(issue => new BootstrapCompositionDependencyIssue(issue.Resource, issue.Requirement, issue.SourceField,
             issue.ExpectedKind, issue.Code)).ToList();

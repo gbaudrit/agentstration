@@ -113,13 +113,25 @@ public sealed partial class BootstrapProgressComponentTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ProspectivePackReadsModelPermissionsAtTheSelectedTenant(bool bundled)
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    public void PackBindsASelectedModelProviderAtTheDestinationScope(bool bundled, bool prospective)
     {
         using var culture = new TestCultureScope("en-US");
-        var summary = NantesProfile("nantes");
-        var local = summary with { Name = "rss-2-0-complete", Version = "2.0.0", BundledPackProfile = summary.Name };
+        const string binding = "model-provider";
+        var saved = NantesProfile("nantes");
+        var summary = saved with
+        {
+            Bindings = [new(binding, BootstrapBindingTargetKind.ModelProvider, "Model Provider", null, Required: true)],
+            Infrastructure = saved.Infrastructure! with
+            {
+                Variants = saved.Infrastructure.Variants.Select(variant => variant with
+                { ProviderContributionId = variant.Name == "foundry" ? "microsoft-foundry" : "ollama" }).ToArray()
+            },
+            InfrastructureModelInputs = saved.InfrastructureModelInputs!.Select(input => input with { Provider = null, ProviderBinding = binding }).ToArray()
+        };
+        var local = summary with { Name = "rss-2-0-complete", Version = "2.0.1", BundledPackProfile = summary.Name };
         var client = new StubClient { MixedCatalog = true, PackSummary = summary, WorkspaceProfile = bundled ? local : null };
         using var provider = new InfrastructureModelsHandler();
         using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
@@ -133,22 +145,37 @@ public sealed partial class BootstrapProgressComponentTests
         var page = context.Render<BootstrapProfiles>();
         if (bundled) page.Find("[data-profile-name='rss-2-0-complete']").Change(true);
         const string prefix = "[data-testid='bootstrap-workspace-destination-";
-        page.Find(prefix + "open']").Click();
-        page.Find(prefix + "tenant']").Change(StubClient.TenantId.ToString("D"));
-        page.Find(prefix + "name']").Input("future");
-        page.Find(prefix + "display-name']").Input("Future Nantes");
-        page.Find(prefix + "check']").Click();
-        page.WaitForElement(prefix + "summary']");
+        if (prospective)
+        {
+            page.Find(prefix + "open']").Click();
+            page.Find(prefix + "tenant']").Change(StubClient.TenantId.ToString("D"));
+            page.Find(prefix + "name']").Input("future");
+            page.Find(prefix + "display-name']").Input("Future Nantes");
+            page.Find(prefix + "check']").Click();
+            page.WaitForElement(prefix + "summary']");
+        }
+        else page.Find("[data-target-profile='rss-2-0-complete']").Change(StubClient.WorkspaceId.ToString("D"));
         page.Find("[data-wizard-step='infrastructure']").Click();
-        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change("foundry");
-        Assert.AreEqual(("foundry", ResourceScopeRef.Tenant(StubClient.TenantId).Value), provider.Requests.Single());
-        Configuration(page, FoundryChat).Change("both");
-        Configuration(page, FoundryClassification).Change("both");
+        page.Find("[data-testid='bootstrap-infrastructure-variant']").Change(prospective ? "foundry" : "ollama");
+        Assert.IsEmpty(provider.Requests);
+        var dropdown = page.Find("[data-testid='bootstrap-infrastructure-provider']");
+        var option = dropdown.QuerySelectorAll("option").Single(item => item.GetAttribute("value")?.StartsWith("/instance", StringComparison.Ordinal) == true);
+        var providerName = prospective ? "team-foundry" : "nantes-ollama";
+        var scope = prospective ? ResourceScopeRef.Tenant(StubClient.TenantId) : ResourceScopeRef.Workspace(StubClient.WorkspaceId);
+        Assert.AreEqual(scope.Value, provider.ProviderListScopes.Single());
+        dropdown.Change(option.GetAttribute("value"));
+        Assert.AreEqual((providerName, scope.Value), provider.Requests.Single());
+        Configuration(page, prospective ? FoundryChat : OllamaModel).Change("both");
+        if (prospective) Configuration(page, FoundryClassification).Change("both");
         page.Find("[data-testid='bootstrap-profile-preview']").Click();
-        Assert.IsNull(client.LastSelection?.Target);
-        Assert.AreEqual("future", client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.Name);
-        Assert.AreEqual(StubClient.TenantId, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
-        Assert.AreEqual("foundry", client.LastSelection?.Variant);
+        Assert.AreEqual(prospective ? null : StubClient.WorkspaceId, client.LastSelection?.Target?.WorkspaceId);
+        var selected = client.LastSelection!.Bindings!.Single();
+        Assert.AreEqual("nantes", selected.Profile);
+        Assert.AreEqual(binding, selected.Name);
+        Assert.AreEqual(new ResourceReference(providerName, ResourceScopeRef.Instance, new("shared")), selected.Target);
+        Assert.AreEqual(prospective ? "future" : null, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.Name);
+        Assert.AreEqual(prospective ? StubClient.TenantId : null, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
+        Assert.AreEqual(prospective ? "foundry" : "ollama", client.LastSelection?.Variant);
         var pin = client.LastSelection!.Composition!.Profiles.Single();
         if (bundled)
         {
@@ -192,6 +219,7 @@ public sealed partial class BootstrapProgressComponentTests
     private sealed class InfrastructureModelsHandler : HttpMessageHandler
     {
         public List<(string Provider, string Scope)> Requests { get; } = [];
+        public List<string> ProviderListScopes { get; } = [];
         public bool Revoked { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -199,8 +227,15 @@ public sealed partial class BootstrapProgressComponentTests
             Assert.AreEqual(HttpMethod.Get, request.Method);
             Assert.IsNotNull(request.RequestUri);
             var path = request.RequestUri.AbsolutePath.Split('/');
+            var scope = request.Headers.GetValues("X-Agentstration-Context").Single();
+            if (path[^1] == "modelproviders")
+            {
+                ProviderListScopes.Add(scope);
+                ModelProviderResponse[] providers = [Provider("nantes-ollama", "ollama"), Provider("team-foundry", "microsoft-foundry")];
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new ValueResponse<ModelProviderResponse>(providers)) });
+            }
             Assert.AreEqual("models", path[^1]);
-            Requests.Add((path[^2], request.Headers.GetValues("X-Agentstration-Context").Single()));
+            Requests.Add((path[^2], scope));
             if (Revoked) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
             AvailableModelResponse[] models =
             [
@@ -212,6 +247,9 @@ public sealed partial class BootstrapProgressComponentTests
             ];
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new ValueResponse<AvailableModelResponse>(models)) });
         }
+
+        private static ModelProviderResponse Provider(string name, string contribution) => new(name, name,
+            new(name, "aep", contribution, contribution, "default", "test", "available", null, 1), "shared", ResourceScopeRef.Instance);
 
         private static AvailableModelResponse Model(string name, bool tools, ModelStructuredOutputFormat? format) => new(name, name, "available",
             new ModelSpecification

@@ -525,7 +525,7 @@ public sealed partial class DeclarativeBootstrapService(
             if (phase != BootstrapStartupPhase.All || startupPaths is not null)
                 throw new DeclarativeBootstrapException("Phased startup uses local catalog profiles.");
             return await (compositions ?? throw new DeclarativeBootstrapException("Versioned Bootstrap compositions are not configured."))
-                .LoadAsync(composition, selection.Target, cancellationToken, variant: selection.Variant);
+                .LoadAsync(composition, selection.Target, cancellationToken, variant: selection.Variant, profileBindings: selection.Bindings);
         }
         if (phase != BootstrapStartupPhase.All && selection.Source is not null)
             throw new DeclarativeBootstrapException("Phased initial Bootstrap uses local catalog profiles.");
@@ -563,7 +563,7 @@ public sealed partial class DeclarativeBootstrapService(
         if (selection.Composition is not { } composition || compositions is null)
             throw new DeclarativeBootstrapException("bootstrap_plan_composition_unavailable");
         await using var loaded = await compositions.LoadAsync(composition, selection.Target, cancellationToken,
-            findPolicyUnit: findUnit);
+            findPolicyUnit: findUnit, profileBindings: selection.Bindings);
         return loaded.Composition?.Dependencies ?? throw new DeclarativeBootstrapException("bootstrap_plan_dependencies_unavailable");
     }
 
@@ -668,6 +668,8 @@ public sealed partial class DeclarativeBootstrapService(
                 }
                 if (string.IsNullOrWhiteSpace(target.Name))
                     throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' requires a target name.");
+                if (binding.TargetKind == BootstrapBindingTargetKind.ModelProvider && target.ScopeRef != ResourceScopeRef.Instance)
+                    throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' requires an exact Instance Model Provider.");
                 if (profile.Summary.Scope == BootstrapProfileScope.Instance
                     && binding.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret
                     && target.ScopeRef != ResourceScopeRef.Instance)
@@ -711,6 +713,22 @@ public sealed partial class DeclarativeBootstrapService(
             ?? throw new DeclarativeBootstrapException($"Bootstrap resource '{source.Location}' requires a definition.");
         var resolved = ResolveNode(definition, profile, bindings, source.Location);
         return source.Resource with { Definition = JsonSerializer.SerializeToElement(resolved, JsonOptions) };
+    }
+
+    internal static BootstrapResourceDocument ResolveModelProviderBinding(BootstrapResourceDocument resource,
+        BootstrapProfileSummary? profile, IReadOnlyList<BootstrapBindingSelection>? selections)
+    {
+        if (resource.Kind != ModelResourceKinds.ModelProfile || profile is null
+            || BootstrapInfrastructureInputs.Binding(resource.Definition) is not { } name
+            || profile.Bindings.SingleOrDefault(binding => binding.Name == name) is not { TargetKind: BootstrapBindingTargetKind.ModelProvider } binding)
+            return resource;
+        var target = selections?.SingleOrDefault(selection => selection.Profile == profile.Name && selection.Name == name)?.Target
+            ?? binding.DefaultTarget;
+        if (target is null || target.ScopeRef != ResourceScopeRef.Instance || string.IsNullOrWhiteSpace(target.Name))
+            throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Name}/{name}' requires an exact Instance Model Provider.");
+        var definition = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
+        definition["provider"] = JsonSerializer.SerializeToNode(target with { Namespace = target.Namespace ?? ResourceNamespace.Default }, JsonOptions);
+        return resource with { Definition = JsonSerializer.SerializeToElement(definition, JsonOptions) };
     }
 
     private static JsonNode? ResolveNode(

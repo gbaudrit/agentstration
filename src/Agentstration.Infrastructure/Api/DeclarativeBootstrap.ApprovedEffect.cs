@@ -30,7 +30,8 @@ public sealed partial class DeclarativeBootstrapService
         {
             var composition = selection.Composition ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
             loaded = await (compositions ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable"))
-                .LoadAsync(composition with { DependencyCandidates = composition.DependencyCandidates ?? [] }, actualTarget, cancellationToken, variant: selection.Variant);
+                .LoadAsync(composition with { DependencyCandidates = composition.DependencyCandidates ?? [] }, actualTarget, cancellationToken,
+                    variant: selection.Variant, profileBindings: selection.Bindings);
             var evidence = loaded.Composition ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
             if (evidence.Dependencies is not { IsComplete: true } graph)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_dependencies_unavailable");

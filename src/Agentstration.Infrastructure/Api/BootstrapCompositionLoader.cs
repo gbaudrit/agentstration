@@ -51,7 +51,8 @@ public sealed class BootstrapCompositionLoader
     internal async Task<LoadedBootstrapSelection> LoadAsync(
         BootstrapVersionedComposition composition, BootstrapApplicationTarget? target, CancellationToken cancellationToken,
         bool prepareResources = true, string? variant = null,
-        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null)
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null,
+        IReadOnlyList<BootstrapBindingSelection>? profileBindings = null)
     {
         ValidateComposition(composition);
         var targetScope = composition.Scope switch
@@ -63,7 +64,7 @@ public sealed class BootstrapCompositionLoader
                 && owner != Guid.Empty && workspace != Guid.Empty => ResourceScopeRef.Workspace(workspace),
             _ => throw Invalid("The composition requires a concrete target matching its scope.")
         };
-        return await LoadWithScopeAsync(composition, targetScope, prepareResources, prospective: false, variant, cancellationToken, findPolicyUnit);
+        return await LoadWithScopeAsync(composition, targetScope, prepareResources, prospective: false, variant, cancellationToken, findPolicyUnit, profileBindings);
     }
 
     internal Task<LoadedBootstrapSelection> InspectWorkspacePlanAsync(BootstrapVersionedComposition composition,
@@ -110,12 +111,13 @@ public sealed class BootstrapCompositionLoader
 
     private async Task<LoadedBootstrapSelection> LoadWithScopeAsync(BootstrapVersionedComposition composition, ResourceScopeRef targetScope,
         bool prepareResources, bool prospective, string? variant, CancellationToken cancellationToken,
-        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null)
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit = null,
+        IReadOnlyList<BootstrapBindingSelection>? profileBindings = null)
     {
         var retained = new List<LoadedBootstrapSelection>();
         try
         {
-            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, prospective, variant, findPolicyUnit, cancellationToken);
+            return await LoadCoreAsync(composition, targetScope, retained, prepareResources, prospective, variant, findPolicyUnit, profileBindings, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -139,7 +141,8 @@ public sealed class BootstrapCompositionLoader
     private async Task<LoadedBootstrapSelection> LoadCoreAsync(
         BootstrapVersionedComposition composition, ResourceScopeRef target,
         List<LoadedBootstrapSelection> retained, bool prepareResources, bool prospective, string? variant,
-        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit, CancellationToken cancellationToken)
+        Func<ScopedResourceAddress, string?, CancellationToken, Task<BootstrapCatalogUnitPin?>>? findPolicyUnit,
+        IReadOnlyList<BootstrapBindingSelection>? profileBindings, CancellationToken cancellationToken)
     {
         var profiles = new List<LoadedBootstrapProfile>();
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -415,7 +418,7 @@ public sealed class BootstrapCompositionLoader
                 string.Empty, direct.AsReadOnly())
             { UnitOnly = true });
         var dependencyEvidence = dependencyCatalog is null ? null
-            : await dependencies!.ResolveAsync(target, profiles, dependencyCatalog, cancellationToken);
+            : await dependencies!.ResolveAsync(target, profiles, dependencyCatalog, cancellationToken, profileBindings);
         if (dependencyEvidence is not null)
             digest = Digest(new { CompositionDigest = digest, Dependencies = dependencyEvidence });
         return new(profiles.AsReadOnly(), retainedSources: retained.AsReadOnly())

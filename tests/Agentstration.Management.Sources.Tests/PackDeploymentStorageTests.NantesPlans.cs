@@ -246,8 +246,9 @@ public sealed partial class PackDeploymentStorageTests
                 Assert.AreEqual(archiveDigest, packA.CompositionRevision!.Pack!.Selection.Archive.ArchiveDigest);
                 Assert.AreEqual(packA.CompositionRevision.Pack, packB.CompositionRevision!.Pack);
             }
-            var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, packA, packB, token);
-            await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
+            var ollamaProviderName = bundled ? "nantes-ollama" : "bootstrap-ollama";
+            var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, packA, packB, token, ollamaProviderName);
+            await ConfigureNantesNativePrerequisitesAsync(native, tenant, ollamaProviderName, token);
             await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"),
                 includeLocalStorage: removalArchive is not null || lifecycleArchive is not null, token);
             if (useOfflineDiscovery)
@@ -255,13 +256,15 @@ public sealed partial class PackDeploymentStorageTests
             TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
             var maintenanceComposition = upgradeArchive is null && removalArchive is null && lifecycleArchive is null ? null : Composition(nantes) with
             { Profiles = [nantes, Select(retained!, "qualification-marker")] };
-            var existing = new BootstrapProfileSelection([], Target: destination, Inputs: MaintenanceInputs("qwen3:1.7b"))
+            var existing = new BootstrapProfileSelection([], Target: destination, Inputs: MaintenanceInputs("qwen3:1.7b"),
+                Bindings: bundled ? [NantesProviderBinding(ollamaProviderName)] : null)
             {
                 Composition = maintenanceComposition ?? Composition(built),
                 Variant = "ollama",
                 DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 64)
             };
-            var future = new BootstrapProfileSelection([], Inputs: MaintenanceInputs("fixture-tool-chat"))
+            var future = new BootstrapProfileSelection([], Inputs: MaintenanceInputs("fixture-tool-chat"),
+                Bindings: bundled ? [NantesProviderBinding("foundry")] : null)
             {
                 Composition = maintenanceComposition ?? Composition(nantes),
                 Variant = "foundry",
@@ -305,7 +308,7 @@ public sealed partial class PackDeploymentStorageTests
             }
             var previewACalls = modelInventory.CallCount;
             var existingPreview = await planner.PreviewAsync(existing, actor.PrincipalId, token);
-            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewACalls, "bootstrap-ollama", "A preview");
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(previewACalls, ollamaProviderName, "A preview");
             ReportPlan("A/Ollama", existingPreview);
             var previewBCalls = modelInventory.CallCount;
             var futurePreview = await planner.PreviewAsync(future, actor.PrincipalId, token);
@@ -332,7 +335,7 @@ public sealed partial class PackDeploymentStorageTests
             }
             var applyACalls = modelInventory.CallCount;
             var appliedA = await CheckNantesApprovedExecutionAsync("A/Ollama", existing, existingPreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
-            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyACalls, "bootstrap-ollama", "A apply and replay");
+            if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyACalls, ollamaProviderName, "A apply and replay");
             var applyBCalls = modelInventory.CallCount;
             var appliedB = await CheckNantesApprovedExecutionAsync("B/Foundry", future, futurePreview, native, clock, actor.PrincipalId, useOfflineDiscovery, token);
             if (useEmbeddedCatalogue) modelInventory.AssertOnlyCalledSince(applyBCalls, "foundry", "B apply and replay");
@@ -364,6 +367,17 @@ public sealed partial class PackDeploymentStorageTests
                 if (useEmbeddedCatalogue)
                 {
                     var workspaceB = appliedB.CreatedWorkspace.WorkspaceId!.Value;
+                    if (bundled)
+                    {
+                        using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                        var modelNamespace = new ResourceNamespace("agentstration.nantes");
+                        foreach (var (workspace, selection) in new[] { (owner, existing), (ResourceScopeRef.Workspace(workspaceB), future) })
+                            foreach (var model in new[] { "nantes-tool-chat", "nantes-json-classifier" })
+                            {
+                                var stored = await store.GetExactAsync<ModelProfileResource>(new(workspace, modelNamespace, ModelResourceKinds.ModelProfile, model), token);
+                                Assert.AreEqual(selection.Bindings!.Single().Target, stored?.Value.Definition.Provider);
+                            }
+                    }
                     var readers = await CreateNantesReadersAsync(native, actor.TenantId, actor.WorkspaceId, workspaceB, token, exerciseCorpus);
                     await AssertEmbeddedNantesCompletionAsync(appliedA, hindsight.Value, store, native, readers.A, workspaceB, token);
                     await AssertEmbeddedNantesCompletionAsync(appliedB, hindsight.Value, store, native, readers.B, actor.WorkspaceId, token);
@@ -620,7 +634,7 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(originalEffect.MaterializationFingerprint, bindingEffect.MaterializationFingerprint);
     }
 
-    private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, CancellationToken token)
+    private static async Task ConfigureNantesNativePrerequisitesAsync(IServiceProvider native, ResourceScopeRef tenant, string ollamaProviderName, CancellationToken token)
     {
         var instance = ResourceScopeRef.Instance;
         using var system = native.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
@@ -649,7 +663,7 @@ public sealed partial class PackDeploymentStorageTests
             new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], IncludeDescendants: true)]), current?.ETag, token);
         await native.GetRequiredService<ModelProviderDiscoveryLifecycle>().ProcessDueAsync(token);
         var discovery = native.GetRequiredService<ModelDiscoveryService>();
-        foreach (var (providerName, model) in new[] { ("bootstrap-ollama", "qwen3:1.7b"), ("foundry", "fixture-tool-chat"), ("foundry", "fixture-json-classifier") })
+        foreach (var (providerName, model) in new[] { (ollamaProviderName, "qwen3:1.7b"), ("foundry", "fixture-tool-chat"), ("foundry", "fixture-json-classifier") })
         {
             var provider = await store.GetExactAsync<ModelProviderResource>(new(instance, ResourceNamespace.Default, ModelResourceKinds.ModelProvider,
                 providerName), token);
@@ -686,7 +700,7 @@ public sealed partial class PackDeploymentStorageTests
             calls.Enqueue(provider.Name);
             var models = provider.Name switch
             {
-                "bootstrap-ollama" => new[] { "qwen3:1.7b" },
+                "bootstrap-ollama" or "nantes-ollama" => new[] { "qwen3:1.7b" },
                 "foundry" => new[] { "fixture-tool-chat", "fixture-json-classifier" },
                 _ => throw new AssertFailedException("Unexpected provider in the Nantes offline inventory fixture.")
             };

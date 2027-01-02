@@ -19,6 +19,7 @@ public partial class BootstrapProfiles
     private bool infrastructureModelsUnavailable;
     private IReadOnlyDictionary<ModelLookup, IReadOnlyList<AvailableModelResponse>> infrastructureModels =
         new Dictionary<ModelLookup, IReadOnlyList<AvailableModelResponse>>();
+    private readonly Dictionary<string, IReadOnlyList<BootstrapBindingTargetOption>> infrastructureProviders = new(StringComparer.Ordinal);
     private readonly Dictionary<ModelSelectionKey, string> infrastructureSelections = [];
 
     private IReadOnlyList<BootstrapProfileSummary> InfrastructureProfiles => selectedProfiles.Select(Profile)
@@ -48,12 +49,21 @@ public partial class BootstrapProfiles
     private bool BindingsReady => SelectedBindings.All(item =>
         !item.Binding.Required || !string.IsNullOrWhiteSpace(bindingTargets[BindingKey(item.Profile, item.Binding.Name)].Name));
 
+    private IReadOnlyList<(string Profile, BootstrapProfileBinding Binding)> OtherBindings => SelectedBindings
+        .Where(item => Profile(item.Profile).InfrastructureModelInputs?.Any(input => input.ProviderBinding == item.Binding.Name) != true).ToArray();
+
+    private IReadOnlyList<(string Profile, BootstrapProfileBinding Binding)> ProviderBindings(string variant) => SelectedBindings
+        .Where(item => Profile(item.Profile).InfrastructureModelInputs?.Any(input => input.Variant == variant && input.ProviderBinding == item.Binding.Name) == true).ToArray();
+
+    private bool ProviderBindingsReady(string variant) => ProviderBindings(variant).All(item =>
+        bindingTargets[BindingKey(item.Profile, item.Binding.Name)].ScopeRef == ResourceScopeRef.Instance);
+
     private IReadOnlyList<CreationWizardStep> PreparationSteps =>
     [
         new("destination", T("PlanTargets"), PreparationTargets) { IsComplete = TargetsReady },
         new("infrastructure", T("InfrastructureStep"), PreparationInfrastructure)
             { Visible = InfrastructureProfiles.Count > 0, IsComplete = InfrastructureReady },
-        new("bindings", T("ResolveBindings"), PreparationBindings) { Visible = SelectedBindings.Count > 0, IsComplete = BindingsReady }
+        new("bindings", T("ResolveBindings"), PreparationBindings) { Visible = OtherBindings.Count > 0, IsComplete = BindingsReady }
     ];
 
     private bool InfrastructureReady
@@ -84,10 +94,14 @@ public partial class BootstrapProfiles
                 (input.Configuration, FixedRole: input.Configuration is null ? input.Role : (BootstrapModelRole?)null)))
             {
                 var input = group.First();
-                if (group.Any(candidate => candidate.Provider != input.Provider || candidate.FixedModel != input.FixedModel)
-                    || input.Provider.ScopeRef != ResourceScopeRef.Instance || input.Provider.Namespace is not { } providerNamespace)
+                var provider = input.Provider;
+                if (input.ProviderBinding is { } binding && bindingTargets.TryGetValue(BindingKey(profile.Name, binding), out var selected)
+                    && selected.ScopeRef == ResourceScopeRef.Instance && !string.IsNullOrWhiteSpace(selected.Name))
+                    provider = new(selected.Name, selected.ScopeRef, new(selected.Namespace));
+                if (group.Any(candidate => candidate.Provider != input.Provider || candidate.ProviderBinding != input.ProviderBinding || candidate.FixedModel != input.FixedModel)
+                    || provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } || providerScope != ResourceScopeRef.Instance)
                     return null;
-                var lookup = new ModelLookup(providerNamespace, input.Provider.Name, scope.Value);
+                var lookup = new ModelLookup(providerNamespace, provider.Name, scope.Value);
                 var selection = new ModelSelectionKey(profile.Name, profile.Digest, variant, group.Key.Configuration, group.Key.FixedRole, lookup, target);
                 groups.Add(new(selection, input.Configuration, input.FixedModel, group.ToArray()));
             }
@@ -139,16 +153,22 @@ public partial class BootstrapProfiles
         preview = null;
         previewSelection = null;
         bindingOptions.Clear();
-        await ReadInfrastructureModelsAsync();
+        await ReadInfrastructureModelsAsync(refreshProviders: true);
         if (ActiveInfrastructureVariant is not null) await LoadBindingOptionsAsync();
     }
 
-    private async Task ReadInfrastructureModelsAsync()
+    private async Task UpdateInfrastructureProviderAsync(string key, string value)
+    {
+        UpdateBindingTarget(key, new ChangeEventArgs { Value = value });
+        previewSelection = null;
+        await ReadInfrastructureModelsAsync();
+    }
+
+    private async Task ReadInfrastructureModelsAsync(bool refreshProviders = false)
     {
         InvalidateInfrastructureModels();
         var request = infrastructureRequest;
-        if (ActiveInfrastructureVariant is not { } variant || InfrastructureGroups(variant) is not { Count: > 0 } groups)
-            return;
+        if (ActiveInfrastructureVariant is not { } variant) return;
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         activeModelRead = cancellation;
@@ -156,6 +176,29 @@ public partial class BootstrapProfiles
         try
         {
             var client = Services.GetRequiredService<IModelProvidersClient>();
+            if (refreshProviders)
+            {
+                infrastructureProviders.Clear();
+                foreach (var group in ProviderBindings(variant).GroupBy(item => item.Profile))
+                {
+                    if (InfrastructureScope(group.Key) is not { } scope) continue;
+                    var contribution = Profile(group.Key).Infrastructure!.Variants.Single(candidate => candidate.Name == variant).ProviderContributionId;
+                    var providers = await client.GetModelProvidersAsync(scope, cancellation.Token);
+                    if (request != infrastructureRequest || ActiveInfrastructureVariant != variant) return;
+                    var options = providers.Where(provider => provider.ScopeRef == ResourceScopeRef.Instance
+                            && (contribution is null || provider.Properties.ContributionId == contribution))
+                        .Select(provider => new BootstrapBindingTargetOption(provider.Name, provider.Namespace,
+                            provider.Properties.DisplayName, ScopeRef: provider.ScopeRef)).ToArray();
+                    foreach (var item in group)
+                    {
+                        var key = BindingKey(item.Profile, item.Binding.Name);
+                        infrastructureProviders[key] = options;
+                        if (!options.Any(option => BindingTargetValue(option) == BindingTargetValue(bindingTargets[key])))
+                            UpdateBindingTarget(key, new ChangeEventArgs { Value = string.Empty });
+                    }
+                }
+            }
+            if (InfrastructureGroups(variant) is not { Count: > 0 } groups) return;
             var available = new Dictionary<ModelLookup, IReadOnlyList<AvailableModelResponse>>();
             foreach (var lookup in groups.Select(group => group.Key.Lookup).Distinct())
             {
@@ -195,7 +238,7 @@ public partial class BootstrapProfiles
     }
 
     private Task InfrastructureStepReadyAsync(string step) =>
-        step == "infrastructure" && ActiveInfrastructureVariant is not null ? ReadInfrastructureModelsAsync() : Task.CompletedTask;
+        step == "infrastructure" && ActiveInfrastructureVariant is not null ? ReadInfrastructureModelsAsync(refreshProviders: true) : Task.CompletedTask;
 
     private void InvalidateInfrastructureModels()
     {
@@ -210,6 +253,7 @@ public partial class BootstrapProfiles
     private void ResetInfrastructure()
     {
         infrastructureVariant = null;
+        infrastructureProviders.Clear();
         infrastructureSelections.Clear();
         InvalidateInfrastructureModels();
     }

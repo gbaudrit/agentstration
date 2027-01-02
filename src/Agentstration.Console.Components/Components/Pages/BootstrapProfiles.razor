@@ -74,7 +74,7 @@ else
             else
             {
                 @PreparationTargets
-                @if (SelectedBindings.Count > 0) { @PreparationBindings }
+                @if (OtherBindings.Count > 0) { @PreparationBindings }
                 <FormActions><button type="button" class="button-primary" disabled="@(!CanPreview || busy)" @onclick="PreviewAsync">@(previewing ? T("Previewing") : T("PreviewApplication"))</button></FormActions>
             }
         }
@@ -504,7 +504,7 @@ else
 
     private RenderFragment PreparationBindings => @<div>
         <FormSection Title="@T("ResolveBindings")"><ChildContent><div class="bootstrap-binding-grid">
-            @foreach (var item in SelectedBindings)
+            @foreach (var item in OtherBindings)
             {
                 var key = BindingKey(item.Profile, item.Binding.Name);
                 var input = bindingTargets[key];
@@ -537,19 +537,42 @@ else
                 </ClearableSelect>
             </ChildContent></FormField>
         }
+        @if (ActiveInfrastructureVariant is { } providerVariant)
+        {
+            @foreach (var item in ProviderBindings(providerVariant))
+            {
+                var key = BindingKey(item.Profile, item.Binding.Name);
+                var options = infrastructureProviders.GetValueOrDefault(key) ?? [];
+                <FormField Label="@BindingTargetKindLabel(item.Binding.TargetKind)" Required="@item.Binding.Required"><ChildContent>
+                    <ClearableSelect TValue="string" Value="@BindingTargetValue(bindingTargets[key])" ValueChanged="value => UpdateInfrastructureProviderAsync(key, value)"
+                        disabled="@(busy || loadingInfrastructureModels)" data-testid="bootstrap-infrastructure-provider">
+                        <option value="">@T("SelectCompatibleResource")</option>
+                        @foreach (var option in options)
+                        {
+                            <option value="@BindingTargetValue(option)">@option.DisplayName — @option.Namespace/@option.Name</option>
+                        }
+                    </ClearableSelect>
+                    @if (options.Count == 0 && !loadingInfrastructureModels && !infrastructureModelsUnavailable)
+                    {
+                        <p role="status">@T("InfrastructureNoProvider")</p>
+                        <button class="button-secondary" type="button" @onclick="() => ReadInfrastructureModelsAsync(refreshProviders: true)">@T("InfrastructureRetry")</button>
+                    }
+                </ChildContent></FormField>
+            }
+        }
         @if (loadingInfrastructureModels) { <p role="status">@T("InfrastructureLoadingModels")</p> }
         else if (ActiveInfrastructureVariant is { } active)
         {
             @if (infrastructureModelsUnavailable)
             {
                 <p class="form-alert form-alert-danger" role="alert">@T("InfrastructureModelsUnavailable")</p>
-                <button class="button-secondary" type="button" @onclick="ReadInfrastructureModelsAsync">@T("InfrastructureRetry")</button>
+                <button class="button-secondary" type="button" @onclick="() => ReadInfrastructureModelsAsync(refreshProviders: true)">@T("InfrastructureRetry")</button>
             }
-            else if (InfrastructureGroups(active) is not { } groups)
+            else if (ProviderBindingsReady(active) && InfrastructureGroups(active) is null)
             {
                 <p class="form-alert form-alert-danger" role="alert">@T("InfrastructureInputsUnavailable")</p>
             }
-            else
+            else if (InfrastructureGroups(active) is { } groups)
             {
                 @foreach (var group in groups)
                 {
@@ -905,7 +928,7 @@ else
         busy = true;
         try
         {
-            foreach (var item in SelectedBindings.Select(item => (item.Profile, item.Binding.TargetKind)).Distinct())
+            foreach (var item in OtherBindings.Select(item => (item.Profile, item.Binding.TargetKind)).Distinct())
             {
                 var target = SelectedTarget(item.Profile)?.Target;
                 var fromPack = packSelection is not null || Profile(item.Profile).BundledPackProfile is not null;

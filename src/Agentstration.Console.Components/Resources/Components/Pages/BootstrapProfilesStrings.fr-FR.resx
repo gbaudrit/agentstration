@@ -341,6 +341,7 @@
   <data name="InfrastructureNoCommonVariant"><value>Les profils sélectionnés n’ont aucune variante d’infrastructure commune.</value></data>
   <data name="InfrastructureLoadingModels"><value>Vérification des modèles autorisés…</value></data>
   <data name="InfrastructureModelsUnavailable"><value>Les modèles sont indisponibles pour ce fournisseur et cette cible. Vérifiez vos droits et réessayez.</value></data>
+  <data name="InfrastructureNoProvider"><value>Aucun fournisseur de modèles pour cette variante n’est visible depuis la cible sélectionnée.</value></data>
   <data name="InfrastructureInputsUnavailable"><value>Sélectionnez une destination autorisée et une variante dont les entrées de modèles sont vérifiées.</value></data>
   <data name="InfrastructureModelForRole"><value>Modèle pour {0}</value></data>
   <data name="InfrastructureSelectModel"><value>Sélectionnez un modèle compatible</value></data>

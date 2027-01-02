@@ -39,7 +39,7 @@ public sealed class NantesPackQualificationTests
         await using var shipped = File.OpenRead(Path.Combine(directory, "nantes.pack.zip"));
         var canonical = await new ZipPackArchiveReader().ReadAsync(shipped, "nantes.pack.zip", TestContext.CancellationToken);
         var profile = canonical.ProfileContents.Single();
-        Assert.AreEqual("2.0.0", profile.Pin.Identity.Version);
+        Assert.AreEqual("2.0.1", profile.Pin.Identity.Version);
         var definition = profile.Descriptor!.Value.GetProperty("definition");
         var infrastructure = definition.GetProperty("infrastructure").Deserialize<BootstrapInfrastructureChoice>(Json)!;
         var ollama = infrastructure.Variants.Single(variant => variant.Name == "ollama").ResourceFiles.ToArray();
@@ -49,8 +49,24 @@ public sealed class NantesPackQualificationTests
         Assert.HasCount(31, common);
         var fileMap = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var resource in profile.Resources)
-            fileMap.Add(resource.Path, Serialize(resource.Manifest));
-        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", MainRelease, infrastructure)));
+        {
+            var provider = ollama.Contains(resource.Path) ? "bootstrap-ollama" : foundry.Contains(resource.Path) ? "foundry" : null;
+            if (provider is null)
+            {
+                fileMap.Add(resource.Path, Serialize(resource.Manifest));
+                continue;
+            }
+            // The retained maintenance fixtures exercise fixed-provider profiles.
+            var manifestNode = JsonNode.Parse(resource.Manifest.GetRawText())!.AsObject();
+            manifestNode["definition"]!["provider"] = JsonSerializer.SerializeToNode(
+                new { name = provider, scopeRef = ResourceScopeRef.Instance.Value, @namespace = "default" }, Json);
+            fileMap.Add(resource.Path, Serialize(manifestNode));
+        }
+        var fixedInfrastructure = infrastructure with
+        {
+            Variants = infrastructure.Variants.Select(variant => variant with { ProviderContributionId = null }).ToArray()
+        };
+        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", MainRelease, fixedInfrastructure)));
         fileMap.Add(SecondRoot + "profile.json", Serialize(Manifest("qualification-marker", "Nantes qualification marker", MarkerVersion, null)));
         fileMap.Add(SecondRoot + "marker.json", Serialize(new BootstrapResourceDocument
         {

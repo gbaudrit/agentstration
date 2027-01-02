@@ -3,7 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: rss-2-0-complete
 definition:
-  version: 2.0.0
+  version: 2.0.1
   displayName: Nantes — RSS, OpenAPI et connaissances
   description: Déploie la veille Nantes, son corpus classé et la mémoire privée dans un Workspace avec Ollama ou Foundry.
   targetScope: workspace

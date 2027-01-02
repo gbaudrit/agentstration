@@ -1,6 +1,6 @@
 # Nantes Workspace Pack qualification
 
-The shipped `rss-2-0-complete@2.0.0` catalogue entry deploys one verified Workspace profile from the bundled `agentstration/nantes@2.0.0` archive. The assistant presents the exact destination, Ollama or Foundry, the two model roles and one approval. Versioned native manifests live under [`deploy/bootstrap/packs/nantes`](../../deploy/bootstrap/packs/nantes/pack.json). Build the bundled archive with `python3 scripts/bootstrap/build-nantes-pack.py`.
+The shipped `rss-2-0-complete@2.0.1` catalogue entry deploys one verified Workspace profile from the bundled `agentstration/nantes@2.0.1` archive. Select the destination, the Ollama or Foundry variant, an Instance Model Provider binding and the two model roles before approving. Versioned native manifests live under [`deploy/bootstrap/packs/nantes`](../../deploy/bootstrap/packs/nantes/pack.json). Build the bundled archive with `python3 scripts/bootstrap/build-nantes-pack.py`.
 
 The 31 common roots use namespace `agentstration.nantes`. Each active variant adds two Model Profiles. The plan borrows the authorized Instance PostgreSQL connection, Vault-backed Secret, Model Provider, Runtime Profile and exact Hindsight publication. The separately configured PostgreSQL connection owns its credential.
 
@@ -33,7 +33,7 @@ The 31 common roots use namespace `agentstration.nantes`. Each active variant ad
 | Store nantes-classified-records | Workspace, Pack | Workspace storage for classified records |
 | Knowledge nantes-metropole-knowledge | Workspace, Pack | Alert, news and classified corpus requirements |
 | KnowledgeBinding nantes-metropole-knowledge-local | Workspace, Pack | Knowledge units, two DataSources and the classified Store |
-| ModelProvider nantes-ollama | Instance, borrowed | bootstrap-ollama or the Instance foundry administration profile |
+| ModelProvider | Instance, borrowed | Exact Model Provider selected through the `model-provider` binding |
 | ModelProfile nantes-ollama-chat | Workspace, active Pack variant | nantes-tool-chat with tool support |
 | Agent nantes-veille-memoire | Workspace, Pack | Tool chat, built-in runtime, query tools and per-initiator Hindsight memory |
 | ModelProfile nantes-ollama-classifier | Workspace, active Pack variant | nantes-json-classifier with JSON object output |

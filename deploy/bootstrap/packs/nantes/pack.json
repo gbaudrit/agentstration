@@ -4,7 +4,7 @@
   "metadata": {
     "name": "nantes",
     "publisher": "agentstration",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "audience": "universal",
     "purpose": "sample",
     "displayName": "Nantes",
@@ -19,7 +19,7 @@
       {
         "name": "nantes",
         "namespace": "agentstration.nantes",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "locale": "neutral",
         "path": "profiles/nantes/profile.json",
         "resources": [

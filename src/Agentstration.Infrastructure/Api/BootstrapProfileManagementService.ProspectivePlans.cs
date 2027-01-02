@@ -1,5 +1,6 @@
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ResourceGraph.Contracts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Stores;
 using NativeGraph = Agentstration.ResourceGraph.ResourceGraph;
@@ -23,6 +24,7 @@ public sealed partial class BootstrapProfileManagementService
         using var tenantContext = scopes.PushTenant(actor, workspace.TenantId);
         await using var loaded = await bootstrap.InspectProspectiveWorkspaceAsync(composition, tenant, selection.Variant, cancellationToken);
         var activeVariant = BootstrapVariantSelection.Active(loaded.Profiles);
+        var profiles = loaded.Profiles.ToDictionary(profile => profile.Summary.Name, profile => profile.Summary, StringComparer.Ordinal);
         var revisions = loaded.Profiles.Select(profile => profile.CompositionRevision!).ToArray();
         var actions = new Dictionary<string, BootstrapDeclarativePlanAction>(StringComparer.Ordinal)
         {
@@ -55,11 +57,14 @@ public sealed partial class BootstrapProfileManagementService
             }
             if (root.Publication.ManagementIntent == Agentstration.ResourceManagement.Contracts.ResourceManifestManagementIntent.ExtensionManaged)
                 issues.Add(new("bootstrap_plan_managed_authority_required", id));
-            var prepared = await BootstrapCompositionDependencyPlanner.PrepareAsync(root.Document, tenant, planExtensionReferences,
-                cancellationToken, planDependencyReader);
             string? configurationDigest = null;
+            var prepared = root.Document;
             try
             {
+                var bound = DeclarativeBootstrapService.ResolveModelProviderBinding(root.Document,
+                    root.Profile is null ? null : profiles.GetValueOrDefault(root.Profile), selection.Bindings);
+                prepared = await BootstrapCompositionDependencyPlanner.PrepareAsync(bound, tenant, planExtensionReferences,
+                    cancellationToken, planDependencyReader);
                 (prepared, configurationDigest) = await bootstrap.PreviewProspectiveModelAsync(prepared, root.Profile,
                     loaded.Profiles, selection.Inputs ?? [], tenant, inputs, cancellationToken);
             }
@@ -199,13 +204,15 @@ public sealed partial class BootstrapProfileManagementService
         if (configured.Length == 0) return;
         var composition = selection?.Composition ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_composition_unavailable");
         await using var loaded = await bootstrap.InspectProspectiveWorkspaceAsync(composition, tenant, selection!.Variant, cancellationToken);
+        var profiles = loaded.Profiles.ToDictionary(profile => profile.Summary.Name, profile => profile.Summary, StringComparer.Ordinal);
         foreach (var action in configured)
         {
             var address = action.Resource!.Value;
             var root = loaded.ProspectiveRoots.SingleOrDefault(root => root.Document.Kind == address.Kind
                 && root.Document.Metadata.Namespace == address.Namespace && root.Document.Metadata.Name == address.Name);
             if (root is null || root.Publication.ContentDigest != action.UnboundPublication!.ContentDigest
-                || bootstrap.BindProspectiveModelInput(root.Document, root.Profile, selection.Inputs ?? [], tenant).Digest
+                || bootstrap.BindProspectiveModelInput(DeclarativeBootstrapService.ResolveModelProviderBinding(root.Document,
+                    root.Profile is null ? null : profiles.GetValueOrDefault(root.Profile), selection.Bindings), root.Profile, selection.Inputs ?? [], tenant).Digest
                     != action.UnboundPublication.ConfigurationDigest)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_approval_stale");
         }

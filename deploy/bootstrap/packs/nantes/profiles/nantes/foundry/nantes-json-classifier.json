@@ -10,9 +10,7 @@
   "definition": {
     "displayName": "Nantes JSON classification",
     "provider": {
-      "name": "foundry",
-      "scopeRef": "/instance",
-      "namespace": "default"
+      "binding": "model-provider"
     },
     "model": {
       "name": {

@@ -26,6 +26,8 @@ internal static class BootstrapVariantSelection
                 throw Invalid($"Infrastructure variant '{profile}/{variant.Name}' must name existing manifest files once.");
             if (variant.UnitRoots?.Any(root => root?.Pin is null) == true)
                 throw Invalid($"Infrastructure variant '{profile}/{variant.Name}' has an invalid unit declaration.");
+            if (variant.ProviderContributionId is { } contribution && !ValidName(contribution))
+                throw Invalid($"Infrastructure variant '{profile}/{variant.Name}' has an invalid Model Provider contribution.");
             if (variant.ModelRoles is null || variant.ModelRoles.Any(role => role is null || !Enum.IsDefined(role.Role)
                 || role.ModelProfile is null || !ValidName(role.ModelProfile.Name)))
                 throw Invalid($"Infrastructure variant '{profile}/{variant.Name}' must declare exact typed model roles.");
@@ -100,6 +102,12 @@ internal static class BootstrapVariantSelection
             : await modelProfiles.GetExactAsync(consumerScope, resource.Metadata.Namespace, resource.Metadata.Name, cancellationToken);
         var model = existing?.Value ?? (WorkspaceBootstrapResource.Parse<ModelProfileResource>(resource) with { ScopeRef = consumerScope });
         var resolution = await modelProfiles.ResolveAsync(model, cancellationToken, includeCapabilityDiagnostics: true);
+        var requiredContributions = profiles.Select(profile => profile.SelectedVariant).OfType<BootstrapInfrastructureVariant>()
+            .Where(variant => variant.ModelRoles.Any(role => role.ModelProfile.Name == resource.Metadata.Name
+                && (role.ModelProfile.Namespace ?? ResourceNamespace.Default) == resource.Metadata.Namespace))
+            .Select(variant => variant.ProviderContributionId).OfType<string>();
+        if (requiredContributions.Any(contribution => contribution != resolution.Provider?.ContributionId))
+            throw Invalid($"Active Model Profile '{model.Name}' does not use a Model Provider for the selected infrastructure variant.");
         foreach (var role in roles)
             if (!SupportsRole(role, resolution))
                 throw Invalid($"Active Model Profile '{model.Name}' does not have the capability required by infrastructure role '{role}'.");

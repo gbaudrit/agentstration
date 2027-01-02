@@ -341,6 +341,7 @@
   <data name="InfrastructureNoCommonVariant"><value>The selected profiles have no common infrastructure variant.</value></data>
   <data name="InfrastructureLoadingModels"><value>Checking authorized models…</value></data>
   <data name="InfrastructureModelsUnavailable"><value>Model choices are unavailable for this provider and target. Check your access and retry.</value></data>
+  <data name="InfrastructureNoProvider"><value>No Model Provider for this variant is visible from the selected target.</value></data>
   <data name="InfrastructureInputsUnavailable"><value>Select an authorized destination and a variant with verified model inputs.</value></data>
   <data name="InfrastructureModelForRole"><value>Model for {0}</value></data>
   <data name="InfrastructureSelectModel"><value>Select a compatible model</value></data>

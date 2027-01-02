@@ -320,7 +320,8 @@ public sealed partial class PackDeploymentStorageTests
     }
 
     private async Task<Guid> CheckNantesBorrowedDependenciesAsync(IServiceProvider host, RequestContext actor, ResourceScopeRef owner,
-        ResourceScopeRef tenant, LoadedBootstrapProfile ollama, LoadedBootstrapProfile foundry, CancellationToken token)
+        ResourceScopeRef tenant, LoadedBootstrapProfile ollama, LoadedBootstrapProfile foundry, CancellationToken token,
+        string ollamaProviderName = "bootstrap-ollama")
     {
         var instance = ResourceScopeRef.Instance;
         var store = host.GetRequiredService<IResourceStore>();
@@ -376,7 +377,7 @@ public sealed partial class PackDeploymentStorageTests
                 Bindings = [new() { InputId = "password", Kind = ConnectedServiceBindingKind.Secret, Secret = new(credential.Address, instance) }]
             }
         };
-        var providers = new[] { ("bootstrap-ollama", "ollama"), ("foundry", "foundry") };
+        var providers = new[] { (ollamaProviderName, "ollama"), ("foundry", "microsoft-foundry") };
         var expected = new Dictionary<ResourceAddress, ResourceIdentitySnapshot>();
         using (contexts.PushSystem())
         {
@@ -405,7 +406,7 @@ public sealed partial class PackDeploymentStorageTests
             contexts, authorization, policies, [new MetadataOnlyVault()]);
         var external = new BootstrapExistingDependencyResolver(store, policies, authorization,
             new NativeManifestBindingReferenceResolver(null!, secrets), host.GetRequiredService<IAgentResourceQueries>());
-        await CheckSelectionAsync(ollama, owner, "bootstrap-ollama");
+        await CheckSelectionAsync(ollama, owner, ollamaProviderName);
         using (contexts.PushTenant(actor.PrincipalId, actor.TenantId))
             await CheckSelectionAsync(foundry, tenant, "foundry");
         using (contexts.PushTenant(actor.PrincipalId, deniedTenant))
@@ -426,7 +427,9 @@ public sealed partial class PackDeploymentStorageTests
 
         async Task CheckSelectionAsync(LoadedBootstrapProfile profile, ResourceScopeRef scope, string providerName)
         {
-            var model = profile.Resources.First(item => item.Resource.Kind == ModelResourceKinds.ModelProfile).Resource;
+            var model = DeclarativeBootstrapService.ResolveModelProviderBinding(
+                profile.Resources.First(item => item.Resource.Kind == ModelResourceKinds.ModelProfile).Resource,
+                profile.Summary, [NantesProviderBinding(providerName)]);
             var storage = profile.Resources.Single(item => item.Resource.Kind == "Storage").Resource;
             var provider = BootstrapCompositionDependencyPlanner.Describe(model)!.Requirements.Single(item => item.TargetKind == "ModelProvider");
             var service = BootstrapCompositionDependencyPlanner.Describe(storage)!.Requirements.Single(item => item.TargetKind == "ConnectedService");
@@ -450,6 +453,9 @@ public sealed partial class PackDeploymentStorageTests
             }
         }
     }
+
+    private static BootstrapBindingSelection NantesProviderBinding(string name) =>
+        new("nantes", "model-provider", new(name, ResourceScopeRef.Instance, ResourceNamespace.Default));
 
     private sealed class MetadataOnlyVault : ISecretVaultProvider
     {
