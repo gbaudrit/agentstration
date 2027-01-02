@@ -197,20 +197,22 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 35 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 17 |
-| `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 9 |
-| `Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests` | Pending CI baseline after split | 500 | 700 | 6 |
+| `Agentstration.Management.Bootstrap.Scenarios.Tests` | 616.2 | 500 | 700 | 9 |
+| `Agentstration.Management.Bootstrap.ProviderCatalogue.Integration.Tests` | 558.8 | 500 | 700 | 6 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 12 |
 | `Agentstration.Management.Bootstrap.History.Integration.Tests` | Pending | 500 | 700 | 8 |
 | `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Pending | 500 | 700 | 10 |
 | `Agentstration.Management.Bootstrap.PlanLifecycle.Integration.Tests` | Pending | 500 | 700 | 6 |
 | `Agentstration.Management.Bootstrap.Progress.Tests` | Pending | 500 | 700 | 7 |
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
-| `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 34 |
-| `Agentstration.Management.Aep.Automatic.Tests` | Pending | 832 | 1024 | 16 |
+| `Agentstration.Management.Aep.Tests` | Pending CI baseline after redistribution | 832 | 1024 | 32 |
+| `Agentstration.Management.Aep.Automatic.Tests` | Pending CI baseline after redistribution | 832 | 1024 | 20 |
 
 The Management API module passed all 130 tests and peaked at 2676.7 MiB on the hosted diagnostics runner. The Knowledge module covers definitions, instances, and portable Packs. The Stores module covers Storage and Store contracts. At that point, all 130 cases (117 + 4 + 9) ran in Integration and coverage shard A. Hosted diagnostics ran the three modules sequentially with the same per-process budgets. [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614) and [hosted diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/49482636111/job/152333418433)
 
 The [first Bootstrapping qualification run](https://github.com/gbaudrit/agentstration/actions/runs/51556606841/job/159355166924) passed all 129 cases in Bootstrap, Bootstrap.Startup, Bootstrap.Plans and Aep but exceeded the memory limits in all four processes. After the redistribution for [#2661](https://github.com/gbaudrit/agentstration/issues/2661), the eight application history cases run in a separate Integration process on coverage shard A. The seven Bootstrap and two Aep processes cover 154 cases in total. Each process retains its family limits.
+
+The provider cutover moved six OpenAPI and Crawl4AI cases to the provider catalogue process. The nine remaining scenarios and the six provider catalogue cases passed below 700 MiB per process. The same run passed all 34 AEP lifecycle cases and measured 1034.4 MiB against a 1024 MiB limit. The two Hindsight startup cases now run in the automatic enrollment module with the same shared fixtures. The two AEP processes retain the same memory limits. [Provider cutover diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/53287527412/job/165029088824)
 
 The six API modules inherit the consolidated module's current CI warning/failure limits of 2048/2432 MiB. These are retained ceilings, not measured baselines for the new assemblies. In main run `41710631042`, the consolidated module passed all 235 tests but exceeded its failure ceiling at 2464.2 MiB; the preceding run measured 2417.3 MiB. Retain measurements of the split modules before recalibrating their budgets or claiming a memory or duration improvement.
 
@@ -265,7 +267,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Bootstrap.Progress.Tests` | Integration | Durable application progress and recovery |
 | `Agentstration.Management.Security.Tests` | Integration | Identity, authorization, local-account, and interactive Security boundaries |
 | `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle using the API-only test profile and host-free SQLite checks for governed bundle inventory |
-| `Agentstration.Management.Aep.Automatic.Tests` | Integration | Automatic and phased enrollment, shared keys and storage contributions |
+| `Agentstration.Management.Aep.Automatic.Tests` | Integration | Automatic and phased enrollment, shared keys, storage contributions and Hindsight startup |
 | `Agentstration.ModelProviders.Tests` / `Agentstration.ModelProviders.Integration.Tests` | Fast / Integration | Provider resolution and protocol rules / AEP, registered clients and two-hop inference |
 | `Agentstration.Runtime.Tests` / `Agentstration.Runtime.Integration.Tests` | Fast / Integration | Orchestration and execution rules / SQLite reconstruction, worker lifecycle and service registration |
 | Split autonomous extension families | Fast / Integration | Foundry, LocalAI, LlamaCpp, Ollama, Git, Utilities, Crawl4AI, OpenApi and PostgreSql use `Agentstration.Extensions.<Family>.Tests` for direct contracts and `Agentstration.Extensions.<Family>.Integration.Tests` for boundaries such as a hosted manifest, a subprocess or an opt-in provider. [Image test inventory](extension-test-isolation.md) |
