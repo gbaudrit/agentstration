@@ -193,7 +193,8 @@ public static class ExecutionInspectionProjection
             {
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
-                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt)
+                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt,
+                    call.IsOutputCorrection)
                     with
                 { OutputFormat = call.OutputFormat };
             }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
@@ -214,7 +215,8 @@ public static class ExecutionInspectionProjection
                 var call = item.Call!;
                 var row = ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
-                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt);
+                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt,
+                    call.IsOutputCorrection);
                 return (Step: item.Entry.StepId ?? string.Empty, Row: row with
                 {
                     OutputFormat = call.OutputFormat is { ValueKind: JsonValueKind.Object } evidence
@@ -326,11 +328,13 @@ public static class ExecutionInspectionProjection
     }
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
-        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput, bool hasPrompt) => new($"model-{id}", (requested, received) switch
+        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput, bool hasPrompt, bool isOutputCorrection) =>
+        new($"model-{id}", (isOutputCorrection, requested, received) switch
         {
-            (true, true) => "ModelAfterAndRequestsTool",
-            (true, false) => "ModelRequestsTool",
-            (false, true) => "ModelAfterTool",
+            (true, _, _) => "ModelCorrectionRequest",
+            (false, true, true) => "ModelAfterAndRequestsTool",
+            (false, true, false) => "ModelRequestsTool",
+            (false, false, true) => "ModelAfterTool",
             _ => "ModelCall"
         }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null, ModelPrompt: hasPrompt ? id : null);
 
