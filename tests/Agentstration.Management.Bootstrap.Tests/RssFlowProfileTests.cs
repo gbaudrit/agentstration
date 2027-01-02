@@ -1,3 +1,6 @@
+using Agentstration.Infrastructure.Packs;
+using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Web.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -14,30 +17,35 @@ public sealed partial class DeclarativeBootstrapTests
         {
             ["Agentstration:Bootstrap:Path"] = Path.Combine(root, "deploy", "bootstrap", "profiles")
         }).Build();
-        var catalog = new BootstrapProfileCatalog(configuration, new TestHostEnvironment(root));
-        var loaded = (await catalog.LoadAsync(["rss-2-0-complete"], default)).Single();
-        var resources = loaded.Resources.Select(value => value.Resource).ToArray();
-
-        Assert.AreEqual(BootstrapProfileScope.Instance, loaded.Summary.Scope);
-        CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
-            "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
-            "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding",
-            "Schema", "DataMaterialization", "Store", "Knowledge", "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent",
-            "ModelProfile", "Agent", "Flow", "Flow", "Projection", "StoreProducerBinding", "Agent" },
-            resources.Select(resource => resource.Kind).ToArray());
+        var archiveReader = new ZipPackArchiveReader();
+        var catalog = new BootstrapProfileCatalog(configuration, new TestHostEnvironment(root), archiveReader);
+        var snapshot = await catalog.GetSnapshotAsync(default);
+        var summary = snapshot.Profiles.Single(profile => profile.Name == "rss-2-0-complete");
+        Assert.IsTrue(summary.Valid, summary.Error);
+        Assert.AreEqual(BootstrapProfileScope.Workspace, summary.Scope);
+        Assert.AreEqual("2.0.0", summary.Version);
+        Assert.AreEqual("nantes", summary.BundledPackProfile);
+        CollectionAssert.AreEquivalent(new[] { "ollama", "foundry" }, summary.Infrastructure!.Variants.Select(item => item.Name).ToArray());
+        Assert.HasCount(4, summary.InfrastructureModelInputs!);
+        var loaded = (await catalog.LoadAsync([summary.Name], default)).Single();
+        Assert.AreEqual(PackBootstrapKinds.PackInstallation, loaded.Resources.Single().Resource.Kind);
+        await using var bytes = File.OpenRead(Path.Combine(loaded.DirectoryPath, "nantes.pack.zip"));
+        var archive = await archiveReader.ReadAsync(bytes, "nantes.pack.zip", default);
+        var profile = archive.ProfileContents.Single();
+        var resources = profile.Resources.Where(resource => !resource.Path.Contains("/foundry/", StringComparison.Ordinal))
+            .Select(resource => ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(resource.Manifest.GetRawText())).ToArray();
+        Assert.HasCount(33, resources);
+        Assert.IsFalse(resources.Any(resource => resource.Kind is "Vault" or "Secret" or "ModelProvider"));
 
         var storage = Named("Storage", "rss-2-0-postgresql");
         var knowledge = Named("Knowledge", "nantes-metropole-knowledge");
         var knowledgeBinding = Named("KnowledgeBinding", "nantes-metropole-knowledge-local");
         var agent = Named("Agent", "nantes-veille-memoire");
-        var model = Named("ModelProfile", "nantes-ollama-chat");
-        var provider = Named("ModelProvider", "nantes-ollama");
-        Assert.AreEqual("Agentstration.Extensions.Ollama", provider.Definition.GetProperty("extension").GetProperty("id").GetString());
-        Assert.AreEqual("nantes-ollama", model.Definition.GetProperty("provider").GetProperty("name").GetString());
+        var model = Named("ModelProfile", "nantes-tool-chat");
+        Assert.AreEqual("bootstrap-ollama", model.Definition.GetProperty("provider").GetProperty("name").GetString());
         Assert.AreEqual("/instance", model.Definition.GetProperty("provider").GetProperty("scopeRef").GetString());
         Assert.AreEqual("qwen3:1.7b", model.Definition.GetProperty("model").GetProperty("name").GetProperty("valueFrom").GetProperty("default").GetString());
-        Assert.AreEqual("nantes-ollama-chat", agent.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
+        Assert.AreEqual("nantes-tool-chat", agent.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
         var shared = agent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();
         Assert.AreEqual(knowledgeBinding.Metadata.Name, shared.GetProperty("binding").GetProperty("name").GetString());
         Assert.AreEqual(knowledge.Definition.GetProperty("publish").GetString(), shared.GetProperty("version").GetString());
@@ -54,6 +62,9 @@ public sealed partial class DeclarativeBootstrapTests
             .GetProperty("draft").GetProperty("selection").GetProperty("properties").EnumerateArray()
             .Select(property => property.GetProperty("sourceName").GetString()).ToArray());
         Assert.AreEqual("postgresql.jsonb", storage.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
+        var database = storage.Definition.GetProperty("connectedService").GetProperty("resourceRef");
+        Assert.AreEqual("nantes-alertes-postgresql", database.GetProperty("name").GetString());
+        Assert.AreEqual("/instance", database.GetProperty("scopeRef").GetString());
         Assert.IsEmpty(resources.Where(resource => resource.Kind == "Storage" && resource.Definition.TryGetProperty("collections", out _)));
         var units = knowledge.Definition.GetProperty("content").GetProperty("units").EnumerateArray().ToArray();
         var inputs = knowledgeBinding.Definition.GetProperty("units").EnumerateArray().ToArray();
@@ -99,7 +110,7 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual("Nantes when:1h", newsQuery.GetProperty("default").GetString());
 
         var classifier = Named("Agent", "nantes-item-classifier");
-        var classifierModel = Named("ModelProfile", "nantes-ollama-classifier");
+        var classifierModel = Named("ModelProfile", "nantes-json-classifier");
         Assert.AreEqual(classifierModel.Metadata.Name, classifier.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
         Assert.IsFalse(classifierModel.Definition.TryGetProperty("output", out _));
         Assert.AreEqual("disabled", classifierModel.Definition.GetProperty("reasoning").GetProperty("mode").GetString());

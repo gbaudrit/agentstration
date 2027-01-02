@@ -42,7 +42,8 @@ public partial class BootstrapProfiles
         && InfrastructureVariants.Contains(variant, StringComparer.Ordinal) ? variant : null;
 
     private bool TargetsReady => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance
-        || SelectedTarget(name) is not null || packSelection?.Pack?.Imported is not null && workspaceDestinations.ContainsKey(name));
+        || SelectedTarget(name) is not null || (packSelection?.Pack?.Imported is not null || Profile(name).BundledPackProfile is not null)
+            && workspaceDestinations.ContainsKey(name));
 
     private bool BindingsReady => SelectedBindings.All(item =>
         !item.Binding.Required || !string.IsNullOrWhiteSpace(bindingTargets[BindingKey(item.Profile, item.Binding.Name)].Name));
@@ -220,7 +221,7 @@ public partial class BootstrapProfiles
             if (preview is null) return [];
             if (ActiveInfrastructureVariant is not { } variant || InfrastructureGroups(variant) is not { } groups)
                 return preview.Inputs;
-            var roleInputs = groups.Select(group => (group.Key.Profile, group.Configuration)).ToHashSet();
+            var roleInputs = groups.Select(group => (ApplicationProfileName(group.Key.Profile), group.Configuration)).ToHashSet();
             return preview.Inputs.Where(input => !roleInputs.Contains((input.Profile, input.Configuration))).ToArray();
         }
     }
@@ -242,7 +243,7 @@ public partial class BootstrapProfiles
     {
         if (ActiveInfrastructureVariant is not { } variant || InfrastructureGroups(variant) is not { } groups) return selection;
         var inputs = groups.Where(group => group.Configuration is not null)
-            .Select(group => new BootstrapInputSelection(group.Key.Profile, group.Configuration!, "literal",
+            .Select(group => new BootstrapInputSelection(ApplicationProfileName(group.Key.Profile), group.Configuration!, "literal",
                 JsonSerializer.SerializeToElement(SelectedModel(group)))).ToArray();
         var keys = inputs.Select(input => (input.Profile, input.Configuration)).ToHashSet();
         return selection with
@@ -251,6 +252,8 @@ public partial class BootstrapProfiles
             Inputs = [.. (selection.Inputs ?? []).Where(input => !keys.Contains((input.Profile, input.Configuration))), .. inputs]
         };
     }
+
+    private string ApplicationProfileName(string name) => Profile(name).BundledPackProfile ?? name;
 
     private sealed record ModelLookup(ResourceNamespace Namespace, string Name, ResourceScopeRef Scope);
     private sealed record ModelSelectionKey(string Profile, string Digest, string Variant, string? Configuration,

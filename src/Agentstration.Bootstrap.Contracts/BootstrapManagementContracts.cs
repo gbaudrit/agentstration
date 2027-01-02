@@ -25,6 +25,8 @@ public sealed record BootstrapProfileSummary(
     public BootstrapInfrastructureChoice? Infrastructure { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BootstrapInfrastructureModelInput>? InfrastructureModelInputs { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BundledPackProfile { get; init; }
 }
 
 public sealed record BootstrapProfileBinding(

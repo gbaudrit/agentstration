@@ -1,0 +1,11 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "DataSourceQueryExposure",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-metropole-alertes",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {}
+}

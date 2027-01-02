@@ -813,7 +813,10 @@ else
         selectedProfiles.Clear(); selectedRevisions.Clear(); targetChoices.Clear(); workspaceDestinations.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
     }
 
-    private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && PackProfileLink is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
+    private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && PackProfileLink is null && profile.Valid
+        && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count == 0
+            || profile.BundledPackProfile is null && selectedProfiles.Count < 16
+                && selectedProfiles.All(name => Profile(name).BundledPackProfile is null));
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         InvalidateInfrastructureModels();
@@ -905,14 +908,15 @@ else
             foreach (var item in SelectedBindings.Select(item => (item.Profile, item.Binding.TargetKind)).Distinct())
             {
                 var target = SelectedTarget(item.Profile)?.Target;
+                var fromPack = packSelection is not null || Profile(item.Profile).BundledPackProfile is not null;
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
-                    : new(target, item.TargetKind, sourceSelection is null && packSelection is null ? [item.Profile] : [], sourceSelection);
+                    : new(target, item.TargetKind, sourceSelection is null && !fromPack ? [item.Profile] : [], sourceSelection);
                 var instanceValue = Profile(item.Profile).Scope == BootstrapProfileScope.Instance
                     && item.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret;
                 if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService || instanceValue)
                     bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(
-                        request with { Variant = request.Applications is not null || Profile(item.Profile).Infrastructure is not null && packSelection is null ? ActiveInfrastructureVariant : null },
+                        request with { Variant = request.Applications is not null || Profile(item.Profile).Infrastructure is not null && !fromPack ? ActiveInfrastructureVariant : null },
                         lifetime.Token);
             }
         }
@@ -1134,7 +1138,9 @@ else
     private BootstrapProfileSelection Selection()
     {
         if (UnitMode && unitPreviewSelection is { } unitSelection) return unitSelection with { Inputs = inputSelections };
-        if (packSelection is not null) return SelectPackProfile();
+        if (packSelection is not null) return SelectPackProfile(packProfile!, packSelection);
+        if (selectedProfiles.Count == 1 && Profile(selectedProfiles[0]) is { BundledPackProfile: not null } bundled)
+            return SelectPackProfile(bundled, new(bundled.Version, bundled.Digest, LocalProfile: bundled.Name));
         var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
         var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
         if (sourceSelection is not null || selectedProfiles.Count == 1)

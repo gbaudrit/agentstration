@@ -513,7 +513,7 @@ An optional `definition.infrastructure` declares the variants available to a pro
 
 Set `variant` in the preview request to choose one active variant. Without an explicit request choice, `composition.profiles[].variant` supplies a profile override and `definition.infrastructure.defaultVariant` supplies the default. Conflicting choices at the applicable precedence fail before dependency expansion. `activeVariant` in the preview reports the resolved identity and is covered by the preview digest. Fixed profiles continue to work without a selector.
 
-The [Nantes infrastructure profile](../qualification/nantes-workspace-pack.md) provides both roles using either Ollama or Foundry. Borrowing an Instance Model Provider requires authorization from the application Workspace. The selected Model Profiles are checked for their role capabilities after their model inputs have been resolved.
+The [Nantes Workspace profile](../qualification/nantes-workspace-pack.md) provides both roles using either Ollama or Foundry. Borrowing an Instance Model Provider requires authorization from the application Workspace. The selected Model Profiles are checked for their role capabilities after their model inputs have been resolved.
 
 ### Connected Service consumers
 

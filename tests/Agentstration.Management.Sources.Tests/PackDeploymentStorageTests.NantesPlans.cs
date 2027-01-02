@@ -57,17 +57,30 @@ public sealed partial class PackDeploymentStorageTests
     public Task CanonicalNantesWorkspaceCorpusIsProducedAndReadIndependentlyOffline() =>
         InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, exerciseCorpus: true);
 
+    [TestMethod]
+    public Task ShippedNantesBootstrapDeploysBothVariantsFromTheLocalCatalogue() =>
+        InspectCanonicalNantesPlansAsync(provisionHindsight: true, useEmbeddedCatalogue: true, bundled: true);
+
     private async Task InspectCanonicalNantesPlansAsync(bool provisionHindsight, bool useEmbeddedCatalogue = false,
         bool exerciseCorpus = false, CancellationTokenSource? interruptionAfterWorkspace = null, bool reviewVariant = false,
         string? upgradeArchive = null, bool driftBeforeUpgradeActivation = false, PackArchiveFixture? removalArchive = null,
-        string? lifecycleArchive = null)
+        string? lifecycleArchive = null, bool bundled = false)
     {
-        var path = removalArchive?.Path ?? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
+        var sourceProfile = bundled ? Path.Combine(RssTransformationTestData.ProfilesPath, "rss-2-0-complete") : null;
+        var path = sourceProfile is not null ? Path.Combine(sourceProfile, "nantes.pack.zip")
+            : removalArchive?.Path ?? Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_CANONICAL_PACK");
         if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set AGENTSTRATION_TEST_NANTES_CANONICAL_PACK to the frozen Nantes archive.");
         var token = TestContext.CancellationToken;
         var root = Directory.CreateTempSubdirectory("agentstration-nantes-plans-");
         try
         {
+            var cataloguePath = Path.Combine(root.FullName, "catalogue");
+            if (sourceProfile is not null)
+            {
+                var target = Directory.CreateDirectory(Path.Combine(cataloguePath, "rss-2-0-complete")).FullName;
+                foreach (var name in new[] { "profile.yaml", "pack.yaml", "nantes.pack.zip" })
+                    File.Copy(Path.Combine(sourceProfile, name), Path.Combine(target, name));
+            }
             var clock = new TestClock();
             var useOfflineDiscovery = provisionHindsight || Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_DISCOVERY_FIXTURE") == "1";
             var useOfflineStore = provisionHindsight || Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_NANTES_STORAGE_FIXTURE") == "1";
@@ -89,7 +102,7 @@ public sealed partial class PackDeploymentStorageTests
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Agentstration:Bootstrap:DiscoveryTimeout"] = useOfflineDiscovery ? "00:00:30" : "00:00:02",
-                ["Agentstration:Bootstrap:Path"] = Path.Combine(root.FullName, "catalogue"),
+                ["Agentstration:Bootstrap:Path"] = cataloguePath,
                 ["Agentstration:Bootstrap:Parameters:NantesFoundryChatModel"] = "fixture-tool-chat",
                 ["Agentstration:Bootstrap:Parameters:NantesFoundryClassificationModel"] = "fixture-json-classifier"
             });
@@ -199,25 +212,49 @@ public sealed partial class PackDeploymentStorageTests
             using var caller = native.GetRequiredService<CurrentRequestContext>().Push(actor);
             vault.AllowFixtureStatus = useEmbeddedCatalogue;
             var hindsight = useEmbeddedCatalogue ? await ProvisionEmbeddedNantesHindsightAsync(native, tenant, actor, token) : null;
-            var imports = native.GetRequiredService<PackImportService>();
-            await using var stream = File.OpenRead(path);
-            var imported = await imports.ImportArchiveAsync(stream, removalArchive is null ? NantesArchiveName : Path.GetFileName(path),
-                removalArchive?.Digest ?? NantesArchiveDigest, token);
-            var retained = (await imports.ListRetainedVersionsAsync(imported.Proof.Archive.Identity, 10, null, token)).Items.Single();
-            var nantes = Select(retained, "nantes");
-            var built = await SeedNantesBuildAsync(store, native.GetRequiredService<IPackArtifactStore>(), path, owner, nantes, TimeProvider.System, token);
+            PackAvailableVersion? retained = null;
+            BootstrapPinnedProfile nantes;
+            BootstrapPinnedProfile built;
+            var archiveDigest = bundled ? ResourceManifestCatalogReader.Digest(await File.ReadAllBytesAsync(path, token))
+                : removalArchive?.Digest ?? NantesArchiveDigest;
+            if (bundled)
+            {
+                var view = await planner.GetAsync(actor.PrincipalId, token);
+                var profile = view.Catalog.Profiles.Single(item => item.Name == "rss-2-0-complete");
+                Assert.IsTrue(profile.Valid, profile.Error);
+                Assert.AreEqual("nantes", profile.BundledPackProfile);
+                Assert.HasCount(2, profile.Infrastructure!.Variants);
+                built = nantes = new(profile.Version, profile.Digest, LocalProfile: profile.Name);
+            }
+            else
+            {
+                var imports = native.GetRequiredService<PackImportService>();
+                await using var stream = File.OpenRead(path);
+                var imported = await imports.ImportArchiveAsync(stream, removalArchive is null ? NantesArchiveName : Path.GetFileName(path),
+                    removalArchive?.Digest ?? NantesArchiveDigest, token);
+                retained = (await imports.ListRetainedVersionsAsync(imported.Proof.Archive.Identity, 10, null, token)).Items.Single();
+                nantes = Select(retained, "nantes");
+                built = await SeedNantesBuildAsync(store, native.GetRequiredService<IPackArtifactStore>(), path, owner, nantes, TimeProvider.System, token);
+            }
             var loader = native.GetRequiredService<BootstrapCompositionLoader>();
             await using var a = await loader.LoadAsync(Composition(built), destination, token, variant: "ollama");
             await using var b = await loader.InspectWorkspacePlanAsync(Composition(nantes), tenant, "foundry", token);
-            var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, a.Profiles.Single(), b.Profiles.Single(), token);
+            var packA = a.Profiles.Single(profile => profile.CompositionRevision?.Pack is not null);
+            var packB = b.Profiles.Single(profile => profile.CompositionRevision?.Pack is not null);
+            if (bundled)
+            {
+                Assert.AreEqual(archiveDigest, packA.CompositionRevision!.Pack!.Selection.Archive.ArchiveDigest);
+                Assert.AreEqual(packA.CompositionRevision.Pack, packB.CompositionRevision!.Pack);
+            }
+            var deniedTenant = await CheckNantesBorrowedDependenciesAsync(native, actor, owner, tenant, packA, packB, token);
             await ConfigureNantesNativePrerequisitesAsync(native, tenant, token);
             await ConfigureNantesServiceTypesAsync(native, tenant, Path.Combine(root.FullName, "catalogue"),
                 includeLocalStorage: removalArchive is not null || lifecycleArchive is not null, token);
             if (useOfflineDiscovery)
-                await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, a.Profiles.Single(), token);
+                await native.GetRequiredService<NantesOfflineDiscovery>().ConfigureAsync(native, packA, token);
             TestContext.WriteLine($"Deterministic operation discovery fixture: {(useOfflineDiscovery ? "on" : "off")}. PostgreSQL descriptor and CSDL fixture: {(useOfflineStore ? "on" : "off")}.");
             var maintenanceComposition = upgradeArchive is null && removalArchive is null && lifecycleArchive is null ? null : Composition(nantes) with
-            { Profiles = [nantes, Select(retained, "qualification-marker")] };
+            { Profiles = [nantes, Select(retained!, "qualification-marker")] };
             var existing = new BootstrapProfileSelection([], Target: destination, Inputs: MaintenanceInputs("qwen3:1.7b"))
             {
                 Composition = maintenanceComposition ?? Composition(built),
@@ -349,8 +386,8 @@ public sealed partial class PackDeploymentStorageTests
             {
                 var scopes = native.GetRequiredService<IRequestContextScopeFactory>();
                 var deployments = native.GetRequiredService<PackDeploymentService>();
-                await AssertNantesStoreReceiptAsync(appliedA, store, deployments, scopes, actor, token);
-                await AssertNantesStoreReceiptAsync(appliedB, store, deployments, scopes, actor, token);
+                await AssertNantesStoreReceiptAsync(appliedA, store, deployments, scopes, actor, archiveDigest, token);
+                await AssertNantesStoreReceiptAsync(appliedB, store, deployments, scopes, actor, archiveDigest, token);
             }
             if (app is not null && corpusReaders is { } readersForCorpus)
             {
@@ -510,7 +547,7 @@ public sealed partial class PackDeploymentStorageTests
 
     private static async Task AssertNantesStoreReceiptAsync(BootstrapDeclarativeExecution? execution,
         IResourceStore resources, PackDeploymentService deployments, IRequestContextScopeFactory scopes,
-        RequestContext actor, CancellationToken token)
+        RequestContext actor, string archiveDigest, CancellationToken token)
     {
         Assert.IsNotNull(execution);
         var target = execution.CreatedWorkspace?.WorkspaceId ?? execution.ApprovedPlan.Target.ExistingScope?.TargetId;
@@ -564,12 +601,12 @@ public sealed partial class PackDeploymentStorageTests
         var pack = action.ExpectedPack;
         Assert.IsNotNull(pack);
         Assert.AreEqual(storeAction.ExpectedPack, pack);
-        Assert.AreEqual(NantesArchiveDigest, pack.Selection.Archive.ArchiveDigest);
+        Assert.AreEqual(archiveDigest, pack.Selection.Archive.ArchiveDigest);
         var deployment = await deployments.GetAsync(workspace, pack.Selection.Archive.Identity, token);
         Assert.IsNotNull(deployment);
         var attempt = deployment.Value.Definition.LatestAttempt;
         Assert.AreEqual(execution.ApplicationId, attempt.ApplicationId);
-        Assert.AreEqual(new PackDeploymentRelease(pack.Selection.Archive.Version, NantesArchiveDigest[7..]), attempt.Release);
+        Assert.AreEqual(new PackDeploymentRelease(pack.Selection.Archive.Version, archiveDigest[7..]), attempt.Release);
         var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == pack).Profile;
         var profileUid = attempt.Profiles.Single(item => item.Profile == profile).Uid;
         var effects = attempt.Effects.Where(item => item.Kind == PackDeploymentEffectKind.Managed && item.ProfileDeploymentUid == profileUid)

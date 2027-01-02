@@ -1,0 +1,29 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ConnectedServiceOperationDiscovery",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes-metropole-operations",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "connectedService": {
+      "resourceRef": {
+        "name": "nantes-metropole-openapi",
+        "namespace": "agentstration.nantes"
+      }
+    },
+    "operations": [
+      {
+        "name": "alertes",
+        "selector": {
+          "method": "GET",
+          "path": "/catalog/datasets/{dataset_id}/records",
+          "operationId": "getRecords"
+        },
+        "enabled": true
+      }
+    ]
+  }
+}

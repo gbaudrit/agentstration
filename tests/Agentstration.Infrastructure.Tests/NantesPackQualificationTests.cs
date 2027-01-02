@@ -21,25 +21,6 @@ public sealed class NantesPackQualificationTests
 {
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
     private static readonly PackIdentity Identity = new("agentstration", "nantes");
-    private static readonly Dictionary<(string Kind, string Name), string> External = new()
-    {
-        [("Vault", "rss-2-0-postgresql-vault")] = "nantes-alertes-vault",
-        [("Secret", "rss-2-0-postgresql-password")] = "nantes-alertes-postgresql-password",
-        [("ConnectedService", "rss-2-0-postgresql")] = "nantes-alertes-postgresql",
-        [("ModelProvider", "nantes-ollama")] = "bootstrap-ollama or foundry"
-    };
-    private static readonly Dictionary<string, string> ModelRoles = new(StringComparer.Ordinal)
-    {
-        ["nantes-ollama-chat"] = "nantes-tool-chat",
-        ["nantes-ollama-classifier"] = "nantes-json-classifier"
-    };
-    private static readonly HashSet<string> ReferenceFields = new(StringComparer.Ordinal)
-    {
-        "agent", "binding", "connectedService", "dataSource", "engine", "existingStore", "flow", "function", "input",
-        "itemSchema", "knowledge", "materialization", "modelProfile", "output", "producer", "profile", "projectionFlow",
-        "provider", "reference", "resource", "resourceRef", "runtimeProfile", "schema", "storage", "store", "target",
-        "technicalAdaptation"
-    };
     private const string MainRelease = "1.0.1";
     private const string UpgradeRelease = "1.0.2";
     private const string DraftChainRelease = "1.0.3";
@@ -54,59 +35,22 @@ public sealed class NantesPackQualificationTests
     [TestMethod]
     public async Task OneVerifiedNantesArchiveContainsTheSameBusinessRootsForBothWorkspaceVariants()
     {
-        var fixtures = Path.Combine(AppContext.BaseDirectory, "NantesPack");
-        var historicalDirectory = Path.Combine(fixtures, "rss-2-0-complete");
-        var historicalProfile = ReadFile(Path.Combine(historicalDirectory, "profile.yaml")).Single();
-        Assert.AreEqual("1.1.1", historicalProfile.Definition.GetProperty("version").GetString());
-        var historical = ReadDirectory(historicalDirectory);
-        Assert.HasCount(37, historical);
-        var shared = historical.Where(resource => !External.ContainsKey((resource.Kind, resource.Metadata.Name))
-            && resource.Kind != "ModelProfile").ToArray();
-        CollectionAssert.AreEquivalent(External.Keys.ToArray(), historical
-            .Where(resource => External.ContainsKey((resource.Kind, resource.Metadata.Name)))
-            .Select(resource => (resource.Kind, resource.Metadata.Name)).ToArray());
-        CollectionAssert.AreEquivalent(ModelRoles.Keys.ToArray(), historical.Where(resource => resource.Kind == "ModelProfile")
-            .Select(resource => resource.Metadata.Name).ToArray());
-        Assert.HasCount(31, shared);
-
-        var alternatives = Path.Combine(fixtures, "nantes-infrastructure");
+        var directory = Path.Combine(AppContext.BaseDirectory, "NantesPack", "rss-2-0-complete");
+        await using var shipped = File.OpenRead(Path.Combine(directory, "nantes.pack.zip"));
+        var canonical = await new ZipPackArchiveReader().ReadAsync(shipped, "nantes.pack.zip", TestContext.CancellationToken);
+        var profile = canonical.ProfileContents.Single();
+        Assert.AreEqual("2.0.0", profile.Pin.Identity.Version);
+        var definition = profile.Descriptor!.Value.GetProperty("definition");
+        var infrastructure = definition.GetProperty("infrastructure").Deserialize<BootstrapInfrastructureChoice>(Json)!;
+        var ollama = infrastructure.Variants.Single(variant => variant.Name == "ollama").ResourceFiles.ToArray();
+        var foundry = infrastructure.Variants.Single(variant => variant.Name == "foundry").ResourceFiles.ToArray();
+        var common = profile.Resources.Where(resource => !ollama.Contains(resource.Path) && !foundry.Contains(resource.Path))
+            .Select(resource => resource.Path).ToArray();
+        Assert.HasCount(31, common);
         var fileMap = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
-        var common = new List<string>();
-        var local = shared.Select(resource => resource.Metadata.Name).Concat(ModelRoles.Values).ToHashSet(StringComparer.Ordinal);
-        for (var position = 0; position < shared.Length; position++)
-        {
-            var entry = $"{MainRoot}common/{position + 1:D2}-{shared[position].Metadata.Name}.json";
-            fileMap.Add(entry, Serialize(Portable(shared[position], local)));
-            common.Add(entry);
-        }
-
-        string[] AddVariant(string filename, string name, string expectedProvider)
-        {
-            var models = ReadFile(Path.Combine(alternatives, filename));
-            Assert.HasCount(2, models);
-            var files = new List<string>();
-            foreach (var original in models)
-            {
-                Assert.AreEqual(expectedProvider, original.Definition.GetProperty("provider").GetProperty("name").GetString());
-                Assert.AreEqual("/instance", original.Definition.GetProperty("provider").GetProperty("scopeRef").GetString());
-                var document = Portable(original, local);
-                var path = $"{MainRoot}{name}/{document.Metadata.Name}.json";
-                fileMap.Add(path, Serialize(document));
-                files.Add(path);
-            }
-            return [.. files];
-        }
-
-        var ollama = AddVariant("10-ollama.yaml", "ollama", "bootstrap-ollama");
-        var foundry = AddVariant("20-foundry.yaml", "foundry", "foundry");
-        var roles = new[]
-        {
-            new BootstrapInfrastructureModelRole(BootstrapModelRole.ToolChat, new("nantes-tool-chat", @namespace: Identity.Namespace)),
-            new BootstrapInfrastructureModelRole(BootstrapModelRole.JsonClassification, new("nantes-json-classifier", @namespace: Identity.Namespace))
-        };
-        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", MainRelease, new BootstrapInfrastructureChoice([
-            new("ollama", ollama, roles), new("foundry", foundry, roles)
-        ]))));
+        foreach (var resource in profile.Resources)
+            fileMap.Add(resource.Path, Serialize(resource.Manifest));
+        fileMap.Add(MainRoot + "profile.json", Serialize(Manifest("nantes", "Nantes", MainRelease, infrastructure)));
         fileMap.Add(SecondRoot + "profile.json", Serialize(Manifest("qualification-marker", "Nantes qualification marker", MarkerVersion, null)));
         fileMap.Add(SecondRoot + "marker.json", Serialize(new BootstrapResourceDocument
         {
@@ -371,63 +315,6 @@ public sealed class NantesPackQualificationTests
         if (!string.IsNullOrWhiteSpace(output))
             await File.WriteAllBytesAsync(output, zip.ToArray(), token);
     }
-
-    private static BootstrapResourceDocument Portable(BootstrapResourceDocument original, IReadOnlySet<string> local)
-    {
-        var document = JsonNode.Parse(original.Definition.GetRawText())!;
-        Rebind(document, string.Empty, local);
-        if (original.Kind == "ConnectedService" && original.Metadata.Name == "rss-2-0-google-news")
-        {
-            var type = document["type"]!["resourceRef"]!.AsObject();
-            type["scopeRef"] = ResourceScopeRef.Instance.Value;
-            type["namespace"] = ResourceNamespace.Default.Value;
-        }
-        return original with
-        {
-            Metadata = original.Metadata with { Namespace = Identity.Namespace },
-            Definition = JsonSerializer.SerializeToElement(document, Json)
-        };
-    }
-
-    private static void Rebind(JsonNode node, string field, IReadOnlySet<string> local)
-    {
-        if (node is JsonArray list)
-        {
-            foreach (var item in list.OfType<JsonNode>()) Rebind(item, field, local);
-            return;
-        }
-        if (node is not JsonObject value) return;
-        var key = value["resourceId"] is JsonValue ? "resourceId" : field == "target" && value["id"] is JsonValue ? "id" : "name";
-        if ((key != "name" || ReferenceFields.Contains(field))
-            && value[key] is JsonValue reference && reference.TryGetValue<string>(out var name))
-        {
-            if (ModelRoles.TryGetValue(name, out var model)) name = model;
-            var database = field is "connectedService" or "resourceRef" && name == "rss-2-0-postgresql";
-            if (database)
-            {
-                value[key] = External[("ConnectedService", name)];
-                value["namespace"] = ResourceNamespace.Default.Value;
-                value["scopeRef"] = ResourceScopeRef.Instance.Value;
-            }
-            else if (local.Contains(name))
-            {
-                value[key] = name;
-                value["namespace"] = Identity.Namespace.Value;
-                value.Remove("scopeRef");
-            }
-            else if (value["scopeRef"] is JsonValue scope && scope.GetValue<string>() == ResourceScopeRef.Instance.Value
-                && value["namespace"] is null)
-                value["namespace"] = ResourceNamespace.Default.Value;
-        }
-        foreach (var item in value.ToArray())
-            if (item.Value is not null) Rebind(item.Value, item.Key, local);
-    }
-
-    private static BootstrapResourceDocument[] ReadDirectory(string path) => Directory.GetFiles(path, "*.yaml")
-        .Where(file => Path.GetFileName(file) != "profile.yaml").Order(StringComparer.Ordinal).SelectMany(ReadFile).ToArray();
-
-    private static IReadOnlyList<BootstrapResourceDocument> ReadFile(string path) =>
-        ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path));
 
     private static BootstrapResourceDocument Manifest(string name, string display, string version, BootstrapInfrastructureChoice? infrastructure) =>
         new()

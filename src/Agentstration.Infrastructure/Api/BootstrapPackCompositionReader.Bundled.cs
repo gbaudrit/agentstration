@@ -22,23 +22,15 @@ internal sealed partial class BootstrapPackCompositionReader
         try
         {
             var (archive, definition) = await OpenBundleAsync(profile, declaration, cancellationToken);
-            await using var bytes = new MemoryStream(archive.Content.ToArray(), writable: false);
-            var view = await packs.BrowseAsync(bytes, cancellationToken);
-            if (view.Index.Profiles is not [var fixedProfile])
-                throw Invalid("A bundled PackInstallation requires exactly one verified profile. Select the desired Pack profiles explicitly.");
-
-            var selection = new PackProfileSelection(new(view.Index.Identity, view.Index.Version, view.Index.ArchiveDigest),
-                fixedProfile.Identity, fixedProfile.Descriptor.Path);
-            bytes.Position = 0;
-            var selected = await packs.GetAsync(bytes, selection, cancellationToken);
+            var selected = PackProfileCatalog.SelectOnly(archive);
             selected = await BindBundleAsync(archive, definition, selected, cancellationToken);
             var loaded = LoadVerifiedProfile(selected, remainingBytes, cancellationToken);
             if (loaded.Summary.Scope != BootstrapProfileScope.Workspace)
                 throw Invalid("A bundled PackInstallation requires a Workspace Pack profile.");
 
-            var pack = new BootstrapPackProfilePin(selection) { Bundle = origin };
+            var pack = new BootstrapPackProfilePin(selected.Selection) { Bundle = origin };
             var revision = new BootstrapProfileRevisionEvidence(loaded.Summary.Name, loaded.Summary.Version, loaded.Summary.Digest,
-                ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { Parent = origin, Pack = selection })),
+                ResourceManifestCatalogReader.CanonicalDigest(JsonSerializer.SerializeToElement(new { Parent = origin, Pack = selected.Selection })),
                 profile.CompositionRevision?.Source, loaded.Summary.UnitRoots ?? [])
             {
                 Pack = pack,
@@ -48,7 +40,10 @@ internal sealed partial class BootstrapPackCompositionReader
         }
         catch (PackValidationException exception)
         {
-            throw new DeclarativeBootstrapException($"A bundled Pack failed verification ({exception.Code}).", exception);
+            var message = exception.Code == "pack_profile_selection_required"
+                ? exception.Message
+                : $"A bundled Pack failed verification ({exception.Code}).";
+            throw new DeclarativeBootstrapException(message, exception);
         }
     }
 

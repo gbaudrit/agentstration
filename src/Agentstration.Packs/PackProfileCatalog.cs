@@ -69,6 +69,16 @@ public sealed class PackProfileCatalog(IPackArchiveReader archiveReader, ISource
             provenance.ProviderRevision, provenance.SnapshotDigest, provenance.CatalogPath, provenance.EntryPath));
     }
 
+    public static ResolvedPackProfile SelectOnly(PackArchive archive)
+    {
+        var (index, contents) = ReadProfiles(archive);
+        if (contents is not [var content])
+            throw Invalid("pack_profile_selection_required", "A bundled PackInstallation requires exactly one verified profile. Select the desired Pack profiles explicitly.");
+        var selection = new PackProfileSelection(new(index.Identity, index.Version, index.ArchiveDigest),
+            content.Pin.Identity, content.Pin.Descriptor.Path);
+        return new(selection, content, archive.ProfileIndex is null ? archive.Manifest.Definition : null);
+    }
+
     private static ResolvedPackProfile Select(PackArchive archive, PackProfileSelection selection)
     {
         var (index, contents) = ReadProfiles(archive);

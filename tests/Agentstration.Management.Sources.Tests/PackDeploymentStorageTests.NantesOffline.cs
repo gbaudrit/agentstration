@@ -29,7 +29,7 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class PackDeploymentStorageTests
 {
-    private const string NantesArchiveDigest = "sha256:db7b2f1e42efc508257324c115cbf558f4666757b68286f6e0873d7427db8027";
+    private const string NantesArchiveDigest = "sha256:eb0ddb866543d3ba43b2e51ed641973a198e297c4d52f291c2d0518e38a681ed";
     private const string NantesArchiveName = "nantes-1.0.1.pack.zip";
 
     [TestMethod]

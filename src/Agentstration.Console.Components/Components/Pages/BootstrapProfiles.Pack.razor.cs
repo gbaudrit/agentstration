@@ -58,14 +58,15 @@ public partial class BootstrapProfiles
         await LoadBindingOptionsAsync();
     }
 
-    private BootstrapProfileSelection SelectPackProfile()
+    private BootstrapProfileSelection SelectPackProfile(BootstrapProfileSummary profile, BootstrapPinnedProfile pin)
     {
-        var profile = packProfile!;
         var target = SelectedTarget(profile.Name)?.Target;
         var planned = workspaceDestinations.GetValueOrDefault(profile.Name);
-        return new([], target, Bindings(), Inputs: inputSelections.Where(input => input.Profile == profile.Name).ToArray())
+        var applicationProfile = profile.BundledPackProfile ?? profile.Name;
+        var bindings = Bindings().Select(binding => binding with { Profile = applicationProfile }).ToArray();
+        return new([], target, bindings, Inputs: inputSelections.Where(input => input.Profile == applicationProfile).ToArray())
         {
-            Composition = new(BootstrapCompositionContract.Format, profile.Scope, [packSelection!], []),
+            Composition = new(BootstrapCompositionContract.Format, profile.Scope, [pin], []),
             DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 512,
                 planned?.Target.WorkspaceName is { } name ? new(planned.TenantId, name, planned.DisplayName) : null)
         };

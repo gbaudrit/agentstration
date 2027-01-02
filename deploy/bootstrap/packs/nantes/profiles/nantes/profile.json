@@ -1,0 +1,72 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "BootstrapProfile",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "nantes",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "version": "2.0.0",
+    "displayName": "Nantes",
+    "targetScope": "workspace",
+    "infrastructure": {
+      "variants": [
+        {
+          "name": "ollama",
+          "resourceFiles": [
+            "profiles/nantes/ollama/nantes-tool-chat.json",
+            "profiles/nantes/ollama/nantes-json-classifier.json"
+          ],
+          "modelRoles": [
+            {
+              "role": "toolChat",
+              "modelProfile": {
+                "name": "nantes-tool-chat",
+                "scopeRef": null,
+                "namespace": "agentstration.nantes"
+              }
+            },
+            {
+              "role": "jsonClassification",
+              "modelProfile": {
+                "name": "nantes-json-classifier",
+                "scopeRef": null,
+                "namespace": "agentstration.nantes"
+              }
+            }
+          ],
+          "unitRoots": null
+        },
+        {
+          "name": "foundry",
+          "resourceFiles": [
+            "profiles/nantes/foundry/nantes-tool-chat.json",
+            "profiles/nantes/foundry/nantes-json-classifier.json"
+          ],
+          "modelRoles": [
+            {
+              "role": "toolChat",
+              "modelProfile": {
+                "name": "nantes-tool-chat",
+                "scopeRef": null,
+                "namespace": "agentstration.nantes"
+              }
+            },
+            {
+              "role": "jsonClassification",
+              "modelProfile": {
+                "name": "nantes-json-classifier",
+                "scopeRef": null,
+                "namespace": "agentstration.nantes"
+              }
+            }
+          ],
+          "unitRoots": null
+        }
+      ],
+      "defaultVariant": null
+    }
+  }
+}

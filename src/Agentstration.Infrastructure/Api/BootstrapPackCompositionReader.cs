@@ -68,7 +68,7 @@ internal sealed partial class BootstrapPackCompositionReader(PackProfileCatalog 
         return LoadVerifiedProfile(selected, remainingBytes, cancellationToken);
     }
 
-    private static LoadedBootstrapProfile LoadVerifiedProfile(ResolvedPackProfile selected, long remainingBytes,
+    internal static LoadedBootstrapProfile LoadVerifiedProfile(ResolvedPackProfile selected, long remainingBytes,
         CancellationToken cancellationToken)
     {
         var selection = selected.Selection;

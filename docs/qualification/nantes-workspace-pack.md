@@ -1,12 +1,10 @@
 # Nantes Workspace Pack qualification
 
-The fixture builds one reproducible agentstration/nantes distribution at version 1.0.1. Its Nantes profile at version 1.0.1 has 31 shared roots and two model roots per active variant. The archive contains four model documents, two for Ollama and two for Foundry. Selecting the qualification-marker profile at version 1.0.0 adds one independent schema. The original Instance profiles remain available as separate qualification inputs.
+The shipped `rss-2-0-complete@2.0.0` catalogue entry deploys one verified Workspace profile from the bundled `agentstration/nantes@2.0.0` archive. The assistant presents the exact destination, Ollama or Foundry, the two model roles and one approval. Versioned native manifests live under [`deploy/bootstrap/packs/nantes`](../../deploy/bootstrap/packs/nantes/pack.json). Build the bundled archive with `python3 scripts/bootstrap/build-nantes-pack.py`.
 
-The archive uses the publisher namespace agentstration.nantes. Workspace references between packaged resources use that namespace and resolve in the application target. The separate nantes-postgresql Instance profile provides the borrowed connection, Vault and Secret. The provider and runtime are authorized at their owning scopes. The Workspace model documents select them by exact reference. The Secret value is supplied by the owning deployment.
+The 31 common roots use namespace `agentstration.nantes`. Each active variant adds two Model Profiles. The plan borrows the authorized Instance PostgreSQL connection, Vault-backed Secret, Model Provider, Runtime Profile and exact Hindsight publication. The separately configured PostgreSQL connection owns its credential.
 
-The Instance profile `rss-2-0-complete@1.1.1` declares the exact AEP catalogue prerequisites for startup. The qualification fixture takes its business roots from that version and verifies their continuity with the historical distribution described below.
-
-| Historical declaration in rss-2-0-complete@1.1.0 | Target and authority | Reference or capability |
+| Nantes resource | Target and authority | Reference or capability |
 | --- | --- | --- |
 | Schema rss-2-0-xml | Workspace, Pack | RSS 2.0 XML representation |
 | Schema rss-2-0-json | Workspace, Pack | RSS 2.0 JSON representation |
@@ -48,7 +46,7 @@ The Instance profile `rss-2-0-complete@1.1.1` declares the exact AEP catalogue p
 
 Workspace A uses the existing target and selects Ollama. Workspace B selects Foundry and starts as a symbolic name under the authorized Tenant. Acquisition uses deterministic model inventories and data fixtures by default. Live provider and acquisition runs retain their own evidence. The separate nantes-alertes profile remains the historical raw-acquisition witness with its own local publication and PostgreSQL evidence.
 
-The NantesPackQualificationTests fixture builds the same verified ZIP twice and compares the bytes. Setting AGENTSTRATION_TEST_NANTES_PACK_OUTPUT to a file path writes that exact archive for import qualification. The archive includes the independent qualification-marker profile.
+The NantesPackQualificationTests fixture builds a reproducible maintenance archive from the shipped profile and appends the independent qualification-marker profile. Set `AGENTSTRATION_TEST_NANTES_PACK_OUTPUT` to write the test archive for import qualification.
 
 Setting `AGENTSTRATION_TEST_NANTES_UPGRADE_PACK_OUTPUT` writes the verified 1.0.2 archive. It retains the Nantes profile and the marker schema and adds a model profile to `qualification-marker`. Select `Agentstration:Bootstrap:Parameters:NantesQualificationUpgradeModel` for `qualification-marker` when planning the upgrade.
 

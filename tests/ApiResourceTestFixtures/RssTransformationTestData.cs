@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Functions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -70,10 +72,14 @@ internal static class RssTransformationTestData
     {
         get
         {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Agentstration.slnx"))) directory = directory.Parent;
-            var root = directory?.FullName ?? throw new InvalidOperationException("Repository root not found.");
-            return Path.Combine(root, "deploy/bootstrap/profiles");
+            foreach (var start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+                for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+                {
+                    var profiles = Path.Combine(directory.FullName, "deploy", "bootstrap", "profiles");
+                    if (File.Exists(Path.Combine(directory.FullName, "Agentstration.slnx")) && Directory.Exists(profiles))
+                        return profiles;
+                }
+            throw new InvalidOperationException("Repository Bootstrap profiles not found.");
         }
     }
 
@@ -82,5 +88,32 @@ internal static class RssTransformationTestData
         return Directory.GetFiles(Path.Combine(ProfilesPath, profile), "*.yaml")
             .Where(path => Path.GetFileName(path) != "profile.yaml").Order(StringComparer.Ordinal)
             .SelectMany(path => ResourceManifestSerializer.FromYamlDocuments<BootstrapResourceDocument>(File.ReadAllText(path))).ToArray();
+    }
+
+    public static IReadOnlyList<BootstrapResourceDocument> ReadNantesForInstanceFixture()
+    {
+        using var pack = ZipFile.OpenRead(Path.Combine(ProfilesPath, "rss-2-0-complete", "nantes.pack.zip"));
+        return pack.Entries.Where(entry => entry.FullName.StartsWith("profiles/nantes/common/", StringComparison.Ordinal)
+                || entry.FullName.StartsWith("profiles/nantes/ollama/", StringComparison.Ordinal))
+            .OrderBy(entry => !entry.FullName.Contains("/ollama/", StringComparison.Ordinal))
+            .ThenBy(entry => entry.FullName, StringComparer.Ordinal)
+            .Select(entry =>
+            {
+                using var stream = entry.Open();
+                var document = JsonNode.Parse(stream)!;
+                UseDefaultNamespace(document);
+                return ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(document.ToJsonString());
+            }).ToArray();
+
+        static void UseDefaultNamespace(JsonNode node)
+        {
+            if (node is JsonArray array)
+                foreach (var item in array.OfType<JsonNode>()) UseDefaultNamespace(item);
+            if (node is not JsonObject fields) return;
+            if (fields["namespace"] is JsonValue ns && ns.TryGetValue<string>(out var name) && name == "agentstration.nantes")
+                fields["namespace"] = ResourceNamespace.Default.Value;
+            foreach (var (_, value) in fields)
+                if (value is not null) UseDefaultNamespace(value);
+        }
     }
 }

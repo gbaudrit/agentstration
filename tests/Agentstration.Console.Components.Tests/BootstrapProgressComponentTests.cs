@@ -113,11 +113,14 @@ public sealed partial class BootstrapProgressComponentTests
     }
 
     [TestMethod]
-    public void ProspectivePackReadsModelPermissionsAtTheSelectedTenant()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ProspectivePackReadsModelPermissionsAtTheSelectedTenant(bool bundled)
     {
         using var culture = new TestCultureScope("en-US");
         var summary = NantesProfile("nantes");
-        var client = new StubClient { MixedCatalog = true, PackSummary = summary };
+        var local = summary with { Name = "rss-2-0-complete", Version = "2.0.0", BundledPackProfile = summary.Name };
+        var client = new StubClient { MixedCatalog = true, PackSummary = summary, WorkspaceProfile = bundled ? local : null };
         using var provider = new InfrastructureModelsHandler();
         using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
         using var context = Context(client, application: false);
@@ -125,8 +128,10 @@ public sealed partial class BootstrapProgressComponentTests
         var archive = new PackArchivePin(new("agentstration", "nantes"), "1.0.0", "sha256:" + new string('a', 64));
         var packProfile = new PackAvailableProfile(new(new("agentstration.nantes"), "nantes", "1.0.0"), "nantes/profile.json", summary.Digest, 2);
         var version = new PackAvailableVersion(archive, [packProfile], Guid.NewGuid());
-        context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForBootstrap(version, packProfile, null));
+        if (!bundled)
+            context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForBootstrap(version, packProfile, null));
         var page = context.Render<BootstrapProfiles>();
+        if (bundled) page.Find("[data-profile-name='rss-2-0-complete']").Change(true);
         const string prefix = "[data-testid='bootstrap-workspace-destination-";
         page.Find(prefix + "open']").Click();
         page.Find(prefix + "tenant']").Change(StubClient.TenantId.ToString("D"));
@@ -144,6 +149,15 @@ public sealed partial class BootstrapProgressComponentTests
         Assert.AreEqual("future", client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.Name);
         Assert.AreEqual(StubClient.TenantId, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
         Assert.AreEqual("foundry", client.LastSelection?.Variant);
+        var pin = client.LastSelection!.Composition!.Profiles.Single();
+        if (bundled)
+        {
+            Assert.AreEqual(local.Name, pin.LocalProfile);
+            Assert.AreEqual(local.Version, pin.Version);
+            Assert.AreEqual(local.Digest, pin.Digest);
+        }
+        else Assert.AreEqual(archive, pin.Pack?.Selection.Archive);
+        Assert.IsTrue(client.LastSelection.Inputs!.All(input => input.Profile == summary.Name));
         Assert.AreEqual(0, client.Submissions);
     }
 

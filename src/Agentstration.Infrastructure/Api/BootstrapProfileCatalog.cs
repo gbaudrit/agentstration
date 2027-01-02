@@ -3,6 +3,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Flows;
+using Agentstration.Infrastructure.Packs;
+using Agentstration.Packs;
+using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -61,7 +64,8 @@ internal sealed record BootstrapProfileDefinition
 
 public sealed class BootstrapProfileCatalog(
     IConfiguration configuration,
-    IHostEnvironment environment)
+    IHostEnvironment environment,
+    IPackArchiveReader? packArchives = null)
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions UnitRootSerializerOptions = new(SerializerOptions)
@@ -134,13 +138,43 @@ public sealed class BootstrapProfileCatalog(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var name = Path.GetFileName(directory);
-            try { profiles.Add((await LoadProfileAsync(rootPath, name, cancellationToken)).Summary); }
+            try
+            {
+                var profile = await LoadProfileAsync(rootPath, name, cancellationToken);
+                profiles.Add(await DescribeCatalogProfileAsync(profile, cancellationToken));
+            }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 profiles.Add(new(name, name, null, BootstrapProfileScope.Workspace, 0, 0, string.Empty, [], false, exception.Message));
             }
         }
         return new(rootPath, options.InitialBootstrapEnabled, options.InitialProfiles, profiles);
+    }
+
+    private async Task<BootstrapProfileSummary> DescribeCatalogProfileAsync(LoadedBootstrapProfile profile,
+        CancellationToken cancellationToken)
+    {
+        var summary = profile.Summary;
+        if (packArchives is null || summary.Scope != BootstrapProfileScope.Workspace || summary.Infrastructure is not null
+            || profile.Resources is not [{ Resource.Kind: PackBootstrapKinds.PackInstallation } installation])
+            return summary;
+
+        var (archive, _) = await BundledPackArchiveReader.ReadArchiveAsync(packArchives, installation.Resource,
+            new(summary.Name, profile.DirectoryPath, summary.Scope), cancellationToken);
+        if (archive.ProfileIndex is null) return summary;
+
+        var bundled = BootstrapPackCompositionReader.LoadVerifiedProfile(PackProfileCatalog.SelectOnly(archive),
+            MaximumProfileBytes - profile.ByteCount, cancellationToken).Summary;
+        if (bundled.Scope != BootstrapProfileScope.Workspace)
+            throw new DeclarativeBootstrapException("A bundled PackInstallation requires a Workspace Pack profile.");
+        return summary with
+        {
+            ResourceCount = bundled.ResourceCount,
+            Infrastructure = bundled.Infrastructure,
+            InfrastructureModelInputs = bundled.InfrastructureModelInputs,
+            Bindings = bundled.Bindings,
+            BundledPackProfile = bundled.Name
+        };
     }
 
     internal async Task<IReadOnlyList<LoadedBootstrapProfile>> LoadAsync(

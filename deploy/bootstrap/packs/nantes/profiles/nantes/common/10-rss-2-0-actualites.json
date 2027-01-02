@@ -1,0 +1,54 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "DataSource",
+  "metadata": {
+    "namespace": "agentstration.nantes",
+    "name": "rss-2-0-actualites",
+    "tags": {},
+    "annotations": {}
+  },
+  "definition": {
+    "displayName": "Actualités RSS 2.0",
+    "materializationBinding": {
+      "materialization": {
+        "name": "rss-items-mapping",
+        "version": "1.0.0",
+        "namespace": "agentstration.nantes"
+      },
+      "store": {
+        "name": "rss-2-0-articles",
+        "namespace": "agentstration.nantes"
+      },
+      "modelVersion": "1.0.0",
+      "technicalAdaptation": {
+        "name": "rss-2-0-mapping",
+        "version": "1.0.0",
+        "namespace": "agentstration.nantes"
+      }
+    },
+    "dataset": {
+      "rule": {},
+      "acquisition": {
+        "parameters": {
+          "q": {
+            "valueFrom": {
+              "configuration": "Agentstration:Bootstrap:Parameters:RssNewsQuery",
+              "type": "string",
+              "default": "Nantes when:1h"
+            }
+          },
+          "hl": "fr",
+          "gl": "FR",
+          "ceid": "FR:fr"
+        },
+        "operation": {
+          "resourceRef": {
+            "name": "rss-2-0-google-news-operations",
+            "output": "rss",
+            "namespace": "agentstration.nantes"
+          }
+        }
+      }
+    }
+  }
+}
