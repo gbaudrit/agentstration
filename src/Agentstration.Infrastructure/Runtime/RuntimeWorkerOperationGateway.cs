@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.MicrosoftExtensionsAI;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -44,9 +46,12 @@ public sealed partial class RuntimeWorkerOperationGateway(
     RuntimeFlowCollectionTraversal? collectionTraversal = null,
     ExecutionCausalEvidenceRecorder? usageEvidence = null,
     ToolRetryDefaults? toolRetries = null,
-    FlowContentOptions? flowContentOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
+    FlowContentOptions? flowContentOptions = null,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    RuntimeDeferredToolOptions? deferredToolOptions = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
-    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider);
+    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider, deferredPayloads,
+        deferredToolOptions?.PreserveToolDefinitionsDuringOutputCorrection == true);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -123,15 +128,19 @@ public sealed partial class RuntimeWorkerOperationGateway(
             ToInt32(response.Usage?.InputTokenCount),
             ToInt32(response.Usage?.OutputTokenCount),
             metadata?.ContributionId,
-            ToInt32(response.Usage?.TotalTokenCount));
+            ToInt32(response.Usage?.TotalTokenCount))
+        {
+            InferenceMetrics = InferenceMetrics(response.AdditionalProperties, response.Usage?.CachedInputTokenCount)
+        };
         await RecordModelCallAsync(request, call with
         {
             Succeeded = true,
             Model = result.ModelId,
             RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
             RequestedToolCallIds = RequestedToolIds(contents),
-            Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
-        }, messages, options, cancellationToken);
+            Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens),
+            InferenceMetrics = result.InferenceMetrics
+        }, messages, options, cancellationToken, contents);
         return result;
     }
 
@@ -160,14 +169,20 @@ public sealed partial class RuntimeWorkerOperationGateway(
                         ToInt32(report.Details.OutputTokenCount), ToInt32(report.Details.TotalTokenCount))));
                 var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
                 toolCallIds.UnionWith(RequestedToolIds(contents));
+                var metrics = InferenceMetrics(update.AdditionalProperties,
+                    update.Contents.OfType<UsageContent>().LastOrDefault()?.Details.CachedInputTokenCount);
                 call = call with
                 {
                     Usage = AddUsage(call.Usage, usage),
+                    InferenceMetrics = metrics ?? call.InferenceMetrics,
                     Model = update.ModelId ?? call.Model,
                     RequestedTools = call.RequestedTools || contents.Any(value => value is RuntimeGovernedModelToolCall)
                 };
                 yield return new RuntimeGovernedModelUpdate(contents, update.ModelId, update.FinishReason?.ToString(),
-                    usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens);
+                    usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens)
+                {
+                    InferenceMetrics = metrics
+                };
             }
             call = call with { Succeeded = true, RequestedToolCallIds = toolCallIds.ToArray() };
         }
@@ -188,6 +203,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
             ParticipantId = request.Agent.ParticipantId,
             AgentRevisionUid = request.Agent.RevisionUid != Guid.Empty ? request.Agent.RevisionUid : null,
             ModelProfile = request.Agent.ModelProfileName,
+            IsOutputCorrection = request.IsOutputCorrection,
             ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
                 .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
                 .Distinct().ToArray()
@@ -197,14 +213,15 @@ public sealed partial class RuntimeWorkerOperationGateway(
         contents.OfType<RuntimeGovernedModelToolCall>().Select(call => RuntimeToolCallIdentity.FromModelCallId(call.CallId))
             .Distinct().ToArray();
 
-    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, ChatOptions options, CancellationToken cancellationToken)
+    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages,
+        ChatOptions options, CancellationToken cancellationToken, IReadOnlyList<RuntimeGovernedModelContent>? output = null)
     {
         if (request.RunId is not { } runId) return;
         var completedAt = timeProvider.GetUtcNow();
         if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
         {
             var captured = await CaptureModelPromptAsync(request, runId, call.Id,
-                messages[request.PreparedContext.Count..], options, completedAt, cancellationToken);
+                messages[request.PreparedContext.Count..], options, output, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
         }
         if (call.Succeeded)
@@ -261,7 +278,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
     }
 
     private async Task<bool> CaptureModelPromptAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
-        ChatMessage[] messages, ChatOptions options, DateTimeOffset completedAt, CancellationToken cancellationToken)
+        ChatMessage[] messages, ChatOptions options, IReadOnlyList<RuntimeGovernedModelContent>? output,
+        DateTimeOffset completedAt, CancellationToken cancellationToken)
     {
         if (captures is null || captureOptions is null) return false;
 
@@ -277,7 +295,10 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 }).Where(message => message.Content.Length > 0)
             }, CaptureJson);
             var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
-            var payload = ToolResponseCapture.Bounded(prompt, captureOptions.MaximumResponseLength);
+            var limit = captureOptions.MaximumResponseLength;
+            var payload = ToolResponseCapture.Bounded(prompt, limit);
+            if (request.IsOutputCorrection && messages.LastOrDefault() is { } instruction && instruction.Role == ChatRole.User)
+                payload = payload with { OutputCorrection = CaptureOutputCorrection(instruction, output, limit) };
             await captures.StoreModelPromptAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
             return true;
         }
@@ -287,6 +308,18 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 modelCallId, runId, exception.GetType().Name);
             return false;
         }
+    }
+
+    private static ModelOutputCorrectionCapture CaptureOutputCorrection(ChatMessage instruction,
+        IReadOnlyList<RuntimeGovernedModelContent>? output, int limit)
+    {
+        var instructionText = string.Concat(instruction.Contents.OfType<TextContent>().Select(content => content.Text));
+        var responseText = string.Concat((output ?? []).OfType<RuntimeGovernedModelText>().Select(content => content.Text));
+        var reservedForResponse = Math.Min(responseText.Length, limit / 2);
+        var capturedInstruction = ToolResponseCapture.Bounded(instructionText, limit - reservedForResponse);
+        var capturedResponse = ToolResponseCapture.Bounded(responseText, limit - capturedInstruction.Content.Length);
+        return new(capturedInstruction.Content, responseText.Length == 0 ? null : capturedResponse.Content,
+            capturedInstruction.IsTruncated || capturedResponse.IsTruncated);
     }
 
     private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call,
@@ -1030,7 +1063,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         var options = new ChatOptions
         {
             Instructions = instructions + "\n\nRuntime reference time (UTC): "
-                + timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                + (request.ReferenceTimeUtc ?? timeProvider.GetUtcNow()).ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 + ". Use this reference for today and other relative dates. Use an explicitly supplied user or source time zone when available.",
             Tools = tools
         };
@@ -1046,6 +1079,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private static AIContent ToContent(RuntimeGovernedModelContent content) => content switch
     {
         RuntimeGovernedModelText text => new TextContent(text.Text),
+        RuntimeGovernedModelReasoning reasoning => new TextReasoningContent(reasoning.Text) { ProtectedData = reasoning.ProtectedData },
         RuntimeGovernedModelToolCall call => new FunctionCallContent(call.CallId, call.Name,
             call.Arguments.Deserialize<Dictionary<string, object?>>() ?? new Dictionary<string, object?>()),
         RuntimeGovernedModelToolResult result => new FunctionResultContent(result.CallId,
@@ -1056,12 +1090,23 @@ public sealed partial class RuntimeWorkerOperationGateway(
     private static RuntimeGovernedModelContent? ToContent(AIContent content) => content switch
     {
         TextContent text => new RuntimeGovernedModelText(text.Text),
+        TextReasoningContent reasoning => new RuntimeGovernedModelReasoning(reasoning.Text, reasoning.ProtectedData),
         FunctionCallContent call => new RuntimeGovernedModelToolCall(call.CallId, call.Name,
             JsonSerializer.SerializeToElement(call.Arguments)),
         FunctionResultContent result => new RuntimeGovernedModelToolResult(result.CallId,
             JsonSerializer.SerializeToElement(result.Result)),
         _ => null
     };
+
+    private static RuntimeInferenceMetrics? InferenceMetrics(AdditionalPropertiesDictionary? properties, long? cached)
+    {
+        if (properties?.TryGetValue(AepChatClient.InferenceMetricsProperty, out var value) == true
+            && value is AepInferenceMetrics metrics)
+            return new(metrics.CachedInputTokens, metrics.EvaluatedInputTokens, metrics.InputEvaluationNanoseconds,
+                metrics.GenerationNanoseconds, metrics.ModelLoadNanoseconds, metrics.TotalNanoseconds,
+                metrics.FirstUsefulContentNanoseconds);
+        return cached is null ? null : new(cached, null, null, null, null, null, null);
+    }
 
     private static int? ToInt32(long? value) => value is null || value < 0 ? null : (int)Math.Min(value.Value, int.MaxValue);
     private static string AssignmentRunId(RuntimeAssignmentId assignmentId) => $"awp-assignment:{assignmentId.Value:N}";

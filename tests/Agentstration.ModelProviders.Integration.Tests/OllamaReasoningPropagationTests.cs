@@ -23,7 +23,7 @@ namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
 [TestCategory("Integration")]
-public sealed class OllamaReasoningPropagationTests
+public sealed partial class OllamaReasoningPropagationTests
 {
     [TestMethod]
     [DataRow(false)]
@@ -55,6 +55,7 @@ public sealed class OllamaReasoningPropagationTests
         Assert.AreEqual(12L, usage.InputTokenCount);
         Assert.AreEqual(7L, usage.OutputTokenCount);
         Assert.AreEqual(19L, usage.TotalTokenCount);
+        Assert.IsNull(usage.CachedInputTokenCount);
 
         var gateway = CreateGateway(resolver);
         if (streaming)
@@ -66,6 +67,10 @@ public sealed class OllamaReasoningPropagationTests
             Assert.AreEqual(12, reported.InputTokens);
             Assert.AreEqual(7, reported.OutputTokens);
             Assert.AreEqual(19, reported.TotalTokens);
+            Assert.IsNotNull(reported.InferenceMetrics);
+            Assert.IsNull(reported.InferenceMetrics.CachedInputTokens);
+            Assert.IsNull(reported.InferenceMetrics.EvaluatedInputTokens);
+            Assert.IsNull(reported.InferenceMetrics.InputEvaluationNanoseconds);
         }
         else
         {
@@ -73,6 +78,10 @@ public sealed class OllamaReasoningPropagationTests
             Assert.AreEqual(12, response.InputTokens);
             Assert.AreEqual(7, response.OutputTokens);
             Assert.AreEqual(19, response.TotalTokens);
+            Assert.IsNotNull(response.InferenceMetrics);
+            Assert.IsNull(response.InferenceMetrics.CachedInputTokens);
+            Assert.IsNull(response.InferenceMetrics.EvaluatedInputTokens);
+            Assert.IsNull(response.InferenceMetrics.ModelLoadNanoseconds);
         }
     }
 
@@ -462,10 +471,11 @@ public sealed class OllamaReasoningPropagationTests
         });
     }
 
-    private sealed class NativeRequestHandler(bool reportUsage = false, string? reply = null) : HttpMessageHandler
+    private sealed class NativeRequestHandler(bool reportUsage = false, string? reply = null, Func<int, string>? script = null) : HttpMessageHandler
     {
         public JsonElement LastRequest { get; private set; }
-        public int RequestCount { get; private set; }
+        public List<JsonElement> Requests { get; } = [];
+        public int RequestCount => Requests.Count;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -476,7 +486,7 @@ public sealed class OllamaReasoningPropagationTests
             Assert.AreEqual("/api/chat", request.RequestUri!.AbsolutePath);
             Assert.AreEqual(HttpMethod.Post, request.Method);
             LastRequest = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancellationToken));
-            RequestCount++;
+            Requests.Add(LastRequest);
             var response = reportUsage
                 ? """
                     {"model":"qwen3.5:4b","message":{"role":"assistant","content":"OK"},"done":false}
@@ -490,7 +500,7 @@ public sealed class OllamaReasoningPropagationTests
             // OllamaSharp aggregates streamed NDJSON for ordinary chat as well as streaming.
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(reply ?? response, Encoding.UTF8, "application/x-ndjson")
+                Content = new StringContent(script?.Invoke(RequestCount - 1) ?? reply ?? response, Encoding.UTF8, "application/x-ndjson")
             };
         }
 

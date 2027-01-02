@@ -23,7 +23,7 @@ public sealed class ToolDiagnosticsTests
     [TestMethod]
     public async Task DisabledByDefaultEvenWithDetailOptions()
     {
-        await using var extension = new Factory(Log, enabled: false, prompt: true, schemas: true);
+        await using var extension = new Factory(Log, enabled: false, prompt: true, schemas: true, messages: true, arguments: true);
         _ = await extension.Provider.ChatAsync(Request("news"), default);
         Assert.IsFalse(File.Exists(Log));
     }
@@ -66,6 +66,47 @@ public sealed class ToolDiagnosticsTests
     }
 
     [TestMethod]
+    public async Task CorrelatesRepeatedNativeCallsAndResultsWithoutLoggingTheirContent()
+    {
+        var request = Request("news");
+        var messages = request.Messages.Take(2).ToList();
+        var arguments = new[]
+        {
+            """{"q":"private-input","limit":1}""",
+            """{"limit":1,"q":"private-input"}""",
+            """{"q":"private-input","limit":2}"""
+        };
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var id = $"query-{index}";
+            messages.Add(new(AepRole.Assistant, [new AepContent { Kind = AepContentKind.ToolCall,
+                ToolCall = new(id, "news", JsonSerializer.Deserialize<JsonElement>(arguments[index])) }]));
+            messages.Add(new(AepRole.Tool, [new AepContent { Kind = AepContentKind.ToolResult,
+                ToolResult = new(id, JsonSerializer.SerializeToElement(index < 2 ? "private-result" : "private-other-result")) }]));
+        }
+        await using (var extension = new Factory(Log))
+            _ = await extension.Provider.ChatAsync(request with { Messages = messages }, default);
+
+        var line = await File.ReadAllTextAsync(Log);
+        foreach (var secret in new[] { "private-input", "private-result", "private-other-result" })
+            Assert.IsFalse(line.Contains(secret, StringComparison.Ordinal));
+        var native = JsonSerializer.Deserialize<JsonElement>(line).GetProperty("nativeRequest");
+        var calls = native.GetProperty("toolCalls").EnumerateArray().ToArray();
+        var results = native.GetProperty("toolResults").EnumerateArray().ToArray();
+        CollectionAssert.AreEqual(new[] { 1, 1, 2 }, calls.Select(call => call.GetProperty("argumentSet").GetInt32()).ToArray());
+        CollectionAssert.AreEqual(new[] { 1, 1, 2 }, results.Select(result => result.GetProperty("resultSet").GetInt32()).ToArray());
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            Assert.AreEqual($"query-{index}", calls[index].GetProperty("callId").GetString());
+            Assert.AreEqual($"query-{index}", results[index].GetProperty("callId").GetString());
+            Assert.AreEqual("news", calls[index].GetProperty("name").GetString());
+            Assert.AreEqual("news", results[index].GetProperty("name").GetString());
+            Assert.AreEqual(2 + 2 * index, calls[index].GetProperty("messageIndex").GetInt32());
+            Assert.AreEqual(3 + 2 * index, results[index].GetProperty("messageIndex").GetInt32());
+        }
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task UndeclaredNamesAreRedactedOnlyInDiagnostics(bool streaming)
@@ -79,6 +120,63 @@ public sealed class ToolDiagnosticsTests
         {
             Assert.AreEqual(1, entry.GetProperty(stage).GetProperty("toolCalls").GetInt32());
             Assert.AreEqual("<unknown>", entry.GetProperty(stage).GetProperty("names")[0].GetString());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(true, true, true)]
+    public async Task OptInCapturesNativeMessagesAndToolArgumentsIndependently(bool streaming, bool messages, bool arguments)
+    {
+        var request = Request("news");
+        var history = request.Messages.ToArray();
+        history[2] = new(AepRole.Assistant,
+        [
+            AepContent.FromText("private-previous-answer"),
+            AepContent.FromReasoning("private-previous-thinking", null),
+            new AepContent { Kind = AepContentKind.ToolCall,
+                ToolCall = new("previous-id", "news", JsonSerializer.SerializeToElement(new { q = "private-previous-argument" })) }
+        ]);
+        request = request with
+        {
+            Messages = history,
+            Options = request.Options! with { ResponseFormat = JsonSerializer.SerializeToElement(new { type = "json_object" }) }
+        };
+        await using (var extension = new Factory(Log, messages: messages, arguments: arguments))
+        {
+            if (streaming)
+            {
+                await foreach (var _ in extension.Provider.ChatStreamingAsync(request, default)) { }
+            }
+            else _ = await extension.Provider.ChatAsync(request, default);
+        }
+
+        var line = await File.ReadAllTextAsync(Log);
+        Assert.IsFalse(line.Contains("private-previous-thinking", StringComparison.Ordinal));
+        Assert.IsFalse(line.Contains("private-thinking", StringComparison.Ordinal));
+        foreach (var value in new[] { "private-user", "private-system", "private-result", "private-previous-answer" })
+            Assert.AreEqual(messages, line.Contains(value, StringComparison.Ordinal));
+        foreach (var value in new[] { "private-previous-argument", "private-input" })
+            Assert.AreEqual(arguments, line.Contains(value, StringComparison.Ordinal));
+        var entry = JsonSerializer.Deserialize<JsonElement>(line);
+        Assert.IsFalse(entry.GetProperty("incomplete").GetBoolean());
+        var native = entry.GetProperty("nativeRequest");
+        if (messages)
+        {
+            Assert.AreEqual("private-user", native.GetProperty("messages")[1].GetProperty("content").GetString());
+            Assert.AreEqual("previous-id", native.GetProperty("messages")[3].GetProperty("tool_call_id").GetString());
+            Assert.AreEqual("json", native.GetProperty("format").GetString());
+            Assert.AreEqual(0.2f, native.GetProperty("options").GetProperty("temperature").GetSingle());
+        }
+        if (arguments)
+        {
+            var call = native.GetProperty("toolCalls")[0];
+            Assert.AreEqual("previous-id", call.GetProperty("callId").GetString());
+            Assert.AreEqual("private-previous-argument", call.GetProperty("arguments").GetProperty("q").GetString());
+            var reply = entry.GetProperty("nativeResponse").GetProperty("toolCallDetails")[0];
+            Assert.AreEqual("news", reply.GetProperty("name").GetString());
+            Assert.AreEqual("private-input", reply.GetProperty("arguments").GetProperty("q").GetString());
         }
     }
 
@@ -235,6 +333,8 @@ public sealed class ToolDiagnosticsTests
         [
             new(AepRole.System, [AepContent.FromText("private-system")]),
             new(AepRole.User, [AepContent.FromText("private-user")]),
+            new(AepRole.Assistant, [new AepContent { Kind = AepContentKind.ToolCall,
+                ToolCall = new("previous-id", name, JsonSerializer.SerializeToElement(new { })) }]),
             new(AepRole.Tool, [new AepContent { Kind = AepContentKind.ToolResult,
                 ToolResult = new("previous-id", JsonSerializer.SerializeToElement("private-result")) }])
         ],
@@ -247,7 +347,8 @@ public sealed class ToolDiagnosticsTests
         [new(name, "private-description", JsonSerializer.Deserialize<JsonElement>(
             """{"type":"object","properties":{"q":{"type":"string","description":"private-schema"}}}"""))]);
 
-    private sealed class Factory(string path, bool enabled = true, bool prompt = false, bool schemas = false)
+    private sealed class Factory(string path, bool enabled = true, bool prompt = false, bool schemas = false,
+        bool messages = false, bool arguments = false)
         : WebApplicationFactory<OllamaAepModelProvider>
     {
         internal IAepModelProvider Provider => Services.GetRequiredService<IEnumerable<IAepModelProvider>>().Single();
@@ -258,6 +359,8 @@ public sealed class ToolDiagnosticsTests
             builder.UseSetting("Ollama:ToolDiagnostics:FilePath", path);
             if (prompt) builder.UseSetting("Ollama:ToolDiagnostics:IncludeSystemPrompt", "true");
             if (schemas) builder.UseSetting("Ollama:ToolDiagnostics:IncludeToolSchemas", "true");
+            if (messages) builder.UseSetting("Ollama:ToolDiagnostics:IncludeMessages", "true");
+            if (arguments) builder.UseSetting("Ollama:ToolDiagnostics:IncludeToolArguments", "true");
             builder.ConfigureServices(services => services.AddHttpClient(OllamaInferenceOptions.HttpClientName)
                 .ConfigurePrimaryHttpMessageHandler(() => new Handler()));
         }

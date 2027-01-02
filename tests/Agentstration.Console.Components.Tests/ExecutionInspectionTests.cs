@@ -1,4 +1,7 @@
+using System.Text.Json;
 using System.Globalization;
+using Agentstration.Flows;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Console;
@@ -253,6 +256,43 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Model call · tool request", "Model call · correction request")]
+    [DataRow("fr-FR", "Appel au modèle · demande d’outil", "Appel au modèle · demande de correction")]
+    public void FlowTimelineLabelsOutputCorrectionUsingRecordedModelCallPhase(string locale, string initialLabel, string correctionLabel)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var now = DateTimeOffset.UnixEpoch;
+        var workspace = WorkspaceId.New();
+        var scope = ResourceScopeRef.Workspace(workspace.Value);
+        var flowId = new FlowId("summary");
+        var run = new FlowRun
+        {
+            WorkspaceId = workspace, Id = "flowrun-summary", FlowId = flowId, FlowVersion = "1.0.0",
+            Scope = new(Guid.NewGuid(), workspace, Guid.NewGuid()), CreatedAt = now,
+            Input = JsonSerializer.SerializeToElement(new { }),
+            DefinitionSnapshot = new(scope, flowId, "1.0.0", null, new DirectFlowDefinition(new(FlowTargetKind.Agent, "writer")),
+                new Dictionary<string, string>(), now),
+            Steps = [new FlowStepRun { StepName = "write", StepType = "agent", StartedAt = now }]
+        };
+        var first = new FlowModelCall(Guid.NewGuid(), "writer", null, now, true, true, false, new(12, 4, 16));
+        var correction = first with { Id = Guid.NewGuid(), ReceivedToolResults = true, IsOutputCorrection = true };
+        FlowRunEvent Entry(long sequence, FlowModelCall call) => new(scope, run.Id, sequence,
+            FlowRunEventType.ModelCallCompleted, "write", JsonSerializer.SerializeToElement(call), now.AddSeconds(sequence));
+        var rows = ExecutionInspectionProjection.FlowRows(run, [Entry(1, first), Entry(2, correction)], [], [], _ => "#step", _ => "#flow");
+        var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
+            .Add(value => value.Rows, rows)
+            .Add(value => value.Totals, new InspectionTokens(24, 8, 32))
+            .Add(value => value.Owner, ToolExecutionOwnerKind.FlowRun)
+            .Add(value => value.Scope, scope)
+            .Add(value => value.RunId, run.Id));
+
+        var labels = rendered.FindAll(".token-call-row strong").Select(label => label.TextContent).ToArray();
+        CollectionAssert.AreEqual(new[] { initialLabel, correctionLabel }, labels);
+    }
+
+    [TestMethod]
     public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()
     {
         using var context = new BunitContext();
@@ -501,7 +541,7 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
     }
 
-    private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
+    internal sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
     {
         public int Reads { get; private set; }
         public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }

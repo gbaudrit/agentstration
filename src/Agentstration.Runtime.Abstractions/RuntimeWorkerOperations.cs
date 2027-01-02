@@ -9,10 +9,15 @@ namespace Agentstration.Runtime.Abstractions;
 
 [JsonPolymorphic]
 [JsonDerivedType(typeof(RuntimeGovernedModelText), "text")]
+[JsonDerivedType(typeof(RuntimeGovernedModelReasoning), "reasoning")]
 [JsonDerivedType(typeof(RuntimeGovernedModelToolCall), "toolCall")]
 [JsonDerivedType(typeof(RuntimeGovernedModelToolResult), "toolResult")]
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
+public sealed record RuntimeGovernedModelReasoning(string? Text, string? ProtectedData) : RuntimeGovernedModelContent
+{
+    public override string ToString() => nameof(RuntimeGovernedModelReasoning);
+}
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolResult(string CallId, JsonElement Result) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelMessage(RuntimeMessageRole Role, IReadOnlyList<RuntimeGovernedModelContent> Contents);
@@ -29,6 +34,8 @@ public sealed record RuntimeGovernedModelRequest(
 {
     public ExecutionDelegationEvidence? Delegation { get; init; }
     public IReadOnlyList<string> PreparedContext { get; init; } = [];
+    public DateTimeOffset? ReferenceTimeUtc { get; init; }
+    public RuntimeAssignmentId? AssignmentId { get; init; }
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public string? UpstreamAgentInstructions { get; init; }
@@ -36,13 +43,23 @@ public sealed record RuntimeGovernedModelRequest(
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
-    public bool SuppressToolsDuringOutputCorrection { get; init; }
+    public bool UsesDeferredGraphOutputCorrection { get; init; }
+    public bool IsOutputCorrection { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
             ? ResourceScopeRef.Tenant(TenantId)
             : ResourceScopeRef.Instance;
 }
+
+public sealed record RuntimeInferenceMetrics(
+    long? CachedInputTokens,
+    long? EvaluatedInputTokens,
+    long? InputEvaluationNanoseconds,
+    long? GenerationNanoseconds,
+    long? ModelLoadNanoseconds,
+    long? TotalNanoseconds,
+    long? FirstUsefulContentNanoseconds);
 
 public sealed record RuntimeModelCall(
     Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
@@ -55,6 +72,9 @@ public sealed record RuntimeModelCall(
     public Guid? AgentRevisionUid { get; init; }
     public string? ModelProfile { get; init; }
     public ModelOutputSelection? OutputFormat { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOutputCorrection { get; init; }
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
@@ -82,7 +102,10 @@ public sealed record RuntimeGovernedModelResponse(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record RuntimeGovernedModelUpdate(
     IReadOnlyList<RuntimeGovernedModelContent> Contents,
@@ -91,7 +114,10 @@ public sealed record RuntimeGovernedModelUpdate(
     int? InputTokens,
     int? OutputTokens,
     string? ProviderType = null,
-    int? TotalTokens = null);
+    int? TotalTokens = null)
+{
+    public RuntimeInferenceMetrics? InferenceMetrics { get; init; }
+}
 
 public sealed record RuntimeGovernedToolRequest(
     RuntimeExecutionAgentMaterial Agent,

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
@@ -200,13 +201,17 @@ public sealed partial class AwpWorkerClientTests
         await foreach (var streamEvent in client.StreamModelAsync(ModelRequest(client), CancellationToken.None))
             events.Add(streamEvent);
 
-        Assert.HasCount(5, events);
+        Assert.HasCount(7, events);
         Assert.IsInstanceOfType<AwpModelStreamStarted>(events[0]);
-        Assert.AreEqual("hel", Assert.IsInstanceOfType<AwpModelTextDelta>(events[1]).Text);
-        Assert.AreEqual("lo", Assert.IsInstanceOfType<AwpModelTextDelta>(events[2]).Text);
-        Assert.IsInstanceOfType<AwpModelUsage>(events[3]);
-        Assert.IsInstanceOfType<AwpModelStreamCompleted>(events[4]);
-        CollectionAssert.AreEqual(new long[] { 0, 1, 2, 3, 4 },
+        Assert.AreEqual("synthetic", Assert.IsInstanceOfType<AwpModelReasoningDelta>(events[1]).Text);
+        Assert.AreEqual("hel", Assert.IsInstanceOfType<AwpModelTextDelta>(events[2]).Text);
+        Assert.AreEqual("fixture", Assert.IsInstanceOfType<AwpModelReasoningDelta>(events[3]).ProtectedData);
+        Assert.AreEqual("lo", Assert.IsInstanceOfType<AwpModelTextDelta>(events[4]).Text);
+        var usage = Assert.IsInstanceOfType<AwpModelUsage>(events[5]);
+        Assert.AreEqual(1L, usage.InferenceMetrics?.CachedInputTokens);
+        Assert.IsNull(usage.InferenceMetrics?.ModelLoadNanoseconds);
+        Assert.IsInstanceOfType<AwpModelStreamCompleted>(events[6]);
+        CollectionAssert.AreEqual(new long[] { 0, 1, 2, 3, 4, 5, 6 },
             events.Select(streamEvent => streamEvent.SequenceNumber).ToArray());
     }
 
@@ -225,8 +230,17 @@ public sealed partial class AwpWorkerClientTests
         using var chat = new AwpModelChatClient(session, AwpAssignmentExecutorTests.AgentMaterial(),
             new(new(Guid.NewGuid()), new(new(Guid.NewGuid()), 1)));
 
-        await foreach (var _ in chat.GetStreamingResponseAsync([], cancellationToken: CancellationToken.None)) { }
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in chat.GetStreamingResponseAsync([], cancellationToken: CancellationToken.None))
+            updates.Add(update);
 
+        var contents = updates.SelectMany(update => update.Contents).ToArray();
+        Assert.AreEqual("hello", string.Concat(updates.Select(update => update.Text)));
+        var reasoning = contents.OfType<TextReasoningContent>().ToArray();
+        Assert.HasCount(2, reasoning);
+        Assert.AreEqual("synthetic continuation", string.Concat(reasoning.Select(fragment => fragment.Text)));
+        Assert.AreEqual("fixture", reasoning[1].ProtectedData);
+        Assert.AreEqual(1L, contents.OfType<UsageContent>().Single().Details.CachedInputTokenCount);
         Assert.AreEqual(reason, chat.LastFinishReason);
     }
 
@@ -397,12 +411,17 @@ public sealed partial class AwpWorkerClientTests
             var events = new List<AwpModelStreamEvent>
             {
                 new AwpModelStreamStarted(streamId, 0, now),
-                new AwpModelTextDelta(streamId, 1, now, "hel", "model", "provider"),
-                new AwpModelTextDelta(streamId, 2, now, "lo", "model", "provider"),
-                new AwpModelUsage(streamId, 3, now, 2, 1)
+                new AwpModelReasoningDelta(streamId, 1, now, "synthetic", null, "model"),
+                new AwpModelTextDelta(streamId, 2, now, "hel", "model", "provider"),
+                new AwpModelReasoningDelta(streamId, 3, now, " continuation", "fixture", "model"),
+                new AwpModelTextDelta(streamId, 4, now, "lo", "model", "provider"),
+                new AwpModelUsage(streamId, 5, now, 2, 1)
+                {
+                    InferenceMetrics = new(1, 1, 1200, 2500, null, null, 3000)
+                }
             };
             if (includeTerminal)
-                events.Add(new AwpModelStreamCompleted(streamId, 4, now, "model", "provider", finishReason));
+                events.Add(new AwpModelStreamCompleted(streamId, 6, now, "model", "provider", finishReason));
             var frames = string.Concat(events.Select(streamEvent =>
                 $"data: {JsonSerializer.Serialize(new AwpEnvelope<AwpModelStreamEvent>(
                     AwpProtocol.Version, envelope!.MessageId, now, streamEvent), AwpProtocol.JsonOptions)}\n\n"));

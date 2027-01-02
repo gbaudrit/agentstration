@@ -427,4 +427,8 @@
   <data name="Deferred.AgentConstraints.Title" xml:space="preserve"><value>Agent constraints prevent resumption</value></data>
   <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>This graph requires deferred execution. The worker cannot resume an agent step with tool call count constraints.</value></data>
   <data name="Deferred.AgentConstraints.Action" xml:space="preserve"><value>Keep the required constraints in a separate Flow that uses only immediate tools.</value></data>
+  <data name="OutputCorrectionCalls"><value>Output corrections</value></data>
+  <data name="CorrectionAttempt"><value>Attempt {0}</value></data>
+  <data name="CorrectionCallResponded"><value>Model responded</value></data>
+  <data name="CorrectionCallFailed"><value>Model call failed</value></data>
 </root>

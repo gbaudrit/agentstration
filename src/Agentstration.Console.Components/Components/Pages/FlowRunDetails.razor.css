@@ -98,6 +98,32 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
 }
+.causality-agent-list { grid-template-columns: minmax(0, 1fr); }
+.causality-correction-history {
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border-inline-start: 2px solid var(--primary);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+}
+.causality-agent > .causality-correction-history { margin-block-start: var(--space-1); }
+.causality-correction-heading, .causality-correction, .causality-correction-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+}
+.causality-correction-heading { margin: 0; padding-block: var(--space-1); font-size: .9rem; }
+.causality-correction-heading ::deep svg { width: 1rem; height: 1rem; color: var(--primary); }
+.causality-corrections { list-style: none; margin: 0; padding: 0; }
+.causality-correction {
+    justify-content: space-between;
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--border);
+}
+.causality-correction:first-child { border-top: 0; }
+.causality-correction-info { font-size: .85rem; }
+.causality-correction time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .causality-agent-heading { justify-content: space-between; }
 .causality-agent-meta { margin: 0; font-size: .85rem; }
 .causality-agent-meta > div { display: flex; align-items: baseline; gap: var(--space-1); }

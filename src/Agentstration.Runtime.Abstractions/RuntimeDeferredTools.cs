@@ -7,6 +7,7 @@ public sealed record RuntimeDeferredToolOptions
 {
     public const string SectionName = "Agentstration:Runtime:DeferredTools";
     public TimeSpan InitialDispatchDelay { get; init; }
+    public bool PreserveToolDefinitionsDuringOutputCorrection { get; init; }
     public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromDays(7);
 }
 

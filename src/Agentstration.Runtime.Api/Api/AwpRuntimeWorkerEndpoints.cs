@@ -383,7 +383,10 @@ public static class AwpRuntimeWorkerEndpoints
         return Envelope(envelope.MessageId, now, new AwpInvokeModelResponse(now,
             response.Contents.Select(ToContract).ToArray(), response.ModelId,
             response.FinishReason, response.InputTokens, response.OutputTokens, response.ProviderType,
-            response.TotalTokens));
+            response.TotalTokens)
+        {
+            InferenceMetrics = AwpModelStreamResult.ToContract(response.InferenceMetrics)
+        });
     }, principal);
 
     private static async Task<IResult> StreamModelAsync(
@@ -970,6 +973,7 @@ public static class AwpRuntimeWorkerEndpoints
     private static RuntimeGovernedModelContent ToRuntimeContent(AwpModelContent content) => content switch
     {
         AwpModelTextContent text => new RuntimeGovernedModelText(text.Text),
+        AwpModelReasoningContent reasoning => new RuntimeGovernedModelReasoning(reasoning.Text, reasoning.ProtectedData),
         AwpModelToolCallContent call => new RuntimeGovernedModelToolCall(call.CallId, call.Name, call.Arguments.Clone()),
         AwpModelToolResultContent result => new RuntimeGovernedModelToolResult(result.CallId, result.Result.Clone()),
         _ => throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "Unsupported model content kind.")
@@ -978,6 +982,7 @@ public static class AwpRuntimeWorkerEndpoints
     private static AwpModelContent ToContract(RuntimeGovernedModelContent content) => content switch
     {
         RuntimeGovernedModelText text => new AwpModelTextContent(text.Text),
+        RuntimeGovernedModelReasoning reasoning => new AwpModelReasoningContent(reasoning.Text, reasoning.ProtectedData),
         RuntimeGovernedModelToolCall call => new AwpModelToolCallContent(call.CallId, call.Name, call.Arguments),
         RuntimeGovernedModelToolResult result => new AwpModelToolResultContent(result.CallId, result.Result),
         _ => throw new ArgumentOutOfRangeException(nameof(content))

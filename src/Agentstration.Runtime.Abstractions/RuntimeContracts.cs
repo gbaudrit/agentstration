@@ -444,8 +444,12 @@ public sealed record ToolExecutionCaptureOptions
     }
 }
 
+public sealed record ModelOutputCorrectionCapture(string Instruction, string? Response, bool IsTruncated);
+
 public sealed record ToolResponseCapture(string Content, int OriginalLength)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ModelOutputCorrectionCapture? OutputCorrection { get; init; }
     public bool IsTruncated => Content.Length < OriginalLength;
 
     public static ToolResponseCapture Bounded(string content, int maximumLength)

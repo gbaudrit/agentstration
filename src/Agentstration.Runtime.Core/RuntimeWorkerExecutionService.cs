@@ -526,10 +526,12 @@ public sealed partial class RuntimeWorkerExecutionService(
             TurnId = turn.Id,
             TurnAttemptId = turn.AttemptId,
             StepExecutionId = turn.StepExecutionId,
+            ReferenceTimeUtc = ModelReferenceTime(authorization.Assignment, turn.StepExecutionId),
+            AssignmentId = authorization.Assignment.Id,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment),
-            SuppressToolsDuringOutputCorrection = authorization.Assignment.ExecutionMaterialVersion
+            UsesDeferredGraphOutputCorrection = authorization.Assignment.ExecutionMaterialVersion
                 == RuntimeExecutionMaterialVersions.DeferredGraphOutputCorrection
         }, lease.Token);
     }
@@ -574,6 +576,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 TurnId = turn.Id,
                 TurnAttemptId = turn.AttemptId,
                 StepExecutionId = turn.StepExecutionId,
+                ReferenceTimeUtc = ModelReferenceTime(authorization.Assignment, turn.StepExecutionId),
                 StepName = stepName,
                 UpstreamAgentInstructions = UpstreamInstructions(material, stepName),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
@@ -931,11 +934,15 @@ public sealed partial class RuntimeWorkerExecutionService(
         }
     }
 
+    private static DateTimeOffset ModelReferenceTime(RuntimeWorkerAssignment assignment, Guid? stepExecutionId) =>
+        assignment.StepExecutions.FirstOrDefault(step => step.Id == stepExecutionId)?.OpenedAt ?? assignment.CreatedAt;
+
     private static long ModelPayloadLength(IEnumerable<RuntimeGovernedModelMessage> messages) => messages
         .SelectMany(value => value.Contents)
         .Sum(value => value switch
         {
             RuntimeGovernedModelText text => (long)text.Text.Length,
+            RuntimeGovernedModelReasoning reasoning => (long)(reasoning.Text?.Length ?? 0) + (reasoning.ProtectedData?.Length ?? 0),
             RuntimeGovernedModelToolCall call => (long)call.CallId.Length + call.Name.Length + call.Arguments.GetRawText().Length,
             RuntimeGovernedModelToolResult result => (long)result.CallId.Length + result.Result.GetRawText().Length,
             _ => 0L
@@ -950,6 +957,10 @@ public sealed partial class RuntimeWorkerExecutionService(
                 (long)tool.Name.Length + (tool.Description?.Length ?? 0) + tool.Parameters.GetRawText().Length) > 1_048_576)
             throw new RuntimeExecutionMaterialException("model_request_too_large",
                 "A model request must contain between 1 and 256 messages, at most 128 Tools, and cannot exceed 1 MiB.");
+        if (messages.Any(message => message.Role != RuntimeMessageRole.Assistant
+            && message.Contents.Any(content => content is RuntimeGovernedModelReasoning)))
+            throw new RuntimeExecutionMaterialException("model_message_invalid",
+                "Model continuation belongs to an assistant message.");
         if (tools.Any(tool => string.IsNullOrWhiteSpace(tool.Name) || tool.Name.Length > 128
             || tool.Description?.Length > 4096 || tool.Parameters.ValueKind != JsonValueKind.Object))
             throw new RuntimeExecutionMaterialException("model_tool_invalid",

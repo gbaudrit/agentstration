@@ -177,6 +177,50 @@ public sealed class FlowAgentConstraintLedgerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OutputCorrectionKeepsItsToolDeclarationPolicyAcrossAuthorityReplacement(bool preserve)
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System,
+            preserveToolDefinitionsDuringOutputCorrection: preserve);
+        var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System,
+            preserveToolDefinitionsDuringOutputCorrection: !preserve);
+        var rule = new FlowOutputContractConstraint { Id = "valid-record" };
+        var contract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }), "agent:inventory/output");
+        const string run = "run";
+        const string step = "read";
+        var tool = new RuntimeExecutionToolMaterial("fixture", ResourceNamespace.Default, "fixture", null,
+            EmptySession, null, false, null, null, null);
+        var agent = new RuntimeExecutionAgentMaterial("agent", "participant", Guid.NewGuid(), "inventory", 1, "revision",
+            "digest", "prompt-agent", "Inventory", "", "Read inventory.", "test-model", ResourceNamespace.Default, [tool]);
+        var request = new RuntimeGovernedModelRequest(agent,
+            [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Correct the answer.")])],
+            [new(tool.Name, null, EmptySession)], new(), Guid.Empty, default, Guid.Empty)
+        {
+            ExecutionScopeRef = Scope,
+            UsesDeferredGraphOutputCorrection = true
+        };
+        var result = new RuntimeGovernedModelResponse([new RuntimeGovernedModelText("{}")], null, null, null, null);
+        Task<RuntimeGovernedModelResponse> CheckRequest(RuntimeGovernedModelRequest effective)
+        {
+            Assert.IsTrue(effective.IsOutputCorrection);
+            Assert.HasCount(preserve ? 1 : 0, effective.Tools);
+            Assert.HasCount(preserve ? 1 : 0, effective.Agent.Tools);
+            return Task.FromResult(result);
+        }
+
+        await authority.ReviewAsync(Scope, run, step, Guid.NewGuid(), [], "invalid", EmptySession, default, rule, contract);
+        await authority.InvokeModelAsync(request, run, step, CheckRequest, default);
+        var replay = await replacement.InvokeModelAsync(request, run, step,
+            _ => throw new AssertFailedException("The recorded response should be reused."), default);
+        CollectionAssert.AreEqual(result.Contents.ToArray(), replay.Contents.ToArray());
+
+        await replacement.ReviewAsync(Scope, run, step, Guid.NewGuid(), [], "still invalid", EmptySession, default, rule, contract);
+        await replacement.InvokeModelAsync(request, run, step, CheckRequest, default);
+    }
+
+    [TestMethod]
     public async Task TechnicalRetriesRunInsideOneConstraintAdmission()
     {
         var store = CreateStore();
