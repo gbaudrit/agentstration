@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets.Abstractions;
 
@@ -86,6 +87,8 @@ public abstract record ToolDefinitionProperties
     public JsonElement? OutputSchema { get; init; }
     public SchemaBinding? OutputSchemaBinding { get; init; }
     public ToolExecutionPolicy Execution { get; init; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeToolContinuation? Continuation { get; init; }
     public string Version { get; init; } = "1.0.0";
     public bool Publish { get; init; }
     public IReadOnlyList<ToolArgumentBinding> Bindings { get; init; } = [];
@@ -234,6 +237,8 @@ public sealed record ToolDefinitionInvocationContext(
     public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }
+    [JsonIgnore] public bool RedactFailureDetails { get; init; }
+    [JsonIgnore] public bool? PersistResponse { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
 

@@ -51,7 +51,8 @@ public sealed record RuntimeExecutionToolMaterial(
     public RuntimeToolExecutionPolicy? Execution { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore] public bool UsesDataSourceQueryCursor { get; init; }
+    [JsonIgnore] public RuntimeToolContinuation? Continuation { get; init; }
+    [JsonIgnore] public Guid? ContinuationPublicationUid { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public string? CanonicalToolId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool RequiresBoundApproval => RequiresApproval && CanonicalToolId is not null;
 }

@@ -9,6 +9,7 @@ namespace Agentstration.Infrastructure.Runtime;
 public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IFlowRepository flows) : IToolExecutionEventSink
 {
     private const string StateType = "tool-response";
+    private const string EffectiveResponseType = "model-tool-response";
     private const string ModelInputType = "model-tool-input";
     private const string ModelPromptType = "model-prompt";
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
@@ -22,6 +23,14 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
         var key = Key(call.ToolCallId, call.InvocationId);
         await StoreAsync(call.OwnerKind, scope, runId, StateType, key, response, completed.Timestamp, cancellationToken);
     }
+
+    internal Task StoreEffectiveResponseAsync(ToolExecutionContext call, ToolResponseCapture capture, DateTimeOffset timestamp,
+        CancellationToken cancellationToken) =>
+        StoreAsync(call.OwnerKind, call.ScopeRef!.Value, call.RunId!, EffectiveResponseType,
+            EffectiveResponseKey(call.ToolCallId, call.InvocationId), capture, timestamp, cancellationToken);
+
+    internal Task<ToolResponseCapture?> ReadEffectiveResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken) =>
+        ReadAsync(query, EffectiveResponseType, EffectiveResponseKey(query.ToolCallId!, query.InvocationId!), cancellationToken);
 
     internal Task StoreModelInputAsync(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId, Guid modelCallId,
         ToolResponseCapture capture, DateTimeOffset timestamp, CancellationToken cancellationToken) =>
@@ -57,6 +66,8 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
             : (await runtime.GetExactAsync(query.ScopeRef, query.RunId, type, key, cancellationToken))?.Payload;
         return payload?.Deserialize<ToolResponseCapture>(WireJson);
     }
+
+    private static string EffectiveResponseKey(string toolCallId, string invocationId) => $"effective-{Key(toolCallId, invocationId)}";
 
     private static string ModelInputKey(Guid modelCallId) => $"model-{modelCallId:N}";
 

@@ -414,6 +414,7 @@ public sealed record ToolExecutionContext
     public bool? PersistArguments { get; init; }
     public bool? PersistResponse { get; init; }
     public JsonElement? Arguments { get; init; }
+    [JsonIgnore] public JsonElement? ModelArguments { get; init; }
 }
 
 public sealed record ToolExecutionCaptureOptions

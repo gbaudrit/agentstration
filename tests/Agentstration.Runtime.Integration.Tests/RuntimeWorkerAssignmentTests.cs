@@ -940,8 +940,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public RuntimeGovernedChildFlow? Child { get; set; }
             public bool CanReplay { get; set; }
 
-            public ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
-                RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+            public ValueTask<bool> CanReplayDeferredToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken) =>
                 ValueTask.FromResult(CanReplay);
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) =>

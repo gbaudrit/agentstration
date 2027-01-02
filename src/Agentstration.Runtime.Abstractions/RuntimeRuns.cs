@@ -121,6 +121,7 @@ public sealed record RuntimeToolCall
     public int? EstimatedResultTokens { get; init; }
     public bool HasResponse { get; init; }
     public string? Arguments { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ModelArguments { get; init; }
     public string? Result { get; init; }
     public string? Error { get; init; }
     public ToolExecutionFailureKind? FailureKind { get; init; }

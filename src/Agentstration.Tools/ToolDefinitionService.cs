@@ -101,6 +101,7 @@ public sealed partial class ToolDefinitionService(
             };
         }
         var contracts = await ResolveContractsAsync(resource.Definition, scopeRef, resource.Namespace, cancellationToken);
+        ToolContinuationContract.Validate(contracts.Definition.Continuation, contracts.Definition.InputSchema, contracts.Definition.OutputSchema);
         var existing = await GetExactAsync(resource.Name, resource.Namespace, scopeRef, cancellationToken);
         if (fromAcquisition && existing is not null)
             throw new ResourceConcurrencyException("If-None-Match prevented replacement of an existing resource.");

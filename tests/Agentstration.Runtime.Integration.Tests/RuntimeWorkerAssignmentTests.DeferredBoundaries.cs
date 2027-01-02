@@ -414,11 +414,15 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(false, true)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public async Task ResultCommitFailureAfterAnEffectDoesNotRedispatch(bool postgres, bool replaySafe)
+    [DataRow(false, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, true)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, true)]
+    public async Task ResultCommitFailureReclaimsAnExpiredAttemptOnlyWithAuthorizedRetry(bool postgres, bool replaySafe, bool retryEnabled)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
@@ -429,7 +433,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             effects.Add(request);
             return JsonSerializer.SerializeToElement(new { answer = 42 });
         };
-        var suspension = await PrepareSuspensionAsync(fixture);
+        var retry = retryEnabled ? new RetryPolicy { MaximumRetries = 1, InitialDelay = TimeSpan.Zero } : null;
+        var suspension = await PrepareSuspensionAsync(fixture, technicalRetry: retry);
+        var continuation = JsonSerializer.SerializeToElement(new { cursor = "p_AAAAAAAAAAAAAAAAAAAAAA" });
+        suspension = suspension with { Call = suspension.Call with { Arguments = continuation } };
         await suspension.SendAsync(default);
 
         var stored = fixture.Assignments;
@@ -466,10 +473,26 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(lease.Id, result.Id);
         Assert.IsNotNull(result.ProtectedResult);
         using var body = JsonDocument.Parse(result.ProtectedResult);
-        Assert.HasCount(1, effects);
-        Assert.AreEqual(firstEffect.DeferredInvocationId, result.ExecutionId);
-        Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
-        Assert.AreEqual(result.OutcomeCode, body.RootElement.GetProperty("code").GetString());
+        if (replaySafe && retryEnabled)
+        {
+            Assert.HasCount(2, effects);
+            Assert.AreNotEqual(firstEffect.DeferredInvocationId, result.ExecutionId);
+            Assert.AreEqual(effects[1].DeferredInvocationId, result.ExecutionId);
+            Assert.IsTrue(effects[1].RequireReplaySafety);
+            Assert.IsTrue(JsonElement.DeepEquals(effects[0].Arguments!.Value, effects[1].Arguments!.Value));
+            Assert.AreEqual(42, body.RootElement.GetProperty("answer").GetInt32());
+            Assert.IsNull(result.OutcomeCode);
+            Assert.IsFalse(await stored.TryUpdateDeferredToolAsync(
+                new StoredRuntimeWorkerAssignment(abandoned, "stale"), lease with { ProtectedResult = "late", LeaseExpiresAt = null },
+                RuntimeAssignmentState.Pending, fixture.Clock.GetUtcNow(), default));
+        }
+        else
+        {
+            Assert.HasCount(1, effects);
+            Assert.AreEqual(firstEffect.DeferredInvocationId, result.ExecutionId);
+            Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
+            Assert.AreEqual(result.OutcomeCode, body.RootElement.GetProperty("code").GetString());
+        }
 
         var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
         Assert.HasCount(1, events.Where(entry => entry.DeferredTool?.CallNumber is not null).ToArray());

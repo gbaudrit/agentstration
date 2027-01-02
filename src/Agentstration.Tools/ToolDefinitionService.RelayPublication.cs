@@ -123,7 +123,9 @@ public sealed partial class ToolDefinitionService
             OutputSchema = sourceSchema.Output?.Clone(),
             RequiresApproval = authored.RequiresApproval || source.Tool.Definition.RequiresApproval
         };
-        if (historical.Execution != properties.Execution || historical.RequiresApproval && !properties.RequiresApproval
+        ToolContinuationContract.Validate(properties.Continuation, properties.InputSchema, properties.OutputSchema);
+        if (historical.Execution != properties.Execution || historical.Continuation != properties.Continuation
+            || historical.RequiresApproval && !properties.RequiresApproval
             || !SameSchema(historical.InputSchema, properties.InputSchema) || !SameSchema(historical.OutputSchema, properties.OutputSchema)
             || !SameSchema(authored.InputSchema, properties.InputSchema) || !SameSchema(authored.OutputSchema, properties.OutputSchema))
             throw RelayPublicationUnavailable();

@@ -382,7 +382,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
             """);
         var tool = new RuntimeExecutionToolMaterial("query", ResourceNamespace.Default, "query", null, schema, null, false,
             "provider", ResourceNamespace.Default, "external")
-        { UsesDataSourceQueryCursor = knowledgeQuery };
+        { Continuation = knowledgeQuery ? RuntimeToolContinuations.KnowledgeQuery : null };
 
         var error = Assert.ThrowsExactly<RuntimeGovernedOperationException>(() =>
             gateway.ValidateDeferredToolArguments(tool, JsonSerializer.Deserialize<JsonElement>(json)));
@@ -453,14 +453,17 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
-    public async Task ToolFailureIsLoggedWithCorrelationAndWithoutArgumentsOrInnerException()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ToolFailureIsLoggedWithCorrelationAndWithoutArgumentsOrInnerException(bool paginated)
     {
         var logger = new RecordingLogger();
         var scopes = new RecordingRequestContextScopes();
         var gateway = new RuntimeWorkerOperationGateway(null!, new FailingToolPipeline(), null!, null!, null!,
             null!, null!, null!, null!, TimeProvider.System, scopes, logger);
         var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
-            JsonSerializer.SerializeToElement(new { }), null, false, "provider", ResourceNamespace.Default, "external");
+            JsonSerializer.SerializeToElement(new { }), null, false, "provider", ResourceNamespace.Default, "external")
+        { Continuation = paginated ? new(1, "/after", "/next") { LifetimeSeconds = 120 } : null };
         var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             null, Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "runtime-run",
             JsonSerializer.SerializeToElement(new { credential = "private-tool-argument" }), null);
@@ -470,7 +473,8 @@ public sealed class RuntimeWorkerOperationGatewayTests
         Assert.AreEqual("tool_definition_timed_out", error.Code);
         Assert.AreEqual(LogLevel.Warning, logger.Level);
         Assert.AreEqual("tool_definition_timed_out", logger.Properties["ErrorCode"]);
-        Assert.AreEqual("Acquisition exceeded its timeout.", logger.Properties["ErrorDetail"]);
+        Assert.AreEqual(paginated ? "tool_definition_timed_out" : "Acquisition exceeded its timeout.", logger.Properties["ErrorDetail"]);
+        Assert.AreEqual(paginated ? "The paginated Tool invocation failed." : "Acquisition exceeded its timeout.", error.Message);
         Assert.AreEqual(request.RunId, logger.Properties["RunId"]);
         Assert.AreEqual(request.ToolCallId, logger.Properties["ToolCallId"]);
         Assert.AreEqual(request.TurnAttemptId, logger.Properties["TurnAttemptId"]);

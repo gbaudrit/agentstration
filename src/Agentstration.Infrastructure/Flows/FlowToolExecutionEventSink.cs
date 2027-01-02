@@ -85,6 +85,8 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             context.AgentRevisionId,
             context.CorrelationId,
             Arguments = captureOptions.CaptureArguments(context.Arguments, context.PersistArguments),
+            ModelArguments = context.ModelArguments is { } modelArguments
+                ? captureOptions.CaptureArguments(modelArguments, context.PersistArguments) : null,
             Governance = executionEvent is ToolExecutionGovernanceEvaluated governance
                 ? governance.Evaluations
                 : null,

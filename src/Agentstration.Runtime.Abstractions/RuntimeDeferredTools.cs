@@ -66,9 +66,14 @@ public sealed record RuntimeDeferredToolWork(
         second is { } deadline && deadline < first ? deadline : first;
 
     public bool IsEligibleForAttempt(DateTimeOffset now) =>
-        ExecutionId is null && (AttemptNumber == 0 || DeadlineAt > now) && !(AvailableAt > now)
+        (ExecutionId is null || CanRecoverExpiredLease(now))
+            && (AttemptNumber == 0 || DeadlineAt > now) && !(AvailableAt > now)
             && !(ApprovalRunDeadlineAt <= now)
             && (Approval is null || Approval.Decision is { Approved: true });
+
+    private bool CanRecoverExpiredLease(DateTimeOffset now) =>
+        ReplaySafe && LeaseExpiresAt <= now && TechnicalRetry is { } policy
+        && AttemptNumber > 0 && AttemptNumber <= policy.MaximumRetries;
 
     public DateTimeOffset GetToolDeadline(DateTimeOffset dispatchAt)
     {

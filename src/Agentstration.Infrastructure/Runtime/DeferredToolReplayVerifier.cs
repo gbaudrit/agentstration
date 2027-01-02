@@ -9,13 +9,26 @@ namespace Agentstration.Infrastructure.Runtime;
 /// <summary>Verifies replay safety from authority-owned evidence for a specific Tool and effective request.</summary>
 public interface IDeferredToolReplayVerifier
 {
-    ValueTask<bool> CanReplayAsync(RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken);
+    ValueTask<bool> CanReplayAsync(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool resolvedContinuation, CancellationToken cancellationToken);
 }
 
 internal sealed class KnowledgeSnapshotReplayVerifier(ToolDefinitionService toolDefinitions) : IDeferredToolReplayVerifier
 {
-    public async ValueTask<bool> CanReplayAsync(RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    public async ValueTask<bool> CanReplayAsync(RuntimeExecutionToolMaterial tool, JsonElement arguments,
+        bool resolvedContinuation, CancellationToken cancellationToken)
     {
+        if (resolvedContinuation)
+        {
+            // The admitted release bypasses acquisition preparation. The exact Query reopens its
+            // protected selection, checks current grants and reads the retained snapshot again.
+            return RuntimeToolContinuations.IsKnowledgeQuery(tool)
+                && tool is
+                {
+                    ProviderId: AgentstrationToolProvider.Name, Uid: not null, Generation: not null,
+                    KnowledgeDataSource: { Operation: "query", SnapshotRelease: not null }
+                };
+        }
+
         if (tool.ProviderId != AgentstrationToolProvider.Name
             || tool is not { ExternalId: { } externalId, ScopeRef: { } owner }
             || arguments.ValueKind != JsonValueKind.Object

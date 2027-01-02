@@ -509,7 +509,8 @@ public sealed partial class RuntimeWorkerExecutionService(
         string toolId,
         JsonElement? arguments,
         Guid invocationRequestId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? modelToolCallId = null)
     {
         if (arguments?.GetRawText().Length > MaximumToolArgumentsLength)
             throw new RuntimeExecutionMaterialException("tool_arguments_too_large", "Tool arguments cannot exceed 2 MiB.");
@@ -531,6 +532,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             arguments, capture.PersistArguments)
         {
             InvocationRequestId = invocationRequestId,
+            ModelToolCallId = tool.Continuation is not null ? modelToolCallId : null,
+            ExecutionAssignmentId = authorization.Assignment.Id,
             TransientPayloads = authorization.Assignment.TransientPayloads,
             RunDeadline = authorization.Assignment.GetRunDeadline((clock ?? TimeProvider.System).GetUtcNow()),
             PersistResponse = capture.PersistResponse,

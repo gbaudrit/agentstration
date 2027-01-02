@@ -215,3 +215,46 @@ Namespace, owner scope, unavailable selections, reference status and effective a
 The old ToolDefinition shape was unreleased. Update local manifests/fixtures to `toolKind`; no legacy reader or automatic history rewrite is provided. Deliberately update old documents or reseed a disposable development instance. Retained execution/acquisition history must not be silently deleted.
 
 See [ADR-0202](../decisions/0202-tool-definitions-publish-independent-governed-relay-versions.md) and [Tool providers](../concepts/tool-providers.md).
+
+## Paginated results for Agents
+
+A ToolDefinition can declare an opaque continuation in its published
+`definition.continuation`. This example applies to a relay whose public
+request accepts `paging.after` and whose result can return `paging.token`.
+
+```yaml
+continuation:
+  version: 1
+  inputPath: /paging/after
+  resultPath: /paging/token
+  lifetimeSeconds: 120
+```
+
+Use `expiryPath` instead of `lifetimeSeconds` when the Tool returns a
+timestamp for each cursor. The lifetime is capped at twenty minutes and at
+the Run deadline. Both cursor pointers must name string properties in the
+effective published schemas. A missing or null result cursor ends
+pagination. A model repeating a generic call must use the same arguments
+outside the cursor field. Core keeps at most 256 durable cursors per Run
+through its existing retention policy.
+
+The descriptor applies to governed Agent invocations. A relay may target
+an internal, MCP, or AEP Tool with compatible contracts, including a Storage
+operation that exposes its pagination as an opaque string. Standalone Tool
+and Data Source Query clients retain their original contracts. Configure an
+operation's technical retries independently. Core permits replay of an
+uncertain attempt only when its authority can verify the exact operation
+and selection again. [ADR-0366](../decisions/0366-governed-tools-declare-opaque-continuations.md)
+
+For a paginated Agent Tool, the Tool governance audit exposes `modelArguments`
+and `arguments` under the existing argument retention policy. The first
+contains the model's original arguments and the second contains the effective
+arguments at that invocation's Tool boundary. Relay target attempts retain
+their own argument evidence. With response retention enabled, the existing
+`response` endpoint serves the raw Tool output. The sibling
+`effective-response` endpoint takes the same Tool call and invocation IDs
+and serves the Core result after cursor substitution. The
+`model-calls/{modelCallId}/tool-input` endpoint captures the Tool messages
+actually supplied to that model call. Use those messages and the provider's
+reported input usage to examine the model context. The Tool result estimate
+is based on the raw Tool output.

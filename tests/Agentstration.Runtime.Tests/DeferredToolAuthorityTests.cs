@@ -381,7 +381,7 @@ public sealed class DeferredToolAuthorityTests
             var operations = new Mock<IRuntimeWorkerOperationGateway>(MockBehavior.Strict);
             operations.Setup(port => port.ValidateDeferredToolArguments(It.IsAny<RuntimeExecutionToolMaterial>(), arguments, false))
                 .Callback(() => ValidationCalls++);
-            operations.Setup(port => port.CanReplayDeferredToolAsync(It.IsAny<RuntimeExecutionMaterial>(), It.IsAny<RuntimeExecutionToolMaterial>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            operations.Setup(port => port.CanReplayDeferredToolAsync(It.IsAny<RuntimeGovernedToolRequest>(), It.IsAny<CancellationToken>()))
                 .Returns(() => ValueTask.FromResult(ReplaySafe));
             operations.Setup(port => port.InvokeToolAsync(It.IsAny<RuntimeGovernedToolRequest>(), It.IsAny<CancellationToken>()))
                 .Returns((RuntimeGovernedToolRequest request, CancellationToken _) =>
