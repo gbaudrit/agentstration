@@ -130,6 +130,7 @@ public sealed partial class ToolDefinitionService
                 RequiresApproval = relay.RequiresApproval || source.Tool.Definition.RequiresApproval
             };
         }
+        ToolContinuationContract.Validate(properties.Continuation, properties.InputSchema, properties.OutputSchema);
         var identities = new List<ToolBindingIdentity>();
         var relayDepth = source is null ? 0 : 1;
         if (source?.Tool.Definition.Metadata.TryGetValue("agentstration.relayDepth", out var depth) == true)

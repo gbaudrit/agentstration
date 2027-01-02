@@ -10,6 +10,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
+using Agentstration.Tools;
 using Microsoft.Extensions.Options;
 
 namespace Agentstration.Infrastructure.Runtime;
@@ -27,7 +28,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
     IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
-    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null) : IRuntimeExecutionMaterialResolver
+    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null,
+    ToolDefinitionService? toolDefinitions = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -636,6 +638,25 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         }
     }
 
+    private async Task<ToolDefinitionVersionResource?> ResolveContinuationPublicationAsync(IAgentTool tool, CancellationToken ct)
+    {
+        if (toolDefinitions is null || resources is null || tool.ProviderId != AgentstrationToolProvider.Name
+            || tool is not { ScopeRef: { } scope, ExternalId: { } name, Namespace: { } ns, Uid: { } uid, Generation: { } generation })
+            return null;
+
+        var publication = (await toolDefinitions.GetPublicationAsync(name, ns, scope, ct))?.Value;
+        if (publication?.Definition.Continuation is not { } descriptor) return null;
+
+        var address = new ScopedResourceAddress(scope, ns, ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(name));
+        var materialized = (await resources.GetExactAsync<ToolResource>(address, ct))?.Value;
+        if (materialized?.Uid != uid || materialized.Generation != generation
+            || !materialized.Definition.Metadata.TryGetValue("agentstration.toolPublicationUid", out var stamp)
+            || stamp.ValueKind != JsonValueKind.String || !stamp.TryGetGuid(out var publicationUid) || publication.Uid != publicationUid)
+            throw new RuntimeExecutionMaterialException("execution_tool_stale", "The published Tool continuation is unavailable.");
+        ToolContinuationContract.Validate(descriptor, tool.InputSchema, tool.OutputSchema);
+        return publication;
+    }
+
     private async Task<RuntimeExecutionAgentMaterial> CreateAgentMaterialAsync(
         string participantId,
         ResolvedRuntimeAgent resolved,
@@ -649,26 +670,33 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var enrichers = (presentationEnrichers ?? []).ToArray();
         System.Diagnostics.Activity.Current?.SetTag("agentstration.runtime.presentation.enricher_count", enrichers.Length);
         var presented = await RuntimeAgentPresentation.CreateAsync(resolved.Definition.EffectiveInstructions, resolvedTools, enrichers, cancellationToken);
-        var toolMaterials = presented.Tools.Select(tool => new RuntimeExecutionToolMaterial(
-            tool.Id,
-            tool.Namespace ?? default,
-            tool.Name,
-            tool.Description,
-            tool.InputSchema.Clone(),
-            tool.OutputSchema?.Clone(),
-            tool.RequiresApproval,
-            tool.ProviderId,
-            tool.ProviderNamespace,
-            tool.ExternalId)
+        var toolMaterials = new List<RuntimeExecutionToolMaterial>(presented.Tools.Count);
+        foreach (var tool in presented.Tools)
         {
-            ScopeRef = tool.ScopeRef,
-            Uid = tool.Uid,
-            Generation = tool.Generation,
-            ProviderScopeRef = tool.ProviderScopeRef,
-            ProviderUid = tool.ProviderUid,
-            ProviderGeneration = tool.ProviderGeneration,
-            Execution = tool.Execution
-        }).ToArray();
+            var publication = await ResolveContinuationPublicationAsync(tool, cancellationToken);
+            toolMaterials.Add(new RuntimeExecutionToolMaterial(
+                tool.Id,
+                tool.Namespace ?? default,
+                tool.Name,
+                tool.Description,
+                tool.InputSchema.Clone(),
+                tool.OutputSchema?.Clone(),
+                tool.RequiresApproval,
+                tool.ProviderId,
+                tool.ProviderNamespace,
+                tool.ExternalId)
+            {
+                ScopeRef = tool.ScopeRef,
+                Uid = tool.Uid,
+                Generation = tool.Generation,
+                ProviderScopeRef = tool.ProviderScopeRef,
+                ProviderUid = tool.ProviderUid,
+                ProviderGeneration = tool.ProviderGeneration,
+                Execution = tool.Execution,
+                Continuation = publication?.Definition.Continuation,
+                ContinuationPublicationUid = publication?.Uid
+            });
+        }
         return new RuntimeExecutionAgentMaterial(
             $"agent:{resolved.AgentId:N}:{resolved.Generation}",
             participantId,

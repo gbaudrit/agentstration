@@ -224,7 +224,7 @@ public sealed class FlowAgentConstraintLedgerTests
                 return ValueTask.FromResult(new ToolInvocationResult(JsonSerializer.SerializeToElement(4), null));
             });
         var verifier = new Mock<IDeferredToolReplayVerifier>();
-        verifier.Setup(v => v.CanReplayAsync(tool, It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+        verifier.Setup(v => v.CanReplayAsync(tool, It.IsAny<JsonElement>(), false, It.IsAny<CancellationToken>()))
             .Returns(() => ValueTask.FromResult(true));
         var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, store, null!, null!, null!,
             null!, null!, TimeProvider.System, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance,

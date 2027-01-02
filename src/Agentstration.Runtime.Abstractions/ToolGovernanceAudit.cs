@@ -28,12 +28,14 @@ public sealed record ToolGovernanceAuditRecord
     public required string InvocationId { get; init; }
     public required string ToolId { get; init; }
     public required string ToolName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ModelToolCallId { get; init; }
     public string? ProviderId { get; init; }
     public string? ExternalToolId { get; init; }
     public string? AgentId { get; init; }
     public string? CorrelationId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Arguments { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ModelArguments { get; init; }
     public IReadOnlyList<ToolExecutionHookEvaluation> Evaluations { get; init; } = [];
 }
 
@@ -47,6 +49,8 @@ public interface IToolGovernanceAuditReader
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken = default);
     Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default);
+    Task<ToolResponseCapture?> GetEffectiveResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ToolResponseCapture?>(null);
     Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default);
     Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default);
 }

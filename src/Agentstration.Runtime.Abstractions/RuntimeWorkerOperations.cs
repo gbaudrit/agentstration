@@ -112,6 +112,8 @@ public sealed record RuntimeGovernedToolRequest(
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
     public Guid? ModelToolCallId { get; init; }
+    [JsonIgnore] public bool RequireReplaySafety { get; init; }
+    [JsonIgnore] public RuntimeAssignmentId? ExecutionAssignmentId { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public string? StepName { get; init; }
@@ -245,8 +247,7 @@ public interface IRuntimeWorkerOperationGateway
         CancellationToken cancellationToken);
     void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false) =>
         throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
-    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
-        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken) =>
         ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(

@@ -478,14 +478,14 @@ public sealed class AgentFrameworkRuntimeFactory(
                 .OfType<FunctionInvocationContext>()
                 .Select(value => value.CallContent.CallId)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            if (nativeCallId is null && useConstrainedCallId)
-                nativeCallId = FunctionInvokingChatClient.CurrentContext?.CallContent.CallId;
-            var callId = nativeCallId ?? StableCallId(template, tool, serializedArguments);
+            var modelCallId = nativeCallId ?? FunctionInvokingChatClient.CurrentContext?.CallContent.CallId;
+            var callId = (useConstrainedCallId ? modelCallId : nativeCallId) ?? StableCallId(template, tool, serializedArguments);
             try
             {
                 return await pipeline.ExecuteAsync(template with
                 {
                     ToolCallId = callId,
+                    ModelToolCallId = !string.IsNullOrWhiteSpace(modelCallId) ? RuntimeToolCallIdentity.FromModelCallId(modelCallId) : null,
                     InvocationId = Guid.NewGuid().ToString("N"),
                     ToolId = tool.Id,
                     ToolNamespace = tool.Namespace,

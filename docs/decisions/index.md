@@ -513,3 +513,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 364. [ADR-0364 — Required Tool calls use governed execution evidence](0364-required-tool-calls-use-governed-execution-evidence.md)
 
 365. [ADR-0365 — Model response format follows the invocation contract](0365-model-response-format-follows-the-invocation-contract.md)
+366. [ADR-0366 — Governed Tools declare opaque continuations](0366-governed-tools-declare-opaque-continuations.md)

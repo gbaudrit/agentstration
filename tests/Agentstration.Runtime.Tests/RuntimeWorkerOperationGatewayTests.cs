@@ -382,7 +382,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
             """);
         var tool = new RuntimeExecutionToolMaterial("query", ResourceNamespace.Default, "query", null, schema, null, false,
             "provider", ResourceNamespace.Default, "external")
-        { UsesDataSourceQueryCursor = knowledgeQuery };
+        { Continuation = knowledgeQuery ? RuntimeToolContinuations.KnowledgeQuery : null };
 
         var error = Assert.ThrowsExactly<RuntimeGovernedOperationException>(() =>
             gateway.ValidateDeferredToolArguments(tool, JsonSerializer.Deserialize<JsonElement>(json)));

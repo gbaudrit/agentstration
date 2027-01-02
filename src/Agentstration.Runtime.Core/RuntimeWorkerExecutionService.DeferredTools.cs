@@ -95,6 +95,15 @@ public sealed partial class RuntimeWorkerExecutionService
             operations.ValidateDeferredToolArguments(tool, call.Arguments,
                 redactPath: material is RuntimeRootFlowExecutionMaterial { HasSecretInputs: true });
             var id = Guid.NewGuid();
+            var replayRequest = new RuntimeGovernedToolRequest(agent, tool, id, call.TurnId, call.TurnAttemptId, turn.StepExecutionId,
+                material.TenantId, material.WorkspaceId, material.PrincipalId, material.RunId, call.Arguments, null)
+            {
+                ExecutionScopeRef = material.ScopeRef,
+                ExecutionAssignmentId = assigned.Id,
+                LogicalScopeRef = material.LogicalScopeRef,
+                Delegation = material.VerifiedOrigin?.Delegation,
+                VerifiedOrigin = material.VerifiedOrigin
+            };
             work.Add(new(id, checkpointId, tool.Id, uid, generation, call.CallId, call.TurnId, call.TurnAttemptId,
                 DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId,
                     checkpointId + "/" + id.ToString("N") + "/arguments", call.Arguments),
@@ -107,7 +116,7 @@ public sealed partial class RuntimeWorkerExecutionService
                 TotalTimeout = policy.TotalTimeout,
                 Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
                 TechnicalRetry = policy.TechnicalRetry ?? toolRetries?.TechnicalRetry,
-                ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
+                ReplaySafe = await operations.CanReplayDeferredToolAsync(replayRequest, cancellationToken)
             });
         }
 

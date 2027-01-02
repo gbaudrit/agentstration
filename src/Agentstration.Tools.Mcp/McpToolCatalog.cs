@@ -688,6 +688,8 @@ public sealed class McpToolInvoker(
         ContextPreparationId = context.ContextPreparationId,
         ExecutionScopeRef = context.ScopeRef ?? context.InvocationOwner?.AssignmentScope,
         TransientPayloads = context.TransientPayloads,
+        RedactFailureDetails = context.RedactFailureDetails,
+        PersistResponse = context.PersistResponse,
         ExposedTools = context.ExposedTools,
         InvocationOwner = context.InvocationOwner
     };

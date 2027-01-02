@@ -121,6 +121,17 @@ See [ADR-0168](../../decisions/0168-runtime-execution-is-placed-on-independent-a
 [ADR-0185](../../decisions/0185-administrative-execution-uses-governed-operational-workspaces.md)
 and [ADR-0320](../../decisions/0320-initiators-isolate-knowledge-and-store-instances.md).
 
+### Continue a paginated Agent Tool
+
+Core resolves the declared input cursor at the governed Agent Tool boundary,
+then invokes the Tool through its usual authorization and execution pipeline.
+For a result cursor, Core commits the protected mapping before returning the
+short handle. If the Tool is Deferred, the returned result enters the
+authority's protected result batch and the resumed Worker puts it in the
+model's Tool messages. The durable assignment, participant and physical step
+preserve the scope of the mapping across Worker reassignment and Turn
+reopening. See [ADR-0366](../../decisions/0366-governed-tools-declare-opaque-continuations.md).
+
 ### Prepare Knowledge and private Store access
 
 During admission, Core resolves the participant's selected Knowledge release,

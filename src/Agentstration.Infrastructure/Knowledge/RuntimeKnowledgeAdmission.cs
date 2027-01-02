@@ -6,6 +6,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
+using Agentstration.Infrastructure.Runtime;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -420,7 +421,8 @@ internal sealed class RuntimeKnowledgeAdmission(
     {
         BoundExposure = admitted.Exposure is { } exposure ? exposure with { AssignmentId = assignmentId } : null,
         KnowledgeDataSource = admitted.KnowledgeDataSource,
-        UsesDataSourceQueryCursor = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation is "query" or KnowledgeToolNames.ListSnapshots,
+        Continuation = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation is "query" or KnowledgeToolNames.ListSnapshots
+            ? RuntimeToolContinuations.KnowledgeQuery : admitted.Material.Continuation,
         CanonicalToolId = admitted.CanonicalId
     };
 

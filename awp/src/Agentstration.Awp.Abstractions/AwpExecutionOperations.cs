@@ -288,7 +288,11 @@ public sealed record AwpInvokeToolRequest(
     AwpTurnAttemptId TurnAttemptId,
     AwpToolCallId ToolCallId,
     string ToolId,
-    JsonElement? Arguments);
+    JsonElement? Arguments)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AwpToolCallId? ModelToolCallId { get; init; }
+}
 
 public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result)
 {

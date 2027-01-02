@@ -116,7 +116,7 @@ public sealed class RuntimeDeferredToolExecutor(
     private async Task<(JsonElement Result, string? Code, bool Transient)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
         DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
-        var exposeQueryDiagnostic = false;
+        var exposeToolDiagnostic = false;
         try
         {
             var material = claim.PreparationRunId is { } preparationRun && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
@@ -153,19 +153,22 @@ public sealed class RuntimeDeferredToolExecutor(
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
             var toolCallId = tool.KnowledgeDataSource is null ? claim.Id : RuntimeToolCallIdentity.FromModelCallId(claim.CallId);
-            exposeQueryDiagnostic = provider is null && (tool.UsesDataSourceQueryCursor || tool.KnowledgeDataSource is not null);
+            exposeToolDiagnostic = provider is null && (tool.Continuation is not null || tool.KnowledgeDataSource is not null);
             EnsureAttemptActive();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, toolCallId, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
             {
                 ExecutionScopeRef = material.ScopeRef,
+                ExecutionAssignmentId = assignment.Id,
                 Delegation = material.VerifiedOrigin?.Delegation,
                 VerifiedOrigin = material.VerifiedOrigin,
                 ContextPreparation = provider,
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = capture.PersistResponse,
                 HasSecretInputs = capture.HasSecretInputs,
+                RequireReplaySafety = claim.AttemptNumber > 1,
+                RunDeadline = assignment.GetRunDeadline(clock.GetUtcNow()),
                 TransientPayloads = assignment.TransientPayloads,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId,
@@ -178,7 +181,7 @@ public sealed class RuntimeDeferredToolExecutor(
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
-            if (exposeQueryDiagnostic && exception is RuntimeGovernedOperationException { IsPublicDiagnostic: true } diagnostic)
+            if (exposeToolDiagnostic && exception is RuntimeGovernedOperationException { IsPublicDiagnostic: true } diagnostic)
                 return (JsonSerializer.SerializeToElement(new { state = "error", code = diagnostic.Code, message = diagnostic.Message }),
                     diagnostic.Code, RuntimeToolExecutionPolicy.IsTransientToolFailure(diagnostic.Code));
             var code = exception switch

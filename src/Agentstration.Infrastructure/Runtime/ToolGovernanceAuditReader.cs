@@ -14,13 +14,20 @@ public sealed class ToolGovernanceAuditReader(
     IRuntimeRunExecutionScope runtimeExecutionScope,
     ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
 {
-    public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
+    public Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default) =>
+        ReadResponseAsync(query, effective: false, cancellationToken);
+
+    public Task<ToolResponseCapture?> GetEffectiveResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default) =>
+        ReadResponseAsync(query, effective: true, cancellationToken);
+
+    private async Task<ToolResponseCapture?> ReadResponseAsync(ToolGovernanceAuditQuery query, bool effective, CancellationToken cancellationToken)
     {
         Validate(query);
         if (query.ToolCallId is not { Length: > 0 and <= 1024 } || query.InvocationId is not { Length: > 0 and <= 1024 })
             throw new ToolGovernanceAuditValidationException("tool_call_required", "A Tool call and invocation are required.");
         query = await AuthorizeCaptureAsync(query, cancellationToken);
-        return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
+        if (captures is null) return null;
+        return effective ? await captures.ReadEffectiveResponseAsync(query, cancellationToken) : await captures.ReadAsync(query, cancellationToken);
     }
 
     public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
@@ -151,6 +158,8 @@ public sealed class ToolGovernanceAuditReader(
             ExternalToolId = call.ExternalToolId,
             CorrelationId = call.CorrelationId,
             Arguments = call.Arguments,
+            ModelArguments = call.ModelArguments,
+            ModelToolCallId = call.ModelToolCallId,
             Evaluations = call.Governance
         };
     }
@@ -173,6 +182,8 @@ public sealed class ToolGovernanceAuditReader(
             AgentId = OptionalString(payload, "AgentId"),
             CorrelationId = OptionalString(payload, "CorrelationId"),
             Arguments = OptionalString(payload, "Arguments"),
+            ModelArguments = OptionalString(payload, "ModelArguments"),
+            ModelToolCallId = Guid.TryParse(OptionalString(payload, "ModelToolCallId"), out var modelCall) ? modelCall : null,
             Evaluations = Property(payload, "Governance") is { ValueKind: JsonValueKind.Array } governance
                 ? governance.Deserialize<ToolExecutionHookEvaluation[]>() ?? []
                 : []

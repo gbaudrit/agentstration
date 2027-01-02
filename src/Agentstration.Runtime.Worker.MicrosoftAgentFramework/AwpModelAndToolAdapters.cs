@@ -242,7 +242,10 @@ internal sealed class AwpToolExecutionPipeline(
             turn.Attempt.TurnAttemptId,
             new(toolCallId),
             context.ToolId,
-            context.Arguments), cancellationToken);
+            context.Arguments)
+        {
+            ModelToolCallId = context.ModelToolCallId is { } modelCallId ? new(modelCallId) : null
+        }, cancellationToken);
         if (response.Diagnostic is { } diagnostic)
             throw new RuntimeGovernedOperationException(diagnostic.Code, diagnostic.Message) { IsPublicDiagnostic = true };
         return response.Result?.Clone();
