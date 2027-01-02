@@ -1,0 +1,37 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ResourceManifestCatalog",
+  "metadata": {
+    "name": "openapi"
+  },
+  "definition": {
+    "entries": [
+      {
+        "identity": {
+          "kind": "ConnectedServiceOperationType",
+          "namespace": "agentstration.extensions.openapi",
+          "name": "openapi-operation",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/operation-type.json",
+        "contentDigest": "sha256:2bbbaf20ee40a4427b1eb458ca45fdc79b67cc4d5709bb67d0508b33e95aea4b",
+        "canonicalDigest": "sha256:a5eec60654cf6285983defbf1fdaf1cdf5a92337e9ff272c508567014bb4e1bc",
+        "managementIntent": "extensionManaged"
+      },
+      {
+        "identity": {
+          "kind": "ConnectedServiceType",
+          "namespace": "agentstration.extensions.openapi",
+          "name": "openapi",
+          "version": "1.0.0",
+          "locale": "neutral"
+        },
+        "path": "manifests/connected-service-type.json",
+        "contentDigest": "sha256:3f5d9d1dff99aa4090bfa864477ce513290d9dd61dc010366f49605cf8be944d",
+        "canonicalDigest": "sha256:930250ed1be466704d485296ffffb41a642f702b590784a5e815e362eabbe7c2",
+        "managementIntent": "extensionManaged"
+      }
+    ]
+  }
+}

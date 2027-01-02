@@ -85,6 +85,39 @@ public static class OpenApiConnectedService
         })
     ]);
 
+    internal static AepDeclarativeCataloguePublication PublishTypes() => new("openapi", "1.3.0", "catalogue.json",
+        new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+        {
+            ["catalogue.json"] = ReadTypePublication("catalogue.json"),
+            ["manifests/connected-service-type.json"] = ReadTypePublication("connected-service-type.json"),
+            ["manifests/operation-type.json"] = ReadTypePublication("operation-type.json")
+        },
+        [TypesProfile("instance"), TypesProfile("tenant"), TypesProfile("workspace")]);
+
+    private static AepBootstrapProfilePublication TypesProfile(string scope)
+    {
+        const string instanceProfile = "openapi-connected-service-types";
+        var name = scope == "instance" ? instanceProfile : $"{instanceProfile}-{scope}";
+        var manifest = Encoding.UTF8.GetString(ReadTypePublication("profile.yaml")).Replace(
+            "targetScope: instance", $"targetScope: {scope}", StringComparison.Ordinal).Replace(instanceProfile, name, StringComparison.Ordinal);
+        return new(name, "1.0.0", "neutral", new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal)
+        {
+            ["profile.yaml"] = Encode(manifest),
+            ["10-operation-discovery.yaml"] = Encode(Flow),
+            ["20-operation-acquisition.yaml"] = Encode(AcquisitionFlow)
+        });
+    }
+
+    private static byte[] ReadTypePublication(string file)
+    {
+        using var resource = typeof(OpenApiConnectedService).Assembly
+            .GetManifestResourceStream($"Agentstration.Extensions.OpenApi.Catalogue.1.3.0.{file}")
+            ?? throw new InvalidOperationException($"Missing OpenAPI type catalogue file '{file}'.");
+        using var content = new MemoryStream();
+        resource.CopyTo(content);
+        return content.ToArray();
+    }
+
     private static byte[] Encode(string manifest) => Encoding.UTF8.GetBytes(manifest.ReplaceLineEndings("\n"));
 
     public const string Flow = """

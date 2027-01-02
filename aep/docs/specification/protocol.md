@@ -70,9 +70,16 @@ An extension advertises `aep.connected-service-operation-types` version `1.0`
 when it contributes protocol-specific operation definitions. Each immutable version
 contains a JSON definition schema and digest, an interaction shape and a provider
 invocation contract. A Connected Service type version may declare a discovery Flow
-name/version and the operation-type id/version pairs it can emit. The product
-resolves these declarations to exact local resource and Flow revisions during
-enrollment; the manifest never carries configured service instances or credentials.
+name/version and the operation-type id/version pairs it can emit. These declarations
+contain no configured service instances or credentials.
+
+`aep.declarative-catalogue.connected-service-types` version `1.0` accompanies
+`aep.declarative-catalogue` when the extension publishes its Connected Service
+types and operation types as native manifests. The host skips enrollment-time
+synchronization of both type families for that publisher. Bootstrap resolves
+the catalogue's versioned Flow and type references when applying an approved
+selection. The runtime manifest still supplies the schema digests and protocol
+contracts required for discovery and operation invocation.
 
 ### Schema formats
 

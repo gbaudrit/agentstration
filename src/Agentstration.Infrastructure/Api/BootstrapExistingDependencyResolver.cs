@@ -141,6 +141,16 @@ internal sealed class BootstrapExistingDependencyResolver(IResourceStore store, 
                 var connection = await store.GetExactAsync<ConnectedServiceResource>(address, cancellationToken);
                 return connection is { Value.Definition.Enabled: true }
                     ? await AuthorizedAsync(connection, lookup, address, [], cancellationToken) : null;
+            case ConnectedServiceResourceKinds.ConnectedServiceOperationType:
+                var operationType = await store.GetExactAsync<ConnectedServiceOperationTypeResource>(address, cancellationToken);
+                if (operationType is not { Value.Definition.Enabled: true }
+                    || reference.Uid is { } operationTypeUid && operationType.Value.Uid != operationTypeUid
+                    || !operationType.Value.Definition.Versions.Any(version => version.Version == reference.Version
+                        && (typePin is null || version.SchemaDigest == typePin.SchemaDigest))
+                    || !await descendantUse.CanUseAsync(address.ScopeRef, lookup.Consumer.ScopeRef,
+                        operationType.Value.Definition.UsePolicy, cancellationToken)) return null;
+                return await AuthorizedAsync(operationType, lookup, address,
+                    operationType.Value.Definition.Versions.Select(version => version.Version).ToArray(), cancellationToken);
             case ConnectedServiceResourceKinds.ConnectedServiceOperation:
                 var operation = await store.GetExactAsync<ConnectedServiceOperationResource>(address, cancellationToken);
                 return operation is { Value.Enabled: true }

@@ -35,8 +35,8 @@ The Hindsight reference keeps enrollment, protected connection inputs, Storage, 
 | Legacy effect | Current publishers | Evidence required before removal |
 | --- | --- | --- |
 | Synchronize `StorageType` definitions on enrollment | Hindsight, OpenDAL, PostgreSQL | Select the native catalogue declarations through Bootstrap. Verify they match the authenticated ASC and Storage descriptors, preserve managed scope and version, and retain exact references when the registration generation advances. Requalify the storage declarations in `hindsight-development`, `nantes-alertes`, `preview-postgresql-documents` and `rss-2-0-complete`. |
-| Synchronize `ConnectedServiceType` definitions on enrollment | Hindsight, OpenAPI, PostgreSQL | Compare the catalogue definitions with the existing service identities. Verify exact versions and protected inputs in `hindsight-development`, `nantes-postgresql`, `preview-postgresql-documents`, `nantes-alertes` and `rss-2-0-complete`. |
-| Synchronize `ConnectedServiceOperationType` definitions on enrollment | OpenAPI | Verify the acquisition adapter still pins the approved Flow UID, publication version and definition hash. |
+| Synchronize `ConnectedServiceType` definitions on enrollment | Hindsight, older OpenAPI manifests, PostgreSQL | Compare the catalogue definitions with the existing service identities. Verify exact versions and protected inputs in `hindsight-development`, `nantes-postgresql`, `preview-postgresql-documents`, `nantes-alertes` and `rss-2-0-complete`. |
+| Synchronize `ConnectedServiceOperationType` definitions on enrollment | Older OpenAPI manifests | The current OpenAPI publisher opts out of both legacy type synchronizers. Its native `openapi-connected-service-types` profile retains the acquisition Flow publication and the type UID used by existing operations. Remove the older compatibility path after completing the shared cutover. |
 | Discover and materialize AEP tools on enrollment | Crawl4AI, Hindsight, OpenAPI, Utilities | Keep the technical MCP mappings. Qualify explicit materialization with the exact installed registration, provider and tool receipts, and exercise consumers using the resulting tool reference. |
 | Install `DataSourceProfileBundles` on enrollment | Crawl4AI, OpenAPI | Replace each bundle with native roots, dependencies and versioned profiles. Use the `bootstrap-openapi` startup profile to check that the acquired source still resolves its expected profile and exact Tool bindings. |
 
@@ -76,9 +76,21 @@ ToolSet. Bind its members to the Tools from the enrolled Crawl4AI installation.
 
 OpenAPI publishes `openapi-connected-service-flows@1.0.0` in the
 `openapi@1.0.0` catalogue. The Instance profile declares the existing discovery
-and acquisition Flows using the Connected Service operation protocols. The service and
-operation type declarations still need exact references to those Flow
-publications as part of the full migration.
+and acquisition Flows using the Connected Service operation protocols.
+The `openapi@1.3.0` catalogue exposes `openapi-connected-service-types@1.0.0`
+for Instance installations, with `-tenant` and `-workspace` variants for
+installations owned by those scopes. Select the corresponding profile after
+enrollment alone. The approval includes both Flows and the managed `openapi`
+and `openapi-operation` types. Bootstrap resolves physical UIDs in the owning
+scope after checking the authored Flow versions and definition hashes and the
+operation type's schema digest. On upgrade, select the same profile against
+the existing registration. Matching types are retained with their UIDs and
+publication links, and a mismatched definition blocks approval.
+Use the corresponding control-plane release with the updated extension.
+On fresh instances, apply the profile before `nantes-alertes` or
+`rss-2-0-complete`. The previous OpenAPI Connected Service Flow bundle has
+been removed. Discovery and acquisition keep their existing AEP runtime
+contracts.
 
 The separate `openapi@1.1.0` catalogue offers `openapi-governed-flows@1.0.0` and
 the `openapi-governed@1.0.0` Data Source profile. Use the Instance catalogue
@@ -87,8 +99,8 @@ available. The acquisition Flow references the exact built-in Artifact storage
 publication. Apply the Flows before selecting the Data Source profile. Bind
 the discovery and invocation Tools to the enrolled OpenAPI provider. The
 `openapi@1.2.0` catalogue exposes the native `openapi-governed@1.0.0` ToolSet.
-The managed service and operation type migration is still required for the
-enrollment cutover.
+The remaining enrollment cutover includes migration of providers and startup
+profiles that still use legacy installers.
 
 For new instances, enroll the exact AEP registration with the enrollment-only
 operation. Use the registration pin to approve materialization of each required
@@ -119,7 +131,7 @@ For the Nantes qualification, produce the archive with `NantesPackQualificationT
 | M12 Compose | Startup and restart returned HTTP 200 on `0cfd2c26851747132ba4f4cd9e165bc5e0bb16e4`. The seven services, Worker, Data Source identity and profile history were retained. This evidence uses the historical runtime images and the documented Cloud certificate and proxy configuration. Independent acceptance remains pending. [#2033 evidence](https://github.com/gbaudrit/agentstration/issues/2033#issuecomment-8290395252) |
 | Live Nantes acquisition | After the Cloud network change, .NET resolved both source hosts. The isolated Release replay of `scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire` applied the catalogue, then skipped every resource on the second application. The OpenAPI alerts acquisition succeeded and retained a local publication with SHA-256 `32f0479e99ce8249345853333490fff6a65268ea2e92a04a5485bbab5ed8a279`. The RSS acquisition stopped with `http_acquisition_failed`. The Cloud proxy could reach the feed, but its private address was denied by the acquisition transport. Direct connections to the resolved public endpoint also failed in this environment. The RSS publication and joined Snapshot still require a replay with public egress from the acquisition runtime. [#2052](https://github.com/gbaudrit/agentstration/issues/2052) |
 | Mixed-origin application | The focused restart suite covers the journal, Pack activation and rejection of an old registration pin after replacement. `ExpiredStageRejectsACompositionWithAVerifiedPackWithoutWrites` loads a verified Pack with a valid staged AEP profile, then rejects the same selection after expiry without reading more profile files or writing resources. The provisional and bundled Pack suites passed 16 cases. Recheck mixed-origin evidence after the provider cutover. [#2404](https://github.com/gbaudrit/agentstration/issues/2404) |
-| Extension migration | The new OpenAPI and Crawl4AI releases are exposed through authenticated AEP catalogue routes. The native ToolSet test checks the exact Tool and provider UIDs retained in the immutable publication. Qualify migration of the remaining startup profiles, the OpenAPI service and operation types and the retirement of implicit installers. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
+| Extension migration | The new OpenAPI and Crawl4AI releases are exposed through authenticated AEP catalogue routes. The native ToolSet test checks the exact Tool and provider UIDs retained in the immutable publication. OpenAPI service and operation types use the approved native profile. The remaining startup profiles and shared implicit installers still require the full cutover. [#1632](https://github.com/gbaudrit/agentstration/issues/1632) |
 | Scoped maintenance | The completed maintenance qualification records replacement and withdrawal behavior for the retained publications and data. [#2959](https://github.com/gbaudrit/agentstration/issues/2959) |
 | CI and merge compatibility | The synchronized baseline `4b86fc85` incorporates `main@fbbdbea972ca2345746d989cbb7024750d16b486`. CI and consolidated coverage passed on that baseline. Consult the checks for subsequent commits on the PR. [Baseline CI](https://github.com/gbaudrit/agentstration/actions/runs/53226688321) · [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106) |
 
@@ -154,9 +166,7 @@ The approved materialization created three enabled Tools and the catalogue
 published the ToolSet and Data Source Profile with their exact references.
 The scenario uses in-process HTTP and MCP transport. The Infrastructure cases
 include materialization for Instance, Tenant and Workspace installations and
-the mixed Pack and AEP recovery and expiry cases. The startup profiles that
-still depend on implicit installation and the OpenAPI service and operation
-types remain in the cutover inventory. [#1632](https://github.com/gbaudrit/agentstration/issues/1632)
+the mixed Pack and AEP recovery and expiry cases. [#1632](https://github.com/gbaudrit/agentstration/issues/1632)
 
 After the live Nantes replay exposed a Worker reporting error, three focused
 AWP tests passed on `dea16477`. Plain-text details now preserve the typed
@@ -164,11 +174,17 @@ acquisition failure and structured JSON details remain available. The next
 live replay retained the RSS failure on the acquisition record. The unchanged
 HTTP operation and acquisition transport passed 17 targeted tests.
 
-The Nantes smoke test now enrolls PostgreSQL without provisioning. An explicit
-Bootstrap approval of the `postgresql-types` 1.0.0 profile creates the two types
-and records both effects in the journal. Both subsequent Nantes catalogue
-applications succeeded. OpenAPI service and operation types still use the
-legacy enrollment path in that test.
+The Nantes smoke test enrolls PostgreSQL and OpenAPI without provisioning.
+It applies `postgresql-types@1.0.0` and `openapi-connected-service-types@1.0.0`
+through explicit Bootstrap approvals. It checks the creation receipts for the
+two PostgreSQL types, the two OpenAPI Flows and the two OpenAPI types before
+applying the Nantes catalogue. The live replay committed all six effects,
+skipped every resource on the second application and published the OpenAPI
+alerts. The RSS source still failed with `http_acquisition_failed` in Cloud.
+The focused hosted tests also apply the native OpenAPI profile to a store
+provisioned by the prior enrollment path. Both type ETags and UIDs are
+retained, and the original operation reference still resolves through its
+exact acquisition Flow publication.
 
 See the testing and migration items for prior evidence and open checks.
 [PR #2106](https://github.com/gbaudrit/agentstration/pull/2106)

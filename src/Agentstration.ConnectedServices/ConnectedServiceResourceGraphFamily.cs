@@ -29,9 +29,27 @@ public sealed class ConnectedServiceTypeResourceGraphFamily : IResourceGraphFami
 
     public ResourceGraphDescription Describe(JsonElement definition)
     {
-        var type = definition.Deserialize<ConnectedServiceTypeProperties>(JsonSerializerOptions.Web)!;
+        var type = ConnectedServiceTypeManifestDefinition.Read<ConnectedServiceTypeProperties>(definition);
         if (!type.Enabled) return new([]);
-        return new([])
+        var requirements = new List<ResourceGraphRequirement>();
+        for (var index = 0; index < type.Versions.Count; index++)
+        {
+            if (type.Versions[index].OperationDiscovery is not { } discovery) continue;
+            var path = $"definition.versions[{index}].operationDiscovery";
+            if (discovery.Flow.FlowUid == Guid.Empty)
+                requirements.Add(ConnectedServiceOperationTypeResourceGraphFamily.FlowRequirement(path + ".flow", discovery.Flow));
+            for (var produced = 0; produced < discovery.ProducedTypes.Count; produced++)
+            {
+                var reference = discovery.ProducedTypes[produced];
+                if (reference.TypeUid != Guid.Empty) continue;
+                var field = $"{path}.producedTypes[{produced}]";
+                requirements.Add(new(field, "Operation type emitted by discovery.", ConnectedServiceResourceKinds.ConnectedServiceOperationType, field)
+                {
+                    References = [new(reference.Type, reference.Version) { InConsumerScope = true, TypePin = new(reference.SchemaDigest, null) }]
+                });
+            }
+        }
+        return new(requirements)
         {
             Publications = type.Versions.Select(version => version.Version).ToArray(),
             TypePublications = type.Versions.ToDictionary(version => version.Version, PortablePin, StringComparer.Ordinal)
@@ -43,4 +61,32 @@ public sealed class ConnectedServiceTypeResourceGraphFamily : IResourceGraphFami
 
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) =>
         throw new ArgumentException("unknown_connected_service_type_requirement", nameof(requirement));
+}
+
+public sealed class ConnectedServiceOperationTypeResourceGraphFamily : IResourceGraphFamily
+{
+    public string Kind => ConnectedServiceResourceKinds.ConnectedServiceOperationType;
+
+    public ResourceGraphDescription Describe(JsonElement definition)
+    {
+        var type = ConnectedServiceTypeManifestDefinition.Read<ConnectedServiceOperationTypeProperties>(definition);
+        if (!type.Enabled) return new([]);
+        var requirements = new List<ResourceGraphRequirement>();
+        for (var index = 0; index < type.Versions.Count; index++)
+            if (type.Versions[index].Acquisition?.Flow is { FlowUid: var uid } flow && uid == Guid.Empty)
+                requirements.Add(FlowRequirement($"definition.versions[{index}].acquisition.flow", flow));
+        return new(requirements)
+        {
+            Publications = type.Versions.Select(version => version.Version).ToArray(),
+            TypePublications = type.Versions.ToDictionary(version => version.Version,
+                version => new ResourceGraphTypePin(version.SchemaDigest, null), StringComparer.Ordinal)
+        };
+    }
+
+    internal static ResourceGraphRequirement FlowRequirement(string field, ConnectedServiceDiscoveryFlowReference flow) =>
+        new(field, "Published Flow implementing the operation contract.", "Flow", field)
+        { References = [new(flow.Flow, flow.Version) { InConsumerScope = true }] };
+
+    public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) =>
+        throw new ArgumentException("unknown_connected_service_operation_type_requirement", nameof(requirement));
 }

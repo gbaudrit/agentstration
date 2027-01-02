@@ -7,6 +7,8 @@ namespace Agentstration.Aep.Abstractions;
 public static class AepDeclarativeCatalogueProtocol
 {
     public const string Capability = "aep.declarative-catalogue";
+    /// <summary>Connected Service types and operation types are provisioned through native catalogue selection.</summary>
+    public const string ConnectedServiceTypesCapability = Capability + ".connected-service-types";
     public const string Version = "1.0";
     public const string Path = "/aep/declarative-catalogue";
     public const string ContentPath = Path + "/content";

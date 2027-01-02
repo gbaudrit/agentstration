@@ -1,4 +1,5 @@
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Flows;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -192,6 +193,14 @@ public sealed partial class BootstrapProfileManagementService
             var publication = await store.GetExactAsync<StoreProfileVersionResource>(address, cancellationToken);
             return publication is null ? null : new(new(publication.Value.Uid, publication.Value.Generation,
                 publication.ETag, publication.Value.Version), publication.Value.Governance);
+        }
+        if (address.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperationType && borrowedFlowVersion is not null)
+        {
+            var type = await store.GetExactAsync<ConnectedServiceOperationTypeResource>(address, cancellationToken);
+            return type is { Value.Definition.Enabled: true }
+                && type.Value.Definition.Versions.Any(version => version.Version == borrowedFlowVersion)
+                ? new(new(type.Value.Uid, type.Value.Generation, type.ETag, borrowedFlowVersion), type.Value.Governance)
+                : null;
         }
         var native = await store.GetExactAsync<PlanResourceMetadata>(address, cancellationToken);
         return native is null ? null : new(new(native.Value.Uid, native.Value.Generation, native.ETag, null), native.Value.Governance);

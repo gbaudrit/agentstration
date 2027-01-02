@@ -13,7 +13,8 @@ using Agentstration.Web.Hosting;
 namespace Agentstration.Infrastructure.Bootstrap;
 
 /// <summary>Proves the issuing installation for native type declarations selected from an AEP catalogue.</summary>
-public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catalogues, IResourceStore store)
+public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catalogues, IResourceStore store,
+    BootstrapConnectedServiceTypeReferences? typeReferences = null)
 {
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
@@ -30,9 +31,18 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
             var definition = await ReadVerifiedDefinitionAsync(publication, pin, cancellationToken);
             var (prepared, authority, registrationUid) = await PrepareAsync(publication, definition, cancellationToken);
             if (currentETag is null) return true;
-            return target.Kind == StorageResourceKinds.StorageType
-                ? await MatchesStorageAsync(target, prepared, authority, registrationUid, currentETag, cancellationToken)
-                : await MatchesConnectedServiceAsync(target, prepared, authority, currentETag, cancellationToken);
+            if (typeReferences is not null)
+                prepared = await typeReferences.BindAsync(target.Kind, prepared, target.ScopeRef, cancellationToken);
+            return target.Kind switch
+            {
+                StorageResourceKinds.StorageType => await MatchesStorageAsync(target, prepared, authority, registrationUid, currentETag, cancellationToken),
+                ConnectedServiceResourceKinds.ConnectedServiceOperationType => await MatchesConnectedServiceAsync<ConnectedServiceOperationTypeResource, ConnectedServiceOperationTypeProperties, ConnectedServiceOperationTypeVersionDescriptor>(
+                    target, prepared, authority, currentETag, value => value.Definition.Enabled ? value.Definition : null,
+                    value => value.Versions, cancellationToken),
+                _ => await MatchesConnectedServiceAsync<ConnectedServiceTypeResource, ConnectedServiceTypeProperties, ConnectedServiceTypeVersionDescriptor>(
+                    target, prepared, authority, currentETag, value => value.Definition.Enabled ? value.Definition : null,
+                    value => value.Versions, cancellationToken)
+            };
         }
         catch (Exception exception) when (exception is AepProtocolException or BootstrapDependencyException
             or BootstrapApprovedPreflightException or ResourceValidationException or JsonException)
@@ -115,14 +125,17 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
         return (JsonSerializer.SerializeToElement(declared with { Versions = attested }, Json), authority, registration.Uid);
     }
 
-    private async Task<bool> MatchesConnectedServiceAsync(ScopedResourceAddress address, JsonElement definition,
-        ResourceGovernance authority, string etag, CancellationToken cancellationToken)
+    private async Task<bool> MatchesConnectedServiceAsync<TResource, TDefinition, TVersion>(ScopedResourceAddress address, JsonElement definition,
+        ResourceGovernance authority, string etag, Func<TResource, TDefinition?> readEnabledDefinition,
+        Func<TDefinition, IReadOnlyList<TVersion>> versions, CancellationToken cancellationToken)
+        where TResource : Resource where TDefinition : class
     {
-        var expected = ResourceManifestSerializer.FromJsonStrict<ConnectedServiceTypeProperties>(definition.GetRawText());
-        var actual = await store.GetExactAsync<ConnectedServiceTypeResource>(address, cancellationToken);
-        return actual is { Value.Definition.Enabled: true } && actual.ETag == etag && SameOwner(actual.Value.Governance, authority)
-            && expected.Versions.All(version => actual.Value.Definition.Versions.Any(candidate => candidate.Version == version.Version
-                && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(version, Json), JsonSerializer.SerializeToElement(candidate, Json))));
+        var expected = versions(ResourceManifestSerializer.FromJsonStrict<TDefinition>(definition.GetRawText()));
+        var actual = await store.GetExactAsync<TResource>(address, cancellationToken);
+        return actual is not null && actual.ETag == etag && SameOwner(actual.Value.Governance, authority)
+            && readEnabledDefinition(actual.Value) is { } enabled
+            && expected.All(version => versions(enabled).Any(candidate => JsonElement.DeepEquals(
+                JsonSerializer.SerializeToElement(version, Json), JsonSerializer.SerializeToElement(candidate, Json))));
     }
 
     private async Task<bool> MatchesStorageAsync(ScopedResourceAddress address, JsonElement definition,
@@ -143,13 +156,14 @@ public sealed class BootstrapAepManagedTypes(AepDeclarativeCatalogueReader catal
 
     private static bool IsManagedType(BootstrapCompositionRootEvidence publication) =>
         publication is { ManagementIntent: ResourceManifestManagementIntent.ExtensionManaged, Catalog: { } unit }
-        && SupportsKind(publication.Target.Kind)
-        && (unit.Aep?.Installation.ExtensionId ?? unit.ProvisionalAep?.Installation.ExtensionId) == publication.Target.Namespace.Value
-        && unit.Reference.Catalog.Provider == $"aep.{publication.Target.Namespace.Value}"
+        && (SupportsReplacementKind(publication.Target.Kind) || publication.Target.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperationType)
+        && (unit.Aep?.Installation.ExtensionId ?? unit.ProvisionalAep?.Installation.ExtensionId) is { } extensionId
+        && string.Equals(extensionId, publication.Target.Namespace.Value, StringComparison.OrdinalIgnoreCase)
+        && unit.Reference.Catalog.Provider == $"aep.{extensionId}"
         && unit.Reference.Manifest.Namespace == publication.Target.Namespace
         && unit.Reference.Manifest.Kind == publication.Target.Kind && unit.Reference.Manifest.Name == publication.Target.Name;
 
-    internal static bool SupportsKind(string kind) => kind is ConnectedServiceResourceKinds.ConnectedServiceType or StorageResourceKinds.StorageType;
+    internal static bool SupportsReplacementKind(string kind) => kind is ConnectedServiceResourceKinds.ConnectedServiceType or StorageResourceKinds.StorageType;
 
     private static BootstrapApprovedPreflightException MissingAuthority() => new("bootstrap_plan_managed_authority_required");
 }

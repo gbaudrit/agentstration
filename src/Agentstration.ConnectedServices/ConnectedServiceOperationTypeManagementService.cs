@@ -185,24 +185,7 @@ public sealed class ConnectedServiceOperationTypeManagementService(
             || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ConnectedServiceOperationTypeValidationException("Invalid ConnectedServiceOperationType envelope.");
         ValidateName(resource.Name);
-        if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName)
-            || resource.Definition.DisplayName.Length > MaximumDisplayNameLength)
-            throw new ConnectedServiceOperationTypeValidationException(
-                $"Operation type display names must contain 1 to {MaximumDisplayNameLength} characters.");
-        if (resource.Definition.Description?.Length > MaximumDescriptionLength)
-            throw new ConnectedServiceOperationTypeValidationException(
-                $"Operation type descriptions cannot exceed {MaximumDescriptionLength} characters.");
-        if (resource.Definition.Versions is null || resource.Definition.Versions.Count == 0
-            || resource.Definition.Versions.Count > MaximumVersions)
-            throw new ConnectedServiceOperationTypeValidationException(
-                $"Operation types require 1 to {MaximumVersions} versions.");
-        if (resource.Definition.Versions.Any(value => value is null)
-            || resource.Definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal).Any(group => group.Count() > 1))
-            throw new ConnectedServiceOperationTypeValidationException("Operation type versions must be non-null and unique.");
-        if (resource.Definition.Versions.All(value =>
-            !string.Equals(value.Version, resource.Definition.PreferredVersion, StringComparison.Ordinal)))
-            throw new ConnectedServiceOperationTypeValidationException("The preferred operation type version was not published.");
-        foreach (var version in resource.Definition.Versions) ValidateVersion(version);
+        ValidateDefinitionShape(resource.Definition);
         if (existing is not null)
             foreach (var previous in existing.Definition.Versions)
             {
@@ -218,7 +201,29 @@ public sealed class ConnectedServiceOperationTypeManagementService(
         await useAuthorizer.ValidateAsync(scopeRef, resource.Definition.UsePolicy, cancellationToken);
     }
 
-    private static void ValidateVersion(ConnectedServiceOperationTypeVersionDescriptor version)
+    internal static void ValidateDefinitionShape(ConnectedServiceOperationTypeProperties? definition, bool portable = false)
+    {
+        if (string.IsNullOrWhiteSpace(definition?.DisplayName)
+            || definition.DisplayName.Length > MaximumDisplayNameLength)
+            throw new ConnectedServiceOperationTypeValidationException(
+                $"Operation type display names must contain 1 to {MaximumDisplayNameLength} characters.");
+        if (definition.Description?.Length > MaximumDescriptionLength)
+            throw new ConnectedServiceOperationTypeValidationException(
+                $"Operation type descriptions cannot exceed {MaximumDescriptionLength} characters.");
+        if (definition.Versions is null || definition.Versions.Count == 0
+            || definition.Versions.Count > MaximumVersions)
+            throw new ConnectedServiceOperationTypeValidationException(
+                $"Operation types require 1 to {MaximumVersions} versions.");
+        if (definition.Versions.Any(value => value is null)
+            || definition.Versions.GroupBy(value => value.Version, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            throw new ConnectedServiceOperationTypeValidationException("Operation type versions must be non-null and unique.");
+        if (definition.Versions.All(value =>
+            !string.Equals(value.Version, definition.PreferredVersion, StringComparison.Ordinal)))
+            throw new ConnectedServiceOperationTypeValidationException("The preferred operation type version was not published.");
+        foreach (var version in definition.Versions) ValidateVersion(version, portable);
+    }
+
+    private static void ValidateVersion(ConnectedServiceOperationTypeVersionDescriptor version, bool portable)
     {
         if (string.IsNullOrWhiteSpace(version.Version) || version.Version.Length > 64)
             throw new ConnectedServiceOperationTypeValidationException("Operation type versions require a bounded identifier.");
@@ -235,7 +240,7 @@ public sealed class ConnectedServiceOperationTypeManagementService(
                 $"Operation type version '{version.Version}' requires an interaction and invocation contract.");
         if (version.Acquisition is { } acquisition
             && (version.Interaction != ConnectedServiceOperationInteraction.RequestResponse
-                || acquisition.Flow?.Flow.ScopeRef is null || acquisition.Flow.FlowUid == Guid.Empty
+                || acquisition.Flow is not { } flow || !ConnectedServiceTypeManagementService.HasReferenceIdentity(flow.Flow, flow.FlowUid, portable)
                 || string.IsNullOrWhiteSpace(acquisition.Flow.Version) || string.IsNullOrWhiteSpace(acquisition.Flow.DefinitionHash)
                 || acquisition.Flow.Contract != "connected-service-operation-acquisition/v1"
                 || string.IsNullOrWhiteSpace(acquisition.InputSchemaProperty) || string.IsNullOrWhiteSpace(acquisition.OutputSchemaProperty)

@@ -1,0 +1,95 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "ConnectedServiceType",
+  "metadata": {
+    "name": "openapi",
+    "namespace": "agentstration.extensions.openapi"
+  },
+  "definition": {
+    "displayName": "OpenAPI service",
+    "preferredVersion": "1.0.0",
+    "versions": [
+      {
+        "version": "1.0.0",
+        "schemaDigest": "sha256:158d7947a56bb1d9c8f76f3a4c55e4743edae1feb54b7ac59d41b10cfb19577c",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "candidatePaths": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          },
+          "required": [
+            "candidatePaths"
+          ],
+          "additionalProperties": false
+        },
+        "inputs": [
+          {
+            "id": "baseUrl",
+            "required": true,
+            "type": "string",
+            "protection": "standard",
+            "format": "uri",
+            "description": null
+          },
+          {
+            "id": "bearerToken",
+            "required": false,
+            "type": "string",
+            "protection": "secured",
+            "format": null,
+            "description": null
+          }
+        ],
+        "exports": [
+          {
+            "id": "baseUrl",
+            "type": "string",
+            "protection": "standard",
+            "format": "uri",
+            "description": null,
+            "sourceInputId": null
+          },
+          {
+            "id": "bearerToken",
+            "type": "string",
+            "protection": "secured",
+            "format": null,
+            "description": null,
+            "sourceInputId": null
+          }
+        ],
+        "deprecated": false,
+        "operationDiscovery": {
+          "flow": {
+            "flow": {
+              "name": "openapi-operation-discovery",
+              "namespace": "agentstration.extensions.openapi"
+            },
+            "version": "1.0.0",
+            "definitionHash": "dbcaff5589e7890e94199538cb0862cd8e75df6ee0bf9bd1bd7672c64e6d53bc",
+            "contract": "connected-service-operation-discovery/v1"
+          },
+          "producedTypes": [
+            {
+              "type": {
+                "name": "openapi-operation",
+                "namespace": "agentstration.extensions.openapi"
+              },
+              "version": "1.0.0",
+              "schemaDigest": "sha256:891efe2ac6d84627e1d2a56d985072d65e6a5a9c382eec912a590246289343cb"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

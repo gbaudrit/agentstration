@@ -124,7 +124,8 @@ public sealed class AepEnrollmentConnectedServiceTypeProvisioner(
         AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)
     {
-        if (authenticatedManifest?.Contributions.ConnectedServiceTypes is not { Count: > 0 } contributions)
+        if (authenticatedManifest?.Contributions.ConnectedServiceTypes is not { Count: > 0 } contributions
+            || authenticatedManifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability))
             return;
         var scopeRef = registration.ScopeRef
             ?? throw new ConnectedServiceTypeValidationException(
@@ -253,7 +254,8 @@ public sealed class AepEnrollmentConnectedServiceOperationTypeProvisioner(
         AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)
     {
-        if (authenticatedManifest?.Contributions.ConnectedServiceOperationTypes is not { Count: > 0 } contributions)
+        if (authenticatedManifest?.Contributions.ConnectedServiceOperationTypes is not { Count: > 0 } contributions
+            || authenticatedManifest.Capabilities.ContainsKey(AepDeclarativeCatalogueProtocol.ConnectedServiceTypesCapability))
             return;
         var scopeRef = registration.ScopeRef
             ?? throw new ConnectedServiceOperationTypeValidationException(

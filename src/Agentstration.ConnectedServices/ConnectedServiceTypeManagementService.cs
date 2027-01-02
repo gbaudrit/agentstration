@@ -175,7 +175,7 @@ public sealed class ConnectedServiceTypeManagementService(
         await useAuthorizer.ValidateAsync(scopeRef, resource.Definition.UsePolicy, cancellationToken);
     }
 
-    internal static void ValidateDefinitionShape(ConnectedServiceTypeProperties? definition)
+    internal static void ValidateDefinitionShape(ConnectedServiceTypeProperties? definition, bool portable = false)
     {
         if (string.IsNullOrWhiteSpace(definition?.DisplayName) || definition.DisplayName.Length > MaximumDisplayNameLength)
             throw new ConnectedServiceTypeValidationException(
@@ -194,10 +194,10 @@ public sealed class ConnectedServiceTypeManagementService(
             throw new ConnectedServiceTypeValidationException("Connected Service type versions must be unique.");
         if (definition.Versions.All(value => !string.Equals(value.Version, definition.PreferredVersion, StringComparison.Ordinal)))
             throw new ConnectedServiceTypeValidationException("The preferred Connected Service type version was not published.");
-        foreach (var version in definition.Versions) ValidateVersion(version);
+        foreach (var version in definition.Versions) ValidateVersion(version, portable);
     }
 
-    private static void ValidateVersion(ConnectedServiceTypeVersionDescriptor version)
+    private static void ValidateVersion(ConnectedServiceTypeVersionDescriptor version, bool portable)
     {
         if (string.IsNullOrWhiteSpace(version.Version) || version.Version.Length > 64
             || version.Version.Any(character => !char.IsLetterOrDigit(character)
@@ -237,15 +237,15 @@ public sealed class ConnectedServiceTypeManagementService(
                 throw new ConnectedServiceTypeValidationException(
                     $"Export '{export.Id}' must reference an input with the same type and protection.");
         }
-        ValidateOperationDiscovery(version.OperationDiscovery);
+        ValidateOperationDiscovery(version.OperationDiscovery, portable);
     }
 
-    private static void ValidateOperationDiscovery(ConnectedServiceOperationDiscoveryDescriptor? discovery)
+    private static void ValidateOperationDiscovery(ConnectedServiceOperationDiscoveryDescriptor? discovery, bool portable)
     {
         if (discovery is null) return;
         var flow = discovery.Flow
             ?? throw new ConnectedServiceTypeValidationException("Operation discovery requires an exact Flow reference.");
-        if (flow.Flow?.ScopeRef is null || flow.FlowUid == Guid.Empty
+        if (!HasReferenceIdentity(flow.Flow, flow.FlowUid, portable)
             || string.IsNullOrWhiteSpace(flow.Version) || string.IsNullOrWhiteSpace(flow.DefinitionHash))
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery Flow references require an exact scope, UID, version and definition hash.");
@@ -255,8 +255,8 @@ public sealed class ConnectedServiceTypeManagementService(
         if (discovery.ProducedTypes is null || discovery.ProducedTypes.Count == 0)
             throw new ConnectedServiceTypeValidationException(
                 "Operation discovery must declare at least one produced operation type.");
-        if (discovery.ProducedTypes.Any(reference => reference is not { Type.ScopeRef: not null }
-                || reference.TypeUid == Guid.Empty || string.IsNullOrWhiteSpace(reference.Version)
+        if (discovery.ProducedTypes.Any(reference => reference is null || !HasReferenceIdentity(reference.Type, reference.TypeUid, portable)
+                || string.IsNullOrWhiteSpace(reference.Version)
                 || string.IsNullOrWhiteSpace(reference.SchemaDigest)))
             throw new ConnectedServiceTypeValidationException(
                 "Produced operation types require an exact scope, UID, version and schema digest.");
@@ -270,6 +270,11 @@ public sealed class ConnectedServiceTypeManagementService(
         }).Any(group => group.Count() > 1))
             throw new ConnectedServiceTypeValidationException("Produced operation type references must be unique.");
     }
+
+    internal static bool HasReferenceIdentity(ResourceReference? reference, Guid uid, bool portable) =>
+        reference is not null && (portable && uid == Guid.Empty
+            ? reference.Namespace is not null
+            : uid != Guid.Empty && reference.ScopeRef is not null);
 
     private static ConnectedServiceTypeProperties MergeVersions(
         ConnectedServiceTypeProperties existing,

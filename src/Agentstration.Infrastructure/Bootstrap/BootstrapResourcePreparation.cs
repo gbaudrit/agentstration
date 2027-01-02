@@ -27,7 +27,8 @@ public sealed class BootstrapResourcePreparation(
     StorageManagementService storages,
     StorageTypeManagementService storageTypes,
     SecretManagementService secrets,
-    IParameterResolver parameters)
+    IParameterResolver parameters,
+    BootstrapConnectedServiceTypeReferences? typeReferences = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
@@ -38,8 +39,14 @@ public sealed class BootstrapResourcePreparation(
         BootstrapPlanningContext planning, bool applying, List<BootstrapConfigurationInput> inputs,
         List<string> fingerprints, CancellationToken cancellationToken)
     {
-        var root = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        if (typeReferences is not null && resource.Kind is (ConnectedServiceResourceKinds.ConnectedServiceType or ConnectedServiceResourceKinds.ConnectedServiceOperationType))
+        {
+            var bound = await typeReferences.BindAsync(resource.Kind, resource.Definition, scope, cancellationToken);
+            if (!bound.Equals(resource.Definition)) fingerprints.Add(bound.GetRawText());
+            resource = resource with { Definition = bound };
+        }
+        var root = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
         if (resource.Kind is "Secret" or "Vault" && resource.Metadata.Namespace != ResourceNamespace.Default)
             throw new InvalidOperationException("bootstrap_secret_namespace_unsupported");
         var deferred = false;

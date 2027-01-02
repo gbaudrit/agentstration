@@ -63,7 +63,7 @@ public sealed partial class BootstrapProfileManagementService
         && oldUnit.Reference.Catalog == newUnit.Reference.Catalog;
 
     private static bool IsAepTypeUnit(ScopedResourceAddress address, BootstrapCatalogUnitPin unit) =>
-        BootstrapAepManagedTypes.SupportsKind(address.Kind)
+        BootstrapAepManagedTypes.SupportsReplacementKind(address.Kind)
         && unit is
         {
             Aep.Installation: { } installation, LocalInstallationUid: null, Source: null, ProvisionalAep: null,

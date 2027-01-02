@@ -19,7 +19,7 @@ internal sealed class BootstrapCompositionDependencyPlanner(IResourceScopeResolv
     private static readonly IResourceGraphFamily[] Families =
     [
         .. BootstrapResourceDependencyFamilies.All, new ConnectedServiceResourceGraphFamily(), new ConnectedServiceTypeResourceGraphFamily(),
-        new ModelProfileResourceGraphFamily(), new ModelProviderResourceGraphFamily(),
+        new ConnectedServiceOperationTypeResourceGraphFamily(), new ModelProfileResourceGraphFamily(), new ModelProviderResourceGraphFamily(),
         new StorageResourceGraphFamily(), new StorageTypeResourceGraphFamily(), new SecretDependencies(), new Leaf("Parameter"), new Leaf("Vault"),
         new Leaf(RuntimeProfileResourceKinds.RuntimeProfile)
     ];

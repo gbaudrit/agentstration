@@ -6,8 +6,8 @@ Opt-in live smoke test using isolated data, real processes and public endpoints.
 Run from the repository root after a Release build. No live model is required.
 The catalogue configures a PostgreSQL connection. Use a disposable password by
 default. -Acquire exercises both live sources and local content publication.
-PostgreSQL types are applied from the enrolled extension catalogue through an
-approved Bootstrap plan. This profile no longer writes raw content to PostgreSQL JSONB.
+PostgreSQL and OpenAPI types are applied from their enrolled extension catalogues
+through approved Bootstrap plans. This profile no longer writes raw content to PostgreSQL JSONB.
 The test creates only its own processes and data, and always stops those processes.
 #>
 [CmdletBinding()]
@@ -101,40 +101,54 @@ try {
         $script:openApiRequest = $requests | Where-Object { $_.definition.extensionId -ceq $openApiId -and $_.definition.state -eq 'pending' }
         $postgresRequest -and $openApiRequest
     } 'Extension enrollment requests'
-    $null = Api POST "/api/aep/enrollments/$($postgresRequest.metadata.name)/assign-enrollment-only" @{ scopeRef = '/instance' } 60
-    Until {
-        $script:postgresCatalogue = Api POST '/api/bootstrap/aep-catalogue' @{ extensionId = $postgresId; instanceId = $postgresRequest.definition.instanceId }
-        $true
-    } 'Enrolled PostgreSQL catalogue'
-    $selected = $postgresCatalogue.profiles | Where-Object { $_.enrolled.name -ceq 'postgresql-types' -and $_.enrolled.version -ceq '1.0.0' }
-    if (@($selected).Count -ne 1 -or -not $selected) { throw 'Expected one published postgresql-types 1.0.0 profile.' }
-    $summary = Api POST '/api/bootstrap/aep-profile' $selected
-    $approval = @{
-        profiles = @()
-        composition = @{
-            format = 'agentstration-bootstrap-composition-v1'; scope = 'instance'; unitRoots = @()
-            profiles = @(@{ version = $summary.version; digest = $summary.digest; aep = $selected.enrolled })
+    function Apply-ExtensionProfile($request, $profileName, $release, [string[]] $expectedResources) {
+        $null = Api POST "/api/aep/enrollments/$($request.metadata.name)/assign-enrollment-only" @{ scopeRef = '/instance' } 60
+        Until {
+            $script:enrolledCatalogue = Api POST '/api/bootstrap/aep-catalogue' @{
+                extensionId = $request.definition.extensionId; instanceId = $request.definition.instanceId
+            }
+            $true
+        } "Enrolled $profileName catalogue"
+        $selected = $enrolledCatalogue.profiles | Where-Object {
+            $_.enrolled.name -ceq $profileName -and $_.enrolled.catalogue.version -ceq $release -and $_.enrolled.version -ceq '1.0.0'
         }
-        declarativePlanOptions = @{ mode = 'explicit'; maximumEffects = 2 }
+        if (-not $selected -or @($selected).Count -ne 1) { throw "Expected one $profileName 1.0.0 in catalogue $release." }
+        $summary = Api POST '/api/bootstrap/aep-profile' $selected
+        $approval = @{
+            profiles = @()
+            composition = @{
+                format = 'agentstration-bootstrap-composition-v1'; scope = 'instance'; unitRoots = @()
+                profiles = @(@{ version = $summary.version; digest = $summary.digest; aep = $selected.enrolled })
+            }
+            declarativePlanOptions = @{ mode = 'explicit'; maximumEffects = $expectedResources.Count }
+        }
+        $preview = Api POST '/api/bootstrap/profiles/preview' $approval 30
+        $creates = @($preview.declarativePlan.actions | Where-Object kind -EQ 'create' | ForEach-Object {
+            $_.resource.kind + '/' + $_.resource.name
+        })
+        if (-not $preview.canApply -or $creates.Count -ne $expectedResources.Count -or
+            @(Compare-Object $expectedResources $creates -CaseSensitive).Count -ne 0) {
+            $issues = @($preview.declarativePlan.issues | ForEach-Object { $_.code })
+            throw "Expected the plan to create the exact resources for $profileName. Issues: $($issues -join ', ')."
+        }
+        $approval.expectedDigest = $preview.digest
+        $approval.requestId = [Guid]::NewGuid().ToString('D')
+        $application = Api POST '/api/bootstrap/applications' $approval 30
+        Until {
+            $script:extensionApplication = Api GET "/api/bootstrap/applications/$($application.metadata.name)"
+            $extensionApplication.definition.status -ne 'running'
+        } "Applying $profileName"
+        if ($extensionApplication.definition.status -ne 'succeeded') {
+            $failedSteps = @($extensionApplication.definition.declarativeExecution.steps | Where-Object code | ForEach-Object { $_.code })
+            throw "Application of $profileName failed: $($failedSteps -join ', ')."
+        }
+        $commits = @($extensionApplication.definition.declarativeExecution.steps | Where-Object { $_.state -eq 'committed' -and $_.receipt.revision.uid })
+        if ($commits.Count -ne $expectedResources.Count) { throw "Missing committed receipts for $profileName." }
     }
-    $preview = Api POST '/api/bootstrap/profiles/preview' $approval
-    $creates = @($preview.declarativePlan.actions | Where-Object kind -EQ 'create')
-    if (-not $preview.canApply -or $creates.Count -ne 2 -or
-        @($creates | Where-Object { $_.resource.kind -ceq 'ConnectedServiceType' -and $_.resource.name -ceq 'postgresql' }).Count -ne 1 -or
-        @($creates | Where-Object { $_.resource.kind -ceq 'StorageType' -and $_.resource.name -ceq 'postgresql.jsonb' }).Count -ne 1) {
-        throw 'Expected the approved PostgreSQL plan to create both exact native types after enrollment.'
-    }
-    $approval.expectedDigest = $preview.digest
-    $approval.requestId = [Guid]::NewGuid().ToString('D')
-    $application = Api POST '/api/bootstrap/applications' $approval
-    Until {
-        $script:postgresApplication = Api GET "/api/bootstrap/applications/$($application.metadata.name)"
-        $postgresApplication.definition.status -ne 'running'
-    } 'PostgreSQL native type application'
-    if ($postgresApplication.definition.status -ne 'succeeded') { throw 'The PostgreSQL native type application failed.' }
-    $null = Api GET '/api/storage-types/postgresql.jsonb?scopeRef=/instance&namespace=agentstration.extensions.postgresql'
-    $null = Api POST "/api/aep/enrollments/$($openApiRequest.metadata.name)/assign" @{ scopeRef = '/instance' } 60
-    Until { $null = Api GET '/api/connected-service-types/openapi?scopeRef=/instance&namespace=Agentstration.Extensions.OpenApi'; $true } 'OpenAPI enrollment'
+    Apply-ExtensionProfile $postgresRequest 'postgresql-types' '1.0.0' @('ConnectedServiceType/postgresql', 'StorageType/postgresql.jsonb')
+    Apply-ExtensionProfile $openApiRequest 'openapi-connected-service-types' '1.3.0' @(
+        'Flow/openapi-operation-discovery', 'Flow/openapi-operation-acquisition', 'ConnectedServiceType/openapi', 'ConnectedServiceOperationType/openapi-operation'
+    )
     $workerId = [Guid]::NewGuid().ToString('D')
     $null = Api POST '/api/awp/enrollment/announce' @{ workerId = $workerId; displayName = 'Nantes smoke'; protocolVersion = '1' }
     $pairing = Api POST "/api/identity/awp-workers/$workerId/pairing-code" @{}
