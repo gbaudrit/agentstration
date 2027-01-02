@@ -1,5 +1,10 @@
 <Project>
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)*.cs" Link="Fixtures/LegacyAep/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs"
+             Exclude="$(MSBuildThisFileDirectory)AepStorageTypeProvisioner.cs"
+             Link="Fixtures/LegacyAep/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)AepStorageTypeProvisioner.cs"
+             Condition="'$(LegacyAepStorageFixture)' == 'true'"
+             Link="Fixtures/LegacyAep/AepStorageTypeProvisioner.cs" />
   </ItemGroup>
 </Project>

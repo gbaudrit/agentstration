@@ -17,5 +17,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
+  <PropertyGroup>
+    <LegacyAepStorageFixture>true</LegacyAepStorageFixture>
+  </PropertyGroup>
   <Import Project="../LegacyAepFixtures/LegacyAepFixtures.props" />
 </Project>

@@ -61,6 +61,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
     <InternalsVisibleTo Include="Agentstration.ConnectedServices.Integration.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Api.DataSources.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Api.DataSources.Rss.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
@@ -74,6 +76,7 @@
     <InternalsVisibleTo Include="Agentstration.Management.Aep.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Aep.Automatic.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Sources.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Stores.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Runtime.Tests" />
     <InternalsVisibleTo Include="Agentstration.Runtime.Integration.Tests" />
   </ItemGroup>
