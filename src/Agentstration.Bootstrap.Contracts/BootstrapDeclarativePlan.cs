@@ -125,7 +125,11 @@ public sealed record BootstrapStoreToolActivationApproval(BootstrapStoreToolActi
     ScopedResourceAddress Installation, Guid InstallationUid, long InstallationGeneration,
     BootstrapCompositionDependencyRevision Provider, string MappingDigest);
 
-public sealed record BootstrapAepToolMaterializationRequest(BootstrapAepInstallationPin Installation, string ContributionId);
+public sealed record BootstrapAepToolMaterializationRequest(BootstrapAepInstallationPin Installation, string ContributionId)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EnableOnCreate { get; init; }
+}
 
 public sealed record BootstrapAepToolMaterializationApproval(BootstrapAepToolMaterializationRequest Request,
     ScopedResourceAddress Registration, ScopedResourceAddress Provider, ScopedResourceAddress Tool, string MappingDigest, string DescriptorDigest);

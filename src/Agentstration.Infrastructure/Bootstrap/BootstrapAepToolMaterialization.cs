@@ -30,10 +30,13 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         if (existingProvider is not null && !MatchesProvider(existingProvider.Value, approval, installation)
             || existingTool is not null && (existingProvider is null || !MatchesTool(existingTool.Value, approval, installation)))
             throw Changed();
+        if (request.EnableOnCreate && (selected.RequiresStoreProfile || existingTool is { Value.Definition.Enabled: false }))
+            throw new BootstrapApprovedPreflightException("bootstrap_aep_tool_activation_requires_separate_approval");
         return
         [
             Action(providerAddress, existingProvider, [], "aep-tool-required-provider"),
-            Action(toolAddress, existingTool, [NativeGraph.Id(providerAddress)], "selected")
+            Action(toolAddress, existingTool, [NativeGraph.Id(providerAddress)],
+                request.EnableOnCreate && existingTool is null ? "aep-tool-enable-on-create" : "selected")
         ];
 
         BootstrapDeclarativePlanAction Action<T>(ScopedResourceAddress address, StoredResource<T>? existing, IReadOnlyList<string> dependencies,
@@ -56,7 +59,8 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
 
         var (installation, provider, discovered) = await DiscoverAsync(approval.Request, ct);
         if (installation.Registration != approval.Registration || discovered.MappingDigest != approval.MappingDigest
-            || ToolManagementService.ExactAepDescriptorDigest(discovered.Descriptor) != approval.DescriptorDigest)
+            || ToolManagementService.ExactAepDescriptorDigest(discovered.Descriptor) != approval.DescriptorDigest
+            || approval.Request.EnableOnCreate && discovered.RequiresStoreProfile)
             throw Changed();
 
         var address = action.Resource?.Kind == ToolResourceKinds.ToolProvider ? approval.Provider : approval.Tool;
@@ -74,7 +78,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         if (current is null)
             _ = await tools.CreateExactAepProviderAsync(provider, installation, ct);
         else
-            _ = await tools.CreateExactAepToolAsync(current.Value, current.ETag, installation, discovered.Descriptor, ct);
+            _ = await tools.CreateExactAepToolAsync(current.Value, current.ETag, installation, discovered, approval.Request.EnableOnCreate, ct);
 
         return await ObserveAsync(execution, action, key, ct)
             ?? throw new InvalidOperationException("The exact AEP Tool write returned no native receipt.");
@@ -101,7 +105,7 @@ public sealed class BootstrapAepToolMaterialization(IResourceStore store,
         catch (BootstrapApprovedPreflightException) { return null; }
         var tool = await tools.GetToolExactAsync(Scope, approval.Tool.Name, approval.Tool.Namespace, ct);
         if (tool is null || !MatchesTool(tool.Value, approval, installation)
-            || action.Kind == BootstrapDeclarativeActionKind.Create && tool.Value.Definition.Enabled
+            || action.Kind == BootstrapDeclarativeActionKind.Create && tool.Value.Definition.Enabled != approval.Request.EnableOnCreate
             || !Verified(tool, execution.ApplicationId, action, installation, key)) return null;
         return new(key, approval.Tool, Revision(tool));
     }

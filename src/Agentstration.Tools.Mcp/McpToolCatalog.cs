@@ -93,8 +93,14 @@ public sealed class ToolProviderAdapter(
                     throw new ToolResolutionException("aep_tool_unavailable", "The selected MCP Tool is unavailable.");
                 var mapping = JsonSerializer.SerializeToUtf8Bytes(new { server, contribution.Mcp }, JsonSerializerOptions.Web);
                 var digest = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(mapping))}";
+                var requiresStoreProfile = (manifest.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions)
+                    .Any(version => version.NativeOperations.Any(operation => operation.Mcp == contribution.Mcp)
+                        || version.Profiles.Any(profile => profile.Operations.Any(operation => operation.Mcp == contribution.Mcp)));
                 return new(new(contribution.Id, contribution.DisplayName, contribution.Description ?? selected.Description,
-                    selected.InputSchema.Clone(), selected.OutputSchema?.Clone(), contribution.Metadata ?? new Dictionary<string, JsonElement>()), digest);
+                    selected.InputSchema.Clone(), selected.OutputSchema?.Clone(), contribution.Metadata ?? new Dictionary<string, JsonElement>()), digest)
+                {
+                    RequiresStoreProfile = requiresStoreProfile
+                };
             }
             if (cursor.Length > 1024 || !cursors.Add(cursor)) break;
         }

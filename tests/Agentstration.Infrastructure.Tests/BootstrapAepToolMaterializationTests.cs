@@ -31,7 +31,9 @@ public sealed class BootstrapAepToolMaterializationTests
     private static readonly ScopedResourceAddress Provider = new(Scope, Namespace, ToolResourceKinds.ToolProvider, RegistrationName);
 
     [TestMethod]
-    public async Task ApprovalMaterializesOneDisabledToolAndReopensWithoutRepeatingDiscovery()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ApprovalMaterializesOneToolInTheApprovedStateAndReopensWithoutRepeatingDiscovery(bool enableOnCreate)
     {
         var root = Directory.CreateTempSubdirectory("bootstrap-exact-aep-tool-");
         var clock = new FakeTimeProvider();
@@ -55,7 +57,7 @@ public sealed class BootstrapAepToolMaterializationTests
                 pin = await SeedInstallationAsync(store);
                 siblingETag = (await SeedSiblingAsync(store)).ETag;
                 var worker = Worker(host, clock, actor, discovery);
-                var target = Selection(pin, Recall, 2);
+                var target = Selection(pin, Recall, 2, enableOnCreate);
 
                 var tooFew = (await worker.PreviewAsync(Selection(pin, Recall, 1), actor, default)).DeclarativePlan!;
                 Assert.IsFalse(tooFew.CanApprove);
@@ -65,6 +67,12 @@ public sealed class BootstrapAepToolMaterializationTests
 
                 var plan = (await worker.PreviewAsync(target, actor, default)).DeclarativePlan!;
                 Assert.IsTrue(plan.CanApprove);
+                if (enableOnCreate)
+                {
+                    Assert.Contains("aep-tool-enable-on-create", plan.Actions[1].Reasons);
+                    var disabled = (await worker.PreviewAsync(Selection(pin, Recall, 2), actor, default)).DeclarativePlan!;
+                    Assert.AreNotEqual(disabled.Fingerprint, plan.Fingerprint);
+                }
                 CollectionAssert.AreEqual(new[] { Provider.Address, Tool(Recall).Address }, plan.Actions.Select(action => action.Resource!.Value).ToArray());
                 CollectionAssert.AreEqual(new[] { plan.Actions[0].Id }, plan.Actions[1].DependsOn.ToArray());
                 application = await StartAsync(worker, target, plan, actor);
@@ -74,7 +82,7 @@ public sealed class BootstrapAepToolMaterializationTests
 
                 await Assert.ThrowsAsync<OperationCanceledException>(() => worker.ProcessNextAsync(interrupted.Token));
                 var created = (await store.GetExactAsync<ToolResource>(Tool(Recall), default))!;
-                Assert.IsFalse(created.Value.Definition.Enabled);
+                Assert.AreEqual(enableOnCreate, created.Value.Definition.Enabled);
                 Assert.AreEqual(Recall, created.Value.Definition.ExternalId);
                 Assert.IsTrue(created.Value.SupportsActivation);
                 Assert.IsNotNull(created.Value.Governance.AppliedBy);
@@ -96,6 +104,21 @@ public sealed class BootstrapAepToolMaterializationTests
             Assert.AreEqual(toolETag, recorded.DeclarativeExecution.Steps[1].Receipt?.Revision?.ETag);
             Assert.AreEqual(toolUid, recorded.DeclarativeExecution.Steps[1].Receipt?.Revision?.Uid);
             Assert.AreEqual(1, recorded.DeclarativeExecution.Steps[1].Attempts);
+            Assert.AreEqual(enableOnCreate, (await database.GetExactAsync<ToolResource>(Tool(Recall), default))!.Value.Definition.Enabled);
+
+            var enableExisting = Selection(pin, Recall, 2, enableOnCreate: true);
+            if (enableOnCreate)
+            {
+                var retained = (await resumed.PreviewAsync(enableExisting, actor, default)).DeclarativePlan!;
+                Assert.AreEqual(BootstrapDeclarativeActionKind.Retain, retained.Actions[1].Kind);
+            }
+            else
+            {
+                var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+                    () => resumed.PreviewAsync(enableExisting, actor, default));
+                Assert.AreEqual("bootstrap_aep_tool_activation_requires_separate_approval", failure.Message);
+            }
+
             Assert.IsNull(await database.GetExactAsync<ToolResource>(Tool(Retain), default));
 
             var next = Selection(pin, Retain, 1);
@@ -146,9 +169,48 @@ public sealed class BootstrapAepToolMaterializationTests
         finally { root.Delete(recursive: true); }
     }
 
-    private static BootstrapProfileSelection Selection(BootstrapAepInstallationPin pin, string contribution, int budget) => new([])
+    [TestMethod]
+    public async Task EnableOnCreateRejectsStoreToolsAndDetectsNewStoreBindingAfterApproval()
     {
-        DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, budget) { MaterializeAepTool = new(pin, contribution) }
+        var root = Directory.CreateTempSubdirectory("bootstrap-aep-tool-store-");
+        try
+        {
+            var clock = new FakeTimeProvider();
+            var actor = Guid.NewGuid();
+            var discovery = new FixtureDiscovery();
+            var connection = $"Data Source={Path.Combine(root.FullName, "management.db")};Pooling=False";
+            await using var host = Host(connection, clock, new ResourceGovernanceContext());
+            var store = host.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(default);
+            using var system = host.GetRequiredService<CurrentRequestContext>().PushSystem();
+            var worker = Worker(host, clock, actor, discovery);
+            var selection = Selection(await SeedInstallationAsync(store), Recall, 2, enableOnCreate: true);
+            discovery.RequiresStoreProfile = true;
+
+            var refused = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+                () => worker.PreviewAsync(selection, actor, default));
+            Assert.AreEqual("bootstrap_aep_tool_activation_requires_separate_approval", refused.Message);
+
+            discovery.RequiresStoreProfile = false;
+            var approved = (await worker.PreviewAsync(selection, actor, default)).DeclarativePlan!;
+            var application = await StartAsync(worker, selection, approved, actor);
+            discovery.RequiresStoreProfile = true;
+
+            Assert.IsTrue(await worker.ProcessNextAsync(default));
+            var execution = (await worker.GetApplicationAsync(application, actor, default))!.Definition.DeclarativeExecution!;
+            Assert.AreEqual(BootstrapDeclarativeStepState.AwaitingApproval, execution.Steps[0].State);
+            Assert.IsNull(await store.GetExactAsync<ToolProviderResource>(Provider, default));
+            Assert.IsNull(await store.GetExactAsync<ToolResource>(Tool(Recall), default));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static BootstrapProfileSelection Selection(BootstrapAepInstallationPin pin, string contribution, int budget, bool enableOnCreate = false) => new([])
+    {
+        DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, budget)
+        {
+            MaterializeAepTool = new(pin, contribution) { EnableOnCreate = enableOnCreate }
+        }
     };
 
     private static async Task<string> StartAsync(BootstrapProfileManagementService worker, BootstrapProfileSelection selection,
@@ -245,6 +307,7 @@ public sealed class BootstrapAepToolMaterializationTests
     {
         public List<string> Reads { get; } = [];
         public string MappingDigest { get; set; } = "sha256:" + new string('a', 64);
+        public bool RequiresStoreProfile { get; set; }
 
         public bool Supports(ToolProviderType providerType) => providerType == ToolProviderType.Aep;
 
@@ -261,7 +324,10 @@ public sealed class BootstrapAepToolMaterializationTests
             Assert.AreEqual(Provider.Address, provider.Address);
             var schema = JsonSerializer.SerializeToElement(new { type = "object" });
             return Task.FromResult(new ExactAepToolDiscovery(new(contributionId, contributionId, null, schema, null,
-                new Dictionary<string, JsonElement>()), MappingDigest));
+                new Dictionary<string, JsonElement>()), MappingDigest)
+            {
+                RequiresStoreProfile = RequiresStoreProfile
+            });
         }
     }
 

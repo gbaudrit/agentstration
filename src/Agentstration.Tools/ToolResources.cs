@@ -178,7 +178,10 @@ public interface IToolProviderDiscovery
 public sealed record AepToolDiscoveryInstallation(ScopedResourceAddress Registration,
     Guid RegistrationUid, long RegistrationGeneration, string RegistrationETag, string ExtensionId, string ExtensionVersion);
 
-public sealed record ExactAepToolDiscovery(DiscoveredToolDescriptor Descriptor, string MappingDigest);
+public sealed record ExactAepToolDiscovery(DiscoveredToolDescriptor Descriptor, string MappingDigest)
+{
+    public bool RequiresStoreProfile { get; init; }
+}
 
 /// <summary>Reads one authenticated contribution and its mapped MCP Tool without invoking it.</summary>
 public interface IExactAepToolDiscovery

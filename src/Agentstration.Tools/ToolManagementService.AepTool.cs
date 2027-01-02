@@ -60,9 +60,11 @@ public sealed partial class ToolManagementService
     }
 
     internal async Task<StoredResource<ToolResource>> CreateExactAepToolAsync(ToolProviderResource provider, string providerETag,
-        AepToolDiscoveryInstallation installation, DiscoveredToolDescriptor selected, CancellationToken cancellationToken)
+        AepToolDiscoveryInstallation installation, ExactAepToolDiscovery selected, bool enableOnCreate, CancellationToken cancellationToken)
     {
-        var tool = DiscoveredTool(provider, selected, timeProvider.GetUtcNow(), enabled: false);
+        if (enableOnCreate && selected.RequiresStoreProfile)
+            throw new ToolResourceValidationException("This AEP Tool requires a published Store profile for activation.");
+        var tool = DiscoveredTool(provider, selected.Descriptor, timeProvider.GetUtcNow(), enabled: enableOnCreate);
         ValidateTool(tool);
         RequireAepCreationAuthority(tool, installation);
         var scope = installation.Registration.ScopeRef;

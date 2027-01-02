@@ -104,7 +104,7 @@ public sealed partial class DeclarativeBootstrapTests
 
         var toolManagement = services.GetRequiredService<ToolManagementService>();
         var nativeProfiles = services.GetRequiredService<DataSourceProfileService>();
-        const string providerName = "crawl4ai-tools";
+        var providerName = trusted.Definition.RegistrationName!;
         const string profileName = "crawl4ai-web";
         var bindings = new (string Name, string Capability)[]
         {
@@ -119,36 +119,67 @@ public sealed partial class DeclarativeBootstrapTests
             [new(instance, ns, FlowResourceKinds.Flow, acquisition.Value.FlowId.Value)] =
                 new(acquisition.Value.ResourceUid!.Value, null, acquisition.ETag, acquisition.Value.Version)
         };
-        // Existing management operations discover disabled tools before explicit activation.
-        Assert.IsNotNull(trusted.Definition.RegistrationName);
-        _ = await toolManagement.PutProviderAsync(new ToolProviderResource
+        var installationPin = catalogue.Profiles.First(value => value.Enrolled is not null).Enrolled!.Catalogue.Installation;
+        Assert.AreEqual(installation, installationPin.InstanceId);
+        Assert.IsNull(await toolManagement.GetProviderExactAsync(instance, providerName, ns, default));
+        Assert.IsFalse((await toolManagement.ListToolsAsync(default)).Any(item => item.Value.Definition.Provider?.Name == providerName));
+        foreach (var binding in bindings)
         {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ToolResourceKinds.ToolProvider,
-            Metadata = new ResourceMetadata { Name = providerName },
-            ScopeRef = instance,
-            Definition = new ToolProviderProperties
+            var contribution = "crawl4ai." + binding.Capability;
+            var options = new BootstrapDeclarativePlanOptions(BootstrapDeclarativeSelectionMode.Explicit, 2)
             {
-                DisplayName = "Crawl4AI",
-                ProviderType = ToolProviderType.Aep,
-                Aep = new AepToolProviderConfiguration { Extension = new(trusted.Definition.RegistrationName, instance, ns) }
-            }
-        }, null, true, default);
-        _ = await toolManagement.RefreshDiscoveryExactAsync(instance, providerName, ns, default);
+                MaterializeAepTool = new(installationPin, contribution) { EnableOnCreate = true }
+            };
+            var toolPreview = await planner.PreviewAsync(new([]) { DeclarativePlanOptions = options }, actor.PrincipalId, default);
+            Assert.IsTrue(toolPreview.CanApply);
+            var toolAction = toolPreview.DeclarativePlan!.Actions.Single(action => action.Resource?.Kind == ToolResourceKinds.Tool);
+            Assert.AreEqual(BootstrapDeclarativeActionKind.Create, toolAction.Kind);
+            Assert.Contains("aep-tool-enable-on-create", toolAction.Reasons);
+            var toolAddress = new ScopedResourceAddress(instance, toolAction.Resource!.Value.Namespace, ToolResourceKinds.Tool,
+                toolAction.Resource.Value.Name);
+            Assert.IsNull(await toolManagement.GetToolExactAsync(instance, toolAddress.Name, ns, default));
+
+            var createTool = new ApplyBootstrapProfilesRequest([], toolPreview.Digest, RequestId: Guid.NewGuid())
+            {
+                DeclarativePlanOptions = options
+            };
+            var application = await planner.StartAsync(createTool, actor.PrincipalId, default);
+            var completed = await WaitForApplicationAsync(http, application.Name);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, completed.Definition.Status, completed.Definition.Error);
+            var activated = await toolManagement.GetToolExactAsync(instance, toolAddress.Name, ns, default);
+            Assert.IsNotNull(activated);
+            Assert.IsTrue(activated.Value.Definition.Enabled);
+            Assert.AreEqual(contribution, activated.Value.Definition.ExternalId);
+            var toolRevision = new BootstrapCompositionDependencyRevision(activated.Value.Uid, activated.Value.Generation, activated.ETag, null);
+            Assert.AreEqual(toolRevision, completed.Definition.DeclarativeExecution!.Steps.Single(step => step.Id == toolAction.Id).Receipt?.Revision);
+            toolAddresses.Add(binding.Name, toolAddress);
+            dependencies.Add(toolAddress, toolRevision);
+        }
         var provider = await toolManagement.GetProviderExactAsync(instance, providerName, ns, default);
         Assert.IsNotNull(provider);
         dependencies.Add(providerAddress, new(provider.Value.Uid, provider.Value.Generation, provider.ETag, null));
-        var discovered = await toolManagement.ListToolsAsync(default);
-        foreach (var binding in bindings)
+
+        var toolSetUnit = catalogue.Units.Single(value => value.Aep?.Version == "1.3.0");
+        var toolSetBindings = toolAddresses.Select(pair => Select(pair.Key, pair.Value)).ToArray();
+        var toolSetSelection = new BootstrapProfileSelection([])
         {
-            var tool = discovered.Single(candidate => candidate.Value.Definition.Provider?.Name == providerName
-                && candidate.Value.Definition.ExternalId == "crawl4ai." + binding.Capability);
-            Assert.IsFalse(tool.Value.Definition.Enabled);
-            var activated = await toolManagement.SetToolEnabledAsync(tool.Value.Name, ns, true, tool.ETag, default, instance);
-            var address = new ScopedResourceAddress(instance, ns, ToolResourceKinds.Tool, activated.Value.Name);
-            toolAddresses.Add(binding.Name, address);
-            dependencies.Add(address, new(activated.Value.Uid, activated.Value.Generation, activated.ETag, null));
-        }
+            Composition = new(BootstrapCompositionContract.Format, BootstrapProfileScope.Instance, [], [toolSetUnit], [new(toolSetUnit, toolSetBindings)]),
+            DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, 1)
+        };
+        var toolSetPreview = await planner.PreviewAsync(toolSetSelection, actor.PrincipalId, default);
+        Assert.IsTrue(toolSetPreview.CanApply, string.Join(", ", toolSetPreview.DeclarativePlan?.Issues.Select(issue => issue.Code) ?? []));
+        var toolSetApplication = await planner.StartAsync(new ApplyBootstrapProfilesRequest([], toolSetPreview.Digest, RequestId: Guid.NewGuid())
+        {
+            Composition = toolSetSelection.Composition,
+            DeclarativePlanOptions = toolSetSelection.DeclarativePlanOptions
+        }, actor.PrincipalId, default);
+        var toolSetDone = await WaitForApplicationAsync(http, toolSetApplication.Name);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, toolSetDone.Definition.Status, toolSetDone.Definition.Error);
+        var toolSetVersion = await services.GetRequiredService<ToolSetService>()
+            .GetVersionExactAsync(instance, ns, "crawl4ai-web-acquisition", "1.0.0", default);
+        Assert.IsNotNull(toolSetVersion);
+        CollectionAssert.AreEquivalent(toolAddresses.Values.Select(address => dependencies[address].Uid).ToArray(),
+            toolSetVersion.Value.Members.Select(member => member.ToolUid).ToArray());
 
         var unit = catalogue.Units.Single(value => value.Aep?.Version == "1.2.0");
         Assert.AreEqual(installation, unit.Aep!.Installation.InstanceId);

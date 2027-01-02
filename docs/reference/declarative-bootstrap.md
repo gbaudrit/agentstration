@@ -350,8 +350,12 @@ contribution ID selects the technical mapping. Hindsight uses `recall` and
 
 Approve the fingerprint with the same selection and a request ID. Bootstrap
 checks the authenticated descriptor and one MCP server, then records the native
-creation receipts. A new Tool starts disabled. Activation uses its separate
-approved Store operation after a compatible StoreProfileVersion is published.
+creation receipts. A new Tool starts disabled by default. Set
+`enableOnCreate: true` to approve creating an eligible Tool already enabled in
+the same plan. This flag retains an already enabled exact match. An existing
+disabled Tool still requires a separate activation. A Tool also advertised as
+a Store operation uses its separate approved Store activation after a compatible
+`StoreProfileVersion` is published.
 
 ## Select individual resources and review their dependencies
 
