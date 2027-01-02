@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Flows;
 
 public sealed record FlowRunCausalityPage(
@@ -59,7 +61,10 @@ public sealed record FlowRunAgentExecution(
     string? Provider,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
-    string? ErrorCode);
+    string? ErrorCode)
+{
+    public ScopedResourceAddress? AgentAddress { get; init; }
+}
 
 public sealed record FlowRunToolCall(
     string LogicalCallId,

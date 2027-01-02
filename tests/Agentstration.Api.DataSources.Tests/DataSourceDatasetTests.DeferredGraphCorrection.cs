@@ -140,7 +140,13 @@ public sealed partial class DataSourceDatasetTests
         var causality = await client.GetFromJsonAsync<FlowRunCausalityPageResponse>(
             $"/api/flowRuns/{run.Id}/causality?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}", ct);
         Assert.IsNotNull(causality);
-        var correctionCalls = causality.Value.Single(node => node.FlowRunId == run.Id).OutputCorrectionCalls;
+        var causalRun = causality.Value.Single(node => node.FlowRunId == run.Id);
+        if (retainModelPrompt)
+        {
+            var causalAgent = causalRun.AgentExecutions.Single(item => item.StepName == "compose");
+            Assert.AreEqual(ScopedResourceAddress.Create(Owner, ResourceNamespace.Default, "Agent", agent.Name), causalAgent.AgentAddress);
+        }
+        var correctionCalls = causalRun.OutputCorrectionCalls;
         Assert.HasCount(expectedCorrections, correctionCalls);
         foreach (var call in correctionCalls)
         {

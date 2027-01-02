@@ -660,11 +660,16 @@ public sealed partial class FlowDetailsDesignerTests
             OutputCorrection = new(instruction, response, false)
         });
         context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+        var agentAddress = ScopedResourceAddress.Create(ResourceScopeRef.Instance, ResourceNamespace.Parse("city"), "Agent", "news-analyst");
         const string logicalCallId = "flow:flowrun-news:step:notify";
         const string invocationId = "flow:flowrun-news:step:notify:attempt:1";
         var node = new FlowRunCausalityNode(
             run.Id, flowId, run.FlowVersion, true, FlowDefinitionState.Published, run.Status, null, null, 0,
-            run.CreatedAt, run.StartedAt, run.CompletedAt, null, [],
+            run.CreatedAt, run.StartedAt, run.CompletedAt, null,
+            [
+                new("compose", FlowStepRunStatus.Succeeded, agentAddress.Name, 15, null, null, run.CreatedAt, null, null) { AgentAddress = agentAddress },
+                new("verify", FlowStepRunStatus.Succeeded, agentAddress.Name, 15, null, null, run.CreatedAt, null, null)
+            ],
             [new(logicalCallId, "notify", "notification.send", "agentstration", "notification.send", "agentstration.internal", "agentstration", "work.notification.create", "succeeded", run.CorrelationId,
                 [new(invocationId, 1, "succeeded", run.CreatedAt, run.CreatedAt.AddMilliseconds(12), 12, null, null, 1)])])
         {
@@ -672,7 +677,8 @@ public sealed partial class FlowDetailsDesignerTests
             OutputCorrectionCalls =
             [
                 new(correctionId, "compose", run.CreatedAt, run.CreatedAt.AddSeconds(1), true) { HasPrompt = true },
-                new(Guid.NewGuid(), "compose", run.CreatedAt.AddSeconds(2), run.CreatedAt.AddSeconds(3), false)
+                new(Guid.NewGuid(), "compose", run.CreatedAt.AddSeconds(2), run.CreatedAt.AddSeconds(3), false),
+                new(Guid.NewGuid(), "legacy-compose", run.CreatedAt.AddSeconds(4), run.CreatedAt.AddSeconds(5), true)
             ]
         };
         var causality = new FlowRunCausalityPageResponse(
@@ -696,10 +702,20 @@ public sealed partial class FlowDetailsDesignerTests
         {
             StringAssert.Contains(rendered.Markup, "news-analysis · 2.0.0");
             StringAssert.Contains(rendered.Markup, strings["ResolvedFromActive"].Value);
-            var correction = rendered.Find("[data-testid=flow-output-correction-calls]");
+            var agentCards = rendered.FindAll(".causality-agent");
+            Assert.HasCount(2, agentCards);
+            var correction = agentCards[0].QuerySelector("[data-testid=flow-output-correction-calls]")!;
+            Assert.IsNull(agentCards[1].QuerySelector("[data-testid=flow-output-correction-calls]"));
             Assert.Contains(strings["CorrectionCallResponded"].Value, correction.TextContent);
-            Assert.Contains("step=compose", correction.QuerySelector("a")!.GetAttribute("href")!);
+            Assert.Contains(strings["CorrectionAttempt", 2].Value, correction.TextContent);
             Assert.AreEqual(run.CreatedAt.ToString("O"), correction.QuerySelector("time")!.GetAttribute("datetime"));
+            Assert.IsNull(correction.QuerySelector("a"));
+            var agentLink = agentCards[0].QuerySelector(".causality-agent-heading a")!.GetAttribute("href")!;
+            Assert.StartsWith("/namespaces/city/agents/news-analyst?scopeRef=%2Finstance", agentLink);
+            Assert.Contains(Uri.EscapeDataString("#causality"), agentLink);
+            Assert.HasCount(1, agentCards[0].QuerySelectorAll("a[href*='/agents/']"));
+            var unmatched = rendered.Find(".causality-node > .causality-correction-history");
+            Assert.Contains("step=legacy-compose", unmatched.QuerySelector("a")!.GetAttribute("href")!);
             StringAssert.Contains(rendered.Markup, "notification.send");
             var causalOwner = rendered.Find(".process-summary summary a").GetAttribute("href")!;
             Assert.Contains(run.Id, causalOwner);
@@ -715,7 +731,7 @@ public sealed partial class FlowDetailsDesignerTests
             Assert.HasCount(0, rendered.FindAll(".causality-node a button"));
         });
 
-        var correctionRows = rendered.FindAll(".causality-corrections > .causality-correction");
+        var correctionRows = rendered.FindAll(".causality-agent .causality-corrections > .causality-correction");
         Assert.HasCount(2, correctionRows);
         Assert.IsNull(correctionRows[1].QuerySelector(".response-trigger"));
         Assert.AreEqual(0, audit.Reads);

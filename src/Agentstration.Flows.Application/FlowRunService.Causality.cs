@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Agentstration.Resources;
 
 namespace Agentstration.Flows.Application;
 
@@ -92,7 +93,10 @@ public sealed partial class FlowRunService
                 step.Provider,
                 step.StartedAt,
                 step.CompletedAt,
-                step.Error?.Code))
+                step.Error?.Code)
+            {
+                AgentAddress = ProjectAgentAddress(run, step.StepName, step.AgentResourceId!)
+            })
             .ToArray();
         return new FlowRunCausalityNode(
             run.Id,
@@ -118,6 +122,37 @@ public sealed partial class FlowRunService
             ActiveStepName = run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Running)?.StepName,
             Processes = run.Steps.Where(step => step.Process is not null).ToDictionary(step => step.StepName, step => step.Process!, StringComparer.Ordinal)
         };
+    }
+
+    private static ScopedResourceAddress? ProjectAgentAddress(FlowRun run, string stepName, string agentId)
+    {
+        if (run.RuntimeBindings.FirstOrDefault(binding => binding.ParticipantId == stepName
+            && binding.AgentResourceId == agentId && binding.AgentScopeRef is not null) is { AgentScopeRef: { } scope } pinned)
+            return ScopedResourceAddress.Create(scope, pinned.AgentNamespace, "Agent", agentId);
+
+        var snapshot = run.DefinitionSnapshot;
+        if (snapshot.Graph is { } graph)
+        {
+            var reference = graph.Steps.OfType<AgentFlowStepDefinition>().FirstOrDefault(step => step.Name == stepName)?.Agent;
+            return reference is { ScopeRef: { } scopeRef } && reference.ResourceId == agentId
+                ? ScopedResourceAddress.Create(scopeRef, reference.Namespace ?? snapshot.FlowId.Namespace, "Agent", agentId)
+                : null;
+        }
+
+        IEnumerable<FlowTargetReference?> targets = snapshot.Definition switch
+        {
+            DirectFlowDefinition direct => [direct.Target],
+            RoutingFlowDefinition routing => routing.Destinations.Append(routing.Fallback),
+            OrchestrationFlowDefinition orchestration => orchestration.Participants,
+            _ => []
+        };
+        var addresses = targets.OfType<FlowTargetReference>()
+            .Where(target => target.Kind == FlowTargetKind.Agent && target.Id == agentId && target.ScopeRef is not null)
+            .Select(target => ScopedResourceAddress.Create(target.ScopeRef!.Value, target.Namespace ?? snapshot.FlowId.Namespace, "Agent", target.Id))
+            .Distinct()
+            .Take(2)
+            .ToArray();
+        return addresses is [var address] ? address : null;
     }
 
     private static IReadOnlyList<FlowRunOutputCorrectionCall> ProjectOutputCorrectionCalls(IReadOnlyList<FlowRunEvent> events) =>

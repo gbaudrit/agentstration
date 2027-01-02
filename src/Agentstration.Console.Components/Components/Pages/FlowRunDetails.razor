@@ -239,16 +239,24 @@
                                     @foreach (var owned in node.Processes)
                                     { <FlowProcessSummary Admission="owned.Value" OwnerRunId="@node.FlowRunId" StepName="@owned.Key" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="causality.Value" /> }
                                     <FlowRunCausalityOutput RunId="@node.FlowRunId" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Status="node.Status" Root="run" />
+                                    @{
+                                        var corrections = node.OutputCorrectionCalls.ToLookup(call => call.StepName, StringComparer.Ordinal);
+                                        var agentSteps = node.AgentExecutions.Select(agent => agent.StepName).ToHashSet(StringComparer.Ordinal);
+                                    }
                                     @if (node.AgentExecutions.Count > 0)
                                     {
                                         <section class="causality-agents" aria-label="@T("AgentExecutions")">
                                             <h3><UiIcon Name="agent" />@T("AgentExecutions")</h3>
-                                            <ul class="causality-details">
+                                            <ul class="causality-details causality-agent-list">
                                                 @foreach (var agent in node.AgentExecutions)
                                                 {
-                                                    <li>
+                                                    var agentUrl = agent.AgentAddress is { } address
+                                                        ? ConsoleResourceUrls.Agent(address.Namespace, address.Name, address.ScopeRef,
+                                                            run.Scope.LogicalScopeRef ?? run.ExecutionScopeRef, returnUrl: CausalRunUrl(node.FlowRunId) + "#causality")
+                                                        : null;
+                                                    <li @key="agent.StepName" class="causality-agent">
                                                         <div class="causality-agent-heading">
-                                                            <CollectionIdentity DisplayName="@(agent.AgentResourceId ?? agent.StepName)" Name="@agent.StepName" IconName="robot" />
+                                                            <CollectionIdentity DisplayName="@agent.AgentResourceId" Name="@agent.StepName" IconName="robot" Href="@agentUrl" />
                                                             <StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" />
                                                         </div>
                                                         @if (agent.AgentVersion is not null || agent.Provider is not null)
@@ -258,34 +266,18 @@
                                                                 @if (agent.Provider is { } provider) { <div><dt>@T("Provider")</dt><dd>@provider</dd></div> }
                                                             </dl>
                                                         }
-                                                    </li>
-                                                }
-                                            </ul>
-                                        </section>
-                                    }
-                                    @if (node.OutputCorrectionCalls.Count > 0)
-                                    {
-                                        <section class="causality-agents" aria-label="@T("OutputCorrectionCalls")">
-                                            <h3>@T("OutputCorrectionCalls")</h3>
-                                            <ul class="causality-details causality-corrections" data-testid="flow-output-correction-calls">
-                                                @foreach (var call in node.OutputCorrectionCalls)
-                                                {
-                                                    <li @key="call.ModelCallId" class="causality-correction">
-                                                        <div class="causality-correction-info">
-                                                            <a class="resource-name-link" href="@CausalRunUrl(node.FlowRunId, call.StepName)">@call.StepName</a>
-                                                            <time datetime="@call.StartedAt.ToString("O")">@call.StartedAt.ToLocalTime().ToString("T")</time>
-                                                            <StatusBadge Text="@T(call.Succeeded ? "CorrectionCallResponded" : "CorrectionCallFailed")"
-                                                                Status="@PlatformDashboardService.ToStatus(call.Succeeded ? "Succeeded" : "Failed")" />
-                                                        </div>
-                                                        @if (call.HasPrompt)
+                                                        @if (corrections.Contains(agent.StepName))
                                                         {
-                                                            <ToolResponseViewer ModelCallId="call.ModelCallId" ShowCorrection="true" Owner="ToolExecutionOwnerKind.FlowRun"
-                                                                Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" />
+                                                            @OutputCorrections(node.FlowRunId, run.ExecutionScopeRef, corrections[agent.StepName])
                                                         }
                                                     </li>
                                                 }
                                             </ul>
                                         </section>
+                                    }
+                                    @foreach (var correction in corrections.Where(group => !agentSteps.Contains(group.Key)))
+                                    {
+                                        @OutputCorrections(node.FlowRunId, run.ExecutionScopeRef, correction, correction.Key)
                                     }
                                     @if (node.ToolCalls.Count > 0)
                                     {
@@ -388,6 +380,36 @@
     private bool withChildTokens;
     private string ProcessLabel(FlowProcessRunOrigin process) => T("ProcessRun", process.Definition.OwnerStepDisplayName ?? process.OwnerStepName, process.Ordinal + 1);
     private string CausalRunUrl(string id, string? step = null) => FlowRunInspection.RunUrl(id, run!.ExecutionScopeRef, run.Scope.LogicalScopeRef, step);
+    private RenderFragment OutputCorrections(string runId, ResourceScopeRef scope, IEnumerable<FlowRunOutputCorrectionCall> calls, string? stepName = null) =>
+        @<section class="causality-correction-history" aria-label="@T("OutputCorrectionCalls")">
+            <h4 class="causality-correction-heading">
+                <UiIcon Name="refresh" />@T("OutputCorrectionCalls")
+                @if (stepName is not null)
+                {
+                    <a class="resource-name-link" href="@CausalRunUrl(runId, stepName)">@stepName</a>
+                }
+            </h4>
+            <ol class="causality-corrections" data-testid="flow-output-correction-calls">
+                @{ var attempt = 0; }
+                @foreach (var call in calls)
+                {
+                    attempt++;
+                    <li @key="call.ModelCallId" class="causality-correction">
+                        <div class="causality-correction-info">
+                            <strong>@T("CorrectionAttempt", attempt)</strong>
+                            <time datetime="@call.StartedAt.ToString("O")">@call.StartedAt.ToLocalTime().ToString("T")</time>
+                            <StatusBadge Text="@T(call.Succeeded ? "CorrectionCallResponded" : "CorrectionCallFailed")"
+                                Status="@PlatformDashboardService.ToStatus(call.Succeeded ? "Succeeded" : "Failed")" />
+                        </div>
+                        @if (call.HasPrompt)
+                        {
+                            <ToolResponseViewer ModelCallId="call.ModelCallId" ShowCorrection="true" Owner="ToolExecutionOwnerKind.FlowRun"
+                                Scope="scope" RunId="@runId" />
+                        }
+                    </li>
+                }
+            </ol>
+        </section>;
     private string? causalityError;
     private InputRequest? pendingInput;
     private FlowStepRun? selected;

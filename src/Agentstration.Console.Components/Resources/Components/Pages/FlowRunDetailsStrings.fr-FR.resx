@@ -427,7 +427,8 @@
   <data name="Deferred.AgentConstraints.Title" xml:space="preserve"><value>Les contraintes de l’agent empêchent la reprise</value></data>
   <data name="Deferred.AgentConstraints.Cause" xml:space="preserve"><value>Ce graphe exige une exécution différée. Le worker ne peut pas reprendre une étape d’agent avec des contraintes de comptage des appels d’outils.</value></data>
   <data name="Deferred.AgentConstraints.Action" xml:space="preserve"><value>Conservez les contraintes requises dans un Flow distinct qui utilise uniquement des outils à exécution immédiate.</value></data>
-  <data name="OutputCorrectionCalls"><value>Appels au modèle pour corriger la sortie</value></data>
+  <data name="OutputCorrectionCalls"><value>Corrections de la sortie</value></data>
+  <data name="CorrectionAttempt"><value>Tentative {0}</value></data>
   <data name="CorrectionCallResponded"><value>Réponse du modèle reçue</value></data>
   <data name="CorrectionCallFailed"><value>Échec de l’appel au modèle</value></data>
 </root>
