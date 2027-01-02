@@ -155,7 +155,7 @@ public sealed partial class PackDeploymentStorageTests
     }
 
     private static ApplyBootstrapProfilesRequest NantesApproval(BootstrapProfileSelection selection, BootstrapCompositionPreview preview) =>
-        new([], preview.Digest, selection.Target, selection.Bindings, RequestId: Guid.NewGuid())
+        new(selection.Profiles, preview.Digest, selection.Target, selection.Bindings, RequestId: Guid.NewGuid())
         {
             Composition = selection.Composition,
             DeclarativePlanOptions = selection.DeclarativePlanOptions,

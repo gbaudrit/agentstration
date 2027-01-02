@@ -103,7 +103,7 @@ public sealed partial class BootstrapPackApplication
                 RequireUpgradeReceipt(execution, action, receipt);
                 var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == action.ExpectedPack);
                 var supplier = upgrade.ActiveProfiles.Single(item => item.Profile == profile.Profile).Uid;
-                var storeRoot = BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
+                var storeRoot = BootstrapStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
                 var kind = storeRoot is null ? PackDeploymentEffectKind.Borrowed : PackDeploymentEffectKind.Managed;
                 var fingerprint = storeRoot is null ? null : ManifestFingerprint(storeRoot);
                 foreach (var output in DeploymentOutputs(execution, action, receipt.Derived!))
@@ -143,7 +143,7 @@ public sealed partial class BootstrapPackApplication
             else
             {
                 var binding = address.Kind == StoreResourceKinds.Store ? execution.ApprovedPlan.Actions.SingleOrDefault(candidate =>
-                    BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, candidate)?.Id == action.Id) : null;
+                    BootstrapStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, candidate)?.Id == action.Id) : null;
                 if (binding is not null)
                 {
                     var bindingReceipt = steps[binding.Id].Receipt ?? throw new BootstrapApprovedPreflightException(UpgradeReceiptsIncomplete);
@@ -234,8 +234,8 @@ public sealed partial class BootstrapPackApplication
                 }
                 if (approval.Upgrade?.RetainedDerivedEffects?.SingleOrDefault(item => item.ActionId == action.Id) is not { } evidence)
                     return false;
-                var store = BootstrapPackStoreProducerBinding.StoreAction(actions, action);
-                if (BootstrapPackStoreProducerBinding.IsBinding(action))
+                var store = BootstrapStoreProducerBinding.StoreAction(actions, action);
+                if (BootstrapStoreProducerBinding.IsBinding(action))
                 {
                     if (store is null || evidence.Outputs is not [var output] || output.Address != ActionAddress(store)
                         || output.Revision != store.ExpectedRevision || evidence.DiscoveryHistory.Count != 0)

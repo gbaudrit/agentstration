@@ -58,7 +58,7 @@ public partial class BootstrapProfiles
         await LoadBindingOptionsAsync();
     }
 
-    private BootstrapProfileSelection SelectPackProfile(BootstrapProfileSummary profile, BootstrapPinnedProfile pin)
+    private BootstrapProfileSelection SelectPinnedProfile(BootstrapProfileSummary profile, BootstrapPinnedProfile pin)
     {
         var target = SelectedTarget(profile.Name)?.Target;
         var planned = workspaceDestinations.GetValueOrDefault(profile.Name);

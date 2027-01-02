@@ -19,7 +19,7 @@ public sealed class BootstrapPackResourceAuthority
         Func<BootstrapResourceSource, CancellationToken, Task<T>> apply,
         CancellationToken cancellationToken)
     {
-        if (RequiresFamilyReceipt(target.Kind))
+        if (BootstrapDeclarativeJournal.RequiresFamilyReceipt(target.Kind))
             throw new DeclarativeBootstrapException("This Pack command requires an exact receipt from its native resource family.");
         var resource = await ReadVerifiedClaimAsync(pin, application, target, cancellationToken, approvedVariant);
         return await deployments.ReconcileVerifiedProfileResourceAsync(pin.Selection.Archive, application, target, currentGovernance, approvedVariant,
@@ -47,7 +47,7 @@ public sealed class BootstrapPackResourceAuthority
         string? variant, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
         if (declaration.ScopeRef != target.ScopeRef || declaration.Namespace != target.Namespace || declaration.Kind != target.Kind
-            || declaration != target && target.Kind != "ModelProfile" || RequiresFamilyReceipt(target.Kind))
+            || declaration != target && target.Kind != "ModelProfile" || BootstrapDeclarativeJournal.RequiresFamilyReceipt(target.Kind))
             throw Invalid();
         var loaded = await reader.ReadAsync(pin, target.ScopeRef, 32 * 1024 * 1024, cancellationToken);
         if (loaded.Summary.Scope != BootstrapProfileScope.Workspace || loaded.Summary.Name != profile.Profile
@@ -61,7 +61,6 @@ public sealed class BootstrapPackResourceAuthority
         return await deployments.ReconcileVerifiedProfileResourceAsync(pin.Selection.Archive, provenance, target, current, variant, action, cancellationToken);
     }
 
-    internal static bool RequiresFamilyReceipt(string kind) => kind is "ConnectedServiceOperationDiscovery" or "DataSourceQueryExposure" or "StoreProducerBinding";
 
     private static DeclarativeBootstrapException Invalid() => new("The approved effect does not match the exact verified Pack profile resource and Workspace.");
 }

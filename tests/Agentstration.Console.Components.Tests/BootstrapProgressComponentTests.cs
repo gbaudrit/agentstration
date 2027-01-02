@@ -116,7 +116,7 @@ public sealed partial class BootstrapProgressComponentTests
     [DataRow(false, true)]
     [DataRow(true, true)]
     [DataRow(true, false)]
-    public void PackBindsASelectedModelProviderAtTheDestinationScope(bool bundled, bool prospective)
+    public void NantesBindsASelectedModelProviderAtTheDestinationScope(bool direct, bool prospective)
     {
         using var culture = new TestCultureScope("en-US");
         const string binding = "model-provider";
@@ -131,8 +131,8 @@ public sealed partial class BootstrapProgressComponentTests
             },
             InfrastructureModelInputs = saved.InfrastructureModelInputs!.Select(input => input with { Provider = null, ProviderBinding = binding }).ToArray()
         };
-        var local = summary with { Name = "rss-2-0-complete", Version = "2.0.1", BundledPackProfile = summary.Name };
-        var client = new StubClient { MixedCatalog = true, PackSummary = summary, WorkspaceProfile = bundled ? local : null };
+        var local = summary with { Name = "rss-2-0-complete", Version = "2.0.2", RequiresDeclarativePlan = true };
+        var client = new StubClient { MixedCatalog = true, PackSummary = summary, WorkspaceProfile = direct ? local : null };
         using var provider = new InfrastructureModelsHandler();
         using var http = new HttpClient(provider) { BaseAddress = new("https://agentstration.test/") };
         using var context = Context(client, application: false);
@@ -140,10 +140,10 @@ public sealed partial class BootstrapProgressComponentTests
         var archive = new PackArchivePin(new("agentstration", "nantes"), "1.0.0", "sha256:" + new string('a', 64));
         var packProfile = new PackAvailableProfile(new(new("agentstration.nantes"), "nantes", "1.0.0"), "nantes/profile.json", summary.Digest, 2);
         var version = new PackAvailableVersion(archive, [packProfile], Guid.NewGuid());
-        if (!bundled)
+        if (!direct)
             context.Services.GetRequiredService<NavigationManager>().NavigateTo(PackProfileNavigation.ForBootstrap(version, packProfile, null));
         var page = context.Render<BootstrapProfiles>();
-        if (bundled) page.Find("[data-profile-name='rss-2-0-complete']").Change(true);
+        if (direct) page.Find("[data-profile-name='rss-2-0-complete']").Change(true);
         const string prefix = "[data-testid='bootstrap-workspace-destination-";
         if (prospective)
         {
@@ -170,21 +170,21 @@ public sealed partial class BootstrapProgressComponentTests
         page.Find("[data-testid='bootstrap-profile-preview']").Click();
         Assert.AreEqual(prospective ? null : StubClient.WorkspaceId, client.LastSelection?.Target?.WorkspaceId);
         var selected = client.LastSelection!.Bindings!.Single();
-        Assert.AreEqual("nantes", selected.Profile);
+        Assert.AreEqual(direct ? local.Name : summary.Name, selected.Profile);
         Assert.AreEqual(binding, selected.Name);
         Assert.AreEqual(new ResourceReference(providerName, ResourceScopeRef.Instance, new("shared")), selected.Target);
         Assert.AreEqual(prospective ? "future" : null, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.Name);
         Assert.AreEqual(prospective ? StubClient.TenantId : null, client.LastSelection?.DeclarativePlanOptions?.PlannedWorkspace?.TenantId);
         Assert.AreEqual(prospective ? "foundry" : "ollama", client.LastSelection?.Variant);
         var pin = client.LastSelection!.Composition!.Profiles.Single();
-        if (bundled)
+        if (direct)
         {
             Assert.AreEqual(local.Name, pin.LocalProfile);
             Assert.AreEqual(local.Version, pin.Version);
             Assert.AreEqual(local.Digest, pin.Digest);
         }
         else Assert.AreEqual(archive, pin.Pack?.Selection.Archive);
-        Assert.IsTrue(client.LastSelection.Inputs!.All(input => input.Profile == summary.Name));
+        Assert.IsTrue(client.LastSelection.Inputs!.All(input => input.Profile == (direct ? local.Name : summary.Name)));
         Assert.AreEqual(0, client.Submissions);
     }
 

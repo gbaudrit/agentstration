@@ -140,10 +140,10 @@ public sealed partial class BootstrapProfileManagementService(
             return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
-        var bundled = await PinBundledSelectionAsync(selection, cancellationToken);
-        return bundled is null
+        var pinned = await PinDeclarativeSelectionAsync(selection, cancellationToken);
+        return pinned is null
             ? await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId)
-            : await PreviewDeclarativePlanAsync(bundled, bundled.DeclarativePlanOptions!, actorPrincipalId, cancellationToken);
+            : await PreviewDeclarativePlanAsync(pinned, pinned.DeclarativePlanOptions!, actorPrincipalId, cancellationToken);
     }
 
     public async Task<IReadOnlyList<AppliedBootstrapVersion>> RegisterCompositionAsync(
@@ -338,8 +338,8 @@ public sealed partial class BootstrapProfileManagementService(
                     return prior;
             }
             using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
-            if (await PinBundledSelectionAsync(selection, cancellationToken) is { } bundled)
-                return await StartDeclarativeAsync(ApproveBundledSelection(request, bundled), actorPrincipalId, cancellationToken);
+            if (await PinDeclarativeSelectionAsync(selection, cancellationToken) is { } pinned)
+                return await StartDeclarativeAsync(ApprovePinnedSelection(request, pinned), actorPrincipalId, cancellationToken);
         }
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
         // Validate authored input declarations before persisting any application-local selections.
@@ -459,12 +459,12 @@ public sealed partial class BootstrapProfileManagementService(
             if (preview.DeclarativePlan is not null)
             {
                 using var target = PushTargetScope(await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken));
-                var bundled = await PinBundledSelectionAsync(selection, cancellationToken)
-                    ?? throw new DeclarativeBootstrapException("bootstrap_pack_declarative_plan_required");
+                var pinned = await PinDeclarativeSelectionAsync(selection, cancellationToken)
+                    ?? throw new DeclarativeBootstrapException("bootstrap_declarative_plan_required");
                 var request = new ApplyBootstrapProfilesRequest([], expectedDigest, selection.Target, selection.Bindings,
                     RequestId: Guid.NewGuid(), Inputs: selection.Inputs)
                 { Variant = selection.Variant };
-                var approved = await StartDeclarativeAsync(ApproveBundledSelection(request, bundled), actorPrincipalId, cancellationToken);
+                var approved = await StartDeclarativeAsync(ApprovePinnedSelection(request, pinned), actorPrincipalId, cancellationToken);
                 while (approved.Definition.Status == BootstrapApplicationStatus.Running && CanProcessDeclarativeApplication(approved)
                     && await ProcessDeclarativeActionAsync(approved, cancellationToken))
                     approved = await ReloadDeclarativeApplicationAsync(approved, cancellationToken);
@@ -476,20 +476,21 @@ public sealed partial class BootstrapProfileManagementService(
         finally { applicationLock.Execution.Release(); }
     }
 
-    private async Task<BootstrapProfileSelection?> PinBundledSelectionAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)
+    private async Task<BootstrapProfileSelection?> PinDeclarativeSelectionAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)
     {
-        var composition = await bootstrap.PinBundledSelectionAsync(selection, cancellationToken);
+        var composition = await bootstrap.PinDeclarativeSelectionAsync(selection, cancellationToken);
         return composition is null ? null : selection with
         {
             Profiles = [],
             Source = null,
+            ExpectedProfiles = null,
             Composition = composition,
             DeclarativePlanOptions = new(BootstrapDeclarativeSelectionMode.Explicit, BootstrapDeclarativePlanBuilder.MaximumPermittedEffects)
         };
     }
 
-    private static ApplyBootstrapProfilesRequest ApproveBundledSelection(ApplyBootstrapProfilesRequest request, BootstrapProfileSelection pinned) =>
-        request with { Profiles = [], Source = null, Composition = pinned.Composition, DeclarativePlanOptions = pinned.DeclarativePlanOptions };
+    private static ApplyBootstrapProfilesRequest ApprovePinnedSelection(ApplyBootstrapProfilesRequest request, BootstrapProfileSelection pinned) =>
+        request with { Profiles = [], Source = null, ExpectedProfiles = null, Composition = pinned.Composition, DeclarativePlanOptions = pinned.DeclarativePlanOptions };
 
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {

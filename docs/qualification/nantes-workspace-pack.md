@@ -1,6 +1,8 @@
 # Nantes Workspace Pack qualification
 
-The shipped `rss-2-0-complete@2.0.1` catalogue entry deploys one verified Workspace profile from the bundled `agentstration/nantes@2.0.1` archive. Select the destination, the Ollama or Foundry variant, an Instance Model Provider binding and the two model roles before approving. Versioned native manifests live under [`deploy/bootstrap/packs/nantes`](../../deploy/bootstrap/packs/nantes/pack.json). Build the bundled archive with `python3 scripts/bootstrap/build-nantes-pack.py`.
+The local `rss-2-0-complete@2.0.2` catalogue entry applies the native Workspace profile directly. Select the destination, the Ollama or Foundry variant, an Instance Model Provider binding and the two model roles before approving. [Native profile](../../deploy/bootstrap/profiles/rss-2-0-complete/profile.yaml)
+
+The distribution `agentstration/nantes@2.0.1` packages that profile as `nantes` under Pack management. Build the archive with `python3 scripts/bootstrap/build-nantes-pack.py` and import it to qualify the Pack distribution and lifecycle. [Pack manifest](../../deploy/bootstrap/packs/nantes/pack.json)
 
 The 31 common roots use namespace `agentstration.nantes`. Each active variant adds two Model Profiles. The plan borrows the authorized Instance PostgreSQL connection, Vault-backed Secret, Model Provider, Runtime Profile and exact Hindsight publication. The separately configured PostgreSQL connection owns its credential.
 

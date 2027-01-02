@@ -5,7 +5,7 @@
     <Compile Include="../PackArchiveFixtures/PackArchiveFixtures.cs" Link="PackArchiveFixtures.cs" />
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/02-rss-2-0-json.yaml" Link="RssProfiles/02-rss-2-0-json.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/03-rss-2-0-mapping.yaml" Link="RssProfiles/03-rss-2-0-mapping.yaml" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../deploy/bootstrap/profiles/rss-2-0-complete/*" Link="NantesPack/rss-2-0-complete/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../deploy/bootstrap/packs/nantes/nantes.pack.zip" Link="NantesPack/nantes.pack.zip" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../src/extensions/Agentstration.Extensions.Hindsight/Catalogue/1.2.0/store-profile.json" Link="HindsightCatalogue/store-profile.json" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Moq" />

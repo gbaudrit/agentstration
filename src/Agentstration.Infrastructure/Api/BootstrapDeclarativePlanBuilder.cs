@@ -110,7 +110,7 @@ internal static class BootstrapDeclarativePlanBuilder
                 throw new DeclarativeBootstrapException("bootstrap_plan_action_conflict");
         }
         var findings = issues.ToList();
-        findings.AddRange(BootstrapPackStoreProducerBinding.ValidatePlan(byId.Values));
+        findings.AddRange(BootstrapStoreProducerBinding.ValidatePlan(byId.Values));
         var requested = byId.Values.Count(action => action.Kind != BootstrapDeclarativeActionKind.Retain);
         if (requested > options.MaximumEffects)
             findings.Add(new("bootstrap_plan_effect_budget_exceeded"));

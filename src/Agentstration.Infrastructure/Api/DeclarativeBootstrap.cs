@@ -60,6 +60,7 @@ public sealed partial class DeclarativeBootstrapService(
     {
         RequireInlineProfiles(profiles);
         RequireApprovedPackSelection(profiles);
+        RequireDeclarativeProfilePlan(profiles);
         return versionHistory?.ValidateAsync(profiles, null, token) ?? Task.CompletedTask;
     }
 
@@ -114,6 +115,7 @@ public sealed partial class DeclarativeBootstrapService(
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase, startupPaths);
         var profiles = loadedSelection.Profiles;
         RequireApprovedPackSelection(profiles);
+        if (selection.Composition is null) RequireDeclarativeProfilePlan(profiles);
         if (versionHistory is not null)
             await versionHistory.ValidateAsync(profiles.Where(profile => !profile.UnitOnly).ToArray(),
                 loadedSelection.SourceProvenance, cancellationToken);
@@ -567,7 +569,7 @@ public sealed partial class DeclarativeBootstrapService(
         return loaded.Composition?.Dependencies ?? throw new DeclarativeBootstrapException("bootstrap_plan_dependencies_unavailable");
     }
 
-    internal async Task<BootstrapVersionedComposition?> PinBundledSelectionAsync(
+    internal async Task<BootstrapVersionedComposition?> PinDeclarativeSelectionAsync(
         BootstrapProfileSelection selection, CancellationToken cancellationToken)
     {
         if (selection.Composition is not null || selection.Applications is { Count: > 0 }
@@ -575,11 +577,15 @@ public sealed partial class DeclarativeBootstrapService(
             return null;
 
         await using var loaded = await LoadAsync(selection, cancellationToken);
-        if (!ContainsBundledPack(loaded.Profiles)) return null;
+        var bundled = ContainsBundledPack(loaded.Profiles);
+        if (!bundled && !loaded.Profiles.Any(profile => profile.Summary.RequiresDeclarativePlan)) return null;
+        var scope = bundled ? BootstrapProfileScope.Workspace : loaded.Profiles[0].Summary.Scope;
+        if (loaded.Profiles.Any(profile => profile.Summary.Scope != scope))
+            throw new DeclarativeBootstrapException("bootstrap_plan_scope_or_budget_invalid");
 
         var pins = loaded.Profiles.Select(profile => new BootstrapPinnedProfile(profile.Summary.Version, profile.Summary.Digest,
             LocalProfile: selection.Source is null ? profile.Summary.Name : null, Source: selection.Source)).ToArray();
-        return new(BootstrapCompositionContract.Format, BootstrapProfileScope.Workspace, pins, []);
+        return new(BootstrapCompositionContract.Format, scope, pins, []);
     }
 
     private static bool ContainsBundledPack(IEnumerable<LoadedBootstrapProfile> profiles) =>
@@ -589,6 +595,12 @@ public sealed partial class DeclarativeBootstrapService(
     {
         if (ContainsBundledPack(profiles))
             throw new DeclarativeBootstrapException("bootstrap_pack_declarative_plan_required");
+    }
+
+    private static void RequireDeclarativeProfilePlan(IReadOnlyList<LoadedBootstrapProfile> profiles)
+    {
+        if (profiles.Any(profile => profile.Summary.RequiresDeclarativePlan))
+            throw new DeclarativeBootstrapException("bootstrap_declarative_plan_required");
     }
 
     private static void ValidateVersionedSelection(BootstrapProfileSelection selection)

@@ -7,10 +7,11 @@ using Agentstration.Stores;
 
 namespace Agentstration.Web.Hosting;
 
-internal static class BootstrapPackStoreProducerBinding
+internal static class BootstrapStoreProducerBinding
 {
     internal static bool IsBinding(BootstrapDeclarativePlanAction action) =>
-        action.ExpectedPack is not null && action.Resource?.Kind == StoreProducerBootstrapResourceHandler.ResourceKind;
+        action.Resource?.Kind == StoreProducerBootstrapResourceHandler.ResourceKind
+        && BootstrapDeclarativeJournal.RequiresDerivedReceipt(action);
 
     internal static BootstrapDeclarativePlanAction? StoreAction(IEnumerable<BootstrapDeclarativePlanAction> actions,
         BootstrapDeclarativePlanAction binding)
@@ -25,7 +26,7 @@ internal static class BootstrapPackStoreProducerBinding
     }
 
     internal static bool IsStoreRoot(IEnumerable<BootstrapDeclarativePlanAction> actions, BootstrapDeclarativePlanAction action) =>
-        action.Resource?.Kind == StoreResourceKinds.Store && action.ExpectedPack is not null
+        action.Resource?.Kind == StoreResourceKinds.Store
         && actions.Any(binding => IsBinding(binding) && StoreAction(actions, binding)?.Id == action.Id);
 
     internal static IEnumerable<BootstrapDeclarativePlanIssue> ValidatePlan(IReadOnlyCollection<BootstrapDeclarativePlanAction> actions)

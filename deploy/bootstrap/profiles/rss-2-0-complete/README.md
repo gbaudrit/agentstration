@@ -1,6 +1,6 @@
 # Nantes — RSS, OpenAPI et connaissances
 
-Dans **Système → Profils Bootstrap**, sélectionnez **Nantes — RSS, OpenAPI et connaissances** (`rss-2-0-complete@2.0.1`). Choisissez un Workspace existant ou demandez sa création. À l’étape **Infrastructure**, choisissez **Ollama** ou **Foundry**, puis liez un fournisseur de modèles existant. L’assistant affiche ses modèles compatibles pour la conversation avec outils et la classification JSON. Prévisualisez le plan et approuvez-le pour déployer le Pack Nantes dans le Workspace.
+Dans **Système → Profils Bootstrap**, sélectionnez **Nantes — RSS, OpenAPI et connaissances** (`rss-2-0-complete@2.0.2`). Choisissez un Workspace existant ou demandez sa création. À l’étape **Infrastructure**, choisissez **Ollama** ou **Foundry**, puis liez un fournisseur de modèles existant. L’assistant affiche ses modèles compatibles pour la conversation avec outils et la classification JSON. Prévisualisez le plan puis approuvez la création des ressources Nantes dans le Workspace.
 
 Le plan installe les flux RSS et OpenAPI, leurs Stores et requêtes, les connaissances, la mémoire privée Hindsight, le classifieur et la Projection du corpus. Il journalise la découverte des opérations et la publication des requêtes. Le déploiement conserve la variante sélectionnée et les références exactes de ses dépendances.
 
@@ -21,6 +21,6 @@ Ouvrez **Nantes - Assistant de veille avec mémoire** dans le Workspace. Les req
 
 Lancez la Projection `nantes-classified-records` pour produire le corpus, puis interrogez **Nantes — Corpus classé**. Le corpus contient les documents originaux, leur catégorie et leur provenance.
 
-Les manifestes du Pack se trouvent dans [deploy/bootstrap/packs/nantes](../../packs/nantes/pack.json). Après modification des manifestes et de leur version, régénérez l’archive du profil avec `python3 scripts/bootstrap/build-nantes-pack.py`. L’option `--check` vérifie la correspondance avec ces sources.
+Les manifestes de ce répertoire constituent le profil Bootstrap natif. Sa distribution en Pack est produite séparément avec `python3 scripts/bootstrap/build-nantes-pack.py`. L’option `--check` vérifie la correspondance entre le profil et l’archive. [Manifeste du Pack](../../packs/nantes/pack.json)
 
 [Qualification du Pack Nantes](../../../../docs/qualification/nantes-workspace-pack.md)

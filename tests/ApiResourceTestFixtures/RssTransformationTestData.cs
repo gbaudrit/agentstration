@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Functions;
@@ -92,14 +91,13 @@ internal static class RssTransformationTestData
 
     public static IReadOnlyList<BootstrapResourceDocument> ReadNantesForInstanceFixture()
     {
-        using var pack = ZipFile.OpenRead(Path.Combine(ProfilesPath, "rss-2-0-complete", "nantes.pack.zip"));
-        return pack.Entries.Where(entry => entry.FullName.StartsWith("profiles/nantes/common/", StringComparison.Ordinal)
-                || entry.FullName.StartsWith("profiles/nantes/ollama/", StringComparison.Ordinal))
-            .OrderBy(entry => !entry.FullName.Contains("/ollama/", StringComparison.Ordinal))
-            .ThenBy(entry => entry.FullName, StringComparer.Ordinal)
-            .Select(entry =>
+        return Directory.GetFiles(Path.Combine(ProfilesPath, "rss-2-0-complete"), "*.yaml")
+            .Where(path => Path.GetFileName(path) != "profile.yaml" && !Path.GetFileName(path).StartsWith("foundry-", StringComparison.Ordinal))
+            .OrderBy(path => !Path.GetFileName(path).StartsWith("ollama-", StringComparison.Ordinal))
+            .ThenBy(path => path, StringComparer.Ordinal)
+            .Select(path =>
             {
-                using var stream = entry.Open();
+                using var stream = File.OpenRead(path);
                 var document = JsonNode.Parse(stream)!;
                 UseDefaultNamespace(document);
                 return ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(document.ToJsonString());

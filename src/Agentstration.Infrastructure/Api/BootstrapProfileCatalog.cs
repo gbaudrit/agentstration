@@ -59,6 +59,7 @@ internal sealed record BootstrapProfileDefinition
     public string? Description { get; init; }
     public string? Version { get; init; }
     public string TargetScope { get; init; } = "workspace";
+    public bool RequiresDeclarativePlan { get; init; }
     public IReadOnlyList<BootstrapProfileBindingDefinition> Bindings { get; init; } = [];
 }
 
@@ -340,6 +341,7 @@ public sealed class BootstrapProfileCatalog(
         IReadOnlyList<BootstrapProfileBinding> bindings = [];
         IReadOnlyList<BootstrapProfileUnitRoot>? unitRoots = null;
         BootstrapInfrastructureChoice? infrastructure = null;
+        var requiresDeclarativePlan = false;
         IReadOnlyList<BootstrapStartupAepSelection> startupAep = [];
         if (manifests.TryGetValue(DescriptorFileName, out var descriptorBytes))
         {
@@ -388,6 +390,7 @@ public sealed class BootstrapProfileCatalog(
             displayName = string.IsNullOrWhiteSpace(definition.DisplayName) ? profile : definition.DisplayName.Trim();
             description = string.IsNullOrWhiteSpace(definition.Description) ? null : definition.Description.Trim();
             bindings = ValidateBindings(profile, scope, definition.Bindings);
+            requiresDeclarativePlan = definition.RequiresDeclarativePlan;
         }
 
         var resourceFiles = manifests.Keys.Where(name => !string.Equals(name, DescriptorFileName, StringComparison.OrdinalIgnoreCase))
@@ -416,6 +419,7 @@ public sealed class BootstrapProfileCatalog(
                 Version = version,
                 UnitRoots = unitRoots,
                 Infrastructure = infrastructure,
+                RequiresDeclarativePlan = requiresDeclarativePlan,
                 InfrastructureModelInputs = BootstrapInfrastructureInputs.Read(infrastructure, resources, bindings),
                 Topology = ReadTopology(resources)
             },

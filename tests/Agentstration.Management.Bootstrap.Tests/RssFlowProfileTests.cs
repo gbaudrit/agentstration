@@ -1,5 +1,3 @@
-using Agentstration.Infrastructure.Packs;
-using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Web.Hosting;
@@ -17,14 +15,14 @@ public sealed partial class DeclarativeBootstrapTests
         {
             ["Agentstration:Bootstrap:Path"] = Path.Combine(root, "deploy", "bootstrap", "profiles")
         }).Build();
-        var archiveReader = new ZipPackArchiveReader();
-        var catalog = new BootstrapProfileCatalog(configuration, new TestHostEnvironment(root), archiveReader);
+        var catalog = new BootstrapProfileCatalog(configuration, new TestHostEnvironment(root));
         var snapshot = await catalog.GetSnapshotAsync(default);
         var summary = snapshot.Profiles.Single(profile => profile.Name == "rss-2-0-complete");
         Assert.IsTrue(summary.Valid, summary.Error);
         Assert.AreEqual(BootstrapProfileScope.Workspace, summary.Scope);
-        Assert.AreEqual("2.0.1", summary.Version);
-        Assert.AreEqual("nantes", summary.BundledPackProfile);
+        Assert.AreEqual("2.0.2", summary.Version);
+        Assert.IsNull(summary.BundledPackProfile);
+        Assert.IsTrue(summary.RequiresDeclarativePlan);
         CollectionAssert.AreEquivalent(new[] { "ollama", "foundry" }, summary.Infrastructure!.Variants.Select(item => item.Name).ToArray());
         Assert.HasCount(4, summary.InfrastructureModelInputs!);
         var providerBinding = summary.Bindings.Single();
@@ -32,12 +30,8 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsTrue(providerBinding.Required);
         Assert.IsTrue(summary.InfrastructureModelInputs!.All(input => input.ProviderBinding == providerBinding.Name && input.Provider is null));
         var loaded = (await catalog.LoadAsync([summary.Name], default)).Single();
-        Assert.AreEqual(PackBootstrapKinds.PackInstallation, loaded.Resources.Single().Resource.Kind);
-        await using var bytes = File.OpenRead(Path.Combine(loaded.DirectoryPath, "nantes.pack.zip"));
-        var archive = await archiveReader.ReadAsync(bytes, "nantes.pack.zip", default);
-        var profile = archive.ProfileContents.Single();
-        var resources = profile.Resources.Where(resource => !resource.Path.Contains("/foundry/", StringComparison.Ordinal))
-            .Select(resource => ResourceManifestSerializer.FromJson<BootstrapResourceDocument>(resource.Manifest.GetRawText())).ToArray();
+        Assert.IsFalse(loaded.Resources.Any(resource => resource.Resource.Kind == "PackInstallation"));
+        var resources = BootstrapVariantSelection.Select([loaded], "ollama", out _).Single().Resources.Select(resource => resource.Resource).ToArray();
         Assert.HasCount(33, resources);
         Assert.IsFalse(resources.Any(resource => resource.Kind is "Vault" or "Secret" or "ModelProvider"));
 

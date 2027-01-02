@@ -62,7 +62,7 @@ public sealed partial class BootstrapPackApplication
             approval.Archive, workspace, tenantId, cancellationToken);
         var binding = prior?.ApprovedPlan.Actions.SingleOrDefault(item => item.Resource == declaration.Address
             && item.ExpectedPack?.Selection.Archive == approval.Archive);
-        var root = binding is null ? null : BootstrapPackStoreProducerBinding.StoreAction(prior!.ApprovedPlan.Actions, binding);
+        var root = binding is null ? null : BootstrapStoreProducerBinding.StoreAction(prior!.ApprovedPlan.Actions, binding);
         if (binding is null || root is not { Kind: BootstrapDeclarativeActionKind.Create }
             || prior!.Steps.SingleOrDefault(step => step.Id == root.Id)?.Receipt?.NativeStateDigest is not { } baseline
             || prior.Steps.SingleOrDefault(step => step.Id == binding.Id) is not
@@ -71,7 +71,7 @@ public sealed partial class BootstrapPackApplication
             || output.Revision.Generation != ledger.Generation || output.Revision.ETag != ledger.ETag)
             return false;
         BootstrapDeclarativeJournal.ValidateReceipt(prior, binding, receipt);
-        return BootstrapPackStoreProducerBinding.StateDigest(store.Value with
+        return BootstrapStoreProducerBinding.StateDigest(store.Value with
         { Producers = store.Value.Producers.Where(item => item.Uid != bindingUid).ToArray() }) == baseline;
     }
 

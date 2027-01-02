@@ -233,7 +233,7 @@ public sealed partial class BootstrapProfileManagementService
         var address = ExactAddress(execution, action);
         await CheckDerivedPrerequisitesAsync(execution, action, cancellationToken);
         var isPack = IsPackAction(action);
-        var derived = action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind);
+        var derived = BootstrapDeclarativeJournal.RequiresDerivedReceipt(action);
         if (isPack)
         {
             if (packApplication is null || targetScope?.WorkspaceId is not { } workspace)
@@ -346,7 +346,7 @@ public sealed partial class BootstrapProfileManagementService
                         token => ExecuteDeclarativeEffectAsync(application, execution, claim, action, step.Key, actor, token), cancellationToken);
             }
         }
-        else if (IsPackAction(action))
+        else if (IsPackAction(action) || BootstrapDeclarativeJournal.RequiresDerivedReceipt(action))
         {
             var selection = application.Definition.Selection;
             var target = execution.CreatedWorkspace ?? selection?.Target;
@@ -356,7 +356,7 @@ public sealed partial class BootstrapProfileManagementService
             try
             {
                 var native = selection is null ? default : ReadAepExecutionSelection(selection, execution, action);
-                if (action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind) && selection is not null)
+                if (BootstrapDeclarativeJournal.RequiresDerivedReceipt(action) && selection is not null)
                 {
                     if (!execution.CancellationRequested)
                         await CheckDerivedPrerequisitesAsync(execution, action, cancellationToken);
@@ -407,13 +407,21 @@ public sealed partial class BootstrapProfileManagementService
             var address = ExactAddress(execution, action);
             var current = await ReadPlanResourceAsync(address, cancellationToken);
             if (current is not null && MatchesCreatedEffect(execution, action, address, current))
+            {
                 observed = await AddNativePublicationAsync(new(step.Key, address, current.Revision), address, cancellationToken);
+                if (observed is not null)
+                    observed = await AddStoreStateProofAsync(execution, action, observed, cancellationToken);
+            }
         }
         else if (action.Kind == BootstrapDeclarativeActionKind.Retain)
         {
             using var scope = PushTargetScope(await ResolveTargetContextAsync(execution.CreatedWorkspace ?? application.Definition.Selection?.Target,
                 actor, cancellationToken));
-            try { observed = await CheckRetainedEffectAsync(execution, action, ExactAddress(execution, action), step.Key, cancellationToken); }
+            try
+            {
+                observed = await CheckRetainedEffectAsync(execution, action, ExactAddress(execution, action), step.Key, cancellationToken);
+                observed = await AddStoreStateProofAsync(execution, action, observed, cancellationToken);
+            }
             catch (BootstrapApprovedPreflightException) { }
         }
         if (observed is not null)
@@ -460,7 +468,7 @@ public sealed partial class BootstrapProfileManagementService
             throw new BootstrapApprovedPreflightException("bootstrap_plan_pack_deployment_unavailable");
         BootstrapDeclarativeJournal.ValidateReceipt(execution, action, receipt);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation);
-        if (BootstrapPackStoreProducerBinding.IsBinding(action))
+        if (BootstrapStoreProducerBinding.IsBinding(action))
         {
             await CheckStoreProducerPrerequisitesAsync(execution, action, cancellationToken);
             var output = receipt.Derived!.Outputs.Single();

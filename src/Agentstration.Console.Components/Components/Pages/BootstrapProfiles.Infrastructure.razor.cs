@@ -43,7 +43,7 @@ public partial class BootstrapProfiles
         && InfrastructureVariants.Contains(variant, StringComparer.Ordinal) ? variant : null;
 
     private bool TargetsReady => selectedProfiles.Count > 0 && selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance
-        || SelectedTarget(name) is not null || (packSelection?.Pack?.Imported is not null || Profile(name).BundledPackProfile is not null)
+        || SelectedTarget(name) is not null || (packSelection?.Pack?.Imported is not null || HasDedicatedPlan(Profile(name)))
             && workspaceDestinations.ContainsKey(name));
 
     private bool BindingsReady => SelectedBindings.All(item =>

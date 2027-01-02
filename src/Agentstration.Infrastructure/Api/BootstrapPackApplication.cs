@@ -116,9 +116,9 @@ public sealed partial class BootstrapPackApplication(PackDeploymentService deplo
             var profile = execution.ApprovedPlan.Profiles.Single(item => item.Pack == pack).Profile;
             var stored = await CurrentAsync(execution, approval, workspace, cancellationToken);
             var nativeProfile = stored.Value.Definition.LatestAttempt.Profiles.Single(item => item.Profile == profile);
-            if (BootstrapPackStoreProducerBinding.IsBinding(action))
+            if (BootstrapStoreProducerBinding.IsBinding(action))
             {
-                var store = BootstrapPackStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
+                var store = BootstrapStoreProducerBinding.StoreAction(execution.ApprovedPlan.Actions, action);
                 if (store is null || receipt.Derived?.Outputs is not [var output] || governance is null
                     || !MatchesOwner(approval with { DeploymentUid = stored.Value.Uid }, nativeProfile.Uid, workspace, governance)
                     || (action.Kind == BootstrapDeclarativeActionKind.Retain ? governance != store.ExpectedGovernance

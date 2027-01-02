@@ -35,7 +35,7 @@ public sealed class NantesPackQualificationTests
     [TestMethod]
     public async Task OneVerifiedNantesArchiveContainsTheSameBusinessRootsForBothWorkspaceVariants()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "NantesPack", "rss-2-0-complete");
+        var directory = Path.Combine(AppContext.BaseDirectory, "NantesPack");
         await using var shipped = File.OpenRead(Path.Combine(directory, "nantes.pack.zip"));
         var canonical = await new ZipPackArchiveReader().ReadAsync(shipped, "nantes.pack.zip", TestContext.CancellationToken);
         var profile = canonical.ProfileContents.Single();

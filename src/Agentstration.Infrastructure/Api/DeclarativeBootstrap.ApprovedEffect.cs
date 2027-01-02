@@ -100,11 +100,15 @@ public sealed partial class DeclarativeBootstrapService
                 declaration?.Profile ?? string.Empty, declaration?.Version ?? string.Empty, execution.ApplicationId, address.ScopeRef, source.Location);
             if (derivedActionKey is not null)
             {
-                if (action.ExpectedPack is not { } exact || authority is null || !BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind))
+                if (!BootstrapDeclarativeJournal.RequiresDerivedReceipt(action))
                     throw new BootstrapApprovedPreflightException("bootstrap_plan_native_resource_unresolved");
-                _ = await authority.ReadVerifiedClaimAsync(exact, record, address, cancellationToken, approved.Variant);
+                if (action.ExpectedPack is { } exact)
+                {
+                    if (authority is null) throw new BootstrapApprovedPreflightException("bootstrap_plan_managed_authority_required");
+                    _ = await authority.ReadVerifiedClaimAsync(exact, record, address, cancellationToken, approved.Variant);
+                }
                 if (handler is StoreProducerBootstrapResourceHandler producer)
-                    return await ApplyStoreProducerBindingAsync(execution, action, address, document, operation, profiles, producer,
+                    return await ApplyStoreProducerBindingAsync(execution, action, address, document, operation, profiles, record, producer,
                         authority, derivedActionKey, observeOnly, ensureFence, () => writing = true, cancellationToken);
                 if (handler is not IBootstrapDerivedEffect derived)
                     throw new BootstrapApprovedPreflightException("bootstrap_plan_native_resource_unresolved");

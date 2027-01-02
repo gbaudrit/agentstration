@@ -43,6 +43,11 @@ Keep `profile.yaml` at the profile root and set `definition.version` to an expli
 version changes the descriptor bytes, so choose a new version if the previous
 content has already been applied.
 
+Set `definition.requiresDeclarativePlan: true` for a profile that must use an
+approved declarative plan. Bootstrap pins the local profile revision and records
+the native effects in its application journal. The profile is applied through
+manual approval.
+
 A selected profile includes top-level YAML resources and YAML below `flows/`,
 `harness/` and `connections/`. Those three directories can also sit under a
 `bootstrap/` directory inside the profile. For example, a profile named

@@ -9,7 +9,7 @@ public sealed partial class BootstrapProfileManagementService
         BootstrapDeclarativeExecutionLease claim, BootstrapDeclarativePlanAction action, CancellationToken cancellationToken,
         bool allowCancellation = false)
     {
-        if (BootstrapPackStoreProducerBinding.IsBinding(action))
+        if (BootstrapStoreProducerBinding.IsBinding(action))
             await CheckStoreProducerPrerequisitesAsync(execution, action, cancellationToken);
         await RequireDeclarativeFenceAsync(application, claim, cancellationToken, allowCancellation);
     }
@@ -17,19 +17,19 @@ public sealed partial class BootstrapProfileManagementService
     private async Task<BootstrapDeclarativeEffectReceipt> AddStoreStateProofAsync(BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction action, BootstrapDeclarativeEffectReceipt receipt, CancellationToken cancellationToken)
     {
-        if (!BootstrapPackStoreProducerBinding.IsStoreRoot(execution.ApprovedPlan.Actions, action)) return receipt;
+        if (!BootstrapStoreProducerBinding.IsStoreRoot(execution.ApprovedPlan.Actions, action)) return receipt;
         if (receipt.Address is not { } target || receipt.Revision is not { } prior
             || await store.GetExactAsync<StoreResource>(target, cancellationToken) is not { } current
             || current.Value.Uid != prior.Uid || current.Value.Generation != prior.Generation || current.ETag != prior.ETag)
             throw new BootstrapApprovedPreflightException("bootstrap_plan_native_revision_changed");
-        return receipt with { NativeStateDigest = BootstrapPackStoreProducerBinding.StateDigest(current.Value) };
+        return receipt with { NativeStateDigest = BootstrapStoreProducerBinding.StateDigest(current.Value) };
     }
 
     private async Task CheckStoreProducerPrerequisitesAsync(BootstrapDeclarativeExecution execution,
         BootstrapDeclarativePlanAction binding, CancellationToken cancellationToken)
     {
         var actions = execution.ApprovedPlan.Actions;
-        var storeRoot = BootstrapPackStoreProducerBinding.StoreAction(actions, binding)
+        var storeRoot = BootstrapStoreProducerBinding.StoreAction(actions, binding)
             ?? throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_store_authority_required");
         var byId = actions.ToDictionary(action => action.Id, StringComparer.Ordinal);
         var steps = execution.Steps.ToDictionary(step => step.Id, StringComparer.Ordinal);
@@ -58,7 +58,7 @@ public sealed partial class BootstrapProfileManagementService
             if (observed is null || observed.Uid != expected.Revision.Uid || observed.Generation != expected.Revision.Generation)
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_prerequisite_changed");
             if (observed.ETag != expected.Revision.ETag && (root is null
-                || !BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(execution, root, new(expected.Address, observed))))
+                || !BootstrapStoreProducerBinding.MatchesCommittedBindingRevision(execution, root, new(expected.Address, observed))))
                 throw new BootstrapApprovedPreflightException("bootstrap_plan_store_producer_prerequisite_changed");
         }
     }

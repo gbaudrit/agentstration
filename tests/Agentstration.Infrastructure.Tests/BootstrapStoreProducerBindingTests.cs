@@ -9,7 +9,7 @@ using Agentstration.Web.Hosting;
 namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
-public sealed class BootstrapPackStoreProducerBindingTests
+public sealed class BootstrapStoreProducerBindingTests
 {
     private static readonly ResourceScopeRef Scope = ResourceScopeRef.Workspace(Guid.Parse("26b85fc8-5af5-4db4-b156-045531668d2c"));
     private static readonly PackIdentity Identity = new("agentstration", "store-fixture");
@@ -60,13 +60,13 @@ public sealed class BootstrapPackStoreProducerBindingTests
             Generation = 1,
             ETag = "before"
         };
-        var proof = BootstrapPackStoreProducerBinding.StateDigest(before);
+        var proof = BootstrapStoreProducerBinding.StateDigest(before);
         var expectedBinding = new StoreProducerBinding(id, input);
         var after = before with { Producers = [expectedBinding], ETag = "after", Status = before.Status with { ResourceVersion = "after" } };
-        Assert.IsTrue(BootstrapPackStoreProducerBinding.MatchesBoundState(after, id, input, proof));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesBoundState(after with { RequiresExplicitProducerBinding = true }, id, input, proof));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesBoundState(after with { Producers = [expectedBinding with { Failure = "changed" }] }, id, input, proof));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesBoundState(after with { Producers = [expectedBinding, expectedBinding with { Uid = Guid.NewGuid() }] }, id, input, proof));
+        Assert.IsTrue(BootstrapStoreProducerBinding.MatchesBoundState(after, id, input, proof));
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesBoundState(after with { RequiresExplicitProducerBinding = true }, id, input, proof));
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesBoundState(after with { Producers = [expectedBinding with { Failure = "changed" }] }, id, input, proof));
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesBoundState(after with { Producers = [expectedBinding, expectedBinding with { Uid = Guid.NewGuid() }] }, id, input, proof));
     }
 
     [TestMethod]
@@ -95,14 +95,14 @@ public sealed class BootstrapPackStoreProducerBindingTests
                      evidence with { Outputs = [new(Store with { Name = "different" }, final)] },
                      evidence with { Outputs = [new(Store, final with { Generation = 2 })] }, evidence with { Outputs = [new(Store, prior)] } })
             Assert.ThrowsExactly<DeclarativeBootstrapException>(() => BootstrapDeclarativeJournal.ValidateReceipt(execution, binding, receipt with { Derived = altered }));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(execution, store, new(Store, final)));
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesCommittedBindingRevision(execution, store, new(Store, final)));
         var completed = BootstrapDeclarativeJournal.Commit(execution, lease, binding.Id, receipt, now);
         Assert.AreEqual(storeReceipt, completed.Steps[0].Receipt);
         Assert.AreEqual(receipt, completed.Steps[1].Receipt);
-        Assert.IsTrue(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store, new(Store, final)));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
+        Assert.IsTrue(BootstrapStoreProducerBinding.MatchesCommittedBindingRevision(completed, store, new(Store, final)));
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
             new(Store, final with { ETag = "unrelated-write" })));
-        Assert.IsFalse(BootstrapPackStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
+        Assert.IsFalse(BootstrapStoreProducerBinding.MatchesCommittedBindingRevision(completed, store,
             new(Store with { Name = "different" }, final)));
     }
 

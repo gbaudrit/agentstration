@@ -59,7 +59,7 @@ public sealed partial class BootstrapPackApplication
             var historic = receipt.Outputs.Where(IsDiscoveryHistory)
                 .Concat(priorPack.Upgrade?.RetainedDerivedEffects?.SingleOrDefault(item => item.ActionId == previous.Id)?.DiscoveryHistory ?? []).ToArray();
             var outputs = receipt.Outputs.Where(output => !IsDiscoveryHistory(output)).ToArray();
-            if (activeVariant is not null && BootstrapPackStoreProducerBinding.IsBinding(action))
+            if (activeVariant is not null && BootstrapStoreProducerBinding.IsBinding(action))
             {
                 var declaration = new ScopedResourceAddress(owner, action.Resource!.Value.Namespace, action.Resource.Value.Kind, action.Resource.Value.Name);
                 var change = activeVariant.ApprovedPlan.Actions.SingleOrDefault(item => item.PackVariant?.StoreProducer?.Declaration == declaration);
@@ -93,7 +93,7 @@ public sealed partial class BootstrapPackApplication
     }
 
     internal static bool IsDerivedUpgradeAction(BootstrapDeclarativePlanAction action) =>
-        action.ExpectedPack is not null && action.Resource is { } resource && BootstrapPackResourceAuthority.RequiresFamilyReceipt(resource.Kind);
+        action.ExpectedPack is not null && BootstrapDeclarativeJournal.RequiresDerivedReceipt(action);
 
     internal static bool MatchesApprovedDerivedOutputs(BootstrapDeclarativeExecution execution, BootstrapDeclarativePlanAction action,
         BootstrapDerivedEffectReceipt receipt)
@@ -118,7 +118,7 @@ public sealed partial class BootstrapPackApplication
     private static bool CanCreateDerivedUpgradeEffect(IReadOnlyList<BootstrapDeclarativePlanAction> actions,
         BootstrapDeclarativePlanAction action)
     {
-        if (BootstrapPackStoreProducerBinding.IsBinding(action)) return BootstrapPackStoreProducerBinding.StoreAction(actions, action) is not null;
+        if (BootstrapStoreProducerBinding.IsBinding(action)) return BootstrapStoreProducerBinding.StoreAction(actions, action) is not null;
         var nativeRootKind = action.Resource?.Kind switch
         {
             ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery => ConnectedServiceResourceKinds.ConnectedService,

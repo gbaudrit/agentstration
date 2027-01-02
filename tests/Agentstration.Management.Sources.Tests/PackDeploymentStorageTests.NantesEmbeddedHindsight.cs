@@ -307,13 +307,24 @@ public sealed partial class PackDeploymentStorageTests
         Assert.AreEqual(savedStore.Value.Generation, output?.Revision.Generation);
         Assert.AreEqual(savedStore.ETag, output?.Revision.ETag);
 
-        var deployments = native.GetRequiredService<PackDeploymentService>();
-        var pack = execution.ApprovedPlan.PackDeployments!.Single().Archive.Identity;
-        var deployment = await deployments.GetAsync(workspace, pack, token);
-        Assert.IsNotNull(deployment?.Value.Definition.Active);
         await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => store.GetExactAsync<AgentResource>(agentAddress with { ScopeRef = sibling }, token));
         await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => store.GetExactAsync<StoreResource>(storeAddress with { ScopeRef = sibling }, token));
-        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => deployments.GetAsync(sibling, pack, token));
+        var deployments = native.GetRequiredService<PackDeploymentService>();
+        if (execution.ApprovedPlan.PackDeployments is [var approval])
+        {
+            var pack = approval.Archive.Identity;
+            var deployment = await deployments.GetAsync(workspace, pack, token);
+            Assert.IsNotNull(deployment?.Value.Definition.Active);
+            await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() => deployments.GetAsync(sibling, pack, token));
+        }
+        else
+        {
+            Assert.IsFalse(agent.Value.Governance.IsManaged);
+            Assert.IsFalse(savedStore.Value.Governance.IsManaged);
+            Assert.AreEqual("rss-2-0-complete", agent.Value.Governance.AppliedBy?.Profile);
+            Assert.AreEqual(execution.ApplicationId, savedStore.Value.Governance.AppliedBy?.ApplicationId);
+            Assert.IsNull(await deployments.GetAsync(workspace, new("agentstration", "nantes"), token));
+        }
         Assert.IsTrue(execution.Steps.All(step => step.State is BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained));
         TestContext.WriteLine($"Nantes {execution.ApprovedPlan.Variant} committed the memory Agent and the classified-record Store binding in its own Workspace.");
     }

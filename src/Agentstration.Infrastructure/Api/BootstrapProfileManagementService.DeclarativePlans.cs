@@ -66,7 +66,7 @@ public sealed partial class BootstrapProfileManagementService
             }
             var profile = pin.Catalog is null ? proof.Profiles.SingleOrDefault(item => item.Profile == row.Profile) : null;
             var pack = profile?.Pack;
-            var derived = pack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(address.Kind);
+            var derived = BootstrapDeclarativeJournal.RequiresFamilyReceipt(address.Kind);
             var selected = upgradeModels?.GetValueOrDefault(address);
             var native = selected is null ? address : new ScopedResourceAddress(selected.ScopeRef, selected.Namespace, selected.Kind, selected.Name);
             var current = derived ? null : await ReadPlanResourceAsync(native, cancellationToken);

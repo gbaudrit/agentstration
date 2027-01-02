@@ -429,7 +429,7 @@ public sealed partial class PackDeploymentStorageTests
         {
             var model = DeclarativeBootstrapService.ResolveModelProviderBinding(
                 profile.Resources.First(item => item.Resource.Kind == ModelResourceKinds.ModelProfile).Resource,
-                profile.Summary, [NantesProviderBinding(providerName)]);
+                profile.Summary, [NantesProviderBinding(providerName, profile.Summary.Name)]);
             var storage = profile.Resources.Single(item => item.Resource.Kind == "Storage").Resource;
             var provider = BootstrapCompositionDependencyPlanner.Describe(model)!.Requirements.Single(item => item.TargetKind == "ModelProvider");
             var service = BootstrapCompositionDependencyPlanner.Describe(storage)!.Requirements.Single(item => item.TargetKind == "ConnectedService");
@@ -454,8 +454,8 @@ public sealed partial class PackDeploymentStorageTests
         }
     }
 
-    private static BootstrapBindingSelection NantesProviderBinding(string name) =>
-        new("nantes", "model-provider", new(name, ResourceScopeRef.Instance, ResourceNamespace.Default));
+    private static BootstrapBindingSelection NantesProviderBinding(string name, string profile) =>
+        new(profile, "model-provider", new(name, ResourceScopeRef.Instance, ResourceNamespace.Default));
 
     private sealed class MetadataOnlyVault : ISecretVaultProvider
     {

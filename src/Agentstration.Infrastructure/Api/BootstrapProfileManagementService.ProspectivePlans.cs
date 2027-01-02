@@ -103,7 +103,7 @@ public sealed partial class BootstrapProfileManagementService
                         {
                             if (requirement.OrdersApplication) prerequisites.Add(SymbolicId(match));
                             if (consumer is not null && planned[0].Profile != consumer.Profile
-                                && !BootstrapPackResourceAuthority.RequiresFamilyReceipt(match.Kind))
+                                && !BootstrapDeclarativeJournal.RequiresFamilyReceipt(match.Kind))
                             {
                                 if (!plannedConsumers.TryGetValue(match, out var consumers))
                                     plannedConsumers.Add(match, consumers = []);

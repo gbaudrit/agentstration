@@ -135,8 +135,8 @@ internal static class BootstrapDeclarativeJournal
         }
         else if (receipt.VariantStoreProducer is not null)
             throw Invalid("bootstrap_execution_store_producer_receipt_mismatch");
-        var requiresStoreState = BootstrapPackStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
-        if (requiresStoreState ? !BootstrapPackStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
+        var requiresStoreState = BootstrapStoreProducerBinding.IsStoreRoot(record.ApprovedPlan.Actions, action);
+        if (requiresStoreState ? !BootstrapStoreProducerBinding.IsStateDigest(receipt.NativeStateDigest) : receipt.NativeStateDigest is not null)
             throw Invalid("bootstrap_execution_store_state_mismatch");
         if (action.Kind == BootstrapDeclarativeActionKind.Delete)
         {
@@ -209,7 +209,7 @@ internal static class BootstrapDeclarativeJournal
             if (owner is null || receipt.Address is not { } address
                 || address != (action.RetainedPackVariantModel ?? new(owner.Value, resource.Namespace, resource.Kind, resource.Name)))
                 throw Invalid("bootstrap_execution_resource_receipt_mismatch");
-            if (action.ExpectedPack is not null && BootstrapPackResourceAuthority.RequiresFamilyReceipt(resource.Kind))
+            if (RequiresDerivedReceipt(action))
             {
                 if (receipt.Revision is not null || receipt.Derived is not { } derived || derived.Kind != resource.Kind
                     || derived.NativeKey != (resource.Kind == "ConnectedServiceOperationDiscovery" ? "bootstrap-approved-" + receipt.ActionKey : receipt.ActionKey)
@@ -217,7 +217,7 @@ internal static class BootstrapDeclarativeJournal
                     || derived.Outputs.Select(output => output.Address).Distinct().Count() != derived.Outputs.Count
                     || derived.Outputs.Any(output => !ValidNativeRevision(output.Revision))
                     || !BootstrapPackApplication.MatchesApprovedDerivedOutputs(record, action, derived)
-                    || !(BootstrapPackStoreProducerBinding.IsBinding(action)
+                    || !(BootstrapStoreProducerBinding.IsBinding(action)
                         ? MatchesStoreProducerBinding(record, action, address, derived)
                         : MatchesDerivedFamily(action.Kind, address.ScopeRef, derived)))
                     throw Invalid("bootstrap_execution_resource_receipt_mismatch");
@@ -236,10 +236,18 @@ internal static class BootstrapDeclarativeJournal
         revision.Uid != Guid.Empty && !string.IsNullOrWhiteSpace(revision.ETag)
         && (revision.Generation is >= 1 || !string.IsNullOrWhiteSpace(revision.Version));
 
+    internal static bool RequiresDerivedReceipt(BootstrapDeclarativePlanAction action) =>
+        (action.Manifest is not null || action.UnboundPublication is not null) && action.Resource is { } resource
+        && action.Kind is BootstrapDeclarativeActionKind.Create or BootstrapDeclarativeActionKind.Retain
+        && RequiresFamilyReceipt(resource.Kind);
+
+    internal static bool RequiresFamilyReceipt(string kind) =>
+        kind is "ConnectedServiceOperationDiscovery" or "DataSourceQueryExposure" or "StoreProducerBinding";
+
     private static bool MatchesStoreProducerBinding(BootstrapDeclarativeExecution record, BootstrapDeclarativePlanAction binding,
         ScopedResourceAddress declaration, BootstrapDerivedEffectReceipt receipt)
     {
-        var root = BootstrapPackStoreProducerBinding.StoreAction(record.ApprovedPlan.Actions, binding);
+        var root = BootstrapStoreProducerBinding.StoreAction(record.ApprovedPlan.Actions, binding);
         var step = root is null ? null : record.Steps.SingleOrDefault(item => item.Id == root.Id);
         return root?.Resource is { } resource && (root.Owner ?? declaration.ScopeRef) == declaration.ScopeRef
             && step is
@@ -247,7 +255,7 @@ internal static class BootstrapDeclarativeJournal
                 State: BootstrapDeclarativeStepState.Committed or BootstrapDeclarativeStepState.Retained,
                 Receipt: { Address: { } address, Revision: { } prior, NativeStateDigest: { } digest }
             }
-            && BootstrapPackStoreProducerBinding.IsStateDigest(digest) && address.ScopeRef == declaration.ScopeRef && address.Address == resource
+            && BootstrapStoreProducerBinding.IsStateDigest(digest) && address.ScopeRef == declaration.ScopeRef && address.Address == resource
             && receipt.Outputs is [var output] && output.Address == address && receipt.RunId is null && output.Revision.Uid == prior.Uid
             && output.Revision.Generation == prior.Generation && output.Revision.Version == prior.Version
             && (binding.Kind == BootstrapDeclarativeActionKind.Retain ? output.Revision == prior : output.Revision.ETag != prior.ETag)

@@ -838,8 +838,9 @@ else
 
     private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && PackProfileLink is null && profile.Valid
         && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count == 0
-            || profile.BundledPackProfile is null && selectedProfiles.Count < 16
-                && selectedProfiles.All(name => Profile(name).BundledPackProfile is null));
+            || !HasDedicatedPlan(profile) && selectedProfiles.Count < 16
+                && selectedProfiles.All(name => !HasDedicatedPlan(Profile(name))));
+    private static bool HasDedicatedPlan(BootstrapProfileSummary profile) => profile.RequiresDeclarativePlan || profile.BundledPackProfile is not null;
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         InvalidateInfrastructureModels();
@@ -1161,9 +1162,9 @@ else
     private BootstrapProfileSelection Selection()
     {
         if (UnitMode && unitPreviewSelection is { } unitSelection) return unitSelection with { Inputs = inputSelections };
-        if (packSelection is not null) return SelectPackProfile(packProfile!, packSelection);
-        if (selectedProfiles.Count == 1 && Profile(selectedProfiles[0]) is { BundledPackProfile: not null } bundled)
-            return SelectPackProfile(bundled, new(bundled.Version, bundled.Digest, LocalProfile: bundled.Name));
+        if (packSelection is not null) return SelectPinnedProfile(packProfile!, packSelection);
+        if (selectedProfiles.Count == 1 && Profile(selectedProfiles[0]) is { } local && HasDedicatedPlan(local))
+            return SelectPinnedProfile(local, new(local.Version, local.Digest, LocalProfile: local.Name));
         var expected = selectedProfiles.Select(name => Profile(name)).Select(profile => new BootstrapProfileRevision(profile.Name, profile.Version, profile.Digest)).ToArray();
         var inputs = inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray();
         if (sourceSelection is not null || selectedProfiles.Count == 1)
